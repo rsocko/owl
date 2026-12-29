@@ -6,6 +6,7 @@ import CoveredPeriodConventionSelect from '../components/CoveredPeriodConvention
 import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
+import PaidFromLookup from '../components/PaidFromLookup';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
@@ -102,7 +103,7 @@ export default function SeriesSettings() {
             <div className="series-settings-content">
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
-              <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <PaymentSettings series={data.series} documents={data.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <div className="series-settings-intro" id="series-schedules">
                 <h2>Monitoring and recognition</h2>
                 <p>Changes apply to this series; document membership and history are not changed.</p>
@@ -286,7 +287,7 @@ function GeneralSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   </form>;
 }
 
-function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps) {
+function PaymentSettings({ series, documents, saving, setSaving, onSaved }: SeriesFormProps & { documents: SourceDocument[] }) {
   const [accounts, setAccounts] = useState<ExternalSignal[] | null>(null);
   const [accountError, setAccountError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -348,6 +349,7 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
             </select>
           </label>
         </div>
+        <PaidFromLookup seriesId={series.id} documents={documents} selectedAccountId={paidFrom} selectableAccountIds={accounts?.map((account) => account.id) ?? []} onUse={(accountId) => { setPaidFrom(accountId); setSaved(false); }} />
         <p>Not set means the payment mode is unknown or unrecorded; Not applicable means this series does not require payment.</p>
         <p>Paid From prioritizes matching transactions when account details can be compared; it does not exclude other accounts or confirm a payment.</p>
         {accountError ? <p role="alert">Tyrion accounts could not be loaded: {accountError} <Button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry accounts</Button></p> : accounts && !accounts.length ? <p>No active Tyrion account signals are available.</p> : null}

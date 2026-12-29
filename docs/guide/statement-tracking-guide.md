@@ -379,6 +379,14 @@ does not change the correspondent's overall disposition or delete any series or
 schedules. A correspondent-wide **No series expected** decision separately
 suppresses account setup prompts for that correspondent.
 
+For a closed account or another correspondent whose past documents may form a
+series but from which nothing further is expected, choose **Historical only —
+no future series expected** in correspondent settings. You do not need to
+create a historical series. Existing documents and schedules remain intact,
+but monitoring stops. You can add a review note and later clear the decision;
+monitoring stays off until explicitly configured. Find reviewed historical
+correspondents using the **Historical only** directory filter.
+
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change
@@ -393,9 +401,12 @@ immediately; other settings remain drafts until saved.
 Correspondent categories remain OWL-owned text, with an optional link to a
 Paperless tag. Configure the available tag choices under **Settings →
 Documents & automation → Correspondent categories**; an empty curated list
-offers all Paperless tags. In correspondent settings, choose a tag explicitly
-or use **Create and link tag** to create one in Paperless. OWL never creates a
-tag silently. During document review, a linked tag is a suggestion only; apply
+offers all Paperless tags. In correspondent settings, select an existing tag
+in the category field to link it, or enter a category without creating a tag.
+For a new category, **Create in Paperless** creates the tag immediately; save
+settings to keep the link. Changing the category removes the previous link
+unless the new category matches another tag. OWL never creates a tag silently.
+During document review, a linked tag is a suggestion only; apply
 it explicitly to add it alongside existing tags. OWL does not automatically
 tag documents, remove tags, or backfill existing documents. Renaming or
 deleting a linked Paperless tag does not erase the OWL category text.

@@ -151,12 +151,32 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   return { paidTag, paidField, fields };
 }
 
-function DocumentThumbnail({ document, target }: { document: Document; target: string }) {
+function DocumentThumbnail({ document, target, selectionCount, selected, disabled, onToggle }: {
+  document: Document;
+  target: string;
+  selectionCount: number;
+  selected: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
   const [unavailable, setUnavailable] = useState(false);
-  return <Link className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>
-    {unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
-      : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />}
-  </Link>;
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (selectionCount === 0 && restoreFocus.current) {
+      linkRef.current?.focus();
+      restoreFocus.current = false;
+    }
+  }, [selectionCount]);
+  const preview = unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
+    : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />;
+  return selectionCount > 0
+    ? <button type="button" className="browser-thumbnail" aria-label={`Select ${document.title} using thumbnail`}
+        aria-pressed={selected} disabled={disabled} onClick={(event) => {
+          restoreFocus.current = selected && selectionCount === 1 && event.currentTarget === event.currentTarget.ownerDocument.activeElement;
+          onToggle();
+        }}>{preview}</button>
+    : <Link ref={linkRef} className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
 }
 
 function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, ocrAttention, onSelect }: {
@@ -557,6 +577,14 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const eligibleBulkSeries = (bulkSeries ?? []).filter((item) => item.source_correspondent_id === bulkSeriesCorrespondent);
   const allPageSelected = Boolean(page?.results.length && page.results.every((item) => selectedDocumentIds.has(item.id)));
   const bulkDisabled = bulkBusy !== null || bulkTaskId !== null || bulkUnconfirmed;
+  const setDocumentSelection = (id: number, selected: boolean) => {
+    setSelectedDocumentIds((current) => {
+      const next = new Set(current);
+      if (selected) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
   const isCustomMethod = bulkMethod === 'set_custom_field' || bulkMethod === 'remove_custom_field';
   const bulkOptions = bulkMethod === 'set_correspondent' ? catalog?.correspondents ?? []
     : bulkMethod === 'set_document_type' ? catalog?.document_types ?? []
@@ -1265,15 +1293,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
               return <article className="browser-document" key={document.id}>
               <label className="browser-document-select">
                 <input type="checkbox" aria-label={`Select ${document.title}`} checked={selectedDocumentIds.has(document.id)}
-                  disabled={bulkDisabled}
-                  onChange={(event) => setSelectedDocumentIds((current) => {
-                    const next = new Set(current);
-                    if (event.target.checked) next.add(document.id);
-                    else next.delete(document.id);
-                    return next;
-                  })} />
+                  disabled={bulkDisabled} onChange={(event) => setDocumentSelection(document.id, event.target.checked)} />
               </label>
-              <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
+              <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}
+                selectionCount={selectedDocumentIds.size} selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
+                onToggle={() => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id))} />
               <div className="browser-document-body">
                 <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}

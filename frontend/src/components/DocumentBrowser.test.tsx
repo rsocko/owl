@@ -158,6 +158,28 @@ describe('DocumentBrowser', () => {
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
   });
 
+  it.each(['Grid', 'List'])('toggles thumbnail selection in %s view and restores open behavior', async (layout) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Open Bill in document review' })).toHaveAttribute('href', '/document-views/42');
+    if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
+    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    const statement = screen.getByRole('button', { name: 'Select Statement using thumbnail' });
+    expect(statement).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(statement);
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(statement).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Select Bill using thumbnail' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+    statement.focus();
+    fireEvent.click(statement);
+    expect(screen.getByRole('link', { name: 'Open Statement in document review' })).toHaveFocus();
+    expect(screen.getByText('0 selected on this page')).toBeInTheDocument();
+  });
+
   it('warns about other document types and reports each batch result without blocking them', async () => {
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
       views: [], correspondents: [], document_types: [{ id: 1, name: 'Check-Paid' }, { id: 2, name: 'Letter' }], tags: [],
@@ -221,6 +243,7 @@ describe('DocumentBrowser', () => {
     }));
     expect(await screen.findByText(/Waiting for completion/)).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Select Bill using thumbnail' })).toBeDisabled();
     await waitFor(() => expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledWith('task-1'));
     await act(async () => finish({ status: 'success' }));
     expect(await screen.findByText('Paperless completed the bulk edit.')).toBeInTheDocument();
