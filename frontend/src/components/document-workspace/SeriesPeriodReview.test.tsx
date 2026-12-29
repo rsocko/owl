@@ -193,7 +193,9 @@ it('surfaces conflicting updates without reporting success', async () => {
   fireEvent.click(screen.getByLabelText('Make this document primary'));
   await confirmDocuments(1);
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
-  expect(await screen.findByRole('alert')).toHaveTextContent('Period changed');
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('Period match was not saved. Period changed');
+  expect(alert.nextElementSibling).toContainElement(screen.getByRole('button', { name: 'Confirm period match' }));
   expect(screen.queryByText(/Period confirmed/)).not.toBeInTheDocument();
 });
 
