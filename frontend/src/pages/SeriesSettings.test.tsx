@@ -1,16 +1,16 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../lib/api';
 import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
-import SeriesSettings from './SeriesSettings';
+import SeriesSettings, { SeriesSettingsPanel } from './SeriesSettings';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
-  id: 'series-1', source_correspondent_id: 41, name: 'Checking', kind: 'statement',
+  id: 'series-1', source_correspondent_id: 41, name: 'Checking', kind: 'statement', schedule_updated_at: '2026-12-28T00:00:00Z',
   document_ids: [1, 2], membership_revision: 3, created_at: '', updated_at: '',
 };
 const first: SeriesSchedule = {
@@ -22,16 +22,30 @@ const first: SeriesSchedule = {
   evidence: { source: 'user', reason_codes: ['reviewed'], sample_size: 2 },
 };
 const second: SeriesSchedule = { ...first, cadence: { ...first.cadence!, frequency: 'annual' } };
+let initialSettingsTabReady = false;
 
-function renderPage(path = '/settings/series-1') {
+function renderPage(path = '/settings/series-1#schedule-monitoring') {
   return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/settings/:seriesId" element={<SeriesSettings />} />
     <Route path="/coverage/series/:seriesId" element={<p>Series membership</p>} />
   </Routes></MemoryRouter>);
 }
 
+async function openSettingsSection(name: string) {
+  await screen.findByLabelText('Series name');
+  if (!initialSettingsTabReady) {
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Monitoring' })).toHaveAttribute('aria-selected', 'true'));
+    initialSettingsTabReady = true;
+  }
+  fireEvent.click(screen.getByRole('tab', { name: new RegExp(name, 'i') }));
+  await waitFor(() => expect(screen.getByRole('tab', { name: new RegExp(name, 'i') })).toHaveAttribute('aria-selected', 'true'));
+}
+
 beforeEach(() => {
+  initialSettingsTabReady = false;
   vi.resetAllMocks();
+  vi.mocked(endpoints.documentSources.updateSeriesScheduleGuarded).mockImplementation((_seriesId, _expectedUpdatedAt, update) =>
+    endpoints.documentSources.updateSeriesSchedule(_seriesId, update));
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first }]);
   vi.mocked(endpoints.documentSources.documents).mockResolvedValue([]);
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
@@ -96,6 +110,7 @@ describe('Series settings', () => {
     const convention = { template: '{period} - {series}', date_basis: 'period', example: '2026-01 - Checking' };
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...first, title_convention: convention } });
     renderPage();
+    await openSettingsSection('Naming & filing');
     fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
     expect(screen.getByLabelText('Example title')).toHaveValue(convention.example);
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
@@ -109,6 +124,7 @@ describe('Series settings', () => {
     } }]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...first, title_convention: null } });
     renderPage();
+    await openSettingsSection('Naming & filing');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove title convention' }));
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
@@ -121,6 +137,7 @@ describe('Series settings', () => {
     } }]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
     renderPage();
+    await openSettingsSection('Naming & filing');
     fireEvent.change(await screen.findByLabelText('Paperless title convention'), { target: { value: '{period} - {tag_form}' } });
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
     fireEvent.click(screen.getByText('Tag-derived placeholders'));
@@ -142,6 +159,7 @@ describe('Series settings', () => {
       .mockRejectedValueOnce(new Error('Offline'))
       .mockResolvedValueOnce({ ...series, name: 'Credit card', schedule: first });
     renderPage();
+    await openSettingsSection('General');
     const name = await screen.findByLabelText('Series name');
     fireEvent.change(name, { target: { value: ' Credit card ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save series name' }));
@@ -152,24 +170,25 @@ describe('Series settings', () => {
     expect(screen.getByRole('heading', { name: 'Credit card' })).toBeInTheDocument();
     expect(endpoints.documentSources.updateSeries).toHaveBeenLastCalledWith('series-1', { name: 'Credit card' });
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+    await openSettingsSection('Monitoring');
     expect(screen.getByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
   });
 
   it('jumps to sections in the selected schedule without discarding edits', async () => {
     renderPage();
-    const name = await screen.findByLabelText('Series name');
-    fireEvent.change(name, { target: { value: 'New name' } });
-    const target = document.getElementById('schedule-recognition')!;
-    const scroll = vi.fn();
-    target.scrollIntoView = scroll;
-    fireEvent.click(screen.getByRole('button', { name: 'Recognition' }));
-    expect(scroll).toHaveBeenCalledOnce();
-    expect(name).toHaveValue('New name');
+    await openSettingsSection('Recognition');
+    const convention = await screen.findByLabelText('How should a covered date range be labeled?');
+    fireEvent.change(convention, { target: { value: 'end_date' } });
+    await openSettingsSection('Monitoring');
+    await openSettingsSection('Recognition');
+    expect(screen.getByLabelText('How should a covered date range be labeled?')).toHaveValue('end_date');
+    expect(screen.getByRole('tab', { name: /Recognition, unsaved changes/i })).toBeInTheDocument();
   });
 
   it('saves payment intent separately from schedule settings', async () => {
     vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({ ...series, paid_from_account_id: 'account-1', expected_payment_mode: 'autopay' });
     renderPage();
+    await openSettingsSection('Payment');
     const paidFrom = await screen.findByLabelText('Paid From');
     await screen.findByRole('option', { name: /checking.*1234/i });
     fireEvent.change(paidFrom, { target: { value: 'account-1' } });
@@ -191,6 +210,7 @@ describe('Series settings', () => {
       unidentified_count: 0,
     });
     renderPage();
+    await openSettingsSection('Payment');
     await screen.findByRole('option', { name: /checking.*1234/i });
     fireEvent.click(screen.getByRole('button', { name: 'Find from recorded payments' }));
     expect(await screen.findByText(/name more than one account/)).toBeInTheDocument();
@@ -207,6 +227,7 @@ describe('Series settings', () => {
       .mockRejectedValueOnce(new Error('Offline'))
       .mockResolvedValueOnce({ accounts: [], unidentified_count: 0 });
     renderPage();
+    await openSettingsSection('Payment');
     const find = await screen.findByRole('button', { name: 'Find from recorded payments' });
     fireEvent.click(find);
     expect(await screen.findByText(/Recorded payments could not be checked: Offline/)).toBeInTheDocument();
@@ -219,6 +240,7 @@ describe('Series settings', () => {
       ...series, expected_payment_mode: 'not_applicable',
     });
     renderPage();
+    await openSettingsSection('Payment');
     fireEvent.change(await screen.findByLabelText('Expected payment mode'), { target: { value: 'not_applicable' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
@@ -232,6 +254,7 @@ describe('Series settings', () => {
     vi.mocked(endpoints.documentSources.externalSignals).mockRejectedValue(new Error('Offline'));
     vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue(series);
     renderPage();
+    await openSettingsSection('Payment');
     expect(await screen.findByText(/Tyrion accounts could not be loaded/)).toHaveTextContent('Offline');
     expect(screen.getByLabelText('Paid From')).toHaveValue('stale');
     fireEvent.change(screen.getByLabelText('Paid From'), { target: { value: '' } });
@@ -243,7 +266,8 @@ describe('Series settings', () => {
       ...series, schedule: { ...first, covered_period_convention: 'end_date' },
     });
     renderPage();
-    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
+    await openSettingsSection('Recognition');
+    const form = document.getElementById('schedule-recognition')!;
     expect(within(form).getByLabelText('How should a covered date range be labeled?')).toHaveValue('');
     fireEvent.change(within(form).getByLabelText('How should a covered date range be labeled?'), { target: { value: 'end_date' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
@@ -309,24 +333,36 @@ describe('Series settings', () => {
 
   it('loads the series schedule and patches only edited fields', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: second, schedule_review_required: true }]);
-    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
-      ...series, schedule: { ...second, cadence: { ...second.cadence!, expected_day: 20 },
-      fulfillment_rule: { ...second.fulfillment_rule!, match_kind: false } }, schedule_review_required: true,
-    });
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule)
+      .mockResolvedValueOnce({
+        ...series, schedule_updated_at: '2026-12-29T00:00:00Z',
+        schedule: { ...second, cadence: { ...second.cadence!, expected_day: 20 } }, schedule_review_required: true,
+      })
+      .mockResolvedValueOnce({
+        ...series, schedule_updated_at: '2026-12-30T00:00:00Z',
+        schedule: { ...second, cadence: { ...second.cadence!, expected_day: 20 },
+          fulfillment_rule: { ...second.fulfillment_rule!, match_kind: false } }, schedule_review_required: true,
+      });
     renderPage();
-    const annual = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
-    expect(within(annual).getByText(/Needs schedule review/)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Schedule settings' });
+    const annual = document.getElementById('schedule-monitoring')!;
+    expect(screen.getByText(/Needs schedule review/)).toBeInTheDocument();
     expect(within(annual).getByLabelText('One expected month')).toHaveValue('');
     fireEvent.change(within(annual).getByLabelText('Expected near day'), { target: { value: '20' } });
-    expect(within(annual).getByText(/cannot currently verify document kind or covered period/i)).toBeInTheDocument();
-    fireEvent.click(within(annual).getByLabelText('Require matching document kind'));
     fireEvent.click(within(annual).getByRole('button', { name: 'Save this schedule' }));
-    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenNthCalledWith(1, 'series-1', series.schedule_updated_at, {
       cadence: { frequency: 'annual', expected_day: 20, availability_delay_days: 4, grace_period_days: 9 },
+    }));
+    await openSettingsSection('Recognition');
+    const recognition = document.getElementById('schedule-recognition')!;
+    expect(screen.getByText(/cannot currently verify document kind or covered period/i)).toBeInTheDocument();
+    fireEvent.click(within(recognition).getByLabelText('Require matching document kind'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenNthCalledWith(2, 'series-1', '2026-12-29T00:00:00Z', {
       fulfillment_rule: { match_series: true, match_kind: false, match_calendar_period: true, required_tag_ids: [42], required_document_type_id: 12 },
     }));
-    expect(await within(annual).findByText('Schedule saved.')).toBeInTheDocument();
-    expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('link', { name: /back to series/i })).toHaveAttribute('href', '/coverage/series/series-1');
   });
 
@@ -430,7 +466,8 @@ describe('Series settings', () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
     vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
     renderPage();
-    expect(await screen.findByText('No schedule configured')).toBeInTheDocument();
+    const monitoring = await screen.findByRole('tabpanel', { name: 'Monitoring' });
+    expect(within(monitoring).getByText('No schedule configured')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
     await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
       expectation_mode: 'recurring', monitoring_mode: 'none',
@@ -520,8 +557,10 @@ describe('Series settings', () => {
       ...series, schedule: { ...titled, title_convention: { ...titled.title_convention, template: '{kind} - {period}', example: 'Statement - 2026-01' } },
     });
     renderPage();
-    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
-    expect(within(form).getByText(/stored cadence grace is 9 days; the schedule grace is 7 days/i)).toHaveTextContent(/adds cadence grace.*then adds schedule grace/i);
+    await openSettingsSection('Monitoring');
+    expect(screen.getByText(/stored cadence grace is 9 days; the schedule grace is 7 days/i)).toHaveTextContent(/adds cadence grace.*then adds schedule grace/i);
+    await openSettingsSection('Naming & filing');
+    const form = document.getElementById('schedule-filing')!;
     expect(within(form).getByLabelText('Example title')).toHaveValue('Original example');
     fireEvent.change(within(form).getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     expect(within(form).getByLabelText('Example title')).toHaveValue('Statement - 2026-01');
@@ -539,7 +578,8 @@ describe('Series settings', () => {
       },
     });
     renderPage();
-    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
+    await screen.findByRole('heading', { name: 'Schedule settings' });
+    const form = document.getElementById('schedule-monitoring')!;
     expect(within(form).getByLabelText('Series start date')).toHaveValue('');
     expect(within(form).getByLabelText('Series end date')).toHaveValue('');
     fireEvent.change(within(form).getByLabelText('Series start date'), { target: { value: '2026-03-10' } });
@@ -553,6 +593,7 @@ describe('Series settings', () => {
   it('adds a missing title convention without touching other policy', async () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
     renderPage();
+    await openSettingsSection('Naming & filing');
     fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
     fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
     expect(screen.getByLabelText('Example title')).toHaveValue('Statement - 2026-01');
@@ -565,6 +606,7 @@ describe('Series settings', () => {
 
   it('blocks an oversized generated example until corrected', async () => {
     renderPage();
+    await openSettingsSection('Naming & filing');
     fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
     fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: `{period} ${'x'.repeat(125)}` } });
     expect(screen.getByRole('alert')).toHaveTextContent('exceeds 128 characters');
@@ -576,24 +618,175 @@ describe('Series settings', () => {
   it('uses the series name and has no separate schedule name field', async () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Checking' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Monitoring' })).toHaveAttribute('aria-selected', 'true'));
     expect(screen.queryByLabelText('Schedule name')).not.toBeInTheDocument();
     expect(screen.queryByText('Monthly statement')).not.toBeInTheDocument();
   });
 
   it('retries failed loading and retains failed edits for retry', async () => {
     vi.mocked(endpoints.documentSources.series).mockRejectedValueOnce(new Error('Offline'));
-    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockRejectedValueOnce(new Error('Save failed')).mockResolvedValueOnce({ ...series, schedule: { ...first, acquisition_notes: 'New guidance' } });
+    vi.mocked(endpoints.documentSources.updateSeriesScheduleGuarded).mockRejectedValueOnce(new Error('Save failed')).mockResolvedValueOnce({ ...series, schedule: { ...first, acquisition_notes: 'New guidance' } });
     renderPage();
     expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
+    await openSettingsSection('Acquisition & retrieval');
+    const form = document.getElementById('schedule-acquisition')!;
     fireEvent.change(within(form).getByLabelText('Retrieval guidance'), { target: { value: 'New guidance' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     expect(await within(form).findByRole('alert')).toHaveTextContent('Save failed');
     expect(within(form).getByLabelText('Retrieval guidance')).toHaveValue('New guidance');
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     expect(await within(form).findByText('Schedule saved.')).toBeInTheDocument();
-    expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenLastCalledWith('series-1', { acquisition_notes: 'New guidance' });
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenLastCalledWith(
+      'series-1', series.schedule_updated_at, { acquisition_notes: 'New guidance' },
+    );
+  });
+
+  it('saves only the active subsection and preserves an invalid filing draft', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...first, status: 'dismissed' },
+    });
+    renderPage();
+    await openSettingsSection('Naming & filing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    const title = screen.getByLabelText('Paperless title convention');
+    fireEvent.change(title, { target: { value: '{period} - {tag_missing}' } });
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+
+    await openSettingsSection('Monitoring');
+    fireEvent.change(screen.getByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at, { status: 'dismissed' },
+    ));
+    expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { status: 'dismissed' });
+
+    await openSettingsSection('Naming & filing');
+    expect(screen.getByLabelText('Paperless title convention')).toHaveValue('{period} - {tag_missing}');
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+  });
+
+  it('discards recognition edits without discarding acquisition drafts', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...first, acquisition_notes: 'Keep this retrieval note' },
+    });
+    renderPage();
+    await openSettingsSection('Recognition');
+    fireEvent.change(await screen.findByLabelText('How should a covered date range be labeled?'), { target: { value: 'end_date' } });
+    await openSettingsSection('Acquisition & retrieval');
+    const guidance = await screen.findByLabelText('Retrieval guidance');
+    fireEvent.change(guidance, { target: { value: 'Keep this retrieval note' } });
+    await openSettingsSection('Recognition');
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getByLabelText('How should a covered date range be labeled?')).toHaveValue('');
+
+    await openSettingsSection('Acquisition & retrieval');
+    expect(screen.getByLabelText('Retrieval guidance')).toHaveValue('Keep this retrieval note');
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at, { acquisition_notes: 'Keep this retrieval note' },
+    ));
+    expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { acquisition_notes: 'Keep this retrieval note' });
+  });
+
+  it('keeps an uncreated acquisition-source draft across a different subsection save', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...first, status: 'dismissed' },
+    });
+    renderPage();
+    await openSettingsSection('Acquisition & retrieval');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add acquisition source' }));
+    const url = screen.getByLabelText('Portal URL (optional)');
+    fireEvent.change(url, { target: { value: 'not a URL' } });
+    fireEvent.change(screen.getByLabelText('Source instructions (optional)'), { target: { value: 'Keep this uncreated' } });
+    await openSettingsSection('Monitoring');
+    fireEvent.change(screen.getByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at, { status: 'dismissed' },
+    ));
+    expect(endpoints.documentSources.createAcquisitionSource).not.toHaveBeenCalled();
+
+    await openSettingsSection('Acquisition & retrieval');
+    expect(screen.getByLabelText('Portal URL (optional)')).toHaveValue('not a URL');
+    expect(screen.getByLabelText('Source instructions (optional)')).toHaveValue('Keep this uncreated');
+  });
+
+  it('shows a schedule conflict without losing the draft', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockRejectedValueOnce(new Error('Schedule revision conflict'));
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Schedule revision conflict');
+    expect(screen.getByLabelText('Schedule status')).toHaveValue('dismissed');
+    expect(screen.getByRole('button', { name: 'Discard changes' })).toBeEnabled();
+  });
+
+  it('recovers a schedule conflict with the latest revision while keeping drafts in other sections', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockRejectedValueOnce(new Error('Schedule revision conflict'));
+    renderPage();
+    await openSettingsSection('Acquisition & retrieval');
+    fireEvent.change(screen.getByLabelText('Retrieval guidance'), { target: { value: 'Keep my draft' } });
+    await openSettingsSection('Monitoring');
+    fireEvent.change(screen.getByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Schedule revision conflict');
+
+    const latest = { ...series, schedule_updated_at: '2026-12-29T00:00:00Z',
+      schedule: { ...first, status: 'retired' as const, grace_period_days: 12, acquisition_notes: 'Another saved note' } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([latest]);
+    fireEvent.click(screen.getByRole('button', { name: 'Reload saved schedule; keep drafts' }));
+    expect(await screen.findByText(/All unsaved schedule edits were kept/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Schedule status')).toHaveValue('dismissed');
+    expect(screen.getByLabelText('Schedule grace period (days)')).toHaveValue(12);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...latest, schedule: { ...latest.schedule, status: 'dismissed' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenLastCalledWith(
+      series.id, latest.schedule_updated_at, { status: 'dismissed' },
+    ));
+    await screen.findByText('Schedule saved.');
+    await openSettingsSection('Acquisition & retrieval');
+    expect(screen.getByLabelText('Retrieval guidance')).toHaveValue('Keep my draft');
+  });
+
+  it('leaves schedule drafts intact when reloading a conflict fails', async () => {
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockRejectedValueOnce(new Error('Conflict'));
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'dismissed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await screen.findByRole('alert');
+    vi.mocked(endpoints.documentSources.series).mockRejectedValue(new Error('Offline'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reload saved schedule; keep drafts' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline');
+    expect(screen.getByLabelText('Schedule status')).toHaveValue('dismissed');
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the embedded panel free of standalone chrome and reports saved series changes', async () => {
+    const onSeriesChanged = vi.fn();
+    render(<MemoryRouter initialEntries={['/embedded']}><Routes>
+      <Route path="/embedded" element={<SeriesSettingsPanel seriesId="series-1" embedded onSeriesChanged={onSeriesChanged} />} />
+    </Routes></MemoryRouter>);
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({ ...series, name: 'Renamed checking' });
+    expect(await screen.findByLabelText('Series name')).toHaveValue('Checking');
+    expect(screen.queryByRole('heading', { name: 'Checking' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /back to series/i })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Series name'), { target: { value: 'Renamed checking' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save series name' }));
+    await waitFor(() => expect(onSeriesChanged).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'series-1', name: 'Renamed checking',
+    })));
+  });
+
+  it('supports roving keyboard navigation between settings tabs', async () => {
+    renderPage();
+    const monitoring = await screen.findByRole('tab', { name: 'Monitoring' });
+    await waitFor(() => expect(monitoring).toHaveAttribute('aria-selected', 'true'));
+    act(() => monitoring.focus());
+    fireEvent.keyDown(monitoring, { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'Recognition' })).toHaveAttribute('aria-selected', 'true');
+    expect(document.getElementById('settings-panel-monitoring')).toHaveAttribute('hidden');
   });
 });

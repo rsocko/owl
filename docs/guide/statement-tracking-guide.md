@@ -202,6 +202,64 @@ submissions but does not cancel already queued Paperless tasks. Once projection
 history exists, changing the selected tag is not supported; disabling
 projection does not remove any tags.
 
+### Series workspace
+
+The Series page opens on **Coverage**. **Series documents** lists complete
+stored membership, including IDs whose Paperless metadata is unavailable. Use
+search, sorting, period-review, title-review, and availability filters, then
+select a page or keep a selection while moving between pages and filters.
+Counts describe the full matching set. Adding a member does not assign a
+covered period or confirm a match.
+Document pages load on demand rather than preloading the entire series.
+Paperless lookups are restricted to member IDs in bounded batches, not a scan
+of every document in the deployment. Coverage loads only the metadata needed
+for its visible periods and member review.
+
+**Add from correspondent** searches documents from the series' correspondent.
+Hide documents already assigned to another series by default; they can be
+shown for context, but remain disabled for Add. To move one, open its current
+series and use **Move selected**. Account evidence is advisory, and search or
+filter criteria never become automatic membership rules.
+
+From Coverage or Series documents, **Move selected**, **Split selected**, and
+**Remove selected** open a correction preview before applying membership
+changes. Review affected period matches and legacy period metadata and choose
+the requested resolutions; cancellation leaves the series unchanged. Merging
+is separate: it previews the entire source series regardless of the current
+selection. The emptied source series and its policy remain available until
+explicitly deleted.
+
+**Schedule & settings** embeds General, Icon, Payment, Monitoring, Recognition,
+Acquisition & retrieval, and Naming & filing. One section is visible at a time.
+Save or discard each section independently; unsaved drafts in other sections
+remain local, including when switching to another main Series tab.
+Schedule saves use a revision guard. If another change makes the saved schedule
+stale, choose **Reload saved schedule; keep drafts**. This updates the saved
+revision and unchanged fields while retaining edits in every schedule section.
+Review the latest saved policy and your retained edits before saving again;
+nothing is automatically resubmitted. Renaming a series or changing its policy does
+not rewrite membership, period assignments, or history.
+Creating an acquisition source is separate from attaching it: save the
+Acquisition & retrieval section to attach the new source to this series.
+
+For statement series, covered-date evidence is shown as a concise status.
+Select up to 50 members and choose **Re-scan selected covered dates** to queue
+work, or re-scan one member from its row. Pending, found, review, and failed
+states are evidence only: they do not confirm a covered period. Review
+supporting evidence and uncertainty in **Assign period** or **Review match**.
+Pending status continues refreshing while work remains queued. Saved evidence
+loads for the visible documents and refreshes when their background work completes.
+
+If a migrated series needs review, the page identifies known blocking member
+IDs and links to their review. Completing the review removes only the migration
+hold; it does not change members or period assignments. Deletion requires a
+fresh preview of every stored member ID and related-record impact, including
+unavailable members. Confirming the preview removes series records and
+membership, but never deletes the underlying Paperless documents.
+A minimal setup-request tombstone prevents a delayed retry of an old setup from
+recreating the deleted series. Deliberately starting a new setup uses a new request
+ID and can reuse the documents; it is not blocked by that tombstone.
+
 ## API Reference
 
 | Endpoint | Method | Description |
@@ -213,6 +271,15 @@ projection does not remove any tags.
 | `/api/statements/series/{id}/rename` | POST | Rename a detected series |
 | `/api/statements/series/{id}/merge` | POST | Merge two series that represent the same provider |
 | `/api/statements/series/{id}/split` | POST | Split a series that was incorrectly grouped |
+| `/api/document-views/browse/documents?series={id}&page={n}&page_size=100` | GET | Page through complete Series membership, including unavailable IDs |
+| `/api/series/{id}/correction/preview` | POST | Preview a selected-member move, split, or removal |
+| `/api/series/{id}/correction/apply` | POST | Apply a reviewed membership correction |
+| `/api/series/{id}/schedule/guarded` | PATCH | Save schedule fields against the current `schedule_updated_at` revision |
+| `/api/series/{id}/migration-review` | POST | Remove the migration review hold without changing members or period assignments |
+| `/api/series/{id}/deletion-preview` | GET | Preview all member IDs and related deletion impact |
+| `/api/series/{id}/delete` | POST | Delete the series using the preview revision; Paperless documents remain untouched |
+| `/api/covered-date-evidence/series/{id}/status` | POST | Read covered-date status for 1–50 current members |
+| `/api/covered-date-evidence/series/{id}/rescan` | POST | Queue a covered-date re-scan for 1–50 current members |
 
 ### Optional AI series proposals
 

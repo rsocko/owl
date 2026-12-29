@@ -66,6 +66,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalQueueItem,
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
+    GuardedScheduleUpdate,
     GuidedSeriesSetup,
     NamingDraft,
     NamingRule,
@@ -84,6 +85,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesCoverageOccurrence,
     SeriesCoverageOccurrenceDetail,
     SeriesCoveragePeriodReview,
+    SeriesDeletionRequest,
     SeriesDocumentAssignment,
     SeriesMatchResolution,
     SeriesMemberPeriod,
@@ -2449,7 +2451,10 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
 async def get_series_setup_request(request: Request, request_id: str) -> SeriesSetupResult:
     database = _database(request)
     try:
-        result = database.get_guided_setup(request_id)
+        try:
+            result = database.get_guided_setup(request_id)
+        except ValueError as exc:
+            _domain_error(exc)
         if result is None:
             raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
         return SeriesSetupResult(series=result.series)
@@ -2557,6 +2562,31 @@ async def discard_migrated_series(request: Request, series_id: str) -> Response:
         database.close()
 
 
+@router.get("/series/{series_id}/deletion-preview")
+async def preview_series_deletion(request: Request, series_id: str) -> dict:
+    database = _database(request)
+    try:
+        try:
+            return database.preview_series_deletion(series_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/delete", status_code=204)
+async def delete_series(request: Request, series_id: str, body: SeriesDeletionRequest) -> Response:
+    database = _database(request)
+    try:
+        try:
+            database.delete_series(series_id, body.revision)
+            return Response(status_code=204)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
 @router.patch("/series/{series_id}/schedule", response_model=DocumentSeries)
 async def update_series_schedule(
     request: Request, series_id: str, body: DocumentExpectationUpdate
@@ -2570,6 +2600,30 @@ async def update_series_schedule(
             if schedule is None:
                 raise KeyError("document_expectation_not_found")
             database.update_expectation(schedule.id, body)
+            result = database.get_series(series_id)
+            assert result is not None
+            return result
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.patch("/series/{series_id}/schedule/guarded", response_model=DocumentSeries)
+async def update_series_schedule_guarded(
+    request: Request, series_id: str, body: GuardedScheduleUpdate
+) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            if database.get_series(series_id) is None:
+                raise KeyError("document_series_not_found")
+            schedule = database.get_series_expectation(series_id)
+            if schedule is None:
+                raise KeyError("document_expectation_not_found")
+            database.update_expectation(
+                schedule.id, body.update, expected_updated_at=body.expected_updated_at
+            )
             result = database.get_series(series_id)
             assert result is not None
             return result
