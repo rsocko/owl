@@ -2,7 +2,7 @@ import { Paperclip } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { endpoints } from '../../lib/api';
-import { formatDate, type AcquisitionSource, type ActivityBill, type CorrespondentActivity, type CorrespondentDesk, type SourceDocument } from '../../lib/documentSources';
+import { formatDate, type ActivityBill, type CorrespondentActivity, type CorrespondentDesk, type SourceDocument } from '../../lib/documentSources';
 import { amountInfo, billFor, isOpenBill, money, paymentLinks } from './model';
 
 export interface DeskContext {
@@ -13,7 +13,6 @@ export interface DeskContext {
   defaultCurrency: string | null;
   showAmounts: boolean;
   justPaid: number | null;
-  acquisitionSources: AcquisitionSource[];
   onPreview: (document: SourceDocument) => void;
   /** Bring the To do entry for an action or period into view. */
   onFocusTodo: (itemId: string) => void;

@@ -4,7 +4,7 @@ import { Button } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { Status } from './Correspondents';
-import { humanize, type AcquisitionSource } from '../lib/documentSources';
+import { humanize } from '../lib/documentSources';
 import { needsScheduleReview, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../lib/useSeriesAssignmentHistory';
@@ -22,15 +22,11 @@ export default function SeriesList() {
   const [obligationRevision, setObligationRevision] = useState(0);
   const [documentLookups, setDocumentLookups] = useState<Record<number, DocumentDateLookup>>({});
   const [inventoryRevision, setInventoryRevision] = useState(0);
-  const [acquisitionSources, setAcquisitionSources] = useState<AcquisitionSource[] | null>(null);
-  const [acquisitionError, setAcquisitionError] = useState(false);
   const seriesInventory = data?.series;
   useEffect(() => {
     if (!seriesInventory) return;
     let active = true;
     setDocumentLookups({});
-    setAcquisitionSources(null);
-    setAcquisitionError(false);
     const sourceIds = [...new Set(seriesInventory.filter((series) => series.document_ids.length).map((series) => series.source_correspondent_id))];
     async function loadDocuments() {
       for (let index = 0; index < sourceIds.length && active; index += 4) {
@@ -46,11 +42,6 @@ export default function SeriesList() {
       }
     }
     void loadDocuments();
-    if (seriesInventory.some((series) => series.schedule?.acquisition_source_id)) {
-      void (endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>)
-        .then((sources) => { if (active) setAcquisitionSources(sources); })
-        .catch(() => { if (active) setAcquisitionError(true); });
-    }
     return () => { active = false; };
   }, [seriesInventory, inventoryRevision]);
   useEffect(() => {
@@ -102,7 +93,7 @@ export default function SeriesList() {
     {obligationError ? <div className="correspondents-notice" role="alert">
       Obligation statuses are unavailable. <Button size="sm" onClick={() => setObligationRevision((value) => value + 1)}>Retry obligation statuses</Button>
     </div> : null}
-    {acquisitionError || Object.values(documentLookups).some((lookup) => 'error' in lookup) ? <div className="correspondents-notice" role="alert">
+    {Object.values(documentLookups).some((lookup) => 'error' in lookup) ? <div className="correspondents-notice" role="alert">
       Some series inventory details are unavailable. <Button size="sm" onClick={() => setInventoryRevision((value) => value + 1)}>Retry inventory details</Button>
     </div> : null}
     {!loading && !error && data ? <>
@@ -125,11 +116,9 @@ export default function SeriesList() {
           }).filter(Boolean);
           const otherCount = statuses.filter((value) => !['settled', 'payment_detected', 'open'].includes(value)).length;
           if (otherCount) obligationLabels.push(`${otherCount} other status`);
-          const acquisitionId = series.schedule?.acquisition_source_id;
-          const acquisition = acquisitionSources?.find((item) => item.id === acquisitionId);
-          const acquisitionLabel = !acquisitionId ? 'Source not configured'
-            : acquisition ? `${humanize(acquisition.channel)} · ${humanize(acquisition.delivery_mode)}`
-              : acquisitionError || acquisitionSources ? 'Source unavailable' : 'Loading source…';
+          const acquisition = series.schedule?.acquisition;
+          const acquisitionLabel = acquisition ? humanize(acquisition.channel)
+            : series.schedule?.acquisition_source_id ? 'Source unavailable' : 'Source not configured';
           return <article className="correspondents-row" key={series.id}>
           <div><div className="correspondents-icon-line series-list-heading"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
               <span className="series-list-correspondent">

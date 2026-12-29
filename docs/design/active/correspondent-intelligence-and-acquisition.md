@@ -267,9 +267,15 @@ can identify the expectation unambiguously. Otherwise OWL continues to suggest c
 after ingestion. `PAPERLESS_FILENAME_FORMAT` remains a separate archive-file concern and
 must not be changed merely to enforce document titles.
 
-### Acquisition Source
+### Acquisition
 
-Acquisition configuration is reusable across expectations:
+The current series schedule stores the acquisition channel, delivery mode, optional
+portal URL and retrieval instructions directly on the series. Legacy shared sources
+are copied into each referencing series, while existing series-specific guidance is
+preserved. These settings record manual guidance; they do not enable retrieval.
+
+The following describes the earlier shared-source concept and potential future
+connector metadata, not a commitment to an automation model:
 
 | Field | Values or purpose |
 |---|---|

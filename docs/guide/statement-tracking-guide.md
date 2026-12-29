@@ -254,8 +254,11 @@ revision and unchanged fields while retaining edits in every schedule section.
 Review the latest saved policy and your retained edits before saving again;
 nothing is automatically resubmitted. Renaming a series or changing its policy does
 not rewrite membership, period assignments, or history.
-Creating an acquisition source is separate from attaching it: save the
-Acquisition & retrieval section to attach the new source to this series.
+In **Acquisition & retrieval**, choose how this series arrives and optionally
+record its portal URL and retrieval guidance. These details belong to the
+series; changing them does not affect other series. Existing shared source
+details are copied to each series, including any separate retrieval guidance.
+This records guidance only; it does not configure automatic downloads.
 
 For statement series, covered-date evidence is shown as a concise status.
 Select up to 50 members and choose **Re-scan selected covered dates** to queue

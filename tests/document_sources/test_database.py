@@ -213,6 +213,123 @@ def test_series_schedule_convention_persists_without_inference(tmp_path) -> None
         database.close()
 
 
+def test_legacy_acquisition_is_copied_per_series_and_stays_independent(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    first = _empty_series(database, "Checking")
+    second = _empty_series(database, "Savings")
+    _expectation(database, first.id)
+    _expectation(database, second.id)
+    conn = database.connect()
+    with conn:
+        conn.execute("""CREATE TABLE acquisition_sources (
+            id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, channel TEXT,
+            delivery_mode TEXT, instructions TEXT, portal_url TEXT
+        )""")
+        conn.execute(
+            "INSERT INTO acquisition_sources VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                "portal",
+                DEPLOYMENT_ID,
+                "portal_manual",
+                "pull",
+                "Shared instructions",
+                "https://bank.example",
+            ),
+        )
+        conn.execute(
+            """UPDATE document_series_v2 SET schedule_json = json_set(
+                json_remove(schedule_json, '$.acquisition'), '$.acquisition_source_id', 'portal',
+                '$.acquisition_notes', name) WHERE id IN (?, ?)""",
+            (first.id, second.id),
+        )
+    database.close()
+
+    database = _database(tmp_path)
+    checking = database.get_series(first.id).schedule
+    savings = database.get_series(second.id).schedule
+    assert checking.acquisition.portal_url == "https://bank.example"
+    assert checking.acquisition.instructions == "Shared instructions"
+    assert checking.acquisition_notes == "Checking"
+    assert savings.acquisition_notes == "Savings"
+    with database.connect() as conn:
+        conn.execute(
+            "UPDATE document_expectations SET importance = 'important' WHERE id = ?",
+            (second.id,),
+        )
+    assert database.get_series(second.id).schedule.acquisition.portal_url == "https://bank.example"
+    database.update_expectation(
+        first.id,
+        DocumentExpectationUpdate(
+            acquisition={"channel": "email_manual", "delivery_mode": "pull"},
+            acquisition_source_id=None,
+        ),
+    )
+    with database.connect() as conn:
+        conn.execute("UPDATE acquisition_sources SET portal_url = 'https://changed.example'")
+    database.close()
+
+    database = _database(tmp_path)
+    try:
+        assert database.get_series(first.id).schedule.acquisition.channel == "email_manual"
+        assert (
+            database.get_series(second.id).schedule.acquisition.portal_url == "https://bank.example"
+        )
+    finally:
+        database.close()
+
+
+def test_reopening_source_database_does_not_change_schema_on_each_connection(tmp_path):
+    database = _database(tmp_path)
+    with database.connect() as conn:
+        conn.execute("""CREATE TABLE acquisition_sources (
+            id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, channel TEXT,
+            delivery_mode TEXT, instructions TEXT, portal_url TEXT
+        )""")
+    observer = sqlite3.connect(database.path)
+    version = observer.execute("PRAGMA data_version").fetchone()[0]
+    other = _database(tmp_path)
+    try:
+        other.connect()
+        assert observer.execute("PRAGMA data_version").fetchone()[0] == version
+    finally:
+        other.close()
+        observer.close()
+        database.close()
+
+
+def test_series_acquisition_rejects_credential_bearing_portal_url():
+    with pytest.raises(ValueError, match="portal_url"):
+        DocumentExpectationUpdate(
+            acquisition={
+                "channel": "portal_manual",
+                "delivery_mode": "pull",
+                "portal_url": "https://bank.example/login?token=secret",
+            }
+        )
+
+
+def test_missing_legacy_acquisition_remains_visible_without_blocking_note_edits(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _empty_series(database, "Checking")
+    _expectation(database, series.id)
+    with database.connect() as conn:
+        conn.execute(
+            """UPDATE document_series_v2 SET schedule_json = json_set(
+                json_remove(schedule_json, '$.acquisition'), '$.acquisition_source_id', 'missing')
+               WHERE id = ?""",
+            (series.id,),
+        )
+    updated = database.update_expectation(
+        series.id, DocumentExpectationUpdate(acquisition_notes="Preserved guidance")
+    )
+    assert updated.acquisition is None
+    assert updated.acquisition_source_id == "missing"
+    assert updated.acquisition_notes == "Preserved guidance"
+    database.close()
+
+
 def _series(database: SourceDatabase, *, kind: str = "statement"):
     return database.create_series(
         DocumentSeriesCreate(
