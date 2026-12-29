@@ -760,6 +760,13 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    correspondentCommonTags: (correspondentId: string, documentId: number, documentTypeId: string) => {
+      const params = new URLSearchParams({ document_id: String(documentId) });
+      if (documentTypeId) params.set('document_type_id', documentTypeId);
+      return api.get<{ tags: { id: number; same_type_count: number; count: number }[] }>(
+        `/api/intake/correspondents/${correspondentId}/common-tags?${params}`,
+      );
+    },
     savedCheckExtraction: (id: string | number) =>
       api.get<{ result: CheckExtractionResult | null; stale: boolean }>(`/api/intake/documents/${id}/check-extraction`),
     extractCheck: (

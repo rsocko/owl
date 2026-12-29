@@ -377,6 +377,15 @@ and an existing editable **Check Number** (or **Cheque Number**) field.
 The suggested title is `{payee} - Check #{number}` only when both are legible.
 Check numbers are best stored in a text field to preserve leading zeroes.
 Missing custom fields are reported rather than created automatically.
+When the correspondent or check number is changed, a paid-check title suggestion
+uses the current draft values (or the extracted number if not yet selected);
+this does not re-run extraction or overwrite the title.
+
+After changing the correspondent, OWL can suggest tags used on its other
+documents, prioritizing the current document type. Suggestions are based on up
+to 200 recent documents and cached for an hour in the running OWL process, so
+changes made in Paperless may take time to appear. Select tags individually;
+they are not applied automatically.
 
 Choose suggestions individually, review the scan, and **Save changes** to apply
 your draft through the normal metadata conflict checks. A new correspondent is

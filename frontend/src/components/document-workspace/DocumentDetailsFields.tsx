@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
 import { formatDocumentCurrency } from '../../lib/currency';
+import { endpoints } from '../../lib/api';
 import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
@@ -420,8 +421,8 @@ function TagPicker({
 
 export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
-  suggestions, recognizedCorrespondent, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
-  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice, detailLayout, additionalFields = [],
+  suggestions, recognizedCorrespondent, checkDirection, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
+  busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice, detailLayout, additionalFields = [], draftReset = 0,
 }: {
   core: IntakeCore;
   metadata: MetadataDraft;
@@ -430,6 +431,7 @@ export default function DocumentDetailsFields({
   setAccountIdentifierClass: Dispatch<SetStateAction<AccountIdentifierClass>>;
   suggestions: Suggestion[];
   recognizedCorrespondent?: string | null;
+  checkDirection?: 'issued' | 'received' | 'unknown';
   suggestionSources: Record<string, { available: boolean; error?: string | null }>;
   suggestionsCached: boolean;
   suggestionsAvailable: boolean;
@@ -443,11 +445,34 @@ export default function DocumentDetailsFields({
   metadataCheckNotice?: ReactNode;
   detailLayout?: DetailLayoutSettings | null;
   additionalFields?: ReviewField[];
+  draftReset?: number;
 }) {
   const { defaultCurrency } = useCurrencySettings();
   const [addedFields, setAddedFields] = useState<string[]>([]);
   const [check, setCheck] = useState<MetadataCheck>('both');
+  const [tagHistory, setTagHistory] = useState<{
+    key: string;
+    tags?: { id: number; same_type_count: number; count: number }[];
+    error?: string;
+  } | null>(null);
+  const [tagHistoryRetry, setTagHistoryRetry] = useState(0);
+  const [checkNumberEdited, setCheckNumberEdited] = useState(false);
   useEffect(() => { setAddedFields([]); }, [core.document.id]);
+  useEffect(() => { setCheckNumberEdited(false); }, [core.document.id, core.document.modified, draftReset]);
+  const historyKey = `${core.document.id}:${metadata.correspondent}:${metadata.document_type}`;
+  useEffect(() => {
+    if (!metadata.correspondent || metadata.correspondent === String(core.document.correspondent || '')) return undefined;
+    let active = true;
+    setTagHistory(null);
+    void Promise.resolve().then(() => endpoints.intake.correspondentCommonTags(
+      metadata.correspondent, core.document.id, metadata.document_type,
+    )).then((result) => {
+      if (active) setTagHistory({ key: historyKey, tags: result.tags });
+    }).catch((error: unknown) => {
+      if (active) setTagHistory({ key: historyKey, error: error instanceof Error ? error.message : 'Please try again.' });
+    });
+    return () => { active = false; };
+  }, [core.document.id, core.document.correspondent, metadata.correspondent, metadata.document_type, historyKey, tagHistoryRetry]);
   const fields = [...(core.document.review_fields || []), ...additionalFields]
     .filter((field) => field.name.trim().toLowerCase() !== 'action status');
   const currencyField = fields.find((field) => ['currency', 'currency code'].includes(field.name.trim().toLowerCase()));
@@ -456,6 +481,32 @@ export default function DocumentDetailsFields({
     ? currencyField.options?.find((option) => String(option.id) === currencyValue)?.label || null
     : currencyValue || null;
   const documentType = core.taxonomies.document_types.find((item) => String(item.id) === metadata.document_type)?.name || '';
+  const checkFields = fields.filter((field) => field.field_key === 'check_number'
+    || /^(?:check|cheque)\s*(?:number|no\.?|#)$/i.test(field.name.trim()));
+  const checkField = checkFields.length === 1 ? checkFields[0] : undefined;
+  const checkFieldId = checkField ? String(checkField.field) : '';
+  const draftCheckNumber = checkFieldId ? metadata.customFields[checkFieldId] || '' : '';
+  const originalCheckNumber = checkField?.value == null ? '' : String(checkField.value);
+  const extractedCheckNumber = suggestions.find((item) => item.source === 'check_extraction'
+    && item.field === 'custom_fields' && item.id === checkField?.field)?.value;
+  const extractedTitle = suggestions.find((item) => item.source === 'check_extraction' && item.field === 'title');
+  const numberFromTitle = extractedTitle?.value?.match(/ - Check #(\S+)$/)?.[1];
+  const checkNumberChanged = checkNumberEdited || draftCheckNumber !== originalCheckNumber;
+  const correspondentChanged = metadata.correspondent !== String(core.document.correspondent || '');
+  const checkNumber = checkNumberChanged ? draftCheckNumber : (draftCheckNumber || extractedCheckNumber || numberFromTitle || '');
+  const correspondentName = core.taxonomies.correspondents.find((item) => String(item.id) === metadata.correspondent)?.name;
+  const isPaidCheck = /\b(?:checks?|cheques?)\b.*\bpaid\b|\bpaid\b.*\b(?:checks?|cheques?)\b/i.test(documentType);
+  const updateCheckTitle = (isPaidCheck || checkDirection === 'issued')
+    && (correspondentChanged || checkNumberChanged);
+  const checkTitle = updateCheckTitle && correspondentName && checkNumber
+    ? `${correspondentName} - Check #${checkNumber}` : '';
+  const titleSuggestions = updateCheckTitle
+    ? [...suggestions.filter((item) => !(item.source === 'check_extraction' && item.field === 'title')),
+      ...(checkTitle && checkTitle !== metadata.title
+        ? [{ field: 'title' as const, source: 'check_extraction' as const, name: checkTitle, value: checkTitle }] : [])]
+    : suggestions;
+  const historicalTags = tagHistory?.key === historyKey && metadata.correspondent
+    && metadata.correspondent !== String(core.document.correspondent || '') ? tagHistory : null;
   const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
@@ -551,7 +602,7 @@ export default function DocumentDetailsFields({
                                 <input value={metadata.title} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, title: event.target.value })} />
                               </label>
                             </InlineField>
-                            <SuggestionLinks field="title" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                            <SuggestionLinks field="title" suggestions={titleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
                           </div>
                           <div>
                             <InlineField label="Document type" value={nameFor(core.taxonomies.document_types, metadata.document_type)} disabled={!core.write_enabled}>
@@ -595,7 +646,30 @@ export default function DocumentDetailsFields({
                           }) : undefined}>
                           <TagPicker selectedIds={metadata.tags} values={core.taxonomies.tags} disabled={!core.write_enabled} onChange={(tags) => setMetadata({ ...metadata, tags })} onCreate={(name) => createTaxonomy('tag', name)} />
                         </InlineField>
-                        <SuggestionLinks field="tags" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                        <SuggestionLinks field="tags" suggestions={correspondentChanged
+                          ? suggestions.filter((item) => item.source !== 'correspondent_category') : suggestions}
+                          busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                        {metadata.correspondent && correspondentChanged && !historicalTags
+                          ? <p role="status" className="text-muted">Checking common tags…</p> : null}
+                        {historicalTags?.error ? <p role="alert">Common tags unavailable: {historicalTags.error}{' '}
+                          <button type="button" onClick={() => setTagHistoryRetry((value) => value + 1)}>Retry</button>
+                        </p> : null}
+                        {historicalTags?.tags?.filter((item) => {
+                          const tag = core.taxonomies.tags.find((value) => value.id === item.id);
+                          return tag && tag.name.trim().toLowerCase() !== 'inbox'
+                            && !metadata.tags.includes(String(item.id))
+                            && !suggestions.some((suggestion) => suggestion.field === 'tags' && suggestion.id === item.id
+                              && !(correspondentChanged && suggestion.source === 'correspondent_category'));
+                        }).slice(0, 5).map((item) => {
+                          const tag = core.taxonomies.tags.find((value) => value.id === item.id)!;
+                          return <div className="intake-field-suggestions" key={item.id}>
+                            <span>{item.same_type_count
+                              ? `Used on ${item.same_type_count} ${item.same_type_count === 1 ? 'document' : 'documents'} of this type:`
+                              : `Used on ${item.count} ${item.count === 1 ? 'document' : 'documents'} for this correspondent:`}</span>
+                            <button type="button" disabled={!core.write_enabled} onClick={() => setMetadata((current) => current
+                              ? { ...current, tags: Array.from(new Set([...current.tags, String(item.id)])) } : current)}>{tag.name}</button>
+                          </div>;
+                        })}
 
                         {fields.length ? (
                           <>
@@ -700,7 +774,10 @@ export default function DocumentDetailsFields({
                                       step={['float', 'decimal'].includes(field.data_type || '') ? 'any' : undefined}
                                       value={metadata.customFields[String(field.field)] || ''}
                                       disabled={!core.write_enabled}
-                                      onChange={(event) => setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: event.target.value } })}
+                                      onChange={(event) => {
+                                        if (field.field === checkField?.field) setCheckNumberEdited(true);
+                                        setMetadata({ ...metadata, customFields: { ...metadata.customFields, [String(field.field)]: event.target.value } });
+                                      }}
                                     />
                                   )}
                                   {field.data_type === 'documentlink' ? <small>Document IDs, separated by commas.</small> : null}
