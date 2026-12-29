@@ -1,6 +1,10 @@
+import asyncio
 import io
 import json
 import sqlite3
+import threading
+from datetime import date
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -20,6 +24,39 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["list_document_coverage", "evaluate_document_coverage"])
+async def test_coverage_evaluation_does_not_block_the_event_loop(monkeypatch, endpoint):
+    from doc_intelligence_hub.api.routers import document_sources
+
+    released = threading.Event()
+    event_loop_thread = threading.get_ident()
+
+    def evaluate(*args):
+        assert threading.get_ident() != event_loop_thread
+        assert released.wait(timeout=5)
+        return []
+
+    database = SimpleNamespace(evaluate_coverage=evaluate, close=lambda: None)
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(
+        document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=False)
+    )
+
+    async def release_from_event_loop():
+        await asyncio.sleep(0)
+        released.set()
+
+    if endpoint == "list_document_coverage":
+        response = document_sources.list_document_coverage(None, date(2026, 12, 28))
+    else:
+        response = document_sources.evaluate_document_coverage(
+            None, document_sources.CoverageEvaluationRequest(as_of=date(2026, 12, 28))
+        )
+    result, _ = await asyncio.gather(response, release_from_event_loop())
+    assert result == []
 
 
 def _post_series_schedule(client, *, json):

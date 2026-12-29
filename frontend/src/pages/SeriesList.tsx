@@ -45,13 +45,14 @@ export default function SeriesList() {
   const [inventoryRevision, setInventoryRevision] = useState(0);
   const [acquisitionSources, setAcquisitionSources] = useState<AcquisitionSource[] | null>(null);
   const [acquisitionError, setAcquisitionError] = useState(false);
+  const seriesInventory = data?.series;
   useEffect(() => {
-    if (!data) return;
+    if (!seriesInventory) return;
     let active = true;
     setDocumentLookups({});
     setAcquisitionSources(null);
     setAcquisitionError(false);
-    const sourceIds = [...new Set(data.series.filter((series) => series.document_ids.length).map((series) => series.source_correspondent_id))];
+    const sourceIds = [...new Set(seriesInventory.filter((series) => series.document_ids.length).map((series) => series.source_correspondent_id))];
     async function loadDocuments() {
       for (let index = 0; index < sourceIds.length && active; index += 4) {
         await Promise.all(sourceIds.slice(index, index + 4).map(async (id) => {
@@ -66,19 +67,19 @@ export default function SeriesList() {
       }
     }
     void loadDocuments();
-    if (data.series.some((series) => series.schedule?.acquisition_source_id)) {
+    if (seriesInventory.some((series) => series.schedule?.acquisition_source_id)) {
       void (endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>)
         .then((sources) => { if (active) setAcquisitionSources(sources); })
         .catch(() => { if (active) setAcquisitionError(true); });
     }
     return () => { active = false; };
-  }, [data, inventoryRevision]);
+  }, [seriesInventory, inventoryRevision]);
   useEffect(() => {
-    if (!data) return;
+    if (!seriesInventory) return;
     let active = true;
     setObligations(null);
     setObligationError(false);
-    const ids = [...new Set(data.series.flatMap((series) => series.document_ids))];
+    const ids = [...new Set(seriesInventory.flatMap((series) => series.document_ids))];
     const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) => ids.slice(index * 100, (index + 1) * 100));
     void Promise.all(batches.map((batch) => endpoints.documentViews.browseObligations(batch)))
       .then((responses) => {
@@ -86,7 +87,7 @@ export default function SeriesList() {
       })
       .catch(() => { if (active) setObligationError(true); });
     return () => { active = false; };
-  }, [data, obligationRevision]);
+  }, [seriesInventory, obligationRevision]);
   const memberReviews = useMemo(() => new Map(
     (data && assignments.data ? buildContextReviews(data, assignments.data) : [])
       .filter((item) => item.target_type === 'member_review')
@@ -131,8 +132,8 @@ export default function SeriesList() {
         <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="all">All series</option><option value="attention">Needs attention</option></select></label>
       </div>
       <p className="correspondents-hint">Document dates show the range of stored members, not continuous coverage. Coverage indicators use the past 12 months. A series without a schedule is valid; coverage cannot be assessed when it is unavailable.</p>
-      {!rows.length ? <p className="correspondents-empty">{show === 'attention' && (assignments.loading || assignments.error || incompleteAssignments)
-        ? 'No known series match. Member review data is incomplete.' : 'No series match these filters.'}</p> : null}
+      {!rows.length ? <p className="correspondents-empty">{show === 'attention' && (data.coverageLoading || coverageError || assignments.loading || assignments.error || incompleteAssignments)
+        ? 'No known series match. Coverage or member review data is incomplete.' : 'No series match these filters.'}</p> : null}
       <section className="correspondents-group" aria-label="Series list">
         {rows.map(({ series, source, sourceName, periods }) => {
           const memberReview = memberReviews.get(series.id);
@@ -160,7 +161,7 @@ export default function SeriesList() {
             <p className="series-list-summary">
               {humanize(series.kind)} · {series.schedule?.cadence ? humanize(series.schedule.cadence.frequency) : 'No cadence'} · {acquisitionLabel} · {documentDateRange(series.document_ids, documentLookups[series.source_correspondent_id])} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}
             </p>
-            <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
+            <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError, data.coverageLoading).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
             {obligations && statuses.length ? <p>Linked obligations: {obligationLabels.join(' · ')}</p> : null}
             {series.migration_review_required ? <p>Series migration needs review before coverage monitoring can resume.</p> : null}
             {series.schedule_review_required ? <p>Schedule needs review.</p> : null}

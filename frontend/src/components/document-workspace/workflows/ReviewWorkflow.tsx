@@ -1056,7 +1056,7 @@ export default function ReviewWorkflow() {
   // ------------------------------------------------------------------
 
   const pendingCount = (stats?.pending ?? 0) + contextItems.length;
-  const contextUnavailable = Boolean(error || context.loading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
+  const contextUnavailable = Boolean(error || context.loading || context.coverageLoading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
   const statusCounts = stats?.by_status ?? {};
   const currentTypeCounts = Object.fromEntries(
     Object.entries(stats?.by_type_status ?? {}).map(([itemType, counts]) => [
@@ -1250,7 +1250,7 @@ export default function ReviewWorkflow() {
               </div>
             ) : (
               <>
-                {context.loading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
+                {context.loading || context.coverageLoading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
                 {error ? <div className="triage-context-notice" role="alert">
                   Document reviews could not be loaded: {error}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry document reviews</Button>
@@ -1264,7 +1264,7 @@ export default function ReviewWorkflow() {
                   Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
                   {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>
                 </div> : null}
-                {!context.loading && context.data && !context.coverageError ? <p className="triage-context-notice">
+                {!context.loading && !context.coverageLoading && context.data && !context.coverageError ? <p className="triage-context-notice">
                   Series and coverage reviews appear first. Coverage includes the past 12 months. <Link to="/coverage">Browse coverage history</Link>.
                 </p> : null}
                 {/* Bulk action bar — only for pending items (bulk ops target pending status) */}

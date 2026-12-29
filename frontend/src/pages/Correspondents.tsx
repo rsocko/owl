@@ -17,6 +17,7 @@ export function Status({ data, loading, error, coverageError, retry, variant = '
 }) {
   if (loading) return <CorrespondentsSkeleton label={loadingLabel} variant={variant} />;
   if (error || !data) return <div role="alert" className="correspondents-notice"><strong>Correspondents could not load.</strong> {error} <Button onClick={retry}>Retry</Button></div>;
+  if (data.coverageLoading) return <p role="status">Loading coverage… Correspondents and series are available.</p>;
   return coverageError ? <div role="alert" className="correspondents-notice"><strong>Coverage is unavailable.</strong> {coverageError} Series and review information remains available; missing coverage cannot be assessed. <Button onClick={retry}>Retry</Button></div> : null;
 }
 
@@ -228,7 +229,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
           <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.confirmed_by_user ? <p>Confirmed by you{item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}</p> : null}{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
       })}</section>)}
-      {!coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
+      {!data.coverageLoading && !coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
     </> : <>
       <div className="correspondents-toolbar">
         <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setFilter('q', event.target.value)} placeholder="Name, category, series or account ending" /></label>
@@ -302,7 +303,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
               {sourceSeries.map((series) => {
                 const periods = data.occurrences.filter((item) => item.series_id === series.id);
                 return <div className="correspondents-series" key={series.id}><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
-                  <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
+                  <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError, data.coverageLoading).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
                   {series.schedule ? <p className="correspondents-schedule-summary">{humanize(series.schedule.status)}</p> : null}
                   <Link className="correspondents-schedule-link" aria-label={`${series.schedule ? 'Review series settings' : 'Configure schedule'} for ${series.name}`} to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></div>;
               })}

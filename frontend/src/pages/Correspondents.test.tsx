@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
@@ -34,6 +34,30 @@ beforeEach(() => {
 });
 
 describe('Correspondents', () => {
+  it('renders the directory while coverage is pending without implying it is healthy', async () => {
+    let resolveCoverage!: (value: typeof occurrences) => void;
+    mocks.coverage.mockReturnValueOnce(new Promise<typeof occurrences>((resolve) => { resolveCoverage = resolve; }));
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading coverage');
+    expect(screen.queryByText('Schedule without evaluated periods')).not.toBeInTheDocument();
+    expect(screen.queryByText('No actionable periods shown')).not.toBeInTheDocument();
+    await act(async () => { resolveCoverage(occurrences); });
+    expect(await screen.findByText('1 missing')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('keeps source reviews available when coverage fails after the directory loads', async () => {
+    let rejectCoverage!: (reason: Error) => void;
+    mocks.coverage.mockReturnValueOnce(new Promise((_, reject) => { rejectCoverage = reject; }));
+    render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Review correspondent' })).toBeInTheDocument();
+    expect(screen.queryByText('No items match these filters.')).not.toBeInTheDocument();
+    await act(async () => { rejectCoverage(new Error('Paperless unavailable')); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless unavailable');
+    expect(screen.getByRole('link', { name: 'Review correspondent' })).toBeInTheDocument();
+  });
+
   it('shows an accessible directory skeleton until correspondents are ready', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     const loading = screen.getByRole('status', { name: 'Loading correspondents and coverage…' });
