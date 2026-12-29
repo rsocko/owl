@@ -43,12 +43,13 @@ const base = '/api/metadata-extraction';
 const formatError = (error: unknown) => error instanceof Error ? error.message : 'The request could not be completed.';
 const fieldLabel = (name: string) => name.replaceAll('_', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
 
-export default function MetadataOnlyBatchExtraction({ correspondentId, documents }: {
+export default function MetadataOnlyBatchExtraction({ correspondentId, documents, initialDocumentIds }: {
   correspondentId: number;
   documents: SourceDocument[];
+  initialDocumentIds?: number[];
 }) {
-  const [mode, setMode] = useState<'correspondent' | 'selected'>('correspondent');
-  const [picked, setPicked] = useState<number[]>([]);
+  const [mode, setMode] = useState<'correspondent' | 'selected'>(initialDocumentIds?.length ? 'selected' : 'correspondent');
+  const [picked, setPicked] = useState<number[]>(initialDocumentIds?.slice(0, 50) ?? []);
   const [search, setSearch] = useState('');
   const [preview, setPreview] = useState<PreviewDocument[] | null>(null);
   const [previewScope, setPreviewScope] = useState<Scope | null>(null);
