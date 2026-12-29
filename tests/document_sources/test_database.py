@@ -1471,6 +1471,41 @@ def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
         database.close()
 
 
+@pytest.mark.parametrize("member", [True, False])
+def test_removing_a_deleted_document_clears_its_periods(tmp_path, member):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        document_id = 101 if member else 999
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                """INSERT INTO coverage_schedule_matches
+                   (expectation_id, period_key, document_id, document_date, provenance, updated_at)
+                   VALUES (?, '2026-01', ?, '2026-01-05', 'confirmed', 'v1')""",
+                (expectation.id, document_id),
+            )
+
+        removed = database.remove_deleted_document(document_id)
+
+        assert removed["periods"] == [
+            {
+                "series_name": "Checking 1234",
+                "period_key": "2026-01",
+                "is_primary": True,
+                "is_only": True,
+            }
+        ]
+        assert database.get_series(series.id).document_ids == ([102] if member else [101, 102])
+        for table in ("coverage_schedule_matches", "coverage_schedule_documents"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        assert database.remove_deleted_document(document_id) == {"series": [], "periods": []}
+    finally:
+        database.close()
+
+
 @pytest.mark.parametrize("operation", ["remove", "move", "split", "merge"])
 def test_correction_resolves_schedule_matches_and_preserves_others(tmp_path, operation):
     database = _database(tmp_path)

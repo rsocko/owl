@@ -108,19 +108,28 @@ export interface SeriesDocumentBrowserQuery {
   periodFilter: string;
   titleFilter: string;
   availabilityFilter: string;
+  layout?: 'list' | 'grid';
 }
 
 export const DEFAULT_SERIES_DOCUMENT_QUERY: SeriesDocumentBrowserQuery = {
   query: '', sort: 'newest', pageSize: 25, pageNumber: 1,
-  periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all',
+  periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all', layout: 'list',
 };
 
-export function seriesDocumentAssignmentState(assignment?: SeriesDocumentAssignment) {
-  if (!assignment) return 'unknown';
+export function seriesDocumentAssignmentState(assignment?: SeriesDocumentAssignment, reviewUnassigned = false) {
+  if (!assignment?.is_member) return 'unknown';
   if (assignment.pending.length || assignment.candidates.length
     || assignment.confirmed.some((item) => item.review_required)
-    || !assignment.confirmed.length && assignment.legacy_period) return 'review';
+    || !assignment.confirmed.length && (assignment.legacy_period || reviewUnassigned)) return 'review';
   return assignment.confirmed.length ? 'confirmed' : 'unassigned';
+}
+
+export function matchesSeriesDocumentAssignmentFilter(assignment: SeriesDocumentAssignment | undefined, filter: string, reviewUnassigned: boolean) {
+  if (filter === 'all') return true;
+  if (filter === 'no_current') return Boolean(assignment?.is_member && !assignment.pending.length
+    && !assignment.candidates.length && !assignment.legacy_period
+    && assignment.confirmed.every((item) => item.schedule_status !== 'confirmed'));
+  return seriesDocumentAssignmentState(assignment, reviewUnassigned) === filter;
 }
 
 export interface SeriesAssignmentHistory {

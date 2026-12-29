@@ -154,6 +154,7 @@ def mock_paperless():
         "doc_intelligence_hub.api.routers.receipt_intake.make_paperless_client",
         "doc_intelligence_hub.api.routers.intake_review.make_paperless_client",
         "doc_intelligence_hub.api.routers.duplicates.make_paperless_client",
+        "doc_intelligence_hub.api.routers.document_deletion.make_paperless_client",
         "doc_intelligence_hub.api.routers.check_extraction.make_paperless_client",
         "doc_intelligence_hub.api.routers.metadata.make_paperless_client",
         "doc_intelligence_hub.api.routers.metadata_extraction.make_paperless_client",

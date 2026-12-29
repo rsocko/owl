@@ -70,6 +70,9 @@ North Star: "The Watchful Workbench"
 Rules:
 - The Signal Separation Rule. Brand gold is confined to the identity mark or
 - The Contrast Before Color Rule. Normal text, including small buttons and
+- The Category Tone Rule. `--tone-*` tokens in theme.css identify the kind of
+  Triage work, always with an icon and text label. Never use them for status,
+  urgency, or actions.
 Don't:
 - Don't use owl gold as an operational warning, action accent, or status cue.
 - Don't replace the document context with oversized decorative cards or
