@@ -794,13 +794,16 @@ def merge_documents(
     )
 
     # Tag the archived document in Paperless
-    _tag_archived_in_paperless(archived_doc_id, primary_doc_id)
+    set_duplicate_tag(archived_doc_id, primary_doc_id)
 
     # Transfer EOB match links
     _transfer_eob_links(archived_doc_id, primary_doc_id)
 
     # Resolve the triage queue item
     _resolve_triage_item(pair_id, relationship)
+
+    # Fold the copy's open bill into the primary's
+    reconcile_duplicate_actions(primary_doc_id, archived_doc_id, "duplicate_marked")
 
     # Verify primary document metadata is unchanged after merge
     _verify_primary_metadata(primary_doc_id, pre_merge_metadata)
@@ -834,12 +837,21 @@ def _priority_from_similarity(score: float) -> int:
     return 55
 
 
-def _tag_archived_in_paperless(archived_doc_id: int, primary_doc_id: int) -> None:
-    """Tag the archived document in Paperless with duplicate-of:{primary_id}.
+def reconcile_duplicate_actions(first_doc_id: int, second_doc_id: int, event_type: str) -> None:
+    """Re-group open PAY actions after a duplicate decision changes."""
+    from doc_intelligence_hub.modules.action_queue.obligations import (
+        reconcile_relationship_change,
+    )
+
+    reconcile_relationship_change({first_doc_id, second_doc_id}, event_type=event_type)
+
+
+def set_duplicate_tag(archived_doc_id: int, primary_doc_id: int, *, present: bool = True) -> None:
+    """Add or remove the Paperless tag duplicate-of:{primary_id} on a document.
 
     Uses the Paperless REST API to:
-    1. Resolve or create the tag name
-    2. Add the tag to the document
+    1. Resolve (or, when adding, create) the tag name
+    2. Add the tag to, or remove it from, the document
     Since PaperlessClient is async, we use asyncio.run for the sync context.
     """
     try:
@@ -879,18 +891,24 @@ def _tag_archived_in_paperless(archived_doc_id: int, primary_doc_id: int) -> Non
                         break
 
                 if tag_id is None:
+                    if not present:
+                        return
                     # Create the tag via the Paperless API
                     http_client = client._get_client()
                     resp = await http_client.post("/api/tags/", json={"name": tag_name})
                     resp.raise_for_status()
                     tag_id = resp.json()["id"]
 
-                # Get current document tags and add the new one
+                # Get current document tags and add or remove this one
                 doc = await client.get_document(archived_doc_id)
                 current_tags = doc.get("tags", [])
-                if tag_id not in current_tags:
-                    current_tags.append(tag_id)
-                    await client.update_document(archived_doc_id, {"tags": current_tags})
+                if (tag_id in current_tags) != present:
+                    updated = (
+                        [*current_tags, tag_id]
+                        if present
+                        else [tag for tag in current_tags if tag != tag_id]
+                    )
+                    await client.update_document(archived_doc_id, {"tags": updated})
             finally:
                 await client.aclose()
 
@@ -903,7 +921,12 @@ def _tag_archived_in_paperless(archived_doc_id: int, primary_doc_id: int) -> Non
             # No running loop — run synchronously
             asyncio.run(_apply_tag())
 
-        logger.info("Tagged doc %d with '%s'", archived_doc_id, tag_name)
+        logger.info(
+            "%s tag '%s' on doc %d",
+            "Setting" if present else "Removing",
+            tag_name,
+            archived_doc_id,
+        )
     except ImportError:
         logger.warning("Paperless client not available, skipping tag write")
     except Exception as exc:

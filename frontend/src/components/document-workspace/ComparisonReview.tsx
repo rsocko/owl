@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { endpoints, type ComparisonAnalysis, type ComparisonSaveField } from '../../lib/api';
 import { formatDocumentCurrency } from '../../lib/currency';
 import { useCurrencySettings } from '../CurrencySettings';
@@ -22,9 +22,11 @@ const SKIPPED: Record<string, string> = {
 const errorText = (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback;
 
 /** Verdict, field table and save bar for one pair. Remount it (by key) when the pair changes. */
-export default function ComparisonReview({ ids, headings, metadata, pageCounts, scores, periodValue, autoAnalyze, settingsSaving, settingsError, onAutoAnalyzeChange, onReload }: {
+export default function ComparisonReview({ ids, headings, leadingRows, metadata, pageCounts, scores, periodValue, autoAnalyze, settingsSaving, settingsError, onAutoAnalyzeChange, onReload }: {
   ids: [number, number];
   headings: [string, string];
+  /** Relationship rows, shown above the compared fields whatever the filter. */
+  leadingRows?: ReactNode;
   metadata: Record<number, MetadataState>;
   pageCounts: Record<number, PageCountState>;
   scores: Record<number, number | null | undefined>;
@@ -252,6 +254,7 @@ export default function ComparisonReview({ ids, headings, metadata, pageCounts, 
       <table>
         <thead><tr><th>Field</th><th>{headings[0]}</th><th>{headings[1]}</th><th>Result</th></tr></thead>
         <tbody>
+          {leadingRows}
           {shown.map((row) => <tr key={row.key} className={row.result === 'differs' ? 'differs' : undefined}>
             <th scope="row">{row.label}</th>
             <td>{renderCell(row, row.cells[0], 0)}</td>

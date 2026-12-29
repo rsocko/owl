@@ -997,10 +997,12 @@ export default function ReviewWorkflow() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      // An open dialog (such as the document comparison) owns its own keys
+      if (target?.closest?.('dialog, [role="dialog"]')) return;
 
-      // When an EOB match review item is selected, EobMatchDetail owns Y/N/S/R
-      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review'].includes(
+      // EobMatchDetail owns Y/N/S/R; duplicates are decided in the comparison view
+      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review', 'duplicate_document'].includes(
         selectedItem?.item_type ?? '',
       );
 
@@ -1818,22 +1820,26 @@ export default function ReviewWorkflow() {
                     </div>
                   </div>
                   <div className="btn-group">
-                    <Button
-                      variant="success"
-                      onClick={() => void handleResolve(selectedItem.id, 'confirm')}
-                      disabled={busyAction !== null || selectedItem.status !== 'pending'}
-                      title="Accept (Y)"
-                    >
-                      Accept
-                    </Button>
-                    <Button
-                      variant="danger"
-                      onClick={() => void handleResolve(selectedItem.id, 'reject')}
-                      disabled={busyAction !== null || selectedItem.status !== 'pending'}
-                      title="Reject (N)"
-                    >
-                      Reject
-                    </Button>
+                    {selectedItem.item_type !== 'duplicate_document' && (
+                      <>
+                        <Button
+                          variant="success"
+                          onClick={() => void handleResolve(selectedItem.id, 'confirm')}
+                          disabled={busyAction !== null || selectedItem.status !== 'pending'}
+                          title="Accept (Y)"
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          variant="danger"
+                          onClick={() => void handleResolve(selectedItem.id, 'reject')}
+                          disabled={busyAction !== null || selectedItem.status !== 'pending'}
+                          title="Reject (N)"
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    )}
                     <Button
                       onClick={() => void handleDefer(selectedItem.id)}
                       disabled={busyAction !== null || selectedItem.status !== 'pending'}
@@ -1932,6 +1938,8 @@ export default function ReviewWorkflow() {
                   <DuplicateDetail
                     pairId={selectedItem.metadata.duplicate_pair_id as string}
                     onResolved={() => void loadData()}
+                    onReviewLater={selectedItem.status === 'pending' ? () => void handleDefer(selectedItem.id) : undefined}
+                    onDismiss={selectedItem.status === 'pending' ? () => void handleDismiss(selectedItem.id) : undefined}
                   />
                 ) : (
                   /* Metadata dump — placeholder for remaining detail views */

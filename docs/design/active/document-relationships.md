@@ -226,9 +226,10 @@ projection field and is neither required nor recreated.
 
 ## UX
 
-Duplicate review offers **Keep both and link** separately from **Not duplicate**. The
-reviewer sees the proposed type, direction, evidence, confidence, and priority effect
-before confirming. Document context shows incoming and outgoing relationships and
+Duplicate review and the side-by-side comparison share one **Relationship** choice per
+pair: Duplicate, a typed link, or Not related. Duplicate review shows the proposed type,
+direction, evidence, confidence, and priority effect, and nothing is saved until the
+reviewer confirms. Document context shows incoming and outgoing relationships and
 supports removal. Uncertain or conflicting proposals appear in Needs Review.
 
 The Orphans & Duplicates surface reveals a compact scope selector and non-mutating

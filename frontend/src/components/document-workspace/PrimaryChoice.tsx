@@ -15,13 +15,9 @@ export interface ComparisonPeriod {
 
 const sorted = (ids: number[]) => [...new Set(ids)].sort((a, b) => a - b);
 
-export default function PrimaryChoice({ period, candidates, currentId, onSaved }: {
-  period: ComparisonPeriod;
-  candidates: number[];
-  currentId: number;
-  onSaved?: () => void;
-}) {
-  const keep = candidates.filter((id) => period.memberIds.includes(id) || period.documentIds.includes(id));
+/** Held by the dialog so the choice survives switching which documents are compared. */
+export function usePrimaryChoice(period: ComparisonPeriod | undefined, candidates: number[], currentId: number, onSaved?: () => void) {
+  const keep = period ? candidates.filter((id) => period.memberIds.includes(id) || period.documentIds.includes(id)) : [];
   const [choice, setChoice] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -30,11 +26,11 @@ export default function PrimaryChoice({ period, candidates, currentId, onSaved }
   const [overrides, setOverrides] = useState<number[]>([]);
   // A saved or chosen primary can be deleted while the comparison is open.
   const available = (id: number | null) => (id !== null && keep.includes(id) ? id : null);
-  const fallback = available(period.primaryId) ?? available(currentId) ?? keep[0] ?? null;
+  const fallback = available(period?.primaryId ?? null) ?? available(currentId) ?? keep[0] ?? null;
   const primary = available(choice) ?? fallback;
 
   const save = async () => {
-    if (primary === null) return;
+    if (!period || primary === null) return;
     setError('');
     setMessage('');
     const toAssign = keep.filter((id) => !period.documentIds.includes(id));
@@ -79,26 +75,47 @@ export default function PrimaryChoice({ period, candidates, currentId, onSaved }
     }
   };
 
-  return <footer className="document-comparison-primary">
-    <fieldset disabled={busy}>
-      <legend>Primary for {period.key}:</legend>
-      {candidates.map((id) => <label key={id} className="document-comparison-choice">
-        <input type="radio" name="comparison-primary" checked={primary === id} disabled={!keep.includes(id)}
-          onChange={() => { setChoice(id); setMessage(''); }} />
-        #{id}{id === currentId ? ' (current)' : ''}{keep.includes(id) ? '' : ' — not a series member, can’t be assigned'}
-      </label>)}
-    </fieldset>
-    <span className="text-muted">Does not decide whether they are duplicates.</span>
-    <Button size="sm" variant="primary" disabled={busy || primary === null} onClick={() => void save()}>
-      {busy ? 'Saving…' : keep.length > 2 ? `Keep all ${keep.length}` : keep.length === 2 ? 'Keep both' : 'Set primary'}
-    </Button>
-    {conflicts.map(({ id, review }) => <label key={id} className="document-comparison-choice document-comparison-conflict">
-      <input type="checkbox" checked={overrides.includes(id)}
-        onChange={(event) => setOverrides((current) => event.target.checked ? [...current, id] : current.filter((item) => item !== id))} />
-      Override these conflicts for document #{id}: {review.conflicts.map((item) =>
-        `${item.code === 'required_tags' ? 'required tags' : 'document type'} expected ${[item.expected].flat().join(', ')}, found ${[item.actual].flat().join(', ') || 'none'}`).join('; ')}
-    </label>)}
-    {message ? <p role="status">{message}</p> : null}
-    {error ? <p role="alert">{error}</p> : null}
-  </footer>;
+  return {
+    periodKey: period?.key, candidates, currentId, keep, primary, busy, message, error, conflicts, overrides, save,
+    choose: (id: number) => { setChoice(id); setMessage(''); },
+    override: (id: number, on: boolean) =>
+      setOverrides((current) => on ? [...current, id] : current.filter((item) => item !== id)),
+  };
+}
+
+/** The period's primary document, as a row of the comparison table. */
+export default function PrimaryRows({ choice, ids }: {
+  choice: ReturnType<typeof usePrimaryChoice>;
+  ids: [number, number];
+}) {
+  const { periodKey, candidates, currentId, keep, primary, busy, message, error, conflicts, overrides } = choice;
+  const radio = (id: number) => <label key={id} className="document-comparison-choice">
+    <input type="radio" name="comparison-primary" checked={primary === id} disabled={busy || !keep.includes(id)}
+      onChange={() => choice.choose(id)} />
+    #{id}{id === currentId ? ' (current)' : ''}{keep.includes(id) ? '' : ' — not a series member, can’t be assigned'}
+  </label>;
+  const others = candidates.filter((id) => !ids.includes(id));
+  return <>
+    <tr className="document-comparison-linkrow">
+      <th scope="row">Primary for {periodKey}</th>
+      {ids.map((id) => <td key={id}>{candidates.includes(id) ? radio(id) : null}</td>)}
+      <td><Button size="sm" variant="primary" disabled={busy || primary === null} onClick={() => void choice.save()}>
+        {busy ? 'Saving…' : keep.length > 2 ? `Keep all ${keep.length}` : keep.length === 2 ? 'Keep both' : 'Set primary'}
+      </Button></td>
+    </tr>
+    <tr className="document-comparison-linkrow document-comparison-linknote">
+      <td colSpan={4}>
+        {others.length ? <span>Also: {others.map(radio)} </span> : null}
+        <span className="text-muted">Does not decide whether they are duplicates.</span>
+        {conflicts.map(({ id, review }) => <label key={id} className="document-comparison-choice document-comparison-conflict">
+          <input type="checkbox" checked={overrides.includes(id)} disabled={busy}
+            onChange={(event) => choice.override(id, event.target.checked)} />
+          Override these conflicts for document #{id}: {review.conflicts.map((item) =>
+            `${item.code === 'required_tags' ? 'required tags' : 'document type'} expected ${[item.expected].flat().join(', ')}, found ${[item.actual].flat().join(', ') || 'none'}`).join('; ')}
+        </label>)}
+        {message ? <p role="status">{message}</p> : null}
+        {error ? <p role="alert">{error}</p> : null}
+      </td>
+    </tr>
+  </>;
 }
