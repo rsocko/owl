@@ -6,25 +6,67 @@ and a unified ``run_cleanup`` orchestrator handles the full sweep with
 optional dry-run support.
 
 Configuration is loaded from ``config/retention.yaml`` with environment
-variable overrides (``RETENTION_<KEY>_DAYS``).
+variable overrides (``RETENTION_<KEY>_DAYS``).  A policy saved through the
+admin API (``data/retention-policy.json``) takes precedence over both.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import yaml
+from sqlalchemy.engine import make_url
+
+from doc_intelligence_hub.core.paths import app_root, default_statement_tracker_config
 
 logger = logging.getLogger(__name__)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
-_DEFAULT_CONFIG_PATH = _PROJECT_ROOT / "config" / "retention.yaml"
+
+def _saved_policy_path() -> Path:
+    return app_root() / "data" / "retention-policy.json"
+
+
+def _sqlite_file(database_url: str) -> Path | None:
+    url = make_url(database_url)
+    if not url.drivername.startswith("sqlite") or url.database in (None, "", ":memory:"):
+        return None
+    return Path(url.database)
+
+
+def _statement_database_path(statement_config: str | None) -> Path:
+    from doc_intelligence_hub.modules.statements.config import load_config
+
+    config_path = (
+        statement_config
+        or os.environ.get("STATEMENT_TRACKER_CONFIG")
+        or default_statement_tracker_config()
+    )
+    try:
+        return Path(load_config(config_path).runtime.database_path)
+    except Exception:
+        logger.warning("Could not load statement config %s — using default path", config_path)
+        return app_root() / "data" / "statement-tracker.db"
+
+
+def database_paths(statement_config: str | None = None) -> dict[str, Path | None]:
+    """Return the SQLite file each module is configured to use."""
+    from doc_intelligence_hub.core import alerts
+    from doc_intelligence_hub.modules.action_queue.config import settings as action_queue
+    from doc_intelligence_hub.modules.eob_matching import database as eob_database
+
+    return {
+        "actions.db": _sqlite_file(action_queue.database_url),
+        "eob_matching.db": _sqlite_file(eob_database._db_url),
+        "statement-tracker.db": _statement_database_path(statement_config),
+        "alerts.db": _sqlite_file(alerts._db_url),
+    }
 
 
 # ------------------------------------------------------------------
@@ -47,10 +89,13 @@ class RetentionConfig:
 
 
 def load_retention_config(config_path: Path | None = None) -> RetentionConfig:
-    """Load retention settings from YAML, then apply env-var overrides."""
+    """Load retention settings from YAML, env vars, then the saved policy.
+
+    An explicit *config_path* skips the saved policy.
+    """
     cfg = RetentionConfig()
 
-    path = config_path or _DEFAULT_CONFIG_PATH
+    path = config_path or app_root() / "config" / "retention.yaml"
     if path.exists():
         try:
             with open(path) as f:
@@ -84,7 +129,34 @@ def load_retention_config(config_path: Path | None = None) -> RetentionConfig:
             except ValueError:
                 logger.warning("Invalid env override %s=%s — ignoring", env_key, env_val)
 
+    if config_path is None:
+        _apply_saved_policy(cfg)
+
     return cfg
+
+
+def _apply_saved_policy(cfg: RetentionConfig) -> None:
+    path = _saved_policy_path()
+    if not path.exists():
+        return
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        values = {f.name: int(saved[f.name]) for f in fields(cfg)}
+    except Exception:
+        # Falling back to defaults could delete records the user chose to keep.
+        logger.error("Could not read %s — keeping all records until re-saved", path)
+        values = {f.name: 0 for f in fields(cfg)}
+    for key, value in values.items():
+        setattr(cfg, key, value)
+
+
+def save_retention_config(cfg: RetentionConfig) -> None:
+    """Persist the retention policy in the data directory."""
+    path = _saved_policy_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
+    os.replace(temporary, path)
 
 
 # ------------------------------------------------------------------
@@ -328,7 +400,9 @@ def archive_old_matches(days: int = 365, *, dry_run: bool = False) -> ModuleClea
     return result
 
 
-def cleanup_old_discovery_runs(days: int = 365, *, dry_run: bool = False) -> ModuleCleanupResult:
+def cleanup_old_discovery_runs(
+    days: int = 365, *, dry_run: bool = False, statement_config: str | None = None
+) -> ModuleCleanupResult:
     """Delete old statement discovery and recommendation runs older than *days*.
 
     Uses raw sqlite3 since the statements module uses stdlib sqlite3, not SQLAlchemy.
@@ -341,7 +415,7 @@ def cleanup_old_discovery_runs(days: int = 365, *, dry_run: bool = False) -> Mod
 
     cutoff = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
 
-    db_path = _PROJECT_ROOT / "data" / "statement-tracker.db"
+    db_path = _statement_database_path(statement_config)
     if not db_path.exists():
         logger.info("Statement tracker DB not found at %s — skipping", db_path)
         return result
@@ -403,22 +477,15 @@ def _get_db_size(path: Path) -> int:
         return 0
 
 
-def vacuum_databases() -> int:
+def vacuum_databases(statement_config: str | None = None) -> int:
     """Run VACUUM on all DI Hub databases to reclaim disk space.
 
     Returns:
         Total bytes reclaimed across all databases.
     """
-    db_paths = [
-        _PROJECT_ROOT / "data" / "statement-tracker.db",
-        _PROJECT_ROOT / "data" / "eob_matching.db",
-        _PROJECT_ROOT / "data" / "actions.db",
-        _PROJECT_ROOT / "data" / "alerts.db",
-    ]
-
     total_reclaimed = 0
-    for db_path in db_paths:
-        if not db_path.exists():
+    for db_path in database_paths(statement_config).values():
+        if db_path is None or not db_path.exists():
             continue
         try:
             size_before = _get_db_size(db_path)
@@ -458,12 +525,14 @@ def run_cleanup(
     *,
     dry_run: bool = False,
     config: RetentionConfig | None = None,
+    statement_config: str | None = None,
 ) -> CleanupResult:
     """Execute the full cleanup sweep across all modules.
 
     Args:
         dry_run: If True, count records but don't delete anything.
         config: Retention configuration (loaded from YAML/env if None).
+        statement_config: Statement tracker config that names its database.
 
     Returns:
         CleanupResult with per-module breakdown.
@@ -492,11 +561,15 @@ def run_cleanup(
     result.modules.append(cleanup_old_alerts(cfg.alerts_days, dry_run=dry_run))
     result.modules.append(archive_old_actions(cfg.actions_days, dry_run=dry_run))
     result.modules.append(archive_old_matches(cfg.matches_days, dry_run=dry_run))
-    result.modules.append(cleanup_old_discovery_runs(cfg.discovery_runs_days, dry_run=dry_run))
+    result.modules.append(
+        cleanup_old_discovery_runs(
+            cfg.discovery_runs_days, dry_run=dry_run, statement_config=statement_config
+        )
+    )
 
     # VACUUM to reclaim space (skip on dry run)
     if not dry_run and result.total_deleted > 0:
-        result.space_reclaimed_bytes = vacuum_databases()
+        result.space_reclaimed_bytes = vacuum_databases(statement_config)
 
     result.finished_at = datetime.now(UTC).isoformat()
 
@@ -577,23 +650,25 @@ class StorageStats:
         }
 
 
-def get_storage_stats() -> StorageStats:
+def get_storage_stats(statement_config: str | None = None) -> StorageStats:
     """Gather storage usage across all DI Hub databases and tables."""
     stats = StorageStats()
+    paths = database_paths(statement_config)
 
     for db_file, table_defs in _DB_TABLE_MAP.items():
-        db_path = _PROJECT_ROOT / "data" / db_file
-        size = _get_db_size(db_path)
+        db_path = paths[db_file]
+        exists = db_path is not None and db_path.exists()
+        size = _get_db_size(db_path) if db_path else 0
         db_info: dict[str, Any] = {
             "name": db_file,
             "size_bytes": size,
             "size_human": _human_bytes(size),
-            "exists": db_path.exists(),
+            "exists": exists,
         }
         stats.databases.append(db_info)
         stats.total_size_bytes += size
 
-        if not db_path.exists():
+        if not exists:
             for table_name, label, module in table_defs:
                 stats.tables.append(
                     TableStats(

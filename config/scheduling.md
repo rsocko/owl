@@ -45,17 +45,16 @@
 # toggles, next run times, last run status, and "Run Now" buttons.
 #
 # ===================================================================
-# Data Retention Cleanup (weekly)
+# Data Retention Cleanup
 # ===================================================================
 #
-# Cleanup of stale records runs weekly (Sunday 2 AM by default).
-# It can be triggered via the built-in scheduler, the admin API,
-# or the CLI.
+# Cleanup of stale records is not run by the built-in scheduler.
+# Trigger it via the admin API, the CLI, or cron (below).
 #
 # --- Admin API ---
 #   POST /api/admin/cleanup        — trigger cleanup (supports dry_run)
 #   GET  /api/admin/retention       — view retention policy
-#   PUT  /api/admin/retention       — update retention policy at runtime
+#   PUT  /api/admin/retention       — save retention policy (data/retention-policy.json)
 #   GET  /api/admin/storage         — view storage usage breakdown
 #
 # --- CLI (manual / dry-run) ---
