@@ -346,6 +346,51 @@ def test_manual_payment_evidence_link_offers_obligation_completion(client, mock_
         db.close()
 
 
+def test_manual_payment_evidence_without_payable_action_saves_relationship(client, mock_paperless):
+    documents = {
+        10: {"id": 10, "title": "Samsung Loan - Affirm Stmt", "document_type": 1},
+        20: {"id": 20, "title": "Samsung Loan Payment", "document_type": 2},
+    }
+    mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
+    mock_paperless.get_document_content.return_value = ""
+    mock_paperless.fetch_all_metadata.return_value = (
+        {},
+        {},
+        {1: "Bill", 2: "Receipt"},
+    )
+    projection = {
+        "synced": True,
+        "status": "synced",
+        "error": None,
+        "error_code": None,
+    }
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.project_relationships_to_paperless",
+            new=AsyncMock(return_value=projection),
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.make_paperless_client",
+            return_value=mock_paperless,
+        ),
+    ):
+        response = client.post(
+            "/api/relationships/payment-evidence",
+            json={"left_document_id": 10, "right_document_id": 20},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["created"] is True
+    assert body["relationship"]["relationship_type"] == "supports"
+    assert body["relationship"]["source_document_id"] == 20
+    assert body["relationship"]["target_document_id"] == 10
+    assert body["completion_offer"] is None
+    with get_action_queue_session() as db:
+        assert db.query(Action).count() == 0
+        assert db.query(Obligation).count() == 0
+
+
 def test_paid_check_links_to_pay_obligation_but_received_check_is_rejected(client, mock_paperless):
     with get_action_queue_session() as db:
         db.add(
