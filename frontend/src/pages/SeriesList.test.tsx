@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SeriesList from './SeriesList';
@@ -38,6 +38,22 @@ describe('SeriesList', () => {
     expect(screen.queryByText('Loading member assignment history…')).not.toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'Checking' })).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Loading series and coverage…' })).not.toBeInTheDocument();
+  });
+
+  it('loads inventory details before coverage and does not refetch them when coverage arrives', async () => {
+    let resolveCoverage!: (value: Array<{ id: string; series_id: string; state: string }>) => void;
+    mocks.coverage.mockReturnValueOnce(new Promise((resolve) => { resolveCoverage = resolve; }));
+    render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    const article = (await screen.findByRole('link', { name: 'Checking' })).closest('article')!;
+    await waitFor(() => expect(article).toHaveTextContent('Document dates: May 2021'));
+    expect(article).toHaveTextContent('Loading coverage');
+    expect(mocks.obligations).toHaveBeenCalledTimes(1);
+    expect(mocks.documents).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveCoverage([{ id: 'o1', series_id: 's1', state: 'missing' }]); });
+    await waitFor(() => expect(article).toHaveTextContent('1 missing'));
+    expect(mocks.obligations).toHaveBeenCalledTimes(1);
+    expect(mocks.documents).toHaveBeenCalledTimes(1);
+    expect(article).not.toHaveTextContent('Loading coverage');
   });
 
   it('includes unscheduled series without treating them as attention', async () => {

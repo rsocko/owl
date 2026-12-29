@@ -32,6 +32,16 @@ reviews there are limited to the last 12 months. The earlier
 without changing their decisions, and period links open the existing review
 drawer.
 
+Correspondent and series inventories render as soon as sources and series are
+available. Coverage loads independently and remains explicitly pending until
+evaluation and Paperless confirmation-evidence rechecks finish; pending coverage
+must not imply that nothing needs attention. Document dates, acquisition details,
+and obligation statuses load independently of coverage, without restarting when
+coverage arrives. Concurrent inventory and coverage reads share in-flight requests,
+but completed responses are not cached; explicit retries and post-edit refreshes
+request fresh data. Blocking source/series reads and coverage evaluation run in
+the API worker pool so they do not hold up unrelated async requests.
+
 Member-period reviews in the series inventory, series detail and global queue
 require the assignment-history APIs from the in-progress schedule cutover.
 They distinguish stored associations needing renewed evidence review from

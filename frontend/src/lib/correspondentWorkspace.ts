@@ -6,7 +6,36 @@ export type CorrespondentData = {
   sources: DocumentSource[];
   series: DocumentSeries[];
   occurrences: CoverageOccurrence[];
+  coverageLoading?: boolean;
 };
+
+let inventoryRequest: Promise<Pick<CorrespondentData, 'sources' | 'series'>> | null = null;
+const coverageRequests = new Map<string, Promise<CoverageOccurrence[]>>();
+
+function loadInventory(fresh = false) {
+  if (!fresh && inventoryRequest) return inventoryRequest;
+  const request = Promise.all([
+    endpoints.documentSources.list() as Promise<DocumentSource[]>,
+    endpoints.documentSources.series() as Promise<DocumentSeries[]>,
+  ]).then(([sources, series]) => ({ sources, series })).finally(() => {
+    if (inventoryRequest === request) inventoryRequest = null;
+  });
+  inventoryRequest = request;
+  return request;
+}
+
+function loadCoverage(end: string, start: string, fresh = false) {
+  const key = `${end}:${start}`;
+  let request = fresh ? undefined : coverageRequests.get(key);
+  if (!request) {
+    request = (endpoints.coverage.list(end, start) as Promise<CoverageOccurrence[]>)
+      .finally(() => {
+        if (coverageRequests.get(key) === request) coverageRequests.delete(key);
+      });
+    coverageRequests.set(key, request);
+  }
+  return request;
+}
 
 function coverageDates() {
   const end = new Date();
@@ -27,26 +56,31 @@ export function useCorrespondentData() {
     setError(null);
     setCoverageError(null);
     const [end, start] = coverageDates();
-    void Promise.all([
-      endpoints.documentSources.list() as Promise<DocumentSource[]>,
-      endpoints.documentSources.series() as Promise<DocumentSeries[]>,
-      (endpoints.coverage.list(end, start) as Promise<CoverageOccurrence[]>)
-        .then((occurrences) => ({ occurrences, error: null }))
-        .catch((reason: unknown) => ({ occurrences: [], error: reason instanceof Error ? reason.message : 'Coverage could not be loaded.' })),
-    ]).then(([sources, series, coverage]) => {
-      if (!active) return;
-      setData({ sources, series, occurrences: coverage.occurrences });
-      setCoverageError(coverage.error);
-    }).catch((reason: unknown) => {
-      if (active) setError(reason instanceof Error ? reason.message : 'Correspondents could not be loaded.');
-    }).finally(() => { if (active) setLoading(false); });
+    const coverage = loadCoverage(end, start, revision > 0)
+      .then((occurrences) => ({ occurrences, error: null }))
+      .catch((reason: unknown) => ({ occurrences: [], error: reason instanceof Error ? reason.message : 'Coverage could not be loaded.' }));
+    const inventory = loadInventory(revision > 0).then(
+      (result) => {
+        if (active) setData({ ...result, occurrences: [], coverageLoading: true });
+        return result;
+      },
+      (reason: unknown) => {
+        if (active) setError(reason instanceof Error ? reason.message : 'Correspondents could not be loaded.');
+        return null;
+      },
+    ).finally(() => { if (active) setLoading(false); });
+    void Promise.all([inventory, coverage]).then(([inventoryResult, result]) => {
+      if (!active || !inventoryResult) return;
+      setData((current) => current ? { ...current, occurrences: result.occurrences, coverageLoading: false } : current);
+      setCoverageError(result.error);
+    });
     return () => { active = false; };
   }, [revision]);
   const retry = useCallback(() => setRevision((value) => value + 1), []);
   const replaceSource = useCallback((source: DocumentSource) => {
     setData((current) => current ? { ...current, sources: current.sources.map((item) => item.correspondent_id === source.correspondent_id ? source : item) } : current);
   }, []);
-  return { data, error, coverageError, loading, retry, replaceSource };
+  return { data, error, coverageError, coverageLoading: data?.coverageLoading ?? true, loading, retry, replaceSource };
 }
 
 export function isActionable(item: CoverageOccurrence) {
@@ -76,7 +110,7 @@ export function scheduleMonitoringEligible(source: DocumentSource, series: Docum
     && (item.calendar_rule.occurrence_status === 'pending' || item.calendar_rule.occurrence_status === 'overdue');
 }
 
-export function seriesHealth(source: DocumentSource, series: DocumentSeries, occurrences: CoverageOccurrence[], coverageError: string | null) {
+export function seriesHealth(source: DocumentSource, series: DocumentSeries, occurrences: CoverageOccurrence[], coverageError: string | null, coverageLoading = false) {
   const schedule = series.schedule;
   const labels: { text: string; tone: string }[] = [];
   if (!isActiveSchedule(schedule)) labels.push({ text: 'No active schedule', tone: 'neutral' });
@@ -91,7 +125,9 @@ export function seriesHealth(source: DocumentSource, series: DocumentSeries, occ
   if (!series.migration_review_required && sourceMonitoringEnabled(source) && schedule?.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.monitoring_mode !== 'none' && !scheduleMonitoringEligible(source, series)) {
     labels.push({ text: 'Monitoring not eligible', tone: 'unmonitored' });
   }
-  if (coverageError) {
+  if (coverageLoading) {
+    labels.push({ text: 'Loading coverage…', tone: 'neutral' });
+  } else if (coverageError) {
     labels.push({ text: 'Coverage unavailable', tone: 'review' });
   } else if (!series.migration_review_required) {
     for (const [state, label] of [['missing', 'missing'], ['due_soon', 'due soon'], ['unverified', 'unverified']] as const) {

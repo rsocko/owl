@@ -16,6 +16,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -476,7 +477,7 @@ async def sync_document_sources(request: Request) -> dict[str, int]:
 
 
 @router.get("/sources", response_model=list[DocumentSource])
-async def list_document_sources(
+def list_document_sources(
     request: Request,
     review_state: Literal["needs_review", "resolved"] | None = None,
     disposition: str | None = None,
@@ -894,7 +895,7 @@ async def reopen_due_sources(request: Request, as_of: Annotated[date, Query()]) 
 
 
 @router.get("/series", response_model=list[DocumentSeries])
-async def list_document_series(
+def list_document_series(
     request: Request, correspondent_id: int | None = None
 ) -> list[DocumentSeries]:
     database = _database(request)
@@ -3706,9 +3707,13 @@ async def evaluate_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        occurrences = database.evaluate_coverage(body.as_of, body.horizon_start)
+        occurrences = await run_in_threadpool(
+            database.evaluate_coverage, body.as_of, body.horizon_start
+        )
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return database.evaluate_coverage(body.as_of, body.horizon_start)
+            return await run_in_threadpool(
+                database.evaluate_coverage, body.as_of, body.horizon_start
+            )
         return occurrences
     finally:
         database.close()
@@ -3722,9 +3727,9 @@ async def list_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        occurrences = database.evaluate_coverage(as_of, horizon_start)
+        occurrences = await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return database.evaluate_coverage(as_of, horizon_start)
+            return await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         return occurrences
     finally:
         database.close()

@@ -24,11 +24,12 @@ function occurrenceLink(item: CoverageOccurrence) {
   return `/coverage?occurrence=${encodeURIComponent(item.id)}`;
 }
 
-function SeriesBlock({ source, series, occurrences, coverageError, documents, onPreview }: {
+function SeriesBlock({ source, series, occurrences, coverageError, coverageLoading, documents, onPreview }: {
   source: DocumentSource;
   series: DocumentSeries;
   occurrences: CoverageOccurrence[];
   coverageError: string | null;
+  coverageLoading: boolean;
   documents: SourceDocument[];
   onPreview: (document: SourceDocument) => void;
 }) {
@@ -37,7 +38,7 @@ function SeriesBlock({ source, series, occurrences, coverageError, documents, on
     <div className="correspondent-series-heading">
       <div><h3><SeriesIcon series={series} />{' '}<Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
     </div>
-    <div className="correspondents-series-health">{seriesHealth(source, series, occurrences, coverageError).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
+    <div className="correspondents-series-health">{seriesHealth(source, series, occurrences, coverageError, coverageLoading).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
     {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
     <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Coverage periods</Link> · <Link to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></p>
   </article>;
@@ -125,7 +126,7 @@ export default function CorrespondentWorkspace() {
   const { correspondentId } = useParams();
   const [params] = useSearchParams();
   const sourceId = Number(correspondentId);
-  const { data, error, coverageError, loading, retry, replaceSource } = useCorrespondentData();
+  const { data, error, coverageError, coverageLoading, loading, retry, replaceSource } = useCorrespondentData();
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [documentsSourceId, setDocumentsSourceId] = useState<number | null>(null);
   const [documentsLoading, setDocumentsLoading] = useState(true);
@@ -375,7 +376,7 @@ export default function CorrespondentWorkspace() {
             {currentSignals?.error ? <p>Relationship attention is unavailable.</p> : null}
             {activityState?.sourceId === sourceId && activityState.error ? <p>Action and payment attention is unavailable; retry in Recent activity.</p> : null}
             {currentAnalysis?.error ? <p>Saved series suggestions unavailable: {currentAnalysis.error} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry suggestions</Button></p> : null}
-            {!coverageError && !attentionItems.length && currentSignals?.signals && activity && currentAnalysis && !currentAnalysis.error ? <p>No actionable items shown from the loaded sources. Other activity may exist.</p> : null}
+            {!coverageLoading && !coverageError && !attentionItems.length && currentSignals?.signals && activity && currentAnalysis && !currentAnalysis.error ? <p>No actionable items shown from the loaded sources. Other activity may exist.</p> : null}
             <details className="activity-details"><summary>About attention items</summary>
               <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale. Membership does not fulfill a period.</p>
             </details>
@@ -383,7 +384,7 @@ export default function CorrespondentWorkspace() {
           <div className="correspondent-detail-grid">
           <section className="correspondent-series-panel" id="correspondent-series" aria-label="Series">
             <div className="correspondent-recent-heading"><div><h2>Series <span className="correspondent-subcount">{series.length}</span></h2><p>Coverage and recent evidence</p></div><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
-            {series.length ? series.map((item) => <SeriesBlock key={item.id} source={source} series={item} coverageError={coverageError} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => occurrence.series_id === item.id)} />) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
+            {series.length ? series.map((item) => <SeriesBlock key={item.id} source={source} series={item} coverageError={coverageError} coverageLoading={coverageLoading} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => occurrence.series_id === item.id)} />) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
             <details className="correspondent-assignment" open={unassignedOpen} onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
               <summary>Documents not assigned to a series</summary>
               {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading documents…" variant="documents" rows={2} /> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
