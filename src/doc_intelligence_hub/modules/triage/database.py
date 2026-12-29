@@ -456,6 +456,57 @@ def get_queue_item(item_id: str) -> dict[str, Any] | None:
         session.close()
 
 
+def get_ocr_review_states(
+    assessment_ids: dict[int, int],
+) -> dict[int, dict[str, str | bool | None]]:
+    """Return the current OCR review item state for each assessment."""
+    if not assessment_ids:
+        return {}
+
+    session = get_session()
+    try:
+        items = (
+            session.query(TriageQueueItem)
+            .filter(
+                TriageQueueItem.item_type == "ocr_quality_review",
+                TriageQueueItem.target_type == "document",
+                TriageQueueItem.target_id.in_(
+                    [str(document_id) for document_id in assessment_ids]
+                ),
+            )
+            .order_by(TriageQueueItem.created_at.desc())
+            .all()
+        )
+        states: dict[int, dict[str, str | bool | None]] = {}
+        seen: set[int] = set()
+        for item in items:
+            document_id = int(item.target_id)
+            if document_id in seen:
+                continue
+            seen.add(document_id)
+
+            metadata: dict[str, Any] = {}
+            if item.metadata_json:
+                with contextlib.suppress(json.JSONDecodeError, TypeError):
+                    parsed = json.loads(item.metadata_json)
+                    if isinstance(parsed, dict):
+                        metadata = parsed
+            if metadata.get("assessment_id") != assessment_ids[document_id]:
+                continue
+
+            active_item_id = item.id if item.status in {"pending", "deferred"} else None
+            states[document_id] = {
+                "review_item_id": active_item_id,
+                "review_cleared": (
+                    item.status == "dismissed"
+                    or (item.status == "resolved" and item.resolved_action == "mark_reviewed")
+                ),
+            }
+        return states
+    finally:
+        session.close()
+
+
 def create_action_classification_review(
     *,
     action_id: int,

@@ -33,6 +33,13 @@
   white-space: nowrap;
 }
 
+.ocr-summary-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
+}
+
 .ocr-summary-unassessed {
   padding: .65rem .7rem;
   display: grid;
