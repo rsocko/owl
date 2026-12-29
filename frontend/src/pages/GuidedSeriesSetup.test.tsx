@@ -244,8 +244,8 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Monitor for a missing document' }));
     if (mode === 'one_off') {
-      fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2026-01-01' } });
-      fireEvent.change(screen.getByLabelText('Due by'), { target: { value: '2026-01-15' } });
+      fireEvent.change(screen.getByLabelText('Availability window starts'), { target: { value: '2026-01-01' } });
+      fireEvent.change(screen.getByLabelText('Availability window ends'), { target: { value: '2026-01-15' } });
     }
     fireEvent.change(screen.getByLabelText('Extra days before alert'), { target: { value: '12' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
@@ -473,8 +473,8 @@ describe('Guided series setup', () => {
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Renewal' } });
     fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: 'one_off' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
-    fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2027-01-01' } });
-    fireEvent.change(screen.getByLabelText('Due by'), { target: { value: '2027-01-31' } });
+    fireEvent.change(screen.getByLabelText('Availability window starts'), { target: { value: '2027-01-01' } });
+    fireEvent.change(screen.getByLabelText('Availability window ends'), { target: { value: '2027-01-31' } });
     fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Save failed');

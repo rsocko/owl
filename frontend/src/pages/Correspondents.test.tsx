@@ -333,7 +333,7 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     const checking = (await screen.findByText('Checking')).closest('.correspondents-series') as HTMLElement;
     expect(within(checking).getByText('1 missing')).toBeInTheDocument();
-    expect(within(checking).getByText('1 due soon')).toBeInTheDocument();
+    expect(within(checking).getByText('1 available soon')).toBeInTheDocument();
     expect(within(checking).getByText('1 pending proposal')).toBeInTheDocument();
     expect(within(checking).getByText('Needs schedule review')).toBeInTheDocument();
     expect(within(checking).getByText('Source monitoring off')).toBeInTheDocument();

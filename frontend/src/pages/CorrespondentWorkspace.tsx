@@ -23,6 +23,7 @@ import AsyncKpiValue from '../components/AsyncKpiValue';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
+import { stateLabel } from '../lib/coverageReview';
 import { formatDate, humanize, matchingAlgorithms, type AcquisitionSource, type ActivityBill, type CorrespondentActivity as Activity, type CorrespondentDesk, type CoverageOccurrence, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { accountSeriesSetupTarget, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
@@ -401,7 +402,7 @@ export default function CorrespondentWorkspace() {
       ? acquisitionSources.find((entry) => entry.id === linked?.schedule?.acquisition_source_id) : undefined;
     return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
       <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
-      <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
+      <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{stateLabel(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
     </div>
       {acquisition ? <details className="desk-get"><summary>{statementDirective(acquisition)}</summary>
         <p>{acquisition.instructions || 'No retrieval instructions are recorded for this source.'}</p>

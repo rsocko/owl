@@ -486,7 +486,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               {frequency === 'quarterly' ? <p className="guided-series-hint">{quarterlyTimingExample(Number(anchorMonth), Number(day))}</p> : null}
               <p className="guided-series-hint">OWL compares document dates with this window and uses it for monitoring.</p>
             </div> : null}
-            {mode === 'one_off' ? <div className="guided-series-fields"><label>Due window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Due by<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode === 'one_off' ? <div className="guided-series-fields"><label>Availability window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Availability window ends<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
             {mode === 'recurring' || mode === 'one_off' ? <p className="guided-series-hint">Extra days delay missing-document alerts after the expected window; they do not extend the window shown in Coverage. They are saved even when monitoring is off.</p> : null}
             {mode === 'recurring' && (frequency === 'monthly' || frequency === 'quarterly') ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : 'calendar quarter'} containing the document date. Review each suggestion before confirming; the expected window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
@@ -524,7 +524,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               </form> : null}
               <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
             </details> : null}
-            {!validTiming ? <p className="guided-series-warning">Enter a valid due window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
+            {!validTiming ? <p className="guided-series-warning">Enter a valid availability window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose an expected month to confirm this schedule.</p> : null}
             <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || exampleTooLong || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>

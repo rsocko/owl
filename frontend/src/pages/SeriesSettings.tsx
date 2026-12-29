@@ -369,8 +369,8 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
           <option value="">Choose a month</option>{CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
         </select></label> : null}
       </> : mode === 'one_off' ? <>
-        <label>Due window starts<input type="date" required value={dueStart} max={dueEnd || undefined} onChange={(event) => { setDueStart(event.target.value); setTouched(true); }} /></label>
-        <label>Due window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => { setDueEnd(event.target.value); setTouched(true); }} /></label>
+        <label>Availability window starts<input type="date" required value={dueStart} max={dueEnd || undefined} onChange={(event) => { setDueStart(event.target.value); setTouched(true); }} /></label>
+        <label>Availability window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => { setDueEnd(event.target.value); setTouched(true); }} /></label>
       </> : null}
     </div>
     {mode === 'recurring' && frequency !== 'monthly' ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {anchor ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchor))}.` : ''} {frequency === 'quarterly' ? quarterlyTimingExample(Number(anchor), Number(day)) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window.</p> : null}
@@ -830,8 +830,8 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
               </select></label> : null}
             </> : null}
             {calendar?.rule_type === 'one_off' ? <>
-              <label>Due window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
-              <label>Due window ends<input type="date" required min={calendar.due_start ?? undefined} value={calendar.due_end ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_end: event.target.value || null } })} /></label>
+              <label>Availability window starts<input type="date" required max={calendar.due_end ?? undefined} value={calendar.due_start ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_start: event.target.value || null } })} /></label>
+              <label>Availability window ends<input type="date" required min={calendar.due_start ?? undefined} value={calendar.due_end ?? ''} onChange={(event) => update({ calendar_rule: { ...calendar, due_end: event.target.value || null } })} /></label>
             </> : null}
             {calendar && (calendar.rule_type === 'annual_month' || calendar.rule_type === 'tax_year') ? (
               <label>Expected month<input type="number" min="1" max="12" required value={calendar.expected_month ?? ''} onChange={(event) => updateCalendar({ expected_month: event.target.valueAsNumber })} /></label>
@@ -861,8 +861,8 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
             <Button type="button" onClick={() => update({ cadence: { frequency: 'monthly', expected_day: null, availability_delay_days: 0, grace_period_days: 0 } })}>Add cadence</Button>
           </p> : null}
           {!calendar && draft.expectation_mode === 'one_off' ? <p>
-            Add a due window before confirming this schedule.{' '}
-            <Button type="button" onClick={() => update({ calendar_rule: { rule_type: 'one_off', occurrence_id: `${series.id}-one-off`, due_start: '', due_end: '', occurrence_status: 'pending' } })}>Add due window</Button>
+            Add an availability window before confirming this schedule.{' '}
+            <Button type="button" onClick={() => update({ calendar_rule: { rule_type: 'one_off', occurrence_id: `${series.id}-one-off`, due_start: '', due_end: '', occurrence_status: 'pending' } })}>Add availability window</Button>
           </p> : null}
           {calendar?.rule_type === 'quarter' ? <p>
             Removing the legacy quarter rule changes the stored policy. Review the frequency and expected month before saving.{' '}
@@ -874,8 +874,8 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
           {cadence && cadence.grace_period_days > 0 ? <p>
             The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
             {calendar && ['one_off', 'annual_month', 'tax_year'].includes(calendar.rule_type)
-              ? ' This calendar rule sets the due window instead of using cadence grace; schedule grace is added after that window.'
-              : ' Coverage adds cadence grace to the due window, then adds schedule grace before marking an occurrence missing.'}
+              ? ' This calendar rule sets the availability window instead of using cadence grace; schedule grace is added after that window.'
+              : ' Coverage adds cadence grace to the availability window, then adds schedule grace before marking an occurrence missing.'}
             {' '}Cadence grace is preserved when you edit this schedule.
           </p> : null}
           {monitoringError ? <p className="series-settings-error" role="alert">Could not save monitoring settings: {monitoringError} Your edits are still here.</p> : null}

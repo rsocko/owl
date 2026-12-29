@@ -9,7 +9,7 @@ export function periodState(item: CoverageOccurrence): { tone: PeriodTone; text:
   const [tone, text]: [PeriodTone, string] = item.state === 'fulfilled' ? ['matched', 'Matched']
     : item.state === 'fulfilled_late' ? ['matched', 'Matched late']
       : item.state === 'missing' ? ['missing', 'Missing']
-        : item.state === 'due_soon' ? ['due', 'Due now']
+        : item.state === 'due_soon' ? ['due', 'Available now']
           : item.state === 'unverified' ? ['due', 'Unverified']
             : item.state === 'upcoming' ? ['upcoming', 'Upcoming']
               : ['off', item.state === 'skipped' ? 'Skipped' : 'Not evaluated'];

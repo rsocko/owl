@@ -130,7 +130,7 @@ export function seriesHealth(source: DocumentSource, series: DocumentSeries, occ
   } else if (coverageError) {
     labels.push({ text: 'Coverage unavailable', tone: 'review' });
   } else if (!series.migration_review_required) {
-    for (const [state, label] of [['missing', 'missing'], ['due_soon', 'due soon'], ['unverified', 'unverified']] as const) {
+    for (const [state, label] of [['missing', 'missing'], ['due_soon', 'available soon'], ['unverified', 'unverified']] as const) {
       const count = occurrences.filter((item) => item.state === state).length;
       if (count) labels.push({ text: `${count} ${label}`, tone: state });
     }
