@@ -4570,6 +4570,35 @@ def test_website_lookup_failure_is_persisted_for_retry(
     assert result["status"] == "failed" and result["error"] == "Public address required."
 
 
+def test_logo_lookup_is_manual_and_uses_saved_website(
+    client, app, mock_paperless, tmp_path, monkeypatch
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    source = client.get("/api/sources/42").json()
+    assert client.post("/api/sources/42/logo-lookup").status_code == 422
+    response = client.put(
+        "/api/sources/42/metadata",
+        json={
+            "category": None,
+            "website_url": "https://example.com",
+            "icon": None,
+            "expected_updated_at": source["updated_at"],
+        },
+    )
+    source = response.json()
+    monkeypatch.setenv("OWL_LOGO_DEV_API_KEY", "test-secret")
+    lookup = AsyncMock(return_value=b"image")
+    monkeypatch.setattr("doc_intelligence_hub.api.routers.document_sources.lookup_logo", lookup)
+    result = client.post("/api/sources/42/logo-lookup")
+    assert result.status_code == 200 and result.json() == {"image": "aW1hZ2U="}
+    lookup.assert_awaited_once_with("https://example.com", "test-secret")
+    assert client.get("/api/sources/42").json()["icon"] is None
+    assert client.get("/api/sources/42/custom-icon").status_code == 404
+    assert client.post("/api/sources/99/logo-lookup").status_code == 404
+
+
 def test_custom_icon_upload_is_validated_scoped_and_removed_with_icon(
     client, app, mock_paperless, tmp_path
 ) -> None:

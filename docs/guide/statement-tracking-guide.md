@@ -417,6 +417,13 @@ website and any advertised icon provider. Review and explicitly apply suggested
 metadata. A selected or uploaded icon is never replaced by lookup, and an
 automatic lookup is skipped when an icon is already set.
 
+For an alternative logo, configure `OWL_LOGO_DEV_API_KEY` with a Logo.dev
+secret API key, save the company's website, and choose **Search Logo.dev**.
+OWL sends the website domain to Logo.dev; the lookup can consume API credits.
+Review the result before selecting it. OWL stores the approved image locally
+and does not replace an existing icon. Logo.dev may return an indexing or
+not-found response; website lookup and manual upload remain available.
+
 The overview groups coverage, action, saved series-analysis, and possible
 payment reviews by urgency. Counts may be partial while data loads or a source
 is unavailable; review each item in its linked workflow. Payment suggestions

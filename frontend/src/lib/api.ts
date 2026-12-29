@@ -303,6 +303,8 @@ export const endpoints = {
       request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
         method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
       }),
+    searchLogo: (correspondentId: number) =>
+      api.post<{ image: string }>(`/api/sources/${correspondentId}/logo-lookup`),
     websiteLookupSettings: () => api.get<{ enabled: boolean }>('/api/sources/website-lookup/settings'),
     setWebsiteLookupSettings: (enabled: boolean) => api.put<{ enabled: boolean }>('/api/sources/website-lookup/settings', { enabled }),
     websiteLookup: (correspondentId: number) => api.get<import('./documentSources').WebsiteLookup | null>(`/api/sources/${correspondentId}/website-lookup`),

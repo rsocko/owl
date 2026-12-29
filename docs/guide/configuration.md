@@ -44,6 +44,7 @@ OWL uses an OpenAI-compatible API. Any endpoint that supports the chat completio
 | `LOG_FORMAT` | Logging format: `json` (structured) or `text` (human-readable) | `json` |
 | `STATEMENT_TRACKER_CONFIG` | Path to statement tracker YAML config | `/app/config/config.docker.yaml` |
 | `DOCUMENT_VIEWS_CONFIG` | Optional path to the grouped Document Views allowlist | unset |
+| `OWL_LOGO_DEV_API_KEY` | Optional Logo.dev secret key for manual correspondent logo lookup; keep server-side | unset |
 
 ### Networking
 
