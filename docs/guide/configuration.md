@@ -216,7 +216,7 @@ docker compose up -d hub
 
 | Volume | Purpose |
 |--------|---------|
-| `hub-data` | SQLite databases, extraction cache, processing history |
+| `owl-data` | SQLite databases, extraction cache, processing history, saved retention policy |
 
 ### Networks
 
