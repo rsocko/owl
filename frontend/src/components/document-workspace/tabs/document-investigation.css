@@ -98,6 +98,59 @@
   font-size: .82rem;
 }
 
+.document-investigation-related h3,
+.document-investigation-search h3 {
+  margin: .75rem 0 .35rem;
+  font-size: .9rem;
+}
+
+.document-investigation-search {
+  margin: .75rem 0;
+}
+
+.document-investigation-search > p,
+.document-investigation-search > label {
+  margin-bottom: .4rem;
+  color: var(--text-muted);
+  font-size: .82rem;
+}
+
+.document-investigation-search > label {
+  display: block;
+  color: var(--text);
+  font-weight: 650;
+}
+
+.document-investigation-search-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  align-items: center;
+}
+
+.document-investigation-search-controls input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  padding: .5rem .65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+}
+
+.document-investigation-search-results {
+  min-width: 0;
+  margin: .75rem 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.document-investigation-search-results legend {
+  font-size: .82rem;
+  font-weight: 700;
+}
+
 .document-investigation-related-list {
   max-height: 16rem;
   overflow: auto;
@@ -222,6 +275,47 @@
 
 .document-investigation-answer {
   white-space: pre-wrap;
+}
+
+.document-investigation-followups {
+  display: grid;
+  gap: .65rem;
+  padding-top: .75rem;
+  border-top: 1px solid var(--border);
+}
+
+.document-investigation-followups > p {
+  color: var(--text-muted);
+  font-size: .85rem;
+}
+
+.document-investigation-followups form {
+  display: grid;
+  justify-items: start;
+  gap: .65rem;
+}
+
+.document-investigation-followups form .document-investigation-question {
+  width: 100%;
+}
+
+.document-investigation-followup-turn {
+  display: grid;
+  gap: .35rem;
+  padding-top: .65rem;
+  border-top: 1px solid var(--border);
+}
+
+.document-investigation-followup-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: .5rem;
+  font-size: .85rem;
+}
+
+.document-investigation-followup-consent input {
+  flex: 0 0 auto;
+  margin-top: .2rem;
 }
 
 .document-investigation-sources {
