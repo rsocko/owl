@@ -22,7 +22,7 @@ function points(series: DocumentSeries, occurrences: CoverageOccurrence[], conte
       const read = context.desk?.amount_states[String(document.id)];
       return {
         key: `document:${document.id}`, month: document.created?.slice(0, 7) ?? '', document, value,
-        note: value != null ? '' : read === 'suggested' ? 'Check amount' : read === 'none' ? 'No amount' : context.desk ? 'Not read' : 'Unavailable',
+        note: value != null ? '' : read === 'suggested' ? 'Check amount' : read === 'none' ? 'No amount' : context.desk ? 'Amount not extracted' : 'Unavailable',
       };
     });
   const gaps: Point[] = occurrences.filter((item) => item.state === 'missing')
@@ -59,13 +59,13 @@ export default function AmountsView({ series, occurrences, context, receipts, on
       {charts.map(({ item, data }) => {
         const values = data.filter((point) => point.value != null);
         const max = Math.max(...values.map((point) => Math.abs(point.value ?? 0)), 1);
-        const unread = data.filter((point) => point.note === 'Not read' && point.document);
+        const unread = data.filter((point) => point.note === 'Amount not extracted' && point.document);
         return <article className="desk-chart" key={item.id}>
           <h3><SeriesIcon series={item} />{' '}<Link to={`/coverage/series/${encodeURIComponent(item.id)}`}>{item.name}</Link></h3>
           <p className="desk-note">{humanize(item.kind)} amounts</p>
           <p className="desk-insight">{insight(values, context)}</p>
-          {unread.length ? <p className="desk-note">{unread.length} {unread.length === 1 ? 'document has' : 'documents have'} not been read, so {unread.length === 1 ? 'it is' : 'they are'} left out of the average.{' '}
-            <button type="button" className="activity-document-link" aria-label={`Read ${unread.length} amounts for ${item.name}`} onClick={() => onRead(unread.map((point) => point.document!.id))}>Read {unread.length} {unread.length === 1 ? 'amount' : 'amounts'}</button></p> : null}
+          {unread.length ? <p className="desk-note">{unread.length} {unread.length === 1 ? 'document has' : 'documents have'} no saved amount or successful metadata extraction result, so {unread.length === 1 ? 'it is' : 'they are'} left out of the average.{' '}
+            <button type="button" className="activity-document-link" aria-label={`Extract ${unread.length} amounts for ${item.name}`} onClick={() => onRead(unread.map((point) => point.document!.id))}>Extract {unread.length} {unread.length === 1 ? 'amount' : 'amounts'}</button></p> : null}
           <ol className="desk-columns">
             {data.map((point) => {
               const document = point.document;

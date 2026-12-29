@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { endpoints } from '../../lib/api';
 import { formatDate, type ActivityBill, type SeriesAnalysisResult, type SourceDocument } from '../../lib/documentSources';
 import { Button } from '../ui';
-import { AmountStamp, BillFlag, PaidStamp, Paper, PaymentLinks, ReceiptClip, type DeskContext } from './DocumentMarks';
+import { AmountStamp, BillFlag, ExtractAmountButton, PaidStamp, Paper, PaymentLinks, ReceiptClip, type DeskContext } from './DocumentMarks';
 import { amountInfo, isReceipt, money, sameAmount } from './model';
 
 const PAGE_SIZE = 6;
@@ -46,7 +46,7 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
   const lastPage = Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, lastPage);
   const visible = matches.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
-  const labels: Record<LooseFilter, string> = { all: 'All', receipts: 'Receipts to match', series: 'Might belong to a series', unread: 'Not read' };
+  const labels: Record<LooseFilter, string> = { all: 'All', receipts: 'Receipts to match', series: 'Might belong to a series', unread: 'Amount not extracted' };
 
   function billChoices(receipt: SourceDocument) {
     return context.bills.filter((bill) => bill.document_id !== receipt.id)
@@ -87,7 +87,7 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
           <button type="button" key={key} aria-pressed={active === key} onClick={() => { onFilter(key); setPage(0); }}>{labels[key]} <span>{groups[key].length}</span></button>)}
       </div>
       <div className="desk-loose-tools">
-        {active === 'unread' ? <Button size="sm" onClick={() => onRead(groups.unread.slice(0, 50).map((item) => item.id))}>Read these {Math.min(50, groups.unread.length)}</Button> : null}
+        {active === 'unread' ? <Button size="sm" onClick={() => onRead(groups.unread.slice(0, 50).map((item) => item.id))}>Extract amounts for {Math.min(50, groups.unread.length)}</Button> : null}
         <Button size="sm" disabled={checking || !visible.length} onClick={() => void suggest()}>{checking ? 'Checking…' : 'Suggest where these go'}</Button>
       </div>
     </> : null}
@@ -107,6 +107,7 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
               <BillFlag documentId={item.id} context={context} />
               <PaymentLinks documentId={item.id} context={context} />
               <ReceiptClip documentId={item.id} context={context} />
+              <ExtractAmountButton document={item} context={context} onRead={onRead} />
               {excluded.has(item.id) ? <span className="correspondents-status unmonitored">Not recurring</span>
                 : isStandalone ? <><span className="correspondents-status neutral">Standalone · no bill expected</span>
                   <button type="button" className="activity-document-link" disabled={busy} aria-label={`Undo standalone for ${item.title}`} onClick={() => onStandalone(item, false)}>Undo</button></>
