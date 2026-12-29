@@ -595,7 +595,17 @@ export default function DocumentSeriesDetail() {
     setCoveredEvidence((current) => ({ ...current, ...results }));
   }, []);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
-  const [periodFilter, setPeriodFilter] = useState('all');
+  const requestedPeriodFilter = searchParams.get('period_filter');
+  const periodFilter = ['missing', 'review', 'multiple', 'review_or_missing', 'attention', 'received', 'upcoming', 'skipped']
+    .find((value) => value === requestedPeriodFilter) ?? 'all';
+  const setPeriodFilter = (value: string) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (value === 'all') next.delete('period_filter');
+      else next.set('period_filter', value);
+      return next;
+    }, { replace: true });
+  };
   const [windowOffset, setWindowOffset] = useState(0);
   const loadRevision = useRef(0);
   const seriesMembershipRevision = series?.id === seriesId ? series.membership_revision : undefined;
@@ -919,19 +929,15 @@ export default function DocumentSeriesDetail() {
       setPeriodLinkError(`Period ${pendingPeriodJump.periodKey} is not available in this coverage window.`);
     } else {
       const row = document.getElementById(`series-period-${encodeURIComponent(period.id)}`);
-      if (!row) {
-        setPeriodFilter('all');
-        return;
-      }
       setSelectedPeriodId(period.id);
-      if (!detailPeriod && !comparison && !reviewDocument) {
+      if (row && !detailPeriod && !comparison && !reviewDocument) {
         row.focus();
         row.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
       }
     }
     setPeriodLinkLoading(false);
     setPendingPeriodJump(null);
-  }, [pendingPeriodJump, linkedPeriod, periods, periodsWindowOffset, windowOffset, series, activeTab, periodFilter, detailPeriod, comparison, reviewDocument]);
+  }, [pendingPeriodJump, linkedPeriod, periods, periodsWindowOffset, windowOffset, series, activeTab, detailPeriod, comparison, reviewDocument]);
   useEffect(() => {
     if (pendingPeriodJump?.periodKey === linkedPeriod && pendingPeriodJump?.windowOffset === windowOffset && periodError && periodErrorWindowOffset === windowOffset) {
       setPendingPeriodJump(null);
@@ -1160,13 +1166,14 @@ export default function DocumentSeriesDetail() {
     || (periodFilter === 'multiple' && periodReviewDocumentIds(period, dateSuggestions).size > 1)
     || period.state === periodFilter;
   };
-  const periodLinkSearch = (periodKey: string, dueStart?: string, periodWindow?: string) => {
+  const periodLinkSearch = (periodKey: string, dueStart?: string, periodWindow?: string, filter?: string) => {
     const next = new URLSearchParams(searchParams);
     next.set('period', periodKey);
     if (dueStart) next.set('period_due', dueStart);
     else next.delete('period_due');
     if (periodWindow) next.set('period_window', periodWindow);
     else next.delete('period_window');
+    if (filter) next.set('period_filter', filter);
     next.delete('section');
     return next;
   };
@@ -1627,8 +1634,7 @@ export default function DocumentSeriesDetail() {
                 : <ul>{comparisonPeriodList.map(([key, ids]) => {
                   const dueStart = scheduledPeriodDate(key, series.schedule) ?? undefined;
                   return <li key={key}>
-                    <Link className="coverage-text-link" to={{ search: `?${periodLinkSearch(key, dueStart)}` }} onClick={() => {
-                      setPeriodFilter('multiple');
+                    <Link className="coverage-text-link" to={{ search: `?${periodLinkSearch(key, dueStart, undefined, 'multiple')}` }} onClick={() => {
                       if (linkedPeriod === key && linkedPeriodDate === (dueStart ?? null) && !linkedPeriodWindow) setPeriodLinkRevision((value) => value + 1);
                     }}>{key} · {ids.size} documents</Link>
                   </li>;
