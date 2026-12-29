@@ -69,10 +69,13 @@ source documents remain accessible.
 
 ## Mobile Triage
 
-Open **Mobile Triage** from navigation for a card-by-card review. **Ready to
-review** shows stored relationship suggestions and existing payment indicators;
-opening it does not start a relationship scan or a Tyrion payment check. Dated
-items come first, with evidence cards ahead of manual work when dates match.
+Open **Triage** from navigation and choose a category for card-by-card review.
+**Actions** includes ready payment and other ready actions; **Payment review** is a
+shortcut to payments with existing evidence or indicators. **Related documents**
+shows stored relationship and duplicate suggestions. Opening these categories
+does not start a relationship scan or a Tyrion payment check. Dated items come
+first by default, with evidence cards ahead of manual work when dates match;
+Needs Review uses priority instead.
 Suggestions can be stale or limited, and neither a receipt nor a PAID tag
 alone proves settlement. View the original documents before deciding.
 Relationship choices match the Related workspace, including adding both
@@ -80,12 +83,18 @@ documents to an existing reviewed recurring series. When OWL can infer a
 specific notice relationship, accepting its Related suggestion preserves that
 underlying relationship type.
 
-Choose **View all items** for manual action and Inbox review. Inbox cards open
+Category buttons show queue counts and are disabled when their count is zero.
+Choose **Needs Review**, then a subtype to see its pending count and focus on
+that kind of decision; **All pending reviews** includes every subtype. Use
+**Load more reviews** when more results are available. Inbox is also loaded in pages.
+Counts describe the underlying queues, not cards skipped during this session.
+The sort control orders loaded cards, not the entire server-side queue.
+Inbox cards open
 the existing Inbox workspace for metadata correction and filing, preserving its
 conflict handling and separate action decisions. Action cards allow editing or
 marking an action done; transaction confirmation follows the existing payment
-review safeguards. Manual payment and relationship checks are available only in
-the all-items path. Skips last for the current session, and a dismissed
+review safeguards. Manual payment checks are available from the Actions category,
+not the Payment review shortcut. Skips last for the current session, and a dismissed
 relationship suggestion can be undone; links and payment decisions are not
 silently reversed.
 

@@ -24,7 +24,7 @@ sidebar_position: 3
 | Self-hosted runner | ✅ Ready | Runs on `[self-hosted, linux, docker, build, homelab, dockhand]` |
 | Docker config | ✅ Ready | `config/config.docker.yaml` points to `http://service-006.example.invalid` |
 | Env template | ✅ Ready | `config/.env.docker` with all required variables |
-| Persistent volume | ✅ Ready | `hub-data` volume for snapshot + SQLite databases |
+| Persistent volume | ✅ Ready | `owl-data` volume for snapshot + SQLite databases |
 | Paperless setup guide | ✅ Ready | `docs/statement-tracking/SETUP-PAPERLESS.md` covers token creation, API testing |
 
 ## Live Paperless Connectivity
