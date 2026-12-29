@@ -9,6 +9,7 @@ import logging
 import re
 import sqlite3
 import time
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Awaitable, Literal, TypeVar
@@ -136,6 +137,8 @@ _TAXONOMY_METHODS = {
 _TAXONOMY_CACHE_TTL = timedelta(minutes=5)
 _SUGGESTION_CACHE_TTL = timedelta(hours=6)
 _INBOX_TAG_NAME = "Inbox"
+_CORRESPONDENT_TAG_CACHE_SECONDS = 3600
+_CORRESPONDENT_TAG_SAMPLE_SIZE = 200
 _taxonomy_cache: tuple[datetime, dict[str, list[dict[str, Any]]]] | None = None
 _taxonomy_cache_lock = asyncio.Lock()
 _relationship_prefetch_lock = asyncio.Lock()
@@ -2940,6 +2943,64 @@ async def get_intake_document_suggestions(
         }
     finally:
         await client.aclose()
+
+
+@router.get("/correspondents/{correspondent_id}/common-tags")
+async def correspondent_common_tags(
+    request: Request,
+    correspondent_id: int,
+    document_id: Annotated[int, Query(gt=0)],
+    document_type_id: Annotated[int | None, Query(gt=0)] = None,
+) -> dict[str, Any]:
+    if correspondent_id <= 0:
+        raise HTTPException(status_code=422, detail="Correspondent ID must be positive")
+    state = request.app.state
+    if not hasattr(state, "correspondent_tag_cache"):
+        state.correspondent_tag_cache = {}
+        state.correspondent_tag_cache_lock = asyncio.Lock()
+    async with state.correspondent_tag_cache_lock:
+        cache = state.correspondent_tag_cache
+        now = time.monotonic()
+        entry = cache.get(correspondent_id)
+        if entry is None or now - entry[0] >= _CORRESPONDENT_TAG_CACHE_SECONDS:
+            client = make_paperless_client(request, timeout=30.0)
+            try:
+                try:
+                    documents = await client.list_documents(
+                        correspondent_id=correspondent_id,
+                        ordering="-added",
+                        limit=_CORRESPONDENT_TAG_SAMPLE_SIZE,
+                    )
+                except Exception as exc:
+                    _raise_paperless_error(exc, "loading correspondent tag history")
+            finally:
+                await client.aclose()
+            entry = (
+                time.monotonic(),
+                [
+                    (doc.get("id"), doc.get("document_type"), doc.get("tags") or [])
+                    for doc in documents
+                ],
+            )
+            if len(cache) >= 128 and correspondent_id not in cache:
+                del cache[min(cache, key=lambda key: cache[key][0])]
+            cache[correspondent_id] = entry
+
+    general: Counter[int] = Counter()
+    same_type: Counter[int] = Counter()
+    for doc_id, doc_type, tags in entry[1]:
+        if doc_id == document_id:
+            continue
+        tag_ids = {tag for tag in tags if isinstance(tag, int) and not isinstance(tag, bool)}
+        general.update(tag_ids)
+        if document_type_id is not None and doc_type == document_type_id:
+            same_type.update(tag_ids)
+    ranked = sorted(general, key=lambda tag: (-same_type[tag], -general[tag], tag))
+    return {
+        "tags": [
+            {"id": tag, "same_type_count": same_type[tag], "count": general[tag]} for tag in ranked
+        ]
+    }
 
 
 @router.get("/documents/{document_id}/actions")

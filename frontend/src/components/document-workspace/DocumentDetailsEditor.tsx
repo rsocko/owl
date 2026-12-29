@@ -60,6 +60,7 @@ export default function DocumentDetailsEditor({
   const [loadingSavedCheck, setLoadingSavedCheck] = useState(true);
   const [savedCheckLoadFailed, setSavedCheckLoadFailed] = useState(false);
   const [savedCheckRetry, setSavedCheckRetry] = useState(0);
+  const [draftReset, setDraftReset] = useState(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [trustedCheckExtractionRoute, setTrustedCheckExtractionRoute] = useState(
     () => window.localStorage.getItem(CHECK_EXTRACTION_TRUST_STORAGE_KEY) === 'true',
@@ -509,8 +510,10 @@ export default function DocumentDetailsEditor({
       <DocumentDetailsFields
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
         detailLayout={detailLayout} additionalFields={additionalFields}
+        draftReset={draftReset}
         accountIdentifierClass={accountClass} setAccountIdentifierClass={setAccountClass}
         recognizedCorrespondent={checkExtraction?.recognized_correspondent}
+        checkDirection={checkExtraction?.direction}
         suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}
         suggestionsAvailable={suggestionsAvailable} suggestionsStale={suggestionsStale}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy}
@@ -535,6 +538,7 @@ export default function DocumentDetailsEditor({
       <div className="intake-footer-actions">
         <Button disabled={!dirty || Boolean(busy)} onClick={() => {
           setMetadata(initialMetadata(core, true));
+          setDraftReset((value) => value + 1);
           setConflict(null);
           setMessage('');
           setSaveError('');
