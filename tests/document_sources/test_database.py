@@ -93,7 +93,13 @@ def _confirm(database, occurrence_id, document_id, document_date, **kwargs):
 
 
 def _confirm_period(
-    database, occurrence_id, document_id, document_date, primary_id, expected_primary, expected_ids,
+    database,
+    occurrence_id,
+    document_id,
+    document_date,
+    primary_id,
+    expected_primary,
+    expected_ids,
     **kwargs,
 ):
     detail = database.get_occurrence_detail(occurrence_id)
@@ -3730,7 +3736,13 @@ def test_period_confirmation_moves_only_a_tentative_assignment(tmp_path):
         with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
             _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
         _confirm_period(
-            database, february.id, 102, date(2026, 2, 1), 102, None, [],
+            database,
+            february.id,
+            102,
+            date(2026, 2, 1),
+            102,
+            None,
+            [],
             move_from_period_key="2026-01",
         )
 
@@ -3753,9 +3765,9 @@ def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
         series = _series(database)
         expectation = _expectation(database, series.id)
         database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
-        january, february, march = database.evaluate_coverage(
-            date(2026, 3, 31), date(2026, 1, 1)
-        )[:3]
+        january, february, march = database.evaluate_coverage(date(2026, 3, 31), date(2026, 1, 1))[
+            :3
+        ]
         _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
         _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
         with database.connect() as conn:
@@ -3776,17 +3788,35 @@ def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
             _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
         with pytest.raises(CoverageAssignmentConflict, match="previous period changed"):
             _confirm_period(
-                database, february.id, 102, date(2026, 2, 1), 102, None, [],
+                database,
+                february.id,
+                102,
+                date(2026, 2, 1),
+                102,
+                None,
+                [],
                 move_from_period_key="2025-12",
             )
         with pytest.raises(CoverageAssignmentConflict, match="confirmed for 2026-01"):
             _confirm_period(
-                database, february.id, 101, date(2026, 1, 5), 101, None, [],
+                database,
+                february.id,
+                101,
+                date(2026, 1, 5),
+                101,
+                None,
+                [],
                 move_from_period_key="2026-01",
             )
 
         _confirm_period(
-            database, february.id, 102, date(2026, 2, 1), 102, None, [],
+            database,
+            february.id,
+            102,
+            date(2026, 2, 1),
+            102,
+            None,
+            [],
             move_from_period_key="2026-01",
         )
         assert database.series_period_documents(series.id, expectation.id) == {
@@ -3797,24 +3827,38 @@ def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
         assert database.confirmation_evidence(january.id)["document_id"] == 101
         assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
         assert database.get_occurrence_detail(january.id).pending_match is None
-        assignment = next(item for item in database.series_assignments(series.id) if item["document_id"] == 102)
+        assignment = next(
+            item for item in database.series_assignments(series.id) if item["document_id"] == 102
+        )
         assert assignment["legacy_period"] is None
         assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
         with database.connect() as conn:
-            assert conn.execute(
-                """SELECT COUNT(*) FROM coverage_schedule_match_events
+            assert (
+                conn.execute(
+                    """SELECT COUNT(*) FROM coverage_schedule_match_events
                    WHERE expectation_id = ? AND period_key = '2026-01'
                      AND document_id = 102 AND event_type = 'unmatched'""",
-                (expectation.id,),
-            ).fetchone()[0] == 1
-            assert conn.execute(
-                """SELECT COUNT(*) FROM coverage_recognition_events
+                    (expectation.id,),
+                ).fetchone()[0]
+                == 1
+            )
+            assert (
+                conn.execute(
+                    """SELECT COUNT(*) FROM coverage_recognition_events
                    WHERE occurrence_id = ? AND document_id = 102 AND event_type = 'discarded'""",
-                (january.id,),
-            ).fetchone()[0] == 1
+                    (january.id,),
+                ).fetchone()[0]
+                == 1
+            )
         with pytest.raises(CoverageAssignmentConflict, match="previous period changed"):
             _confirm_period(
-                database, march.id, 102, date(2026, 2, 1), 102, None, [],
+                database,
+                march.id,
+                102,
+                date(2026, 2, 1),
+                102,
+                None,
+                [],
                 move_from_period_key="2026-01",
             )
         assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
@@ -3841,7 +3885,11 @@ def test_move_rolls_back_if_destination_primary_review_is_stale(tmp_path):
         dates = {102: date(2026, 2, 1), 103: date(2026, 2, 5)}
         with pytest.raises(CoverageAssignmentConflict, match="evidence changed"):
             database.confirm_occurrence_document(
-                february.id, 102, 103, 103, [103],
+                february.id,
+                102,
+                103,
+                103,
+                [103],
                 move_from_period_key="2026-01",
                 documents=documents,
                 document_dates=dates,

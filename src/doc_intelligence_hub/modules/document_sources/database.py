@@ -5342,9 +5342,17 @@ class SourceDatabase:
                         """INSERT INTO coverage_recognition_events
                            (id, occurrence_id, document_id, event_type, decision_json, created_at)
                            VALUES (?, ?, ?, 'discarded', ?, ?)""",
-                        (uuid.uuid4().hex, previous["occurrence_id"], document_id, previous["review_json"], now),
+                        (
+                            uuid.uuid4().hex,
+                            previous["occurrence_id"],
+                            document_id,
+                            previous["review_json"],
+                            now,
+                        ),
                     )
-                    self._recalculate_occurrence_locked(previous["occurrence_id"], as_of or date.today())
+                    self._recalculate_occurrence_locked(
+                        previous["occurrence_id"], as_of or date.today()
+                    )
             conn.execute(
                 """INSERT INTO coverage_schedule_documents
                        (expectation_id, period_key, document_id, document_date, evidence_json, updated_at)

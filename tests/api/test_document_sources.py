@@ -3157,8 +3157,12 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         f"/api/series/{series['id']}/coverage-periods",
         params={"horizon_start": "2026-09-01", "as_of": "2026-10-31"},
     ).json()
-    assert next(item for item in refreshed if item["period_key"] == "2026-09")["period_document_ids"] == [1]
-    assert next(item for item in refreshed if item["period_key"] == "2026-10")["period_document_ids"] == [2]
+    assert next(item for item in refreshed if item["period_key"] == "2026-09")[
+        "period_document_ids"
+    ] == [1]
+    assert next(item for item in refreshed if item["period_key"] == "2026-10")[
+        "period_document_ids"
+    ] == [2]
 
 
 def test_series_suggestions_report_sampled_members_as_limited(
