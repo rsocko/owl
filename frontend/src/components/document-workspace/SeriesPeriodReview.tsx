@@ -474,7 +474,11 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
               : currentReviews ? 'Review any conflicts, then confirm the period match below.'
                 : 'Review the period evidence below.'}
       </p> : null}
-      {assignedPeriod ? <p>This document is assigned to {assignedPeriod.period_key} for this schedule.</p>
+      {assignedPeriod ? <p>
+        This document is assigned to {assignedPeriod.period_key} for this schedule.
+        {selected && selected.id !== assignedPeriod.id && assignedPeriod.fulfilled_document_id !== documentId
+          ? ` Unless you already confirmed it there, confirming ${selected.period_key} moves it.` : null}
+      </p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
       <div className="period-evidence">
