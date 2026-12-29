@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
@@ -91,6 +91,15 @@ vi.mock('../components/document-workspace/DocumentComparisonDialog', () => ({
     {suggestionIds?.includes(otherId) && onDismissSuggestion ? <button onClick={() => void onDismissSuggestion(otherId)}>Not in this period</button> : null}
   </div>,
 }));
+
+function LocationControls() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <div><output data-testid="location">{location.pathname}{location.search}</output>
+    <button onClick={() => navigate(-1)}>Browser back</button>
+    <button onClick={() => navigate(1)}>Browser forward</button>
+  </div>;
+}
 
 function setNamingSchedule(schedule: object, migrationReviewRequired = false) {
   mocks.series.mockResolvedValue([
@@ -674,10 +683,11 @@ describe('DocumentSeriesDetail', () => {
     await act(async () => resolveDocuments([
       { id: 1, title: 'January checking statement', created: '2026-01-31', tags: [] },
     ]));
-    expect(within(periodRows).getByText('January checking statement')).toBeInTheDocument();
-    expect(within(periodRows).getByText('Document #4 not found in this source')).toBeInTheDocument();
+    const refreshedRows = await screen.findByRole('list', { name: 'Period details' });
+    expect(await within(refreshedRows).findByText('January checking statement')).toBeInTheDocument();
+    expect(within(refreshedRows).getByText('Document #4 not found in this source')).toBeInTheDocument();
     expect(within(dialog).getByText('Document #4 not found in this source')).toBeInTheDocument();
-    expect(periodRows.querySelector('.series-period-thumb-placeholder')).not.toBeInTheDocument();
+    expect(refreshedRows.querySelector('.series-period-thumb-placeholder')).not.toBeInTheDocument();
     expect(dialog.querySelector('.series-period-thumb-placeholder')).not.toBeInTheDocument();
   });
 
@@ -754,6 +764,207 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByText('No confirmed document')).toBeInTheDocument();
     expect(screen.getByText('Potential match · not confirmed · #4')).toBeInTheDocument();
     expect(screen.queryByText('Current · February checking statement · Paperless #2')).not.toBeInTheDocument();
+  });
+
+  it('finds and opens an older period with assigned and suggested documents', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'Current statement', created: '2022-08-12', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'Possible statement', created: '2022-08-12', document_type: 'Statement', tags: [] },
+    ]);
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2022-08', schedule_status: 'confirmed', review_required: false }], candidates: [], pending: [] },
+      { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    const older = { id: 'old', period_key: '2022-08', series_name: 'Monthly', due_start: '2022-08-01', due_end: '2022-08-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
+    const current = { id: 'current', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'missing', period_document_ids: [] };
+    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) =>
+      start === '2021-01-01' || start === '2022-07-01' ? [older] : [current]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><LocationControls /><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
+    const link = await screen.findByRole('link', { name: '2022-08 · 2 documents' });
+    expect(link).toHaveAttribute('href', '/coverage/series/series-a?period=2022-08');
+    fireEvent.click(link);
+    expect(await screen.findByRole('button', { name: 'Inspect period 2022-08' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Show periods')).toHaveValue('multiple');
+    expect(screen.getByText('Possible match · not assigned · #2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Compare with #1' }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 1 with 2');
+    expect(screen.getByTestId('location')).toHaveTextContent('period=2022-08&period_due=2022-08-01&period_window=2022-07-01');
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+  });
+
+  it('loads moved members on demand to find possible overlaps', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);
+    mocks.documents.mockResolvedValue([{ id: 1, title: 'Current statement', created: '2022-08-12', document_type: 'Statement', tags: [] }]);
+    mocks.browseSeriesDocuments.mockImplementation(async (_seriesId: string, _page: number, options?: { documentIds?: number[] }) => {
+      const rows = [
+        { id: 1, title: 'Current statement', created: '2022-08-12', tags: [] },
+        { id: 2, title: 'Moved statement', created: '2022-08-12', tags: [] },
+      ].filter((row) => options?.documentIds?.includes(row.id) && (row.id !== 2 || options.documentIds.length === 1));
+      return { results: rows, count: rows.length, next_page: null, series_membership: { total: 2, matching: rows.length, unavailable: 0, revision: 3 } };
+    });
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2022-08', schedule_status: 'confirmed', review_required: false }], candidates: [], pending: [] },
+      { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    mocks.periods.mockResolvedValue([{ id: 'old', period_key: '2022-08', series_name: 'Monthly', due_start: '2022-08-01', due_end: '2022-08-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] }]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
+    expect(await screen.findByRole('link', { name: '2022-08 · 2 documents' })).toBeInTheDocument();
+    expect(mocks.browseSeriesDocuments).toHaveBeenCalledWith('series-a', 1, expect.objectContaining({ documentIds: [2] }));
+  });
+
+  it('reports incomplete comparison evidence and retries unavailable members', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: { status: 'confirmed', cadence: { frequency: 'monthly' } } }, original[1]]);
+    mocks.documents.mockResolvedValue([{ id: 1, title: 'Current statement', created: '2022-08-12', tags: [] }]);
+    let available = false;
+    mocks.browseSeriesDocuments.mockImplementation(async (_seriesId: string, _page: number, options?: { documentIds?: number[] }) => {
+      const rows = options?.documentIds?.length === 1 && options.documentIds[0] === 2
+        ? [available ? { id: 2, title: 'Moved statement', created: '2022-08-12', tags: [] } : { id: 2, series_member_unavailable: true }]
+        : [{ id: 1, title: 'Current statement', created: '2022-08-12', tags: [] }];
+      return { results: rows, count: rows.length, next_page: null, series_membership: { total: 2, matching: rows.length, unavailable: 0, revision: 3 } };
+    });
+    mocks.seriesAssignments.mockResolvedValue([
+      { document_id: 1, is_member: true, legacy_period: null, confirmed: [{ period_key: '2022-08', schedule_status: 'confirmed', review_required: false }], candidates: [], pending: [] },
+      { document_id: 2, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [] },
+    ]);
+    mocks.periods.mockResolvedValue([{ id: 'old', period_key: '2022-08', series_name: 'Monthly', due_start: '2022-08-01', due_end: '2022-08-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] }]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
+    expect(await screen.findByText(/Some member details are unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText('No periods with multiple documents found in the available evidence.')).not.toBeInTheDocument();
+    available = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry comparison evidence' }));
+    expect(await screen.findByRole('link', { name: '2022-08 · 2 documents' })).toBeInTheDocument();
+  });
+
+  it('filters by distinct documents rather than counting a repeated pending document twice', async () => {
+    mocks.periods.mockResolvedValue([
+      { id: 'single', period_key: '2026-01', series_name: 'Monthly', due_start: '2026-01-01', due_end: '2026-01-31', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 1, period_document_ids: [1] },
+      { id: 'multiple', period_key: '2026-02', series_name: 'Monthly', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, pending_document_id: 2, period_document_ids: [1] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const filter = await screen.findByRole('combobox', { name: 'Show periods' });
+    await screen.findByRole('button', { name: 'Inspect period 2026-02' });
+    fireEvent.change(filter, { target: { value: 'multiple' } });
+    expect(screen.getByRole('button', { name: 'Inspect period 2026-02' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Inspect period 2026-01' })).not.toBeInTheDocument();
+  });
+
+  it('explains when a historical comparison period can no longer be located', async () => {
+    mocks.seriesAssignments.mockResolvedValue([1, 2].map((id) => ({
+      document_id: id, is_member: true, legacy_period: null,
+      confirmed: [{ period_key: '2022-08', schedule_status: 'confirmed', review_required: false }],
+      candidates: [], pending: [],
+    })));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
+    fireEvent.click(await screen.findByRole('link', { name: '2022-08 · 2 documents' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Period 2022-08 is not available in the active coverage schedule.');
+    expect(screen.getByLabelText('Show periods')).toHaveValue('multiple');
+  });
+
+  it('restores linked periods and follows browser back and forward', async () => {
+    const older = { id: 'old', period_key: '2022-08', series_name: 'Monthly', due_start: '2022-08-01', due_end: '2022-08-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
+    const newer = { id: 'new', period_key: '2023-02', series_name: 'Monthly', due_start: '2023-02-01', due_end: '2023-02-28', state: 'fulfilled', fulfilled_document_id: 2, period_document_ids: [2] };
+    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) =>
+      start === '2022-07-01' ? [older] : start === '2023-01-01' ? [newer] : [older, newer]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a?period=2022-08&period_due=2022-08-01&source=review']}><LocationControls /><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const oldMarker = await screen.findByRole('button', { name: /2022-08, Received/ });
+    await waitFor(() => expect(oldMarker).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
+    const newMarker = await screen.findByRole('button', { name: /2023-02, Received/ });
+    fireEvent.click(newMarker);
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('source=review&period=2023-02&period_due=2023-02-01'));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('?source=review'));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /2022-08, Received/ })).toHaveAttribute('aria-pressed', 'true'));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser forward' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser forward' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /2023-02, Received/ })).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('reports an invalid period due date without navigating to a different window', async () => {
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a?period=2022-08&period_due=2022-02-30']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The linked period has an invalid due date.');
+  });
+
+  it('finds a period when its due date falls in the next coverage window', async () => {
+    const period = { id: 'june', period_key: '2022-06', series_name: 'Monthly', due_start: '2022-07-02', due_end: '2022-07-05', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
+    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) =>
+      start === '2022-01-01' ? [period] : []);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a?period=2022-06&period_due=2022-07-02']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const marker = await screen.findByRole('button', { name: /2022-06, Received/ });
+    await waitFor(() => expect(marker).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.queryByText(/not available in this coverage window/)).not.toBeInTheDocument();
+  });
+
+  it('links one-off comparison periods using their scheduled due date', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: {
+      status: 'confirmed', calendar_rule: { rule_type: 'one_off', occurrence_id: 'special-period', due_start: '2022-08-01', due_end: '2022-08-31' },
+    } }, original[1]]);
+    mocks.seriesAssignments.mockResolvedValue([1, 2].map((id) => ({
+      document_id: id, is_member: true, legacy_period: null,
+      confirmed: [{ period_key: 'special-period', schedule_status: 'confirmed', review_required: false }],
+      candidates: [], pending: [],
+    })));
+    const period = { id: 'one-off', period_key: 'special-period', series_name: 'One off', due_start: '2022-08-01', due_end: '2022-08-31', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1, 2] };
+    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) => start === '2022-07-01' ? [period] : []);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByText(/Find periods with multiple documents/));
+    const link = await screen.findByRole('link', { name: 'special-period · 2 documents' });
+    expect(link).toHaveAttribute('href', '/coverage/series/series-a?period=special-period&period_due=2022-08-01');
+    fireEvent.click(link);
+    expect(await screen.findByRole('button', { name: 'Inspect period special-period' })).toBeInTheDocument();
+  });
+
+  it('finds a period delayed by up to a year after its coverage window', async () => {
+    const period = { id: 'late', period_key: '2022-05', series_name: 'Monthly', due_start: '2023-05-01', due_end: '2023-05-05', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
+    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) =>
+      start === '2022-01-01' ? [period] : []);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a?period=2022-05&period_due=2023-05-01']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const marker = await screen.findByRole('button', { name: /2022-05, Received/ });
+    await waitFor(() => expect(marker).toHaveAttribute('aria-pressed', 'true'));
+  });
+
+  it('resolves tax-year links using the schedule offset rather than the label year', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], schedule: {
+      status: 'confirmed', calendar_rule: { rule_type: 'tax_year', expected_month: 4, tax_year_offset: -2 },
+    } }, original[1]]);
+    const period = { id: 'tax', period_key: '2022', series_name: 'Tax', due_start: '2024-04-01', due_end: '2024-04-30', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
+    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) => start === '2024-01-01' ? [period] : []);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a?period=2022']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const marker = await screen.findByRole('button', { name: /2022, Received/ });
+    await waitFor(() => expect(marker).toHaveAttribute('aria-pressed', 'true'));
   });
 
   it('suggests a monthly period from an unassigned member date without confirming it, then reviews and confirms in place', async () => {

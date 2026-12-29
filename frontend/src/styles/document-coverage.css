@@ -118,6 +118,10 @@
 .series-detail-navigation select, .series-timeline-filter select { padding: .5rem; color: var(--text); background: var(--card); border: 1px solid var(--border); border-radius: .4rem; font: inherit; }
 .series-timeline-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin-top: 1rem; }
 .series-timeline-filter { width: min(100%, 16rem); }
+.series-comparison-index { margin-top: .75rem; }
+.series-comparison-index summary { color: var(--accent); cursor: pointer; font-weight: 700; }
+.series-comparison-index p { color: var(--text-muted); line-height: 1.5; }
+.series-comparison-index ul { display: flex; flex-wrap: wrap; gap: .5rem; padding: 0; list-style: none; }
 .series-timeline-window { display: flex; }
 .series-timeline-window--earlier { justify-self: start; }
 .series-timeline-window--later { justify-self: end; }
