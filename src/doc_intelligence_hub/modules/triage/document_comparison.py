@@ -23,7 +23,21 @@ from doc_intelligence_hub.modules.ocr_quality.region_inspection import render_pa
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 3
 # Bump when the prompt or extracted fields change so saved analyses are re-run.
-PROMPT_VERSION = "3"
+PROMPT_VERSION = "4"
+
+
+def compare_ocr_text(first: str, second: str) -> str:
+    """Report only substantial exact text matches, without exposing document text."""
+    first_words = first.split()
+    second_words = second.split()
+    if any(
+        len(" ".join(words)) < 200
+        or len(words) < 30
+        or len({word.casefold() for word in words}) < 12
+        for words in (first_words, second_words)
+    ):
+        return "insufficient"
+    return "same" if first_words == second_words else "different"
 
 
 class VisualDetails(BaseModel):
@@ -40,6 +54,7 @@ class VisualComparison(BaseModel):
     model_config = ConfigDict(extra="forbid")
     assessment: Literal["possibly_same", "different", "uncertain"]
     duplicate_confidence: float | None = Field(default=None, ge=0, le=1)
+    image_match: Literal["identical", "different", "uncertain"] | None = None
     explanation: str = Field(max_length=1000)
     first: VisualDetails
     second: VisualDetails
@@ -147,7 +162,15 @@ def _render(pdf: bytes) -> tuple[list[bytes], int]:
 async def compare_previews(first: bytes, second: bytes) -> tuple[VisualComparison, list[int]]:
     first_images, first_count = await asyncio.to_thread(_render, first)
     second_images, second_count = await asyncio.to_thread(_render, second)
-    content = []
+    content = [
+        {
+            "type": "text",
+            "text": (
+                f"First document has {first_count} pages; second document has {second_count} pages. "
+                f"Up to the first {MAX_PAGES} pages of each are supplied."
+            ),
+        }
+    ]
     for label, images in (("First document", first_images), ("Second document", second_images)):
         for number, image in enumerate(images, 1):
             content.append({"type": "text", "text": f"{label}, page {number}."})
@@ -180,7 +203,16 @@ async def compare_previews(first: bytes, second: bytes) -> tuple[VisualCompariso
                                 "duplicate_confidence as your estimated confidence from 0 to 1 that the visible "
                                 "pages are the same document; otherwise use null. Do not treat this estimate "
                                 "as proof, and account for pages not shown. "
-                                "For each document extract the visible total amount "
+                                "Separately assess image_match: do the supplied page images appear visually "
+                                "identical in layout and all visible content, not merely similar extracted fields? "
+                                "Use identical only if every supplied corresponding page appears identical "
+                                "and the supplied page counts match, "
+                                "different if you see a difference, or uncertain if you cannot tell. This is "
+                                "a visual judgment, not a pixel-by-pixel verification. "
+                                "For each document extract the visible current total amount due, not a prior "
+                                "balance, previous payment, subtotal, or unrelated line item; use null if "
+                                "the meaning is ambiguous. Matching amounts alone do not establish that "
+                                "documents are duplicates. Extract the amount "
                                 "(digits only, no currency symbol), document date, payment due date (both "
                                 "YYYY-MM-DD), account number and invoice number, or null if not explicitly "
                                 "visible. In the explanation, do not call the documents first or second. "
