@@ -13,13 +13,19 @@ from fastapi import FastAPI
 
 from doc_intelligence_hub.api.app import HubSettings, create_app
 from doc_intelligence_hub.api.routers import investigations
+from doc_intelligence_hub.modules.triage import database as triage_database
 
 
 @pytest.fixture
 def setup_investigations(tmp_path, monkeypatch):
     database = tmp_path / "investigations.db"
     monkeypatch.setenv("OWL_INVESTIGATIONS_DB_PATH", str(database))
-    monkeypatch.setenv("OWL_INVESTIGATIONS_ENABLED", "true")
+    monkeypatch.setattr(
+        triage_database, "_db_url", f"sqlite:///{(tmp_path / 'triage.db').as_posix()}"
+    )
+    monkeypatch.setattr(triage_database, "_engine", None)
+    triage_database.init_db()
+    triage_database.set_triage_setting("investigations_enabled", "true")
     paperless = AsyncMock()
     documents = {
         1: {"id": 1, "title": "Primary"},
@@ -263,7 +269,7 @@ async def test_opt_in_and_explicit_provider_consent(setup_investigations, monkey
         assert (
             await client.post("/api/investigations", json={**body, "provider_consent": 1})
         ).status_code == 422
-        monkeypatch.delenv("OWL_INVESTIGATIONS_ENABLED")
+        triage_database.set_triage_setting("investigations_enabled", "false")
         disabled = await client.post("/api/investigations", json={**body, "provider_consent": True})
         assert disabled.status_code == 503
         assert disabled.headers["cache-control"] == "no-store"

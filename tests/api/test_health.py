@@ -92,17 +92,24 @@ class TestSettings:
         assert "llm_base_url" in data
         assert "llm_model" in data
         assert "write_to_paperless" in data
+        assert data["investigations_enabled"] is False
 
     def test_update_settings(self, client):
         resp = client.put(
             "/api/settings",
-            json={"llm_model": "phi3:mini", "write_to_paperless": True},
+            json={
+                "llm_model": "phi3:mini",
+                "write_to_paperless": True,
+                "investigations_enabled": True,
+            },
         )
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "ok"
         assert "llm_model" in data["changed"]
         assert "write_to_paperless" in data["changed"]
+        assert "investigations_enabled" in data["changed"]
+        assert client.get("/api/settings").json()["investigations_enabled"] is True
 
     def test_update_settings_empty_body(self, client):
         resp = client.put("/api/settings", json={})

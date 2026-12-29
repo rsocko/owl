@@ -69,8 +69,11 @@ function responseStatus(reason: unknown): number | undefined {
 
 function submissionErrorMessage(reason: unknown) {
   const status = responseStatus(reason);
-  if (status === 404 || status === 503) {
-    return `Investigations are unavailable on this server (${status}). Ask an administrator to enable OWL_INVESTIGATIONS_ENABLED=true or check server availability.`;
+  if (status === 503) {
+    return 'Investigations are disabled in OWL Settings or a required service is unavailable. Check Settings > Document investigations and the LLM/Paperless connections.';
+  }
+  if (status === 404) {
+    return 'Investigations are unavailable on this server. Check that the server is up to date.';
   }
   return errorMessage(reason);
 }

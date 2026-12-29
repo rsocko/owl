@@ -310,10 +310,12 @@ def _render_answer(text: str, approved_ids: set[int]) -> str:
 
 
 def _require_enabled() -> None:
-    if os.environ.get("OWL_INVESTIGATIONS_ENABLED", "").lower() != "true":
+    from doc_intelligence_hub.modules.triage.database import get_triage_setting
+
+    if get_triage_setting("investigations_enabled", "false") != "true":
         raise HTTPException(
             status_code=503,
-            detail="Document investigations are disabled",
+            detail="Document investigations are disabled. Enable them in Settings.",
             headers={"Cache-Control": "no-store"},
         )
 
