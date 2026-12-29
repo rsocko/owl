@@ -115,7 +115,7 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock },
+    documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 101, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
     coverage: { seriesPeriods: vi.fn().mockResolvedValue([]) },
     actionQueue: {
       status: statusMock,
@@ -1977,7 +1977,7 @@ describe('DocumentWorkspace actions mode', () => {
   });
 
   it('lets a duplicate candidate be explicitly added to a reviewed series instead', async () => {
-    const series = { id: 's1', name: 'Utility statements', document_ids: [202] };
+    const series = { id: 's1', name: 'Utility statements', document_ids: [] };
     seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
     addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [101, 202] });
     relationshipCandidatesMock.mockResolvedValue({
@@ -2002,6 +2002,7 @@ describe('DocumentWorkspace actions mode', () => {
     await waitFor(() => expect(type.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate'));
     fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
+    fireEvent.change(screen.getByLabelText('Recurring series for Prior bill'), { target: { value: 's1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101, 202]));
     expect(createRelationshipMock).not.toHaveBeenCalled();

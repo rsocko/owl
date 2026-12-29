@@ -517,7 +517,7 @@ export default function DocumentRelationshipsPanel({
       }
     })();
     return () => controller.abort();
-  }, [document.id, seriesReload, paymentEvidenceOnly]);
+  }, [document.id, seriesReload, paymentEvidenceOnly, refreshKey]);
 
   const related = useMemo(
     () => relationships.filter((relationship) => relationship.related_document),
@@ -615,13 +615,17 @@ export default function DocumentRelationshipsPanel({
       });
     return () => controller.abort();
   }, [displayedSeriesId, displayedSeriesRevision, document.id, recentSeriesReload]);
-  const suggestedCards: Array<{ candidate: RelationshipCandidate | null; duplicate?: DuplicateMatch }> = visibleSuggestions.map((candidate) => ({
+  const seriesMemberIds = new Set(seriesContext?.series.flatMap((series) => series.document_ids) ?? []);
+  const seriesMembershipUnavailable = seriesLoading || Boolean(seriesError);
+  const suggestedCards: Array<{ candidate: RelationshipCandidate | null; duplicate?: DuplicateMatch }> = (seriesMembershipUnavailable ? [] : visibleSuggestions)
+    .filter((candidate) => !seriesMemberIds.has(candidate.document.id)).map((candidate) => ({
     candidate,
     duplicate: duplicateMatches?.find((match) => match.document_id === candidate.document.id),
   }));
-  if (dismissed !== null) {
+  if (dismissed !== null && !seriesMembershipUnavailable) {
     for (const duplicate of duplicateMatches ?? []) {
       if (dismissed.includes(duplicate.document_id)
+        || seriesMemberIds.has(duplicate.document_id)
         || suggestedCards.some(({ candidate, duplicate: existing }) => (
           candidate?.document.id === duplicate.document_id || existing?.document_id === duplicate.document_id
         ))
@@ -1765,7 +1769,7 @@ export default function DocumentRelationshipsPanel({
           <summary className="intake-relationship-section-title">
             <Sparkles size={17} />
             <h4>Suggested</h4>
-            {!loading && dismissed !== null ? <span className="related-count">{suggestedCards.length}</span> : null}
+            {!loading && !seriesMembershipUnavailable && dismissed !== null ? <span className="related-count">{suggestedCards.length}</span> : null}
             <SuggestionHelp />
             <ChevronRight className="intake-suggestions-chevron" size={16} aria-hidden="true" />
           </summary>
@@ -1796,6 +1800,8 @@ export default function DocumentRelationshipsPanel({
             </div>
           ) : checkStopped ? <p role="status">Check stopped. Existing results are shown.</p> : null}
           {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
+          {seriesLoading ? <p role="status">Checking series membership…</p> : null}
+          {!seriesLoading && seriesError ? <p role="status">Suggestions are hidden until series membership is available. Retry in Recurring series.</p> : null}
           {!checking && (checkStopped || suggestionErrors.length > 0) ? (
             <Button size="sm" variant="ghost" onClick={() => void load()}>Check again</Button>
           ) : null}
@@ -1806,7 +1812,7 @@ export default function DocumentRelationshipsPanel({
             {filteredSuggestions.map(({ candidate, duplicate }) => candidateCard(candidate, true, duplicate))}
           </div>
           {suggestedCards.length && !filteredSuggestions.length ? <p role="status">No suggestions match these filters.</p> : null}
-          {!checking && !checkStopped && !suggestionErrors.length && !dismissalError && dismissed !== null && !suggestedCards.length ? <p>No suggestions found. Use Find related to search Paperless.</p> : null}
+          {!checking && !seriesMembershipUnavailable && !checkStopped && !suggestionErrors.length && !dismissalError && dismissed !== null && !suggestedCards.length ? <p>No suggestions found. Use Find related to search Paperless.</p> : null}
           {dismissed?.length ? (
             <div className="intake-dismissed-suggestions">
               <Button size="sm" variant="ghost" onClick={() => setShowDismissed((value) => !value)}>

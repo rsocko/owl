@@ -4,13 +4,13 @@ import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
 import RelationshipOperationNotices from './RelationshipOperationNotices';
 import { relationshipOperations } from '../lib/relationshipOperations';
 
-const { linked, candidates, create, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions } = vi.hoisted(() => ({
-  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(),
+const { linked, candidates, create, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions, seriesContext } = vi.hoisted(() => ({
+  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(), seriesContext: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({ endpoints: {
   intake: { documentRelationships: linked, relationshipCandidates: candidates,
     relationshipMetadata, relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions },
-  documentSources: { seriesContext: vi.fn().mockResolvedValue({ correspondent_id: null, series: [] }) },
+  documentSources: { seriesContext },
   relationships: { create },
   actionQueue: { reviewLegacyReceipt },
   documents: { thumbnailUrl: (id: number) => `/thumb/${id}`, previewUrl: (id: number) => `/preview/${id}` },
@@ -30,6 +30,7 @@ beforeEach(() => {
   candidates.mockResolvedValue({ candidates: [] });
   relationshipMetadata.mockResolvedValue({ amount: null });
   duplicateSuggestions.mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false });
+  seriesContext.mockResolvedValue({ correspondent_id: null, series: [] });
   create.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
 });
 afterEach(() => {
@@ -38,6 +39,46 @@ afterEach(() => {
 });
 
 describe('document relationship UX', () => {
+  it('waits for series membership before showing related suggestions', async () => {
+    let finish!: (value: unknown) => void;
+    seriesContext.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText('Checking series membership…')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Receipt 301' })).not.toBeInTheDocument();
+    await act(async () => finish({ correspondent_id: 1, series: [{ id: 's1', name: 'Statements', document_ids: [301] }] }));
+    expect(await screen.findByText('No suggestions found. Use Find related to search Paperless.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Receipt 301' })).not.toBeInTheDocument();
+  });
+
+  it('does not show unverified suggestions when series membership is unavailable', async () => {
+    seriesContext.mockRejectedValueOnce(new Error('Series offline'));
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText(/Suggestions are hidden until series membership is available/)).toBeInTheDocument();
+    expect(screen.getByText(/Series unavailable: Series offline/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Receipt 301' })).not.toBeInTheDocument();
+  });
+
+  it('hides existing series members from related and duplicate suggestions but keeps linked documents', async () => {
+    seriesContext.mockResolvedValue({
+      correspondent_id: 1,
+      series: [{ id: 's1', name: 'Statements', document_ids: [301, 302, 305] }],
+    });
+    candidates.mockResolvedValue({ candidates: [candidate(301), candidate(303)] });
+    linked.mockResolvedValue({ relationships: [relationship(305)] });
+    duplicateSuggestions.mockResolvedValue({
+      matches: [302, 304].map((id) => ({ document_id: id, title: `Copy ${id}`, document_date: '2026-01-01', reasons: ['Same content'], actions: [] })),
+      fetched_at: null, stale: false, limited: false,
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'View Receipt 303' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Copy 304' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Receipt 301' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Copy 302' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Receipt 305' })).toBeInTheDocument();
+  });
+
   it('uses the refreshed Paperless amount for linked receipt evidence', async () => {
     relationshipMetadata.mockResolvedValueOnce({ amount: 0 }).mockResolvedValueOnce({ amount: 30, currency: 'EUR' });
     const receipt = {
