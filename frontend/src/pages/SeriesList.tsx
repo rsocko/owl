@@ -9,29 +9,8 @@ import { needsScheduleReview, seriesHealth, useCorrespondentData } from '../lib/
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../lib/useSeriesAssignmentHistory';
 import { endpoints } from '../lib/api';
+import { documentDateRange, type DocumentDateLookup } from '../lib/seriesDocumentDates';
 import '../styles/correspondents.css';
-
-type DocumentLookup = { documents: Array<{ id: number; created: string | null }> } | { error: true };
-
-function documentDateRange(ids: number[], lookup: DocumentLookup | undefined): string {
-  if (!ids.length) return 'No documents';
-  if (!lookup) return 'Loading document dates…';
-  if ('error' in lookup) return 'Document dates unavailable';
-  const documents = new Map(lookup.documents.map((document) => [document.id, document]));
-  const dates = ids.flatMap((id) => {
-    const date = documents.get(id)?.created?.slice(0, 10);
-    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
-    const parsed = new Date(`${date}T00:00:00Z`);
-    return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date ? [date] : [];
-  }).sort();
-  if (!dates.length) return 'Document dates unavailable';
-  const format = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
-    month: 'short', year: 'numeric', timeZone: 'UTC',
-  });
-  const first = format(dates[0]);
-  const last = format(dates[dates.length - 1]);
-  return `Document dates: ${first === last ? first : `${first} – ${last}`}${dates.length < ids.length ? ' (incomplete)' : ''}`;
-}
 
 export default function SeriesList() {
   const { data, loading, error, coverageError, retry } = useCorrespondentData();
@@ -41,7 +20,7 @@ export default function SeriesList() {
   const [obligations, setObligations] = useState<Record<string, Record<string, string>> | null>(null);
   const [obligationError, setObligationError] = useState(false);
   const [obligationRevision, setObligationRevision] = useState(0);
-  const [documentLookups, setDocumentLookups] = useState<Record<number, DocumentLookup>>({});
+  const [documentLookups, setDocumentLookups] = useState<Record<number, DocumentDateLookup>>({});
   const [inventoryRevision, setInventoryRevision] = useState(0);
   const [acquisitionSources, setAcquisitionSources] = useState<AcquisitionSource[] | null>(null);
   const [acquisitionError, setAcquisitionError] = useState(false);
@@ -56,7 +35,7 @@ export default function SeriesList() {
     async function loadDocuments() {
       for (let index = 0; index < sourceIds.length && active; index += 4) {
         await Promise.all(sourceIds.slice(index, index + 4).map(async (id) => {
-          let result: DocumentLookup;
+          let result: DocumentDateLookup;
           try {
             result = { documents: await endpoints.documentSources.documentDates(id) };
           } catch {
