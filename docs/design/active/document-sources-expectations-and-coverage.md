@@ -118,13 +118,13 @@ matching and user input. LLM output is advisory and requires review; it must
 not automatically establish membership, account identity or period matches.
 
 The directory shows older correspondents by default, after more recent ones
-within each group. Correspondents explicitly marked no series expected are
-hidden by default but remain discoverable by filter. Correspondent review
+within each group. Correspondents explicitly marked no series expected or
+historical only are hidden by default but remain discoverable by filter. Correspondent review
 supports a note, revisit date, impact review and manual reopening. The Tyrion
 relationships view illustrates account and obligation review, source-only or
 multiple series links, deferral and no-relationship decisions.
 Waiting for more history leaves existing monitored schedules active; an explicit
-no-series-expected decision stops their monitoring after impact confirmation.
+no-series-expected or historical-only decision stops their monitoring after impact confirmation.
 
 The legacy All attention example defaults to actionable items; its Show filter also exposes the
 illustrative coverage states, including matched, late, upcoming, unmonitored
@@ -623,6 +623,7 @@ Every reviewed source receives one durable disposition:
 |---|---|---|
 | **Expectations configured** | One or more active expectations intentionally exist | Eligible expectations appear in Coverage |
 | **No series expected** | Documents from this source are one-off or recurrence is not meaningful | No source-level recurring review until evidence changes |
+| **Historical only** | Past documents may form a series, but no further documents are expected | Monitoring stops; no historical series is required |
 | **Waiting for more history** | Evidence is too sparse to make a durable decision | Revisit on a chosen date or material new evidence |
 | **Ignored or retired** | The source should not participate in active source intelligence | No analysis or monitoring until explicitly restored |
 
