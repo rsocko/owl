@@ -1142,7 +1142,9 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Select this page' }));
     expect(screen.getByText('25 selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
-    expect(await screen.findByText('Document #26 · unavailable')).toBeInTheDocument();
+    const unavailableRow = (await screen.findByText('Document #26 · unavailable')).closest('article');
+    expect(unavailableRow).not.toBeNull();
+    expect(within(unavailableRow!).getByText('Title status unknown')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Availability' }), { target: { value: 'unavailable' } });
     expect(await screen.findByText('1 matching · 26 total')).toBeInTheDocument();
     expect(screen.getByText('25 selected · 25 outside filters')).toBeInTheDocument();
@@ -1191,5 +1193,58 @@ describe('DocumentSeriesDetail', () => {
     expect(mocks.completeSeriesMigrationReview).toHaveBeenCalledWith('series-a');
     expect(mocks.addSeriesMembers).not.toHaveBeenCalled();
     expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes unavailable members from an outage and does not count unknown titles as clear', async () => {
+    mocks.documents.mockResolvedValue([]);
+    mocks.browseSeriesDocuments.mockResolvedValue({
+      results: [{ id: 1, series_member_unavailable: true }, { id: 2, series_member_unavailable: true }],
+      count: 2,
+      next_page: null,
+      series_metadata_unavailable: true,
+      series_metadata_error: { code: 'paperless_unavailable', message: 'Paperless metadata is temporarily unavailable.', retryable: true },
+      series_membership: { total: 2, matching: 2, unavailable: null, revision: 3 },
+    });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
+    expect(await screen.findByText('Paperless metadata is temporarily unavailable.')).toBeInTheDocument();
+    const heading = await screen.findByText('Document #1 · details unavailable');
+    const row = heading.closest('article');
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText('Availability unknown')).toBeInTheDocument();
+    expect(within(row!).getByText('Title status unknown')).toBeInTheDocument();
+    expect(within(row!).queryByText('Title clear')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Title review' }), { target: { value: 'clear' } });
+    expect(screen.getByText('0 matching · 2 total')).toBeInTheDocument();
+  });
+
+  it('resets Add pagination when toggling assigned documents while preserving selection', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...original[0], document_ids: [] }, { ...original[1], document_ids: [28] }]);
+    mocks.browseSeriesDocuments.mockResolvedValue({
+      results: [], count: 0, next_page: null,
+      series_membership: { total: 0, matching: 0, unavailable: 0, revision: 3 },
+    });
+    mocks.documents.mockResolvedValue(Array.from({ length: 28 }, (_, index) => ({
+      id: index + 1, title: `Candidate ${index + 1}`, created: '2026-01-31', document_type: 'Statement', tags: [],
+    })));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Add from correspondent' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), { target: { value: 'id' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Candidate 26' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Hide documents assigned to other series/ }));
+    expect(screen.getByText('Showing 1–25 of 28')).toBeInTheDocument();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Candidate 26' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Candidate 28' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Hide documents assigned to other series/ }));
+    expect(screen.getByText('Showing 1–25 of 27')).toBeInTheDocument();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
 });

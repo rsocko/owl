@@ -1564,7 +1564,7 @@ export default function DocumentSeriesDetail() {
         <DocumentBrowser contextual={{
           mode: 'members', series, allSeries, correspondentName, documents: detailDocuments,
           memberDetailsState: seriesBrowseError || seriesMetadataUnavailable ? 'error' : seriesBrowseLoading || seriesBrowseMembership === null ? 'loading' : 'ready',
-          memberUnavailableIds: new Set(seriesBrowseRows.filter((row) => row.series_member_unavailable).map((row) => row.id)),
+          memberUnavailableIds: new Set(seriesMetadataUnavailable ? [] : seriesBrowseRows.filter((row) => row.series_member_unavailable).map((row) => row.id)),
           assignments: assignments ?? [], titleFindings,
           titleReviewState: titleIndicatorError ? 'error' : titleIndicatorsLoaded ? 'ready' : 'loading',
           coveredEvidence, coveredDateStatus, coveredDateStatusError,

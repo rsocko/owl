@@ -184,7 +184,7 @@ export function SeriesDocumentBrowser({
       if (mode === 'members') {
         if (periodFilter !== 'all' && periodState !== periodFilter) return false;
         if (titleFilter === 'review' && titleReviewState === 'ready' && !titleFindings.has(row.id)) return false;
-        if (titleFilter === 'clear' && titleReviewState === 'ready' && titleFindings.has(row.id)) return false;
+        if (titleFilter === 'clear' && titleReviewState === 'ready' && (!document || titleFindings.has(row.id))) return false;
         if (memberDetailsState === 'ready' && availabilityFilter === 'available' && !document) return false;
         if (memberDetailsState === 'ready' && availabilityFilter === 'unavailable' && !memberUnavailableIds.has(row.id)) return false;
       } else {
@@ -271,7 +271,7 @@ export function SeriesDocumentBrowser({
         <option value="all">All documents</option><option value="available">Available</option><option value="unavailable">Unavailable</option>
       </select></label>
     </div> : <div className="series-document-browser-filters series-document-browser-filters--add">
-      <label className="series-document-browser-assigned"><input type="checkbox" checked={!showAssigned} onChange={(event) => setShowAssigned(!event.target.checked)} />
+      <label className="series-document-browser-assigned"><input type="checkbox" checked={!showAssigned} onChange={(event) => { setShowAssigned(!event.target.checked); setPageNumber(1); }} />
         Hide documents assigned to other series{showAssigned && assignedElsewhereCount ? ` (${assignedElsewhereCount} visible, disabled)` : ''}
       </label>
       <label>Document type<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPageNumber(1); }}>
@@ -325,7 +325,7 @@ export function SeriesDocumentBrowser({
         const state = assignmentState(assignment);
         const titleState = titleReviewState === 'error' ? 'Review unavailable'
           : titleReviewState === 'loading' ? 'Checking title review'
-            : titleFindings.has(row.id) ? 'Title review' : 'Title clear';
+            : titleFindings.has(row.id) ? 'Title review' : document ? 'Title clear' : 'Title status unknown';
         const evidence = coveredEvidence[row.id];
         const coveredStatus = coveredDateStatus[row.id];
         return <article className="series-document-browser-row" key={row.id}>
@@ -337,7 +337,7 @@ export function SeriesDocumentBrowser({
             onClick={() => onPreview(document)}><img src={endpoints.statements.documentThumb(String(row.id))} alt="" loading="lazy" />
           </button> : <span className="series-document-browser-thumb unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}
           <div className="series-document-browser-content">
-            <strong>{document?.title ?? `Document #${row.id} · unavailable`}</strong>
+            <strong>{row.title}</strong>
             <div className="series-document-browser-meta">
               <span>#{row.id}</span><span>{document?.created ? new Date(document.created).toLocaleDateString() : 'Date unavailable'}</span>
               {document?.document_type ? <span>{document.document_type}</span> : null}
