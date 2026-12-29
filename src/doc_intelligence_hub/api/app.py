@@ -26,6 +26,7 @@ from doc_intelligence_hub.api.routers import (
     analysis_invalidation,
     check_extraction,
     check_writeback,
+    correspondent_desk,
     covered_dates,
     dashboard,
     document_sources,
@@ -59,6 +60,7 @@ from doc_intelligence_hub.core.document_views import (
 )
 from doc_intelligence_hub.core.llm import get_llm_settings, validate_model_availability
 from doc_intelligence_hub.core.logging_config import configure_logging
+from doc_intelligence_hub.core.paths import default_statement_tracker_config
 from doc_intelligence_hub.core.scheduler import (
     DEFAULT_SCHEDULES,
     HubScheduler,
@@ -68,19 +70,7 @@ from doc_intelligence_hub.core.scheduler import (
 from doc_intelligence_hub.modules.statements.api import _STATIC_DIR as _STATEMENTS_STATIC_DIR
 from doc_intelligence_hub.modules.statements.config import load_config
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 _HUB_STATIC_DIR = Path(__file__).resolve().parent / "static"
-
-
-def _default_statement_tracker_config() -> str:
-    candidates = [
-        _PROJECT_ROOT / "config" / "config.docker.yaml",
-        _PROJECT_ROOT / "config" / "config.paperless.yaml",
-    ]
-    for candidate in candidates:
-        if candidate.exists():
-            return str(candidate)
-    return str(candidates[0])
 
 
 class HubSettings(BaseSettings):
@@ -88,7 +78,7 @@ class HubSettings(BaseSettings):
     paperless_browser_url: str | None = None
     paperless_token: str | None = None
     paperless_api_token: str | None = None
-    statement_tracker_config: str = Field(default_factory=_default_statement_tracker_config)
+    statement_tracker_config: str = Field(default_factory=default_statement_tracker_config)
     document_views_config: str | None = None
     write_to_paperless: bool = True
     # LLM settings (used by admin UI status display; actual LLM config lives in LLM_* env vars)
@@ -490,6 +480,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
     app.include_router(system.router)
     app.include_router(document_sources.router)
+    app.include_router(correspondent_desk.router)
     app.include_router(series_tag_projection.router)
     app.include_router(statements.router, prefix="/api/statements")
     app.include_router(eob.router)

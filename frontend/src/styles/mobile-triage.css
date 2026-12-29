@@ -1,6 +1,6 @@
 .mobile-triage {
   --triage-accent-ink: color-mix(in srgb, var(--text) 65%, var(--accent) 35%);
-  max-width: 46rem;
+  max-width: 68rem;
   margin: 0 auto;
   color: var(--text);
 }
@@ -16,7 +16,20 @@
 .mobile-triage-header p { margin: .2rem 0 1rem; color: #d3e3ed; }
 .mobile-triage-progress { display: flex; align-items: center; gap: .5rem; padding: .7rem .8rem; border-radius: 9px; background: #31536b; font-size: .85rem; font-weight: 650; }
 .mobile-triage-body { padding: 1.1rem; background: var(--bg); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 14px 14px; }
-.mobile-triage-scopes, .mobile-triage-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.mobile-triage-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.mobile-triage-body > section > h2, .mobile-triage-workspace-heading h2 { margin: 0; }
+.mobile-triage-categories { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin-top: 1rem; }
+.mobile-triage-categories button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .3rem .75rem; text-align: left; padding: 1rem; }
+.mobile-triage-categories button > span:not(.mobile-triage-category-count) { grid-column: 1 / -1; }
+.mobile-triage-categories button:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-hover, var(--card)); }
+.mobile-triage-categories button span { color: var(--text-muted); font-weight: 400; line-height: 1.4; }
+.mobile-triage-categories button .mobile-triage-category-count { grid-column: 2; grid-row: 1; font-weight: 650; font-variant-numeric: tabular-nums; }
+.mobile-triage-body > section > button + h2 { margin-top: .75rem; }
+.mobile-triage-workspace-heading { display: flex; justify-content: space-between; gap: 1rem; align-items: end; }
+.mobile-triage-workspace-heading h2 { margin-top: .65rem; }
+.mobile-triage-workspace-heading .mobile-triage-hint { max-width: 28rem; margin: 0; }
+.mobile-triage-controls { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; }
+.mobile-triage-controls label { flex: 1 1 12rem; }
 .mobile-triage button, .mobile-triage-primary {
   min-height: 44px;
   padding: .6rem .8rem;
@@ -30,12 +43,9 @@
 }
 .mobile-triage button:disabled { opacity: .55; cursor: not-allowed; }
 .mobile-triage button:focus-visible, .mobile-triage a:focus-visible, .mobile-triage select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.mobile-triage-scopes button[aria-pressed="true"], .mobile-triage button.mobile-triage-primary, .mobile-triage a.mobile-triage-primary { color: #fff; background: #176ba6; border-color: #176ba6; }
+.mobile-triage button.mobile-triage-primary, .mobile-triage a.mobile-triage-primary { color: #fff; background: #176ba6; border-color: #176ba6; }
 .mobile-triage a.mobile-triage-primary { display: flex; align-items: center; justify-content: center; text-decoration: none; }
 .mobile-triage-hint { color: var(--text-muted); font-size: .83rem; line-height: 1.45; }
-.mobile-triage-filters { display: flex; gap: .4rem; overflow-x: auto; padding: .1rem 0; }
-.mobile-triage-filters button { min-height: 40px; padding: .45rem .8rem; border-radius: 999px; white-space: nowrap; font-size: .8rem; }
-.mobile-triage-filters button[aria-pressed="true"] { border-color: var(--accent); color: var(--triage-accent-ink); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
 .mobile-triage-subtype { display: grid; gap: .35rem; margin-top: .55rem; font-size: .78rem; font-weight: 700; }
 .mobile-triage-subtype select { min-height: 44px; width: 100%; padding: .55rem .65rem; border: 1px solid var(--border); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; }
 .mobile-triage-count { margin: 1rem 0 .6rem; font-size: .8rem; font-weight: 700; color: var(--text-muted); }
@@ -73,4 +83,7 @@
   .mobile-triage { margin: -.5rem; }
   .mobile-triage-header { border-radius: 0; }
   .mobile-triage-body { padding: 1rem; border-radius: 0; }
+  .mobile-triage-categories { grid-template-columns: 1fr; }
+  .mobile-triage-workspace-heading { display: block; }
+  .mobile-triage-workspace-heading .mobile-triage-hint { margin-top: .5rem; }
 }

@@ -6,9 +6,12 @@ import CorrespondentRelationships from './CorrespondentRelationships';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn() }));
 const saveRelationship = vi.hoisted(() => vi.fn());
+const desk = vi.hoisted(() => ({ get: vi.fn(), exclusions: vi.fn(), markStandalone: vi.fn(), unmarkStandalone: vi.fn(), updateAction: vi.fn(), linkDocument: vi.fn(), unlinkDocument: vi.fn(), acquisitionSources: vi.fn() }));
 vi.mock('../lib/api', () => ({ ApiError: class extends Error { status = 500; }, endpoints: {
+  correspondentDesk: { get: desk.get, exclusions: desk.exclusions, markStandalone: desk.markStandalone, unmarkStandalone: desk.unmarkStandalone },
+  actionQueue: { updateAction: desk.updateAction, linkDocument: desk.linkDocument, unlinkDocument: desk.unlinkDocument },
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
-  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website, getSeriesAnalysis: mocks.getSeriesAnalysis },
+  documentSources: { list: mocks.list, series: mocks.series, seriesSuggestions: mocks.suggestions, addSeriesMembers: mocks.addMembers, documents: mocks.documents, activity: mocks.activity, externalSignals: mocks.signals, setExternalSignalRelationship: saveRelationship, setMetadata: mocks.setMetadata, paperlessSettings: mocks.paperlessSettings, updatePaperlessSettings: mocks.updatePaperlessSettings, get: mocks.getSource, seriesScheduleCoverageEligibility: mocks.eligibility, setDisposition: mocks.setDisposition, reopen: mocks.reopen, websiteLookupSettings: mocks.websiteSettings, websiteLookup: mocks.website,   getSeriesAnalysis: mocks.getSeriesAnalysis, acquisitionSources: desk.acquisitionSources },
   coverage: { list: mocks.coverage },
   sourceCategoryTags: { get: () => Promise.resolve({ tag_ids: [], tags: [], available: true, error: null }) },
   statements: { documentThumb: (id: string) => `/thumb/${id}`, documentPreview: (id: string) => `/preview/${id}` },
@@ -44,6 +47,10 @@ function account(id: string, display_hint: string, resolution = 'linked', series
 }
 beforeEach(() => {
   saveRelationship.mockReset().mockImplementation(async (id, body) => ({ ...body, signal_id: id }));
+  desk.get.mockReset().mockResolvedValue({ standalone_document_ids: [], amount_states: {} });
+  desk.exclusions.mockReset().mockResolvedValue([]);
+  desk.acquisitionSources.mockReset().mockResolvedValue([]);
+  for (const write of [desk.markStandalone, desk.unmarkStandalone, desk.updateAction, desk.linkDocument, desk.unlinkDocument]) write.mockReset().mockResolvedValue({});
   mocks.list.mockReset().mockResolvedValue([source]);
   mocks.series.mockReset().mockResolvedValue([series]);
   mocks.suggestions.mockReset().mockResolvedValue({ candidates: [], limited: false });
@@ -132,7 +139,7 @@ describe('Correspondent workspace', () => {
     expect(within(context).getByRole('region', { name: 'Tyrion relationships' })).toBeInTheDocument();
     expect(within(context).getByRole('region', { name: 'Latest activity' })).toBeInTheDocument();
 
-    const sections = ['Items needing attention', 'Series', 'Recent documents'].map((name) => screen.getByRole('region', { name }));
+    const sections = ['Items needing attention', 'Series', 'Loose documents'].map((name) => screen.getByRole('region', { name }));
     const readingOrder = [...sections, context];
     readingOrder.slice(1).forEach((section, index) => {
       expect(readingOrder[index].compareDocumentPosition(section)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
@@ -701,10 +708,11 @@ describe('Correspondent workspace', () => {
     expect(within(activity).getByText(/recorded matches do not complete an action/)).toBeVisible();
     expect(within(activity).getByText(/Document date is not necessarily the arrival date/)).toBeVisible();
     expect(within(activity).getByRole('link', { name: 'Review action' })).toHaveAttribute('href', '/actions/7');
-    const recent = screen.getByRole('region', { name: 'Recent documents' });
-    expect(within(recent).getByRole('link', { name: 'Possible payment · unconfirmed' })).toHaveAttribute('href', '/actions/7');
-    expect(within(recent).getByRole('link', { name: 'Recorded payment match' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
-    expect(within(recent).queryByText('PAID')).not.toBeInTheDocument();
+    const seriesPanel = screen.getByRole('region', { name: 'Series' });
+    const loose = screen.getByRole('region', { name: 'Loose documents' });
+    expect(within(seriesPanel).getByRole('link', { name: 'Possible payment · unconfirmed' })).toHaveAttribute('href', '/actions/7');
+    expect(within(loose).getByRole('link', { name: 'Recorded payment match' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
+    expect(screen.queryByText('Paid')).not.toBeInTheDocument();
     fireEvent.click(within(activity).getByRole('button', { name: 'View document #102 for recorded match' }));
     expect(screen.getByTitle('Preview of Unassigned notice')).toHaveAttribute('src', '/preview/102');
   });
@@ -731,16 +739,16 @@ describe('Correspondent workspace', () => {
       <Link to="/correspondents-home/2">Other correspondent</Link>
       <Routes><Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} /></Routes>
     </MemoryRouter>);
-    await screen.findByRole('button', { name: 'View First source document' });
+    await screen.findByRole('button', { name: /Preview First source document/ });
     await screen.findByRole('link', { name: 'First source action' });
     fireEvent.click(screen.getByRole('link', { name: 'Other correspondent' }));
     await screen.findByRole('heading', { name: 'Other Bank' });
     const overview = screen.getByRole('navigation', { name: 'Correspondent overview' });
     expect(within(overview).getByRole('link', { name: 'Loading Documents' })).toBeInTheDocument();
     const activity = screen.getByRole('region', { name: 'Latest activity' });
-    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByText('Loading recent documents…')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Loose documents' })).getByText('Loading recent documents…')).toBeInTheDocument();
     expect(within(activity).getByText('Loading action and payment evidence…')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: 'Recent documents' })).getByRole('status', { name: 'Loading recent documents…' }).querySelector('.skeleton-line')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Loose documents' })).getByRole('status', { name: 'Loading recent documents…' }).querySelector('.skeleton-line')).toBeInTheDocument();
     expect(within(activity).getByRole('status', { name: 'Loading action and payment evidence…' }).querySelector('.skeleton-line')).toBeInTheDocument();
     expect(within(activity).queryByText('First source action')).not.toBeInTheDocument();
     expect(within(activity).queryByText('View First source document')).not.toBeInTheDocument();
@@ -753,10 +761,10 @@ describe('Correspondent workspace', () => {
     const overview = screen.getByRole('navigation', { name: 'Correspondent overview' });
     expect(within(overview).getByRole('link', { name: /Documents/ })).toHaveAttribute('href', '/document-views?correspondent=1');
     expect(within(overview).getByText(/Oct 2026.*Nov 2026/)).toBeInTheDocument();
-    const recent = screen.getByRole('region', { name: 'Recent documents' });
-    expect(within(recent).getByRole('link', { name: 'View all documents' })).toHaveAttribute('href', '/document-views?correspondent=1');
-    expect(within(recent).getByText(/Statement/)).toBeInTheDocument();
-    expect(within(recent).getByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
+    const loose = screen.getByRole('region', { name: 'Loose documents' });
+    expect(within(loose).getByRole('link', { name: 'View all documents' })).toHaveAttribute('href', '/document-views?correspondent=1');
+    const seriesPanel = screen.getByRole('region', { name: 'Series' });
+    expect(within(seriesPanel).getByRole('link', { name: 'Checking' })).toHaveAttribute('href', '/coverage/series/s1');
     expect(screen.getByText(/1 of 1 series monitored/)).toBeInTheDocument();
   });
 
@@ -772,9 +780,44 @@ describe('Correspondent workspace', () => {
     expect(await within(attention).findByText('Possible payment')).toBeInTheDocument();
     expect(within(attention).getByText(/Unconfirmed/)).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
-    const recent = screen.getByRole('region', { name: 'Recent documents' });
-    expect(await within(recent).findByRole('link', { name: 'Possible payment · unconfirmed' })).toHaveAttribute('href', '/actions/7');
+    const seriesPanel = screen.getByRole('region', { name: 'Series' });
+    expect(await within(seriesPanel).findByRole('link', { name: 'Possible payment · unconfirmed' })).toHaveAttribute('href', '/actions/7');
     expect(mocks.post).not.toHaveBeenCalled();
+  });
+
+  it('marks a bill paid only when asked, and can undo it', async () => {
+    mocks.activity.mockResolvedValue({
+      action: null, completed_action: null, possible_payment: null, recorded_payment: null,
+      pending_actions: [{ action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', urgency: 'HIGH', due_date: null }],
+      bills: [{ action_id: 7, document_id: 101, title: 'Pay bill', status: 'pending', due_date: null, amount: 40, currency: 'USD', completed_at: null, receipt_document_ids: [] }],
+    });
+    renderWorkspace();
+    const mark = await screen.findByRole('button', { name: 'Mark paid: Pay bill' });
+    expect(desk.updateAction).not.toHaveBeenCalled();
+    fireEvent.click(mark);
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await screen.findByText('Undone.');
+    expect(desk.updateAction.mock.calls).toEqual([['7', { status: 'completed' }], ['7', { status: 'pending' }]]);
+  });
+
+  it('pages loose documents and links a receipt without completing the bill', async () => {
+    mocks.documents.mockResolvedValue(Array.from({ length: 8 }, (_, index) => ({
+      id: 200 + index, title: `Payment receipt ${index + 1}`, created: `2026-10-0${9 - index}`, document_type: 'Receipt', tags: [],
+    })));
+    mocks.activity.mockResolvedValue({
+      action: null, completed_action: null, possible_payment: null, recorded_payment: null,
+      bills: [{ action_id: 7, document_id: 101, title: 'Pay bill', status: 'pending', due_date: null, amount: 40, currency: 'USD', completed_at: null, receipt_document_ids: [] }],
+    });
+    renderWorkspace();
+    const loose = await screen.findByRole('region', { name: 'Loose documents' });
+    expect(await within(loose).findByText('1–6 of 8')).toBeInTheDocument();
+    expect(within(loose).queryByText('Payment receipt 7')).not.toBeInTheDocument();
+    fireEvent.click(within(loose).getByRole('button', { name: 'Next' }));
+    expect(within(loose).getByText('Payment receipt 7')).toBeInTheDocument();
+    fireEvent.click(await within(loose).findByRole('button', { name: 'Link Payment receipt 7 to a bill' }));
+    fireEvent.click(within(loose).getByRole('button', { name: 'Link receipt' }));
+    await waitFor(() => expect(desk.linkDocument).toHaveBeenCalledWith('7', 206));
+    expect(desk.updateAction).not.toHaveBeenCalled();
   });
 
   it('surfaces the latest pending action and does not duplicate its possible payment', async () => {

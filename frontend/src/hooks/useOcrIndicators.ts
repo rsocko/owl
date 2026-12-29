@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
-import { ocrNeedsAttention } from './useOcrSummary';
+import { ocrNeedsAttention, type OcrDocumentIndicator } from './useOcrSummary';
 
 export function useOcrIndicators(documentIds: number[]) {
   const [attention, setAttention] = useState<Set<number>>(new Set());
@@ -11,21 +11,20 @@ export function useOcrIndicators(documentIds: number[]) {
   useEffect(() => {
     let active = true;
     const ids = JSON.parse(idsKey) as number[];
-    const updated = new Map<number, boolean>();
+    const updated = new Map<number, OcrDocumentIndicator>();
+    setAttention(new Set());
     const onAssessmentUpdated = (event: Event) => {
-      const assessment = (event as CustomEvent<import('./useOcrSummary').OcrIndicatorAssessment>).detail;
+      const assessment = (event as CustomEvent<OcrDocumentIndicator>).detail;
       if (!ids.includes(assessment.document_id)) return;
-      const needsAttention = ocrNeedsAttention(assessment);
-      updated.set(assessment.document_id, needsAttention);
+      updated.set(assessment.document_id, assessment);
       setAttention((current) => {
         const next = new Set(current);
-        if (needsAttention) next.add(assessment.document_id);
+        if (ocrNeedsAttention(assessment) && !assessment.review_cleared) next.add(assessment.document_id);
         else next.delete(assessment.document_id);
         return next;
       });
     };
     window.addEventListener('owl-ocr-assessment-updated', onAssessmentUpdated);
-    setAttention(new Set());
     setError(false);
     if (ids.length) {
       const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) =>
@@ -33,11 +32,17 @@ export function useOcrIndicators(documentIds: number[]) {
       void Promise.all(batches.map((batch) => endpoints.ocrQuality.indicators(batch)))
         .then((responses) => {
           if (active) {
-            const next = new Set(responses.flatMap((response) =>
-              response.assessments.filter(ocrNeedsAttention).map((assessment) => assessment.document_id)));
-            updated.forEach((needsAttention, id) => {
-              if (needsAttention) next.add(id);
-              else next.delete(id);
+            const assessments = responses.flatMap((response) =>
+              response.assessments as OcrDocumentIndicator[]);
+            const next = new Set<number>();
+            assessments.forEach((assessment) => {
+              if (ocrNeedsAttention(assessment) && !assessment.review_cleared) {
+                next.add(assessment.document_id);
+              }
+            });
+            updated.forEach((assessment, id) => {
+              if (assessment.review_cleared) next.delete(id);
+              else if (ocrNeedsAttention(assessment)) next.add(id);
             });
             setAttention(next);
           }
@@ -50,5 +55,9 @@ export function useOcrIndicators(documentIds: number[]) {
     };
   }, [idsKey, revision]);
 
-  return { attention, error, retry: () => setRevision((value) => value + 1) };
+  return {
+    attention,
+    error,
+    retry: () => setRevision((value) => value + 1),
+  };
 }

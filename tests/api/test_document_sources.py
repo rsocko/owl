@@ -721,6 +721,110 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
     ]
     assert activity["recorded_payment"]["source"] == "document_payment_check"
     assert activity["recorded_payment"]["status"] == "posted"
+    assert [bill["action_id"] for bill in activity["bills"]] == [1]
+    assert activity["bills"][0]["receipt_document_ids"] == []
+
+
+def test_source_activity_bills_list_only_included_receipts(client, app, mock_paperless, tmp_path):
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        Obligation,
+        ObligationDocument,
+        get_session,
+    )
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": document_id, "correspondent": 42} for document_id in (101, 102, 103)
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    with get_session() as db:
+        db.add(Obligation(id="obligation", currency="USD"))
+        db.add(
+            Action(
+                id=1,
+                document_id=101,
+                document_title="Bill",
+                title="Pay bill",
+                action_type="PAY",
+                status="completed",
+                amount=12.5,
+                obligation_id="obligation",
+            )
+        )
+        db.add_all(
+            [
+                ObligationDocument(
+                    obligation_id="obligation",
+                    document_id=document_id,
+                    role=role,
+                    excluded=excluded,
+                )
+                for document_id, role, excluded in (
+                    (101, "bill", False),
+                    (102, "receipt", False),
+                    (103, "receipt", True),
+                )
+            ]
+        )
+        db.commit()
+
+    bill = client.get("/api/sources/42/activity").json()["bills"][0]
+
+    assert (bill["status"], bill["amount"], bill["currency"]) == ("completed", 12.5, "USD")
+    assert bill["receipt_document_ids"] == [102]
+
+
+def test_desk_state_persists_standalone_documents_per_source(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+
+    assert client.put("/api/sources/42/standalone-documents/101").status_code == 204
+    assert client.put("/api/sources/42/standalone-documents/101").status_code == 204
+    assert client.get("/api/sources/42/desk").json()["standalone_document_ids"] == [101]
+    assert client.delete("/api/sources/42/standalone-documents/101").status_code == 204
+    assert client.get("/api/sources/42/desk").json()["standalone_document_ids"] == []
+    assert client.put("/api/sources/999/standalone-documents/101").status_code == 404
+
+
+def test_desk_state_reports_which_documents_were_read(client, app, mock_paperless, tmp_path):
+    import json
+    from datetime import datetime
+
+    from doc_intelligence_hub.modules.triage.database import (
+        MetadataExtractionRun,
+        get_session,
+        init_db,
+    )
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    init_db()
+    amount = {"fields": [{"field_name": "document_amount", "proposed_value": 5}]}
+    with get_session() as db:
+        for document_id, correspondent_id, status, result in (
+            (101, 42, "succeeded", amount),
+            (102, 42, "no_suggestions", {"fields": []}),
+            (103, 42, "failed", None),
+            (104, 99, "succeeded", amount),
+        ):
+            db.merge(
+                MetadataExtractionRun(
+                    document_id=document_id,
+                    correspondent_id=correspondent_id,
+                    status=status,
+                    attempted_at=datetime(2026, 1, 1),
+                    result_json=json.dumps(result) if result else None,
+                )
+            )
+        db.commit()
+
+    states = client.get("/api/sources/42/desk").json()["amount_states"]
+
+    assert states == {"101": "suggested", "102": "none"}
 
 
 def test_source_activity_surfaces_paperless_failure(client, app, mock_paperless, tmp_path):

@@ -161,11 +161,12 @@ OWL stores its operational data in a Docker volume:
 
 ```yaml
 volumes:
-  hub-data:
-    name: doc-intelligence-data
+  owl-data:
 ```
 
-This volume is mounted at `/app/data` inside the container and holds statement tracking databases, discovery caches, and run history. Back it up alongside your Paperless data.
+This volume is mounted at `/app/data` inside the container and holds the SQLite databases, discovery caches, run history, and the retention policy saved in Settings. Back it up alongside your Paperless data. Docker prefixes the volume name with the Compose project name (for example `owl_owl-data`).
+
+If you previously used the `doc-intelligence-data` volume, stop the stack and copy its contents into the new volume before starting again.
 
 ---
 

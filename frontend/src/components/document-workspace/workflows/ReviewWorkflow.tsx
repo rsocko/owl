@@ -507,6 +507,7 @@ export default function ReviewWorkflow() {
   );
   const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
     ? itemDocumentId(selectedItem) : null);
+  const reloadOcrSummary = ocrSummary.reload;
   const detectedActionCorrection = useMemo(
     () => actionCorrectionDraft(selectedItem),
     [selectedItem],
@@ -804,6 +805,7 @@ export default function ReviewWorkflow() {
         review_state?: string;
         reason?: string;
       };
+      if (action === 'mark_reviewed') reloadOcrSummary();
       const isActionClassification = items.find((item) => item.id === itemId)?.item_type === 'action_classification';
       const remainsInReview = isActionClassification && result.action_ready === false;
       setToast({
@@ -827,7 +829,7 @@ export default function ReviewWorkflow() {
     } finally {
       setBusyAction(null);
     }
-  }, [items, loadData]);
+  }, [items, loadData, reloadOcrSummary]);
 
   const correctActionClassification = async (itemId: string) => {
     if (!actionCorrection) return;
@@ -1635,7 +1637,11 @@ export default function ReviewWorkflow() {
                     /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
-                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} state={ocrSummary} />
+                    <DocumentOcrTab
+                      documentId={itemDocumentId(selectedItem) as number}
+                      state={ocrSummary}
+                      onReviewMarked={() => void loadData()}
+                    />
                   ) : null}
                   {documentTab === 'related' && itemDocumentId(selectedItem) ? (
                     <ReviewRelatedTab item={selectedItem} documentId={itemDocumentId(selectedItem) as number}

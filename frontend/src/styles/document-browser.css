@@ -351,14 +351,6 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
 .browser-detail-navigation-warning :focus-visible, .browser-detail-navigation-notice :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .app-main:has(> .browse-document-detail) { max-width: none; }
 .browse-document-detail { display: flex; flex-direction: column; min-width: 0; height: max(42rem, calc(100dvh - var(--topnav-height) - 40px)); }
-.browse-configured-fields { padding: .75rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface-hover); }
-.browse-configured-fields h2 { margin: 0 0 .5rem; font-size: .9rem; }
-.browse-configured-fields dl { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: 0; }
-.browse-configured-fields dl div { display: flex; gap: .35rem; font-size: .8rem; }
-.browse-configured-fields dt { color: var(--text-muted); font-weight: 600; }
-.browse-configured-fields dd { margin: 0; }
-.browse-configured-fields-group { margin-top: .8rem; }
-.browse-configured-fields-group h3 { margin: 0 0 .35rem; font-size: inherit; font-weight: 700; }
 @container (max-width: 560px) {
   .browse-document-detail--embedded .document-workspace-frame-header { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
   .browse-document-detail--embedded .document-workspace-frame-metadata { grid-column: auto; grid-row: auto; grid-template-columns: repeat(3, minmax(0, 1fr)); }

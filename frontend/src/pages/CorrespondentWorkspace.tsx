@@ -7,67 +7,30 @@ import CorrespondentActivity from '../components/CorrespondentActivity';
 import UnassignedDocuments from '../components/UnassignedDocuments';
 import CorrespondentSettings from '../components/CorrespondentSettings';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
-import { SeriesIcon } from '../components/SeriesIcon';
+import { useCurrencySettings } from '../components/CurrencySettings';
+import MetadataOnlyBatchExtraction from '../components/MetadataOnlyBatchExtraction';
+import AmountsView from '../components/correspondent-desk/AmountsView';
+import LoosePanel, { type LooseFilter } from '../components/correspondent-desk/LoosePanel';
+import SeriesDesk from '../components/correspondent-desk/SeriesDesk';
+import type { DeskContext } from '../components/correspondent-desk/DocumentMarks';
+import { isOpenBill, isReceipt, money, statementDirective } from '../components/correspondent-desk/model';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import AsyncKpiValue from '../components/AsyncKpiValue';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { Button } from '../components/ui';
 import { endpoints } from '../lib/api';
-import { formatDate, humanize, matchingAlgorithms, type CorrespondentActivity as Activity, type CoverageOccurrence, type DocumentSeries, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
-import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
+import { formatDate, humanize, matchingAlgorithms, type AcquisitionSource, type ActivityBill, type CorrespondentActivity as Activity, type CorrespondentDesk, type CoverageOccurrence, type DocumentSource, type ExternalSignal, type PaperlessCorrespondentSettings, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
+import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { accountSeriesSetupTarget, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import { Status } from './Correspondents';
 import '../styles/correspondents.css';
+import '../styles/correspondent-desk.css';
+
+const viewLabels = { desk: 'Desk', ledger: 'Ledger', amounts: 'Amounts' } as const;
 
 function occurrenceLink(item: CoverageOccurrence) {
   return `/coverage?occurrence=${encodeURIComponent(item.id)}`;
-}
-
-function SeriesBlock({ source, series, occurrences, coverageError, coverageLoading, documents, onPreview }: {
-  source: DocumentSource;
-  series: DocumentSeries;
-  occurrences: CoverageOccurrence[];
-  coverageError: string | null;
-  coverageLoading: boolean;
-  documents: SourceDocument[];
-  onPreview: (document: SourceDocument) => void;
-}) {
-  const latest = documents.find((document) => series.document_ids.includes(document.id));
-  return <article className="correspondent-series-block">
-    <div className="correspondent-series-heading">
-      <div><h3><SeriesIcon series={series} />{' '}<Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></h3><p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p></div>
-    </div>
-    <div className="correspondents-series-health">{seriesHealth(source, series, occurrences, coverageError, coverageLoading).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
-    {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
-    <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}`}>Coverage periods</Link> · <Link to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></p>
-  </article>;
-}
-
-function RecentDocumentTiles({ documents, series, activity, onPreview }: {
-  documents: SourceDocument[];
-  series: DocumentSeries[];
-  activity: Activity | null;
-  onPreview: (document: SourceDocument) => void;
-}) {
-  return <div className="correspondent-recent-tiles">{documents.map((document) => {
-    const memberships = series.filter((item) => item.document_ids.includes(document.id));
-    const possible = activity?.payment_reviews?.find((item) => item.document_id === document.id)
-      ?? (activity?.possible_payment?.document_id === document.id ? activity.possible_payment : null);
-    const recorded = activity?.recorded_payment?.document_id === document.id ? activity.recorded_payment : null;
-    return <article className="correspondent-recent-tile" key={document.id}>
-      <button type="button" className="correspondent-recent-preview" aria-label={`View ${document.title}`} onClick={() => onPreview(document)}>
-        <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
-        <strong>{document.title}</strong>
-      </button>
-      <div className="correspondent-recent-meta">
-        <span>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</span>
-        {memberships.map((item) => <Link key={item.id} to={`/coverage/series/${encodeURIComponent(item.id)}`}>{item.name}</Link>)}
-        {possible ? <Link to={possible.action_id != null ? `/actions/${possible.action_id}` : `/document-views/${document.id}?reviewPayment=1`}>Possible payment · unconfirmed</Link> : null}
-        {recorded ? <Link to={recorded.action_id != null ? `/actions/${recorded.action_id}` : `/document-views/${document.id}?reviewPayment=1`}>Recorded payment match</Link> : null}
-      </div>
-    </article>;
-  })}</div>;
 }
 
 function documentDateRange(documents: SourceDocument[]) {
@@ -151,6 +114,92 @@ export default function CorrespondentWorkspace() {
   const [suggestionRequest, setSuggestionRequest] = useState<{ sourceId: number; suggestion: SeriesAnalysisResult['suggestions'][number] } | null>(null);
   const source = data?.sources.find((item) => item.correspondent_id === sourceId);
   const loadedSourceId = source?.correspondent_id;
+  const { defaultCurrency } = useCurrencySettings();
+  const [view, setView] = useState<keyof typeof viewLabels>('desk');
+  const [showAmounts, setShowAmounts] = useState(true);
+  const [deskState, setDeskState] = useState<{ sourceId: number; desk: CorrespondentDesk | null; excluded: number[]; acquisitionSources: AcquisitionSource[]; error: boolean } | null>(null);
+  const [deskRevision, setDeskRevision] = useState(0);
+  const [activityRefresh, setActivityRefresh] = useState(0);
+  const [looseFilter, setLooseFilter] = useState<LooseFilter>('all');
+  const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
+  const [readIds, setReadIds] = useState<number[] | null>(null);
+  const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<unknown> } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [justPaid, setJustPaid] = useState<number | null>(null);
+
+  useEffect(() => {
+    setLooseFilter('all');
+    setFocus(null);
+    setReadIds(null);
+    setNotice(null);
+    setJustPaid(null);
+  }, [sourceId]);
+
+  useEffect(() => {
+    if (!loadedSourceId) return undefined;
+    let active = true;
+    void Promise.allSettled([
+      endpoints.correspondentDesk.get(loadedSourceId),
+      endpoints.correspondentDesk.exclusions(loadedSourceId),
+      endpoints.documentSources.acquisitionSources(),
+    ]).then(([desk, exclusions, acquisition]) => {
+      if (!active) return;
+      setDeskState({
+        sourceId: loadedSourceId,
+        desk: desk.status === 'fulfilled' ? desk.value ?? null : null,
+        excluded: exclusions.status === 'fulfilled' ? (exclusions.value ?? []).map((item) => item.document_id) : [],
+        acquisitionSources: acquisition.status === 'fulfilled' ? (acquisition.value as AcquisitionSource[] | undefined) ?? [] : [],
+        error: desk.status === 'rejected',
+      });
+    });
+    return () => { active = false; };
+  }, [loadedSourceId, deskRevision]);
+
+  async function change(run: () => Promise<unknown>, success: { text: string; undo?: () => Promise<unknown> }, failure: string) {
+    setBusy(true);
+    try {
+      await run();
+      setNotice(success);
+      return true;
+    } catch (reason) {
+      setNotice({ text: `${failure} ${reason instanceof Error ? reason.message : ''}`.trim() });
+      return false;
+    } finally {
+      setActivityRefresh((value) => value + 1);
+      setDeskRevision((value) => value + 1);
+      setBusy(false);
+    }
+  }
+
+  async function complete(actionId: number, title: string, previousStatus: string, paid: boolean) {
+    const done = await change(() => endpoints.actionQueue.updateAction(String(actionId), { status: 'completed' }), {
+      text: `Marked ${paid ? 'paid' : 'done'}: ${title}.`,
+      undo: () => endpoints.actionQueue.updateAction(String(actionId), { status: previousStatus }),
+    }, `Could not mark ${title} ${paid ? 'paid' : 'done'}.`);
+    if (done && paid) setJustPaid(actionId);
+  }
+
+  function undo() {
+    const run = notice?.undo;
+    if (!run) return;
+    setJustPaid(null);
+    void change(run, { text: 'Undone.' }, 'Could not undo.');
+  }
+
+  function linkReceipt(bill: ActivityBill, receipt: SourceDocument) {
+    void change(() => endpoints.actionQueue.linkDocument(String(bill.action_id), receipt.id), {
+      text: `Linked ${receipt.title} to ${bill.title}. The bill's status did not change.`,
+      undo: () => endpoints.actionQueue.unlinkDocument(String(bill.action_id), receipt.id),
+    }, 'Could not link the receipt.');
+  }
+
+  function setStandalone(document: SourceDocument, value: boolean) {
+    const mark = () => endpoints.correspondentDesk.markStandalone(sourceId, document.id);
+    const unmark = () => endpoints.correspondentDesk.unmarkStandalone(sourceId, document.id);
+    void change(value ? mark : unmark, value
+      ? { text: `${document.title} marked standalone.`, undo: unmark }
+      : { text: `${document.title} is back in receipts to match.`, undo: mark }, 'Could not update this document.');
+  }
   const jumpTo = (event: MouseEvent<HTMLAnchorElement>, id: string) => {
     event.preventDefault();
     window.requestAnimationFrame(() => scrollToSection(id, 'smooth'));
@@ -260,8 +309,13 @@ export default function CorrespondentWorkspace() {
   const latestAction = activityState?.sourceId === sourceId ? activityState.activity?.action : null;
   const activity = activityState?.sourceId === sourceId ? activityState.activity : null;
   const payments = activity?.payment_reviews ?? (possiblePayment ? [{ action_id: possiblePayment.action_id, document_id: possiblePayment.document_id, candidate_count: 1 }] : []);
-  const actions = activity?.pending_actions ?? (latestAction?.status === 'pending' ? [{ ...latestAction, urgency: null, due_date: null }] : []);
+  const bills = activity?.bills ?? [];
+  const openBills = new Map(bills.filter(isOpenBill).map((bill) => [bill.action_id, bill]));
+  const pendingActions = activity?.pending_actions ?? (latestAction?.status === 'pending' ? [{ ...latestAction, urgency: null, due_date: null }] : []);
   const paymentActionIds = new Set(payments.map((item) => item.action_id).filter((id): id is number => id !== null));
+  const listedActionIds = new Set(pendingActions.map((item) => item.action_id));
+  const actions = [...pendingActions, ...[...openBills.values()].filter((bill) => !listedActionIds.has(bill.action_id))
+    .map((bill) => ({ action_id: bill.action_id, document_id: bill.document_id, title: bill.title, action_type: 'PAY', status: bill.status, urgency: null, due_date: bill.due_date, observed_at: null as unknown as string }))];
   const standaloneActions = actions.filter((item) => !paymentActionIds.has(item.action_id));
   const today = new Date();
   const dateKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
@@ -277,6 +331,28 @@ export default function CorrespondentWorkspace() {
   const unresolvedSignals = currentSignals?.signals?.filter((signal) => signal.active && signal.relationship?.resolution === 'unresolved') ?? [];
   const currentAnalysis = analysisState?.sourceId === sourceId ? analysisState : null;
   const seriesSuggestions = currentAnalysis?.result?.suggestions ?? [];
+  const currentDesk = deskState?.sourceId === sourceId ? deskState : null;
+  const acquisitionSources = currentDesk?.acquisitionSources ?? [];
+  const documentMap = new Map(currentDocuments.map((document) => [document.id, document]));
+  const memberIds = new Set(series.flatMap((item) => item.document_ids));
+  const receiptIds = new Set(bills.flatMap((bill) => bill.receipt_document_ids));
+  const looseDocuments = currentDocuments.filter((document) => !memberIds.has(document.id) && !receiptIds.has(document.id));
+  const standaloneIds = new Set(currentDesk?.desk?.standalone_document_ids ?? []);
+  const excludedIds = new Set(currentDesk?.excluded ?? []);
+  const unmatchedReceipts = looseDocuments.filter((document) => isReceipt(document) && !standaloneIds.has(document.id) && !excludedIds.has(document.id));
+  const deskContext: DeskContext = {
+    documents: documentMap, bills, activity, desk: currentDesk?.desk ?? null, defaultCurrency, showAmounts, justPaid, acquisitionSources,
+    onPreview: setPreview,
+    onFocusTodo: (itemId) => {
+      const payment = itemId.replace(/^action:/, 'payment:');
+      const id = attentionItems.some((item) => item.id === itemId) ? itemId : payment;
+      setFocus((current) => ({ id, nonce: (current?.nonce ?? 0) + 1 }));
+    },
+  };
+  const showLoose = (filter: LooseFilter) => {
+    setLooseFilter(filter);
+    window.requestAnimationFrame(() => scrollToSection('correspondent-loose', 'smooth'));
+  };
   const renderEvidence = (samples: SourceDocument[], status: string) => samples.length ? <details className="correspondent-attention-evidence">
     <summary>Preview evidence ({samples.length})</summary>
     <SourceDocumentList documents={samples} onPreview={setPreview} getStatus={() => status} />
@@ -286,23 +362,42 @@ export default function CorrespondentWorkspace() {
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
     const title = linked?.name ?? item.series_name;
     const context = [linked && linked.name !== item.series_name ? item.series_name : null, item.period_key, item.pending_document_id != null ? `Pending proposal: Paperless #${item.pending_document_id}` : null].filter(Boolean).join(' · ');
+    const acquisition = item.state === 'due_soon' && item.pending_document_id == null
+      ? acquisitionSources.find((entry) => entry.id === linked?.schedule?.acquisition_source_id) : undefined;
     return <div key={item.id}><div className="correspondent-attention-line correspondent-attention-compact">
       <div className="correspondent-attention-copy"><strong>{title}</strong><small>{context}</small></div>
       <div className="correspondent-attention-end"><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span><Link to={occurrenceLink(item)} aria-label={`Inspect coverage: ${title} · ${context}`}>Inspect coverage</Link></div>
     </div>
+      {acquisition ? <details className="desk-get"><summary>{statementDirective(acquisition)}</summary>
+        <p>{acquisition.instructions || 'No retrieval instructions are recorded for this source.'}</p>
+        {acquisition.portal_url && /^https?:\/\//i.test(acquisition.portal_url) ? <p><a href={acquisition.portal_url} target="_blank" rel="noreferrer">Open the provider site</a></p> : null}
+        <p>OWL does not download it for you. File the statement in Paperless, then review this period.</p>
+      </details> : null}
       {proposedDocument ? renderEvidence([proposedDocument], 'Proposed evidence · not confirmed for this period') : null}
     </div>;
   };
+  const completeButton = (actionId: number | null) => {
+    const action = actions.find((item) => item.action_id === actionId);
+    if (!action) return null;
+    const bill = openBills.get(action.action_id);
+    const paid = Boolean(bill) || action.action_type === 'PAY';
+    return <Button size="sm" disabled={busy} aria-label={`Mark ${paid ? 'paid' : 'done'}: ${action.title}`}
+      onClick={() => void complete(action.action_id, action.title, bill?.status ?? action.status, paid)}>{paid ? 'Mark paid' : 'Mark done'}</Button>;
+  };
+  const billAmount = (actionId: number | null) => {
+    const bill = actionId != null ? openBills.get(actionId) : undefined;
+    return bill?.amount != null ? ` · ${money(bill.amount, bill.currency, defaultCurrency)}` : '';
+  };
   const renderAction = (action: typeof actions[number]) => <div className="correspondent-attention-line" key={`action:${action.action_id}`}>
-    <span><span className="correspondents-status review">Pending action</span> {action.title} · document #{action.document_id}{action.due_date ? ` · Due ${formatDate(action.due_date)}` : ''}</span>
-    <Link to={`/actions/${action.action_id}`}>Review action</Link>
+    <span><span className="correspondents-status review">Pending action</span> {action.title} · document #{action.document_id}{action.due_date ? ` · Due ${formatDate(action.due_date)}` : ''}{billAmount(action.action_id)}</span>
+    <span className="desk-todo-actions">{completeButton(action.action_id)}<Link to={`/actions/${action.action_id}`}>Review action</Link></span>
   </div>;
   const renderPayment = (payment: typeof payments[number]) => {
     const paymentDocument = currentDocuments.find((document) => document.id === payment.document_id);
     const paymentAction = actions.find((action) => action.action_id === payment.action_id);
     return <div key={`payment:${payment.action_id ?? `document:${payment.document_id}`}`}>
       <div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible payment</span> Unconfirmed · {paymentAction ? `${paymentAction.title} · ` : ''}document #{payment.document_id}{paymentAction?.due_date ? ` · Due ${formatDate(paymentAction.due_date)}` : ''} · {payment.candidate_count} {payment.candidate_count === 1 ? 'match' : 'matches'}</span>
-        {payment.action_id ? <Link to={`/actions/${payment.action_id}`}>Review payment action</Link> : <Link to={`/document-views/${payment.document_id}?reviewPayment=1`}>Review payment</Link>}</div>
+        <span className="desk-todo-actions">{completeButton(payment.action_id)}{payment.action_id ? <Link to={`/actions/${payment.action_id}`}>Review payment action</Link> : <Link to={`/document-views/${payment.document_id}?reviewPayment=1`}>Review payment</Link>}</span></div>
       {paymentDocument ? renderEvidence([paymentDocument], 'Possible payment · unconfirmed') : null}
     </div>;
   };
@@ -338,6 +433,11 @@ export default function CorrespondentWorkspace() {
     ...otherCoverageItems.map((item) => coverageItem(item, false)),
     ...reviewActions.map((item) => actionItem(item, false)),
     ...reviewPayments.map((item) => paymentItem(item, false)),
+    ...(currentDesk?.desk && activity && unmatchedReceipts.length ? [{
+      id: 'receipts', type: 'Receipt',
+      content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Receipts</span> {unmatchedReceipts.length} {unmatchedReceipts.length === 1 ? 'receipt is' : 'receipts are'} not linked to a bill</span>
+        <Button size="sm" onClick={() => showLoose('receipts')}>Match receipts</Button></div>,
+    }] : []),
     ...unresolvedSignals.map((signal): AttentionItem => ({
       id: `signal:${signal.id}`, type: 'Relationship',
       content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Relationship review</span> {relationshipLabel(signal)} · unresolved</span><Link to={relationshipTarget(sourceId, signal.id)}>Review relationship</Link></div>,
@@ -371,8 +471,8 @@ export default function CorrespondentWorkspace() {
       <div className="correspondent-workspace">
         <div className="correspondent-workspace-primary">
           <section className="correspondent-attention" aria-label="Items needing attention" id="correspondent-attention">
-            <h2>Needs attention</h2>
-            <CorrespondentAttentionList key={sourceId} items={attentionItems} />
+            <h2>To do</h2>
+            <CorrespondentAttentionList key={sourceId} items={attentionItems} focus={focus} />
             {currentSignals?.error ? <p>Relationship attention is unavailable.</p> : null}
             {activityState?.sourceId === sourceId && activityState.error ? <p>Action and payment attention is unavailable; retry in Recent activity.</p> : null}
             {currentAnalysis?.error ? <p>Saved series suggestions unavailable: {currentAnalysis.error} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry suggestions</Button></p> : null}
@@ -381,26 +481,46 @@ export default function CorrespondentWorkspace() {
               <p>Pending actions and unconfirmed payment matches are grouped with coverage and linked relationship reviews. Evidence may be stale. Membership does not fulfill a period.</p>
             </details>
           </section>
-          <div className="correspondent-detail-grid">
+          <div className="desk-viewbar">
+            <h2>Filed here</h2>
+            <button type="button" className="desk-toggle" aria-pressed={showAmounts} onClick={() => setShowAmounts((value) => !value)}>Show amounts</button>
+            <div className="desk-segments" role="group" aria-label="Series view">
+              {(Object.keys(viewLabels) as (keyof typeof viewLabels)[]).map((key) => <button type="button" key={key} aria-pressed={view === key} onClick={() => setView(key)}>{viewLabels[key]}</button>)}
+            </div>
+          </div>
+          {currentDesk?.error ? <p role="alert">Amount and standalone status could not be loaded. <Button onClick={() => setDeskRevision((value) => value + 1)}>Retry status</Button></p> : null}
+          {readIds ? <div className="desk-read">
+            <Button onClick={() => { setReadIds(null); setDocumentRevision((value) => value + 1); setDeskRevision((value) => value + 1); }}>Done reading amounts</Button>
+            <MetadataOnlyBatchExtraction key={readIds.join()} correspondentId={sourceId} documents={orderedDocuments} initialDocumentIds={readIds} />
+          </div> : null}
+          <div className={`desk-grid ${view}`}>
           <section className="correspondent-series-panel" id="correspondent-series" aria-label="Series">
             <div className="correspondent-recent-heading"><div><h2>Series <span className="correspondent-subcount">{series.length}</span></h2><p>Coverage and recent evidence</p></div><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
-            {series.length ? series.map((item) => <SeriesBlock key={item.id} source={source} series={item} coverageError={coverageError} coverageLoading={coverageLoading} documents={currentDocuments} onPreview={setPreview} occurrences={occurrences.filter((occurrence) => occurrence.series_id === item.id)} />) : <p className="correspondents-empty">No reviewed series yet. Analyze documents or set up a series to get started.</p>}
+            {view === 'amounts'
+              ? <AmountsView series={series} occurrences={occurrences} context={deskContext} receipts={unmatchedReceipts} onRead={(ids) => setReadIds(ids.slice(0, 50))} onLink={linkReceipt} busy={busy} />
+              : <SeriesDesk source={source} series={series} occurrences={occurrences} coverageError={coverageError} coverageLoading={coverageLoading} view={view} context={deskContext}
+                suggestions={seriesSuggestions} onReviewSuggestion={openAnalysis} />}
+          </section>
+          <section className="correspondent-recent" aria-label="Loose documents" id="correspondent-loose">
+            <div className="correspondent-recent-heading"><div><h2>Loose documents <span className="correspondent-subcount">{!documentsLoading && !documentsError && documentsSourceId === sourceId ? looseDocuments.length : ''}</span></h2><p>Filed here, outside every series.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
+            {documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading recent documents…" variant="cards" rows={3} />
+              : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p>
+                : currentDocuments.length ? <LoosePanel key={sourceId} documents={looseDocuments} seriesNames={new Map(series.map((item) => [item.id, item.name]))} context={deskContext}
+                  standalone={standaloneIds} excluded={excludedIds} suggestions={seriesSuggestions} filter={looseFilter} onFilter={setLooseFilter}
+                  onStandalone={setStandalone} onLink={linkReceipt} onRead={(ids) => setReadIds(ids.slice(0, 50))} busy={busy} />
+                  : <p>No documents returned.</p>}
             <details className="correspondent-assignment" open={unassignedOpen} onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
               <summary>Documents not assigned to a series</summary>
-              {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading documents…" variant="documents" rows={2} /> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+              {unassignedOpen ? documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading documents…" variant="documents" rows={2} /> : documentsError ? <p>Documents are unavailable; retry in Loose documents.</p> :
                 <UnassignedDocuments key={sourceId} correspondentId={sourceId} documents={currentDocuments} series={series} onPreview={setPreview}
                   onChanged={(saved, documentIds, seriesId, titleMessage) => { setUnassignedOpen(false); setAnalysisMessage(saved ? `Documents assigned to the series. Membership does not confirm a period. ${titleMessage ?? 'Titles were not changed.'}` : null); setPeriodHandoff(saved && documentIds && seriesId ? { sourceId, documentIds, seriesId } : null); setTitleHandoff(saved && seriesId ? { sourceId, seriesId } : null); retry(); }} /> : null}
             </details>
-          </section>
-          <section className="correspondent-recent" aria-label="Recent documents">
-            <div className="correspondent-recent-heading"><div><h2>Recent documents <span className="correspondent-subcount">{!documentsLoading && !documentsError && documentsSourceId === sourceId ? `${currentDocuments.length} total` : ''}</span></h2><p>Browse and preview by document date.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
-            {documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading recent documents…" variant="cards" rows={3} /> : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p> : currentDocuments.length ? <RecentDocumentTiles documents={currentDocuments.slice(0, 3)} series={series} activity={activity} onPreview={setPreview} /> : <p>No documents returned.</p>}
           </section>
           </div>
           <details ref={analysisRef} className="correspondent-analysis">
             <summary><strong>Analyze documents</strong> <span>Evidence-based or optional AI analysis</span></summary>
             <p>Every suggestion requires review.</p>
-            {documentsLoading ? <LoadingSkeleton label="Loading documents for analysis…" variant="documents" rows={2} /> : documentsError ? <p>Documents are unavailable; retry in Recent documents.</p> :
+            {documentsLoading ? <LoadingSkeleton label="Loading documents for analysis…" variant="documents" rows={2} /> :             documentsError ? <p>Documents are unavailable; retry in Loose documents.</p> :
               <CorrespondentAnalysis key={sourceId} correspondentId={sourceId} documents={orderedDocuments} series={series} onPreview={setPreview}
                 suggestionRequest={suggestionRequest?.sourceId === sourceId ? suggestionRequest : null}
                 onAnalysisUpdated={() => setAnalysisRevision((value) => value + 1)}
@@ -452,11 +572,15 @@ export default function CorrespondentWorkspace() {
           </section>
           <section className="correspondent-activity" aria-label="Latest activity">
             <CorrespondentActivity key={sourceId} correspondentId={sourceId} sourceEvidenceAt={source.last_evidence_at}
-              documents={currentDocuments} onPreview={setPreview}
+              documents={currentDocuments} onPreview={setPreview} refreshKey={activityRefresh}
               onActivity={(activity, activityError) => setActivityState({ sourceId, activity, error: activityError ?? null })} />
           </section>
         </aside>
       </div>
+      {notice ? <div className="desk-toast" role="status"><span>{notice.text}</span>
+        {notice.undo ? <Button size="sm" disabled={busy} onClick={undo}>Undo</Button> : null}
+        <Button size="sm" onClick={() => setNotice(null)}>Dismiss</Button>
+      </div> : null}
       {settingsOpen ? <SettingsDialog key={sourceId} source={source} onSaved={replaceSource} onReload={retry}
         onDecisionChanged={(updated, message) => { replaceSource(updated); setLifecycleMessage(message); decisionChanged.current = true; }}
         lifecycleMessage={lifecycleMessage}

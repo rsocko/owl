@@ -16,6 +16,7 @@ from typing import Any
 
 import yaml
 
+from doc_intelligence_hub.core.paths import app_root
 from doc_intelligence_hub.modules.analysis import database as db
 from doc_intelligence_hub.modules.analysis.models import (
     RuleConfig,
@@ -29,8 +30,7 @@ from doc_intelligence_hub.modules.analysis.rules.base import get_all_rule_classe
 
 logger = logging.getLogger(__name__)
 
-_PROJECT_ROOT = Path(__file__).resolve().parents[4]
-_DEFAULT_RULES_PATH = _PROJECT_ROOT / "config" / "analysis-rules.yaml"
+_DEFAULT_RULES_PATH = app_root() / "config" / "analysis-rules.yaml"
 
 # In-memory rule registry
 _rules: dict[str, RuleConfig] = {}

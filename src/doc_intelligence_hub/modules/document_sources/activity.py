@@ -6,6 +6,8 @@ from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     DocumentPaymentCheck,
     DocumentPaymentEvidenceLink,
+    Obligation,
+    ObligationDocument,
     ObligationPaymentEdge,
     PaymentEvidence,
     PaymentTagEvidence,
@@ -23,6 +25,7 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
     pending_actions: dict[int, dict] = {}
     payment_reviews: dict[tuple[str, int], set[str]] = {}
     obligation_reviews: dict[str, tuple[int, set[str]]] = {}
+    bills: list[dict] = []
 
     def consider(kind: str, item: dict) -> None:
         current = latest[kind]
@@ -76,6 +79,8 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
                 consider(
                     "completed_action", {**item, "observed_at": action.completed_at.isoformat()}
                 )
+
+        bills.extend(_bills(db, actions))
 
         if obligation_actions:
             rows = (
@@ -212,4 +217,46 @@ def source_activity(db: Session, document_ids: set[int]) -> dict:
         "payment_reviews": sorted(
             reviews, key=lambda item: (item["document_id"], item["action_id"] or 0)
         ),
+        "bills": sorted(bills, key=lambda item: item["action_id"]),
     }
+
+
+def _bills(db: Session, actions: list[Action]) -> list[dict]:
+    """Payable actions with the receipt documents linked to their obligation."""
+    payable = [
+        action
+        for action in actions
+        if (action.action_type or "").upper() == "PAY"
+        and action.status in ("pending", "acknowledged", "completed")
+    ]
+    obligation_ids = {action.obligation_id for action in payable if action.obligation_id}
+    receipts: dict[str, list[int]] = {}
+    currencies: dict[str, str | None] = {}
+    if obligation_ids:
+        for row in (
+            db.query(ObligationDocument)
+            .filter(
+                ObligationDocument.obligation_id.in_(obligation_ids),
+                ObligationDocument.role == "receipt",
+                ObligationDocument.excluded.is_(False),
+            )
+            .order_by(ObligationDocument.document_id)
+        ):
+            receipts.setdefault(row.obligation_id, []).append(row.document_id)
+        currencies = dict(
+            db.query(Obligation.id, Obligation.currency).filter(Obligation.id.in_(obligation_ids))
+        )
+    return [
+        {
+            "action_id": action.id,
+            "document_id": action.document_id,
+            "title": action.title,
+            "status": action.status,
+            "due_date": action.due_date.isoformat() if action.due_date else None,
+            "amount": action.amount if action.amount is not None else action.document_amount,
+            "currency": currencies.get(action.obligation_id),
+            "completed_at": action.completed_at.isoformat() if action.completed_at else None,
+            "receipt_document_ids": receipts.get(action.obligation_id, []),
+        }
+        for action in payable
+    ]

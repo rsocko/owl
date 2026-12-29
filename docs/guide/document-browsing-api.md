@@ -58,8 +58,11 @@ account and its permissions; they do not use the launcher's allowlist.
   are defaults; a saved-view selection replaces them for every document in
   that view. Those browse fields are shared by Grid, List and Split. Detail
   groups are configured separately for all document types by default, with
-  optional per-type overrides. Unassigned detail fields remain in “Other
-  fields”; hidden groups are omitted from the detail summary.
+  optional per-type overrides. In the editable detail form, visible groups
+  contain their configured fields even when empty. Populated fields outside
+  visible groups, including hidden-group fields, appear in “Other fields”;
+  empty fields can be added there. OWL-managed fields remain read-only.
+  Changing the layout never changes Paperless values.
 * `POST /api/document-views/browse/bulk-edit` accepts 1–100 distinct document
   IDs, a `method` (`set_correspondent`, `set_document_type`,
   `set_storage_path`, `add_tag`, `remove_tag`, `set_custom_field`, or
@@ -82,7 +85,9 @@ account and its permissions; they do not use the launcher's allowlist.
   `display_fields` contains the selected browse fields in configured order.
   When a detail layout is configured, `detail_fields` contains supported
   custom-field values with their group IDs and labels; fields not assigned to a
-  group use “Other fields.” Select values use their option labels, document
+  group use “Other fields”; fields assigned to hidden groups are omitted from
+  this browse projection. The editable detail form uses the full document
+  metadata instead. Select values use their option labels, document
   links are represented by document IDs, and values longer than 2,000 characters
   are excluded. Unrelated OCR content is excluded. When field metadata is
   unavailable, `custom_fields_available` is false. Use

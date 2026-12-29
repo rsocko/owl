@@ -205,29 +205,12 @@ class RetentionPolicyUpdate(BaseModel):
     discovery_runs_days: int = Field(default=365, ge=0, description="0 = keep forever")
 
 
-def _get_effective_retention(request: Request):
-    """Return the effective RetentionConfig, merging runtime overrides."""
+@router.get("/retention", response_model=RetentionPolicyResponse)
+async def get_retention_policy() -> RetentionPolicyResponse:
+    """Return the current data retention policy (saved policy over config)."""
     from doc_intelligence_hub.core.retention import load_retention_config
 
     cfg = load_retention_config()
-    overrides = getattr(request.app.state, "retention_overrides", None)
-    if overrides:
-        for key in (
-            "processing_history_days",
-            "alerts_days",
-            "actions_days",
-            "matches_days",
-            "discovery_runs_days",
-        ):
-            if key in overrides:
-                setattr(cfg, key, overrides[key])
-    return cfg
-
-
-@router.get("/retention", response_model=RetentionPolicyResponse)
-async def get_retention_policy(request: Request) -> RetentionPolicyResponse:
-    """Return the current data retention policy (config + runtime overrides)."""
-    cfg = _get_effective_retention(request)
     return RetentionPolicyResponse(
         processing_history_days=cfg.processing_history_days,
         alerts_days=cfg.alerts_days,
@@ -238,22 +221,18 @@ async def get_retention_policy(request: Request) -> RetentionPolicyResponse:
 
 
 @router.put("/retention")
-async def update_retention_policy(request: Request, body: RetentionPolicyUpdate) -> dict[str, Any]:
-    """Update retention policy (persists for this server session).
+async def update_retention_policy(body: RetentionPolicyUpdate) -> dict[str, Any]:
+    """Save the retention policy to the data directory.
 
     Set any value to ``0`` for infinite retention (never delete).
-    Restart the service to reset to config file / env defaults.
+    The saved policy overrides the config file and environment variables.
     """
-    overrides = {
-        "processing_history_days": body.processing_history_days,
-        "alerts_days": body.alerts_days,
-        "actions_days": body.actions_days,
-        "matches_days": body.matches_days,
-        "discovery_runs_days": body.discovery_runs_days,
-    }
-    request.app.state.retention_overrides = overrides
-    logger.info("Retention policy updated: %s", overrides)
-    return {"status": "ok", "retention": overrides}
+    from doc_intelligence_hub.core.retention import RetentionConfig, save_retention_config
+
+    policy = body.model_dump()
+    save_retention_config(RetentionConfig(**policy))
+    logger.info("Retention policy updated: %s", policy)
+    return {"status": "ok", "retention": policy}
 
 
 @router.post("/cleanup")
@@ -266,14 +245,16 @@ async def run_cleanup(request: Request, body: CleanupRequest) -> dict[str, Any]:
     """
     from doc_intelligence_hub.core.retention import run_cleanup as _run_cleanup
 
-    cfg = _get_effective_retention(request)
     logger.info("Admin cleanup triggered (dry_run=%s)", body.dry_run)
-    result = _run_cleanup(dry_run=body.dry_run, config=cfg)
+    result = _run_cleanup(
+        dry_run=body.dry_run,
+        statement_config=request.app.state.statement_tracker_config,
+    )
     return {"status": "ok", **result.to_dict()}
 
 
 @router.get("/storage")
-async def get_storage_stats() -> dict[str, Any]:
+async def get_storage_stats(request: Request) -> dict[str, Any]:
     """Return storage usage breakdown by database and table.
 
     Shows file sizes, row counts per table, and module groupings
@@ -282,4 +263,4 @@ async def get_storage_stats() -> dict[str, Any]:
     """
     from doc_intelligence_hub.core.retention import get_storage_stats as _get_storage_stats
 
-    return _get_storage_stats().to_dict()
+    return _get_storage_stats(request.app.state.statement_tracker_config).to_dict()
