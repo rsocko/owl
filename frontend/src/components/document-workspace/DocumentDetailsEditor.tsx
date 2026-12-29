@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleHelp, ScanLine } from 'lucide-react';
-import { Button, ErrorState, Modal, SkeletonLoader, Tooltip, TooltipProvider } from '../ui';
+import { Button, ErrorState, Modal, SkeletonLoader, Toast, Tooltip, TooltipProvider } from '../ui';
 import { endpoints } from '../../lib/api';
 import { CheckExtractionFailure, type CheckExtractionDiagnostics, type CheckExtractionProgress } from '../../lib/checkExtraction';
 import type { AccountIdentifierClass } from '../../lib/accountIdentifier';
@@ -47,6 +47,8 @@ export default function DocumentDetailsEditor({
   const [suggestionError, setSuggestionError] = useState('');
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [toast, setToast] = useState<{ message: string; tone: 'success' | 'warning' | 'error' } | null>(null);
   const [metadataCheckFeedback, setMetadataCheckFeedback] = useState<{ text: string; error: boolean } | null>(null);
   const [conflict, setConflict] = useState<PendingWriteConflict | null>(null);
   const [confirmExtraction, setConfirmExtraction] = useState(false);
@@ -137,6 +139,8 @@ export default function DocumentDetailsEditor({
     setCheckError('');
     setConfirmExtraction(false);
     setBusy('');
+    setSaveError('');
+    setToast(null);
     setCheckDiagnostics(null);
     setCheckProgress(null);
     setSavedCheckNotice('');
@@ -317,6 +321,7 @@ export default function DocumentDetailsEditor({
 
   const createTaxonomy = async (kind: TaxonomyKind, name: string) => {
     setBusy('creating-taxonomy');
+    setToast(null);
     try {
       const response = await endpoints.intake.createTaxonomy(kind, name) as { value: TaxonomyValue };
       const key = kind === 'tag' ? 'tags' : `${kind}s` as keyof IntakeCore['taxonomies'];
@@ -329,9 +334,9 @@ export default function DocumentDetailsEditor({
         [kind === 'tag' ? 'tags' : kind]: kind === 'tag'
           ? [...current.tags, String(response.value.id)] : String(response.value.id),
       } : current);
-      setMessage(`${response.value.name} created.`);
+      setToast({ message: `${response.value.name} created.`, tone: 'success' });
     } catch (createError) {
-      setMessage(`Could not create value: ${errorMessage(createError)}`);
+      setToast({ message: `Could not create value: ${errorMessage(createError)}`, tone: 'error' });
     } finally {
       setBusy('');
     }
@@ -348,6 +353,8 @@ export default function DocumentDetailsEditor({
   const performSave = async (payload: IntakeSavePayload) => {
     setBusy('save');
     setMessage('');
+    setSaveError('');
+    setToast(null);
     setMetadataCheckFeedback(null);
     try {
       const response = await endpoints.intake.saveDocument(documentId, payload) as {
@@ -355,10 +362,15 @@ export default function DocumentDetailsEditor({
       };
       setConflict(null);
       setCheckExtraction(null);
-      setMessage(response.warnings?.length
+      const savedMessage = response.warnings?.length
         ? `Changes saved. ${response.warnings.map((warning) => warning.message).join(' ')}${saveAndNext.current ? ' Review the warnings before moving to the next document.' : ''}`
-        : 'Changes saved.');
+        : 'Changes saved.';
+      setMessage(response.warnings?.length ? savedMessage : '');
+      setToast(response.warnings?.length
+        ? { message: 'Changes saved with warnings. Review the details below.', tone: 'warning' }
+        : { message: savedMessage, tone: 'success' });
       const loaded = await load();
+      if (!loaded) setMessage(savedMessage);
       await loadSuggestions();
       onSaved();
       if (loaded && saveAndNext.current && !response.warnings?.length) onSaveAndNext?.();
@@ -371,7 +383,9 @@ export default function DocumentDetailsEditor({
           choices: Object.fromEntries(details.conflicts.map((item) => [item.field, 'paperless' as const])),
         });
       } else {
-        setMessage(`Could not save changes: ${errorMessage(saveError)}`);
+        const text = `Could not save changes: ${errorMessage(saveError)} Your edits remain in the form; review the error before trying again.`;
+        setSaveError(text);
+        setToast({ message: text, tone: 'error' });
       }
     } finally {
       setBusy('');
@@ -390,7 +404,10 @@ export default function DocumentDetailsEditor({
         initiated_by: 'owl-document-details',
       });
     } catch (validationError) {
-      setMessage(errorMessage(validationError));
+      setMessage('');
+      const text = `Could not save changes: ${errorMessage(validationError)} Your edits remain in the form; review the error before trying again.`;
+      setSaveError(text);
+      setToast({ message: text, tone: 'error' });
     }
   };
 
@@ -510,12 +527,18 @@ export default function DocumentDetailsEditor({
         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion} onRefreshSuggestions={(check) => void checkMetadata(check)}
       />
       {message ? <p role="status">{message}</p> : null}
+      {saveError ? <p className="intake-inline-error">{saveError}</p> : null}
+      {toast ? (
+        <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} />
+      ) : null}
       {!core.write_enabled ? <p>Paperless writes are disabled.</p> : null}
       <div className="intake-footer-actions">
         <Button disabled={!dirty || Boolean(busy)} onClick={() => {
           setMetadata(initialMetadata(core, true));
           setConflict(null);
           setMessage('');
+          setSaveError('');
+          setToast(null);
           setMetadataCheckFeedback(null);
         }}>Discard changes</Button>
         {onSaveAndNext ? <SaveSplitButton variant="primary"
