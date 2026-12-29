@@ -56,14 +56,16 @@ const EMPTY_DOCUMENTS: Document[] = [];
 const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
 const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
 
-function CompareSelectedDocuments({ ids, disabled = false }: { ids: number[]; disabled?: boolean }) {
+function CompareSelectedDocuments({ ids, disabled = false, onDeleted }: {
+  ids: number[]; disabled?: boolean; onDeleted?: (id: number) => void | Promise<void>;
+}) {
   const [comparison, setComparison] = useState<number[] | null>(null);
   return <>
     <Button size="sm" disabled={disabled || ids.length < 2}
       onClick={() => setComparison([...ids])}>Compare selected</Button>
     {comparison && comparison.length >= 2 ? <DocumentComparisonDialog
       documentId={comparison[0]} otherId={comparison[1]} candidates={comparison}
-      currentLabel="First selected" onClose={() => setComparison(null)} /> : null}
+      currentLabel="First selected" onDeleted={onDeleted} onClose={() => setComparison(null)} /> : null}
   </>;
 }
 
@@ -95,6 +97,7 @@ export interface ContextualDocumentBrowserProps {
   onReviewTitle?: (document: SourceDocument) => void;
   renderAssignmentDetails?: (document: SourceDocument | undefined, assignment: SeriesDocumentAssignment | undefined) => ReactNode;
   onAddSelected?: () => void;
+  onDocumentDeleted?: (id: number) => void | Promise<void>;
   adding?: boolean;
   selectionActions?: ReactNode;
   pagination?: {
@@ -159,7 +162,7 @@ export function SeriesDocumentBrowser({
   coveredEvidence = {}, coveredDateStatus = {}, coveredDateStatusError, onRescanCoveredDates, onRescanDocument,
   onRetryCoveredDateStatus, rescanError, rescanDisabled = true,
   selectedIds, onSelectionChange, onPreview, onAssignPeriod, onReviewTitle, renderAssignmentDetails, onAddSelected,
-  adding = false, selectionActions, pagination,
+  adding = false, selectionActions, pagination, onDocumentDeleted,
 }: ContextualDocumentBrowserProps) {
   const [localPageQuery, setLocalPageQuery] = useState(DEFAULT_SERIES_DOCUMENT_QUERY);
   const pageQuery = pagination?.query ?? localPageQuery;
@@ -359,7 +362,7 @@ export function SeriesDocumentBrowser({
       <strong>{matchingCount.toLocaleString('en-US')} matching · {(pagination ? series.document_ids.length : baseRows.length).toLocaleString('en-US')} total</strong>
       <span>{selectedIds.length.toLocaleString('en-US')} selected{selectedOutsideFilter ? ` · ${selectedOutsideFilter} ${pagination ? 'on other pages or outside filters' : 'outside filters'}` : ''}</span>
       <Button size="sm" disabled={!visibleSelectable.length} onClick={selectPage}>{allVisibleSelected ? 'Clear this page' : 'Select this page'}</Button>
-      <CompareSelectedDocuments ids={selectedIds} />
+      <CompareSelectedDocuments ids={selectedIds} onDeleted={onDocumentDeleted} />
       {mode === 'members' && series.kind === 'statement' && onRescanCoveredDates
         ? <Button size="sm" disabled={rescanDisabled} onClick={onRescanCoveredDates}>Re-scan selected covered dates</Button> : null}
       {mode === 'members' ? selectionActions : <>
@@ -1244,6 +1247,13 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
       }
     }
   };
+  const removeDeletedDocument = (documentId: number) => {
+    const neighbour = orderedDocuments[selectedIndex + 1] ?? orderedDocuments[selectedIndex - 1];
+    setDetailDirty(false);
+    setSelectedDocument(neighbour?.id ?? null);
+    setSelectedDocumentIds((current) => new Set([...current].filter((id) => id !== documentId)));
+    setPageRevision((current) => current + 1);
+  };
   useEffect(() => {
     if (!page || loading || loadedQuery !== requestQuery || !groupingReady
       || pendingPageSelection.current === 'none') return;
@@ -1511,7 +1521,11 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                     ? new Set()
                     : new Set(page.results.map((item) => item.id)))}>{allPageSelected ? 'Clear page selection' : 'Select page'}</button>
                 <span>{selectedDocumentIds.size} selected on this page</span>
-                <CompareSelectedDocuments ids={[...selectedDocumentIds].filter((id) => selectedDocuments.some((item) => item.id === id))} disabled={bulkDisabled} />
+                <CompareSelectedDocuments ids={[...selectedDocumentIds].filter((id) => selectedDocuments.some((item) => item.id === id))} disabled={bulkDisabled}
+                  onDeleted={(id) => {
+                    setSelectedDocumentIds((current) => new Set([...current].filter((item) => item !== id)));
+                    setPageRevision((current) => current + 1);
+                  }} />
               </div>
               {selectedDocumentIds.size ? (
                 <>
@@ -1770,6 +1784,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
             <div className="browser-split-detail">
               {!loading && !pageError && selectedDocument !== null && orderedDocuments.some((item) => item.id === selectedDocument)
                 ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty}
+                  onDeleted={() => removeDeletedDocument(selectedDocument)}
                   navigation={{
                     previous: selectedIndex > 0 || splitFirstPage > 1,
                     next: selectedIndex < orderedDocuments.length - 1 || Boolean(splitNextPage),

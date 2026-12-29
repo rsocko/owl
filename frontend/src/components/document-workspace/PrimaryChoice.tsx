@@ -28,8 +28,10 @@ export default function PrimaryChoice({ period, candidates, currentId, onSaved }
   const [error, setError] = useState('');
   const [conflicts, setConflicts] = useState<{ id: number; review: RecognitionReview }[]>([]);
   const [overrides, setOverrides] = useState<number[]>([]);
-  const fallback = period.primaryId ?? (keep.includes(currentId) ? currentId : keep[0] ?? null);
-  const primary = choice ?? fallback;
+  // A saved or chosen primary can be deleted while the comparison is open.
+  const available = (id: number | null) => (id !== null && keep.includes(id) ? id : null);
+  const fallback = available(period.primaryId) ?? available(currentId) ?? keep[0] ?? null;
+  const primary = available(choice) ?? fallback;
 
   const save = async () => {
     if (primary === null) return;
