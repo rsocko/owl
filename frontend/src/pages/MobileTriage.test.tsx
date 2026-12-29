@@ -217,13 +217,14 @@ describe('mobile triage', () => {
     await waitFor(() => expect(mocks.reviewPayment).toHaveBeenCalledWith('10', expect.objectContaining({
       action: 'reject', revision: 'r1', evidence_id: 'evidence-1',
     })));
-    expect(await screen.findByText('1 decision this session')).toBeInTheDocument();
+    const progress = () => document.querySelector('.mobile-triage-progress');
+    await waitFor(() => expect(progress()).toHaveTextContent('1 decision this session'));
     expect(await screen.findByText('No cards in this view')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(mocks.reviewPayment).toHaveBeenCalledWith('10', expect.objectContaining({
       action: 'undo_reject', revision: 'r2', rejection_key: 'owl-review-payment:reject:10:r1:evidence-1',
     })));
-    expect(await screen.findByText('0 decisions this session')).toBeInTheDocument();
+    await waitFor(() => expect(progress()).toHaveTextContent('0 decisions this session'));
     expect(mocks.check).not.toHaveBeenCalled();
   });
 
@@ -430,6 +431,36 @@ describe('mobile triage', () => {
       selections: [{ document_id: 1, preview_id: 'p1', title: 'Bill January 2026' }],
     }));
     expect(await screen.findByText('Document titles reviewed.')).toBeInTheDocument();
+  });
+
+  it('scopes session progress to the selected category and action type', async () => {
+    const respond = { ...action, id: 11, action_type: 'RESPOND', title: 'Respond', correspondent: 'Other', due_date: '2026-01-03' };
+    mocks.queue.mockResolvedValue({ related: [], payments: [], actions: [action, respond], prefetch_failures: 0 });
+    const { container } = render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    const progress = () => container.querySelector('.mobile-triage-progress')?.textContent;
+    fireEvent.click(screen.getByRole('button', { name: /^Actions/ }));
+    const bar = await screen.findByRole('group', { name: 'Decision actions' });
+    expect(progress()).toBe('0 decisions this session · 2 remaining');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Mark action done' }));
+    await waitFor(() => expect(progress()).toBe('1 decision this session · 1 remaining'));
+    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+    expect(progress()).toBe('1 decision this session · 0 remaining · 1 skipped');
+    fireEvent.change(screen.getByLabelText('Action type'), { target: { value: 'RESPOND' } });
+    expect(progress()).toBe('0 decisions this session · 0 remaining · 1 skipped');
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    expect(progress()).toBe('1 decision this session');
+  });
+
+  it('counts remaining reviews from the server total rather than the loaded page', async () => {
+    mocks.reviewQueue.mockResolvedValue({ total: 250, items: [{
+      id: 'one', item_type: 'ocr_quality_review', priority: 1, status: 'pending',
+      target_type: 'document', target_id: '1', reason: 'First review', metadata: null, created_at: null,
+    }] });
+    const { container } = render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /Needs Review/ }));
+    fireEvent.click(screen.getByRole('button', { name: /All pending reviews/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Skip for now' }));
+    expect(container.querySelector('.mobile-triage-progress')).toHaveTextContent('249 remaining · 1 skipped');
   });
 
   it('orders dated cards first and prioritizes evidence on ties', () => {

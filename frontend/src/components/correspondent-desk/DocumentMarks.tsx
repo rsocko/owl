@@ -1,4 +1,5 @@
 import { Paperclip } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { endpoints } from '../../lib/api';
 import { formatDate, type AcquisitionSource, type ActivityBill, type CorrespondentActivity, type CorrespondentDesk, type SourceDocument } from '../../lib/documentSources';
@@ -29,12 +30,25 @@ export function AmountStamp({ document, context }: { document: SourceDocument; c
   const amount = amountInfo(document, context.desk, context.defaultCurrency);
   if (!amount || amount.kind === 'none') return null;
   return <span className={`desk-stamp${amount.kind === 'amount' ? '' : ' unread'}`}>
-    {amount.kind === 'amount' ? amount.text : amount.kind === 'check' ? 'Check amount' : 'Not read'}
+    {amount.kind === 'amount' ? amount.text : amount.kind === 'check' ? 'Check amount' : 'Amount not extracted'}
   </span>;
 }
 
-export function Paper({ documentId }: { documentId: number }) {
-  return <img className="desk-paper" src={endpoints.statements.documentThumb(String(documentId))} alt="" loading="lazy" />;
+export function ExtractAmountButton({ document, context, onRead }: { document: SourceDocument; context: DeskContext; onRead: (ids: number[]) => void }) {
+  if (amountInfo(document, context.desk, context.defaultCurrency)?.kind !== 'unread') return null;
+  return <button type="button" className="activity-document-link" aria-label={`Extract amount from ${document.title}`} onClick={() => onRead([document.id])}>Extract amount</button>;
+}
+
+export function Paper({ documentId, showLoading = false }: { documentId: number; showLoading?: boolean }) {
+  const [result, setResult] = useState<{ id: number; status: 'loaded' | 'error' } | null>(null);
+  if (!showLoading) return <img className="desk-paper" src={endpoints.statements.documentThumb(String(documentId))} alt="" loading="lazy" />;
+  const state = result?.id === documentId ? result.status : 'loading';
+  return <span className={`desk-paper-frame ${state}`} data-preview-state={state}>
+    <img className="desk-paper" src={endpoints.statements.documentThumb(String(documentId))} alt="" loading="lazy"
+      onLoad={() => setResult({ id: documentId, status: 'loaded' })}
+      onError={() => setResult({ id: documentId, status: 'error' })} />
+    {state === 'error' ? <span className="desk-paper-error">Preview unavailable</span> : null}
+  </span>;
 }
 
 export function BillFlag({ documentId, context }: { documentId: number; context: DeskContext }) {

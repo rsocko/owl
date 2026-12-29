@@ -9,6 +9,7 @@ import { BrowseDocument } from '../pages/BrowseDocumentDetail';
 import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, matchesSeriesDocumentAssignmentFilter, seriesDocumentAssignmentState, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SeriesDocumentBrowserQuery, type SourceDocument } from '../lib/documentSources';
 import type { PeriodEvidence } from './PeriodEvidenceDetails';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
+import DocumentComparisonDialog from './document-workspace/DocumentComparisonDialog';
 import LoadingSkeleton from './LoadingSkeleton';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
@@ -53,6 +54,17 @@ type BatchCheckItem = { id: number; title: string; status: string; done: boolean
 const EMPTY_DOCUMENTS: Document[] = [];
 const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
 const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
+
+function CompareSelectedDocuments({ ids, disabled = false }: { ids: number[]; disabled?: boolean }) {
+  const [comparison, setComparison] = useState<number[] | null>(null);
+  return <>
+    <Button size="sm" disabled={disabled || ids.length < 2}
+      onClick={() => setComparison([...ids])}>Compare selected</Button>
+    {comparison && comparison.length >= 2 ? <DocumentComparisonDialog
+      documentId={comparison[0]} otherId={comparison[1]} candidates={comparison}
+      currentLabel="First selected" onClose={() => setComparison(null)} /> : null}
+  </>;
+}
 
 export type ContextualDocumentBrowserMode = 'members' | 'add';
 
@@ -365,6 +377,7 @@ export function SeriesDocumentBrowser({
       <strong>{matchingCount.toLocaleString('en-US')} matching · {(pagination ? series.document_ids.length : baseRows.length).toLocaleString('en-US')} total</strong>
       <span>{selectedIds.length.toLocaleString('en-US')} selected{selectedOutsideFilter ? ` · ${selectedOutsideFilter} ${pagination ? 'on other pages or outside filters' : 'outside filters'}` : ''}</span>
       <Button size="sm" disabled={!visibleSelectable.length} onClick={selectPage}>{allVisibleSelected ? 'Clear this page' : 'Select this page'}</Button>
+      <CompareSelectedDocuments ids={selectedIds} />
       {mode === 'members' && series.kind === 'statement' && onRescanCoveredDates
         ? <Button size="sm" disabled={rescanDisabled} onClick={onRescanCoveredDates}>Re-scan selected covered dates</Button> : null}
       {mode === 'members' ? selectionActions : <>
@@ -1516,6 +1529,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                     ? new Set()
                     : new Set(page.results.map((item) => item.id)))}>{allPageSelected ? 'Clear page selection' : 'Select page'}</button>
                 <span>{selectedDocumentIds.size} selected on this page</span>
+                <CompareSelectedDocuments ids={[...selectedDocumentIds].filter((id) => selectedDocuments.some((item) => item.id === id))} disabled={bulkDisabled} />
               </div>
               {selectedDocumentIds.size ? (
                 <>

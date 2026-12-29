@@ -26,10 +26,11 @@ the configuration problem instead of showing an empty or broader queue.
 ## Read-only document investigation pilot
 
 The investigation API answers a question using Paperless OCR for one primary
-document and up to four explicitly selected, directly linked OWL documents.
-Links must be active, and all selected documents must be accessible through
-OWL's configured Paperless account. Suggested but unconfirmed links are not
-included. The question is limited to 2,000 characters; at most 12,000 OCR
+document and up to four explicitly selected additional documents. The document
+workspace can offer active OWL links or search Paperless by title or content.
+Nothing is selected automatically and choosing a document does not create an
+OWL relationship. All selected documents must be accessible through OWL's
+configured Paperless account. The question is limited to 2,000 characters; at most 12,000 OCR
 characters per document are sent to the configured LLM. The report identifies
 the sources and discloses empty or truncated OCR. Answers and citations are
 AI-generated and may be wrong; check the original documents. OWL does not
@@ -67,6 +68,30 @@ still queued or running after five minutes as failed; submit a new investigation
 to retry. Completed reports remain available only while their database and all
 source documents remain accessible.
 
+The investigation API also provides `POST /api/investigations/discovery` for
+read-only candidate selection in the document workspace. It accepts a nonblank
+`query` and an optional `limit` from 1 to 50, returning candidate IDs, titles,
+dates and a `limited` flag. The query is submitted to Paperless and may search
+its content index; this endpoint does not send the query, metadata or OCR to the
+LLM. It does not create relationships or add documents to an investigation.
+The operator may use the question as search terms and then explicitly choose
+the results. The investigation POST accepts `evidence_scope: "selected"` for
+these choices; omitting it preserves the original linked-only behavior.
+
+For follow-ups, `POST /api/investigations/{job_id}/follow-ups` accepts a new
+question, explicit provider consent, and up to five recent question-and-answer
+exchanges totaling at most 24,000 characters. It reuses the original report's
+document scope and rechecks access; no documents can be added in this request.
+The question, conversation context, and selected OCR are sent to the configured
+provider. Earlier answers are untrusted and may be incorrect.
+
+Follow-up jobs and answers are held in server memory for at most 24 hours and
+are lost on restart; follow-up questions are not stored by the server. They are
+not part of a saved report. A process holds at most 1,000 temporary follow-ups;
+multi-worker deployments need sticky routing to the worker that started the
+follow-up. The original pilot report keeps its separate 30-day retention
+described above.
+
 ## Mobile Triage
 
 Open **Triage** from navigation and choose a category for card-by-card review.
@@ -89,6 +114,11 @@ that kind of decision; **All pending reviews** includes every subtype. Use
 **Load more reviews** when more results are available. Inbox is also loaded in pages.
 Counts describe the underlying queues, not cards skipped during this session.
 The sort control orders loaded cards, not the entire server-side queue.
+Each category and Needs Review subtype has its own icon and color; these show the
+kind of work, never its status or urgency. The progress line follows your current
+selection: decisions made this session, items remaining, and items skipped.
+On phone and desktop, the decision buttons stay at the bottom of the screen
+while you read a card, and sit at the end of the card on very short screens.
 Inbox cards open
 the existing Inbox workspace for metadata correction and filing, preserving its
 conflict handling and separate action decisions. Action cards allow editing or

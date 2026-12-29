@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, Landmark, ReceiptText, Settings2 } from 'lucide-react';
+import { CalendarDays, Landmark, ReceiptText, Settings2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
@@ -13,8 +13,11 @@ import AmountsView from '../components/correspondent-desk/AmountsView';
 import LoosePanel, { type LooseFilter } from '../components/correspondent-desk/LoosePanel';
 import SeriesDesk from '../components/correspondent-desk/SeriesDesk';
 import type { DeskContext } from '../components/correspondent-desk/DocumentMarks';
+import { Paper } from '../components/correspondent-desk/DocumentMarks';
 import { isOpenBill, isReceipt, money, statementDirective } from '../components/correspondent-desk/model';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
+import CorrespondentAccountPicker from '../components/CorrespondentAccountPicker';
+import tyrionMark from '../assets/tyrion-mark.svg';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import AsyncKpiValue from '../components/AsyncKpiValue';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -104,6 +107,8 @@ export default function CorrespondentWorkspace() {
   const [activityState, setActivityState] = useState<{ sourceId: number; activity: Activity | null; error: string | null } | null>(null);
   const [signalsState, setSignalsState] = useState<{ sourceId: number; signals: ExternalSignal[] | null; error: string | null } | null>(null);
   const [signalsRevision, setSignalsRevision] = useState(0);
+  const [accountPickerOpen, setAccountPickerOpen] = useState(false);
+  const [accountPickerVisited, setAccountPickerVisited] = useState(false);
   const [analysisState, setAnalysisState] = useState<{ sourceId: number; result: SeriesAnalysisResult | null; error: string | null } | null>(null);
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -123,17 +128,44 @@ export default function CorrespondentWorkspace() {
   const [looseFilter, setLooseFilter] = useState<LooseFilter>('all');
   const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
   const [readIds, setReadIds] = useState<number[] | null>(null);
+  const [readNotice, setReadNotice] = useState<string | null>(null);
+  const readPanel = useRef<HTMLElement>(null);
   const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<unknown> } | null>(null);
   const [busy, setBusy] = useState(false);
   const [justPaid, setJustPaid] = useState<number | null>(null);
 
   useEffect(() => {
     setLooseFilter('all');
+    setAccountPickerOpen(false);
+    setAccountPickerVisited(false);
     setFocus(null);
     setReadIds(null);
+    setReadNotice(null);
     setNotice(null);
     setJustPaid(null);
   }, [sourceId]);
+
+  function focusReadPanel() {
+    readPanel.current?.scrollIntoView?.({ block: 'start' });
+    readPanel.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (readIds) focusReadPanel();
+  }, [readIds]);
+
+  function openAmountReview(ids: number[]) {
+    const selected = ids.slice(0, 50);
+    if (readIds) {
+      if (readIds.length !== selected.length || readIds.some((id, index) => id !== selected[index])) {
+        setReadNotice('Close the current extraction review before opening another. Unapplied suggestions will be discarded.');
+      }
+      focusReadPanel();
+      return;
+    }
+    setReadNotice(null);
+    setReadIds(selected);
+  }
 
   useEffect(() => {
     if (!loadedSourceId) return undefined;
@@ -357,6 +389,9 @@ export default function CorrespondentWorkspace() {
     <summary>Preview evidence ({samples.length})</summary>
     <SourceDocumentList documents={samples} onPreview={setPreview} getStatus={() => status} />
   </details> : null;
+  const todoPreview = (document: SourceDocument | undefined) => document
+    ? <button type="button" className="desk-todo-thumb" onClick={() => setPreview(document)} aria-label={`Preview ${document.title}`}><Paper documentId={document.id} /></button>
+    : undefined;
   const renderOccurrence = (item: CoverageOccurrence) => {
     const linked = series.find((candidate) => candidate.id === item.series_id);
     const proposedDocument = currentDocuments.find((document) => document.id === item.pending_document_id);
@@ -402,15 +437,18 @@ export default function CorrespondentWorkspace() {
     </div>;
   };
   const coverageItem = (item: CoverageOccurrence, urgent: boolean): AttentionItem => ({
-    id: `coverage:${item.id}`, type: 'Coverage', dueDate: item.due_end, urgent, content: renderOccurrence(item),
+    id: `coverage:${item.id}`, type: 'Coverage', dueDate: item.due_end, urgent,
+    tone: item.state === 'missing' ? 'missing' : item.state === 'due_soon' || item.state === 'unverified' ? 'due' : undefined,
+    preview: todoPreview(item.pending_document_id != null ? documentMap.get(item.pending_document_id) : undefined), content: renderOccurrence(item),
   });
   const actionItem = (item: typeof actions[number], urgent: boolean): AttentionItem => ({
-    id: `action:${item.action_id}`, type: 'Action', dueDate: item.due_date, urgent, content: renderAction(item),
+    id: `action:${item.action_id}`, type: 'Action', dueDate: item.due_date, urgent, tone: urgent ? 'due' : undefined,
+    preview: todoPreview(documentMap.get(item.document_id)), content: renderAction(item),
   });
   const paymentItem = (item: typeof payments[number], urgent: boolean): AttentionItem => ({
     id: `payment:${item.action_id ?? `document:${item.document_id}`}`, type: 'Payment',
     dueDate: actions.find((action) => action.action_id === item.action_id)?.due_date,
-    urgent, content: renderPayment(item),
+    urgent, tone: urgent ? 'due' : undefined, preview: todoPreview(documentMap.get(item.document_id)), content: renderPayment(item),
   });
   const attentionItems: AttentionItem[] = [
     ...urgentItems.map((item) => coverageItem(item, true)),
@@ -435,6 +473,7 @@ export default function CorrespondentWorkspace() {
     ...reviewPayments.map((item) => paymentItem(item, false)),
     ...(currentDesk?.desk && activity && unmatchedReceipts.length ? [{
       id: 'receipts', type: 'Receipt',
+      preview: todoPreview(unmatchedReceipts[0]),
       content: <div className="correspondent-attention-line"><span><span className="correspondents-status review">Receipts</span> {unmatchedReceipts.length} {unmatchedReceipts.length === 1 ? 'receipt is' : 'receipts are'} not linked to a bill</span>
         <Button size="sm" onClick={() => showLoose('receipts')}>Match receipts</Button></div>,
     }] : []),
@@ -446,6 +485,7 @@ export default function CorrespondentWorkspace() {
       const samples = suggestion.sample_document_ids.map((id) => currentDocuments.find((document) => document.id === id) ?? currentAnalysis?.result?.documents.find((document) => document.id === id)).filter((document): document is SourceDocument => Boolean(document));
       return {
         id: `series-suggestion:${suggestion.suggestion_key}`, type: 'Series suggestion',
+        preview: todoPreview(samples[0]),
         content: <><div className="correspondent-attention-line"><span><span className="correspondents-status review">Possible series</span> {humanize(suggestion.kind)} · {suggestion.document_ids.length} documents · {suggestion.evidence.reason_codes.map(humanize).join(', ') || 'Shared document evidence'} · last analyzed {formatDate(currentAnalysis?.result?.analyzed_at)}</span>
           <Button onClick={() => openAnalysis(suggestion)}>Review possible series</Button></div>
           {renderEvidence(samples.slice(0, 2), 'Suggested evidence · not confirmed')}</>,
@@ -465,13 +505,12 @@ export default function CorrespondentWorkspace() {
       <nav className="correspondent-overview" aria-label="Correspondent overview">
         <Link to={`/document-views?correspondent=${sourceId}`}><AsyncKpiValue key={sourceId} value={documentsLoading || documentsSourceId !== sourceId || documentsError ? null : currentDocuments.length} fallback={documentsError && !documentsLoading && documentsSourceId === sourceId ? 'Unavailable' : '—'} fallbackLabel={documentsError && !documentsLoading && documentsSourceId === sourceId ? 'Unavailable' : 'Loading'} />{' '}<span>Documents</span>{dateRange && !documentsError ? <small><CalendarDays size={14} aria-hidden="true" /> {dateRange}</small> : null}</Link>
         <a href="#correspondent-series" onClick={(event) => jumpTo(event, 'correspondent-series')}><strong>{series.length}</strong><span>Reviewed series</span>{series.length === 0 && source.disposition === 'no_series_expected' ? <small>No series expected</small> : series.length === 0 && source.disposition === 'historical_only' ? <small>Historical only</small> : null}</a>
-        <a href="#correspondent-attention" onClick={(event) => jumpTo(event, 'correspondent-attention')}><strong>{attentionItems.length}</strong><span>Needs attention</span><small>{coverageError ? 'Partial · coverage unavailable' : 'Partial count · see details'}</small></a>
         <a href="#correspondent-relationships" onClick={(event) => jumpTo(event, 'correspondent-relationships')}><AsyncKpiValue key={sourceId} value={currentSignals?.signals ? currentSignals.signals.length : null} fallback="—" fallbackLabel="" />{' '}<span>Tyrion relationships</span>{' '}<small>{currentSignals?.error ? 'Unavailable' : currentSignals?.signals ? 'Associated signals' : 'Loading…'}</small></a>
       </nav>
       <div className="correspondent-workspace">
         <div className="correspondent-workspace-primary">
           <section className="correspondent-attention" aria-label="Items needing attention" id="correspondent-attention">
-            <h2>To do</h2>
+            <h2>To do <span className="correspondent-subcount">{attentionItems.length} items · partial count{coverageError ? '; coverage unavailable' : ''}</span></h2>
             <CorrespondentAttentionList key={sourceId} items={attentionItems} focus={focus} />
             {currentSignals?.error ? <p>Relationship attention is unavailable.</p> : null}
             {activityState?.sourceId === sourceId && activityState.error ? <p>Action and payment attention is unavailable; retry in Recent activity.</p> : null}
@@ -489,17 +528,19 @@ export default function CorrespondentWorkspace() {
             </div>
           </div>
           {currentDesk?.error ? <p role="alert">Amount and standalone status could not be loaded. <Button onClick={() => setDeskRevision((value) => value + 1)}>Retry status</Button></p> : null}
-          {readIds ? <div className="desk-read">
-            <Button onClick={() => { setReadIds(null); setDocumentRevision((value) => value + 1); setDeskRevision((value) => value + 1); }}>Done reading amounts</Button>
+          {readIds ? <section className="desk-read" ref={readPanel} tabIndex={-1} aria-label="Amount extraction review">
+            <Button onClick={() => { setReadIds(null); setReadNotice(null); setDocumentRevision((value) => value + 1); setDeskRevision((value) => value + 1); }}>Close extraction review</Button>
+            <p>Extraction can suggest other metadata too. Review before applying. Closing discards unapplied suggestions; a request already started may still finish.</p>
+            {readNotice ? <p role="alert">{readNotice}</p> : null}
             <MetadataOnlyBatchExtraction key={readIds.join()} correspondentId={sourceId} documents={orderedDocuments} initialDocumentIds={readIds} />
-          </div> : null}
+          </section> : null}
           <div className={`desk-grid ${view}`}>
           <section className="correspondent-series-panel" id="correspondent-series" aria-label="Series">
             <div className="correspondent-recent-heading"><div><h2>Series <span className="correspondent-subcount">{series.length}</span></h2><p>Coverage and recent evidence</p></div><Link to={`/sources/${sourceId}/series/new`}>Set up a series</Link></div>
             {view === 'amounts'
-              ? <AmountsView series={series} occurrences={occurrences} context={deskContext} receipts={unmatchedReceipts} onRead={(ids) => setReadIds(ids.slice(0, 50))} onLink={linkReceipt} busy={busy} />
-              : <SeriesDesk source={source} series={series} occurrences={occurrences} coverageError={coverageError} coverageLoading={coverageLoading} view={view} context={deskContext}
-                suggestions={seriesSuggestions} onReviewSuggestion={openAnalysis} />}
+              ? <AmountsView series={series} occurrences={occurrences} context={deskContext} receipts={unmatchedReceipts} onRead={openAmountReview} onLink={linkReceipt} busy={busy} />
+              : <SeriesDesk source={source} series={series} occurrences={occurrences} coverageError={coverageError} coverageLoading={coverageLoading} documentsLoading={documentsLoading || documentsSourceId !== sourceId} documentsError={Boolean(documentsError) && documentsSourceId === sourceId} view={view} context={deskContext}
+                suggestions={seriesSuggestions} onReviewSuggestion={openAnalysis} onRead={openAmountReview} />}
           </section>
           <section className="correspondent-recent" aria-label="Loose documents" id="correspondent-loose">
             <div className="correspondent-recent-heading"><div><h2>Loose documents <span className="correspondent-subcount">{!documentsLoading && !documentsError && documentsSourceId === sourceId ? looseDocuments.length : ''}</span></h2><p>Filed here, outside every series.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
@@ -507,7 +548,7 @@ export default function CorrespondentWorkspace() {
               : documentsError ? <p role="alert">Documents unavailable: {documentsError} <Button onClick={() => setDocumentRevision((value) => value + 1)}>Retry documents</Button></p>
                 : currentDocuments.length ? <LoosePanel key={sourceId} documents={looseDocuments} seriesNames={new Map(series.map((item) => [item.id, item.name]))} context={deskContext}
                   standalone={standaloneIds} excluded={excludedIds} suggestions={seriesSuggestions} filter={looseFilter} onFilter={setLooseFilter}
-                  onStandalone={setStandalone} onLink={linkReceipt} onRead={(ids) => setReadIds(ids.slice(0, 50))} busy={busy} />
+                  onStandalone={setStandalone} onLink={linkReceipt} onRead={openAmountReview} busy={busy} />
                   : <p>No documents returned.</p>}
             <details className="correspondent-assignment" open={unassignedOpen} onToggle={(event) => setUnassignedOpen(event.currentTarget.open)}>
               <summary>Documents not assigned to a series</summary>
@@ -544,8 +585,8 @@ export default function CorrespondentWorkspace() {
             </dl>
           </section>
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
-            <h2>Tyrion relationships</h2>
-            <p className="correspondent-relationship-context">Reviewed links and possible matches</p>
+            <h2 className="correspondent-tyrion-heading"><img src={tyrionMark} alt="" /> Tyrion relationships</h2>
+            <p className="correspondent-relationship-context">Accounts and obligations associated with this correspondent</p>
             {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <LoadingSkeleton label="Loading associated relationships…" rows={2} /> : currentSignals.signals.length ? <ul className="correspondent-relationships" role="list">
               {currentSignals.signals.map((signal) => {
                 const { status, tone, context, linkedSeries, canStart } = relationshipContext(signal, source, series);
@@ -567,7 +608,14 @@ export default function CorrespondentWorkspace() {
                 </li>;
               })}
             </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
-            {currentSignals?.signals?.length ? <p><Link className="correspondent-relationship-review-link" to={relationshipTarget(sourceId)}>Review relationships <ArrowRight size={14} aria-hidden="true" /></Link></p> : null}
+            {currentSignals?.signals || accountPickerVisited ? <details className="correspondent-account-disclosure" open={accountPickerOpen} onToggle={(event) => {
+              const open = event.currentTarget.open;
+              setAccountPickerOpen(open);
+              if (open) setAccountPickerVisited(true);
+            }}>
+              <summary>Add account relationships</summary>
+              {accountPickerVisited ? <CorrespondentAccountPicker key={sourceId} sourceId={sourceId} sources={data?.sources ?? []} onAdded={() => setSignalsRevision((value) => value + 1)} /> : null}
+            </details> : null}
             <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} />
           </section>
           <section className="correspondent-activity" aria-label="Latest activity">

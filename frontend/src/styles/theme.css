@@ -20,6 +20,23 @@
   --selected-bg: #eef6ff;
   --selected-border: #3498db;
 
+  /* Work category tones: identify a kind of work, never its status. */
+  --tone-blue-ink: #175e8e;
+  --tone-blue-bg: #e3f1fa;
+  --tone-blue-border: #a4cce5;
+  --tone-teal-ink: #12635f;
+  --tone-teal-bg: #dff3ef;
+  --tone-teal-border: #97cbc2;
+  --tone-violet-ink: #5f3f86;
+  --tone-violet-bg: #efe8f8;
+  --tone-violet-border: #c9b3df;
+  --tone-slate-ink: #45596b;
+  --tone-slate-bg: #edf1f4;
+  --tone-slate-border: #b8c5ce;
+  --tone-rose-ink: #8a3c55;
+  --tone-rose-bg: #fae8ed;
+  --tone-rose-border: #dfafbe;
+
   --success-bg: rgba(46, 204, 113, 0.15);
   --warning-bg: rgba(243, 156, 18, 0.15);
   --danger-bg: rgba(231, 76, 60, 0.15);
@@ -49,6 +66,22 @@
   --pink: #f472b6;
   --selected-bg: #1e2a3d;
   --selected-border: #4f8ff7;
+
+  --tone-blue-ink: #8cc8f0;
+  --tone-blue-bg: #18293a;
+  --tone-blue-border: #2f5573;
+  --tone-teal-ink: #7fd3c8;
+  --tone-teal-bg: #142e2c;
+  --tone-teal-border: #2b5b56;
+  --tone-violet-ink: #c3a8ec;
+  --tone-violet-bg: #271f38;
+  --tone-violet-border: #4e3d70;
+  --tone-slate-ink: #b6c4d1;
+  --tone-slate-bg: #232a33;
+  --tone-slate-border: #45525f;
+  --tone-rose-ink: #f0a9bd;
+  --tone-rose-bg: #331f26;
+  --tone-rose-border: #6b3a49;
 
   --success-bg: rgba(61, 214, 140, 0.15);
   --warning-bg: rgba(245, 166, 35, 0.15);

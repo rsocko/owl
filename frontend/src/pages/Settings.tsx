@@ -12,6 +12,7 @@ import SeriesTagProjection from '../components/SeriesTagProjection';
 import NamingRulesSettings from '../components/NamingRulesSettings';
 import CorrespondentCategoryTagSettings from '../components/CorrespondentCategoryTagSettings';
 import DocumentComparisonSettings from '../components/DocumentComparisonSettings';
+import PaperlessMetadataSchema from '../components/PaperlessMetadataSchema';
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './Settings.css';
@@ -23,12 +24,13 @@ const SETTINGS_GROUPS = [
       { id: 'view-groups', label: 'View groups', terms: 'manage document browser views navigation' },
       { id: 'document-fields', label: 'Document display fields', terms: 'custom fields document types saved view cards queue details' },
       { id: 'currency', label: 'Currency', terms: 'default currency code money' },
+      { id: 'system-status', label: 'System status', terms: 'paperless writeback llm tyrion schedules health' },
     ],
   },
   {
     label: 'Connections',
     items: [
-      { id: 'paperless', label: 'Paperless', terms: 'connection url api token writeback write metadata' },
+      { id: 'paperless', label: 'Paperless', terms: 'connection url api token writeback write metadata custom fields schema setup' },
       { id: 'tyrion', label: 'Tyrion', terms: 'insights connection url api token ssl timeout monarch sync payment' },
       { id: 'llm', label: 'LLM gateway', terms: 'ollama ai model connection url' },
       { id: 'document-investigations', label: 'Document investigations', terms: 'AI document questions provider consent OCR privacy' },
@@ -265,7 +267,11 @@ const DEFAULT_RETENTION: RetentionPolicy = {
 export default function Settings() {
   const [settingsQuery, setSettingsQuery] = useState('');
   const { hash, search } = useLocation();
-  const activeSection = hash.slice(1);
+  const requestedSection = hash.slice(1);
+  const sectionIds: readonly string[] = SETTINGS_GROUPS.flatMap((group) => group.items.map((item) => item.id));
+  const activeSection = requestedSection === 'paperless-schema'
+    ? 'paperless'
+    : sectionIds.includes(requestedSection) ? requestedSection : 'view-groups';
   const searchWords = settingsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const matchingGroups = SETTINGS_GROUPS.map((group) => ({
     ...group,
@@ -297,9 +303,10 @@ export default function Settings() {
 
   useEffect(() => {
     if (loading || error) return;
-    const target = document.getElementById(activeSection);
-    target?.scrollIntoView?.();
-  }, [activeSection, loading, error]);
+    if (requestedSection === 'paperless-schema') {
+      document.getElementById(requestedSection)?.scrollIntoView?.();
+    }
+  }, [requestedSection, loading, error]);
 
   useEffect(() => {
     if (defaultCurrency) setCurrencyDraft(defaultCurrency);
@@ -785,15 +792,29 @@ export default function Settings() {
               <div className="settings-nav-group" key={group.label}>
                 <div className="settings-nav-heading">{group.label}</div>
                 {group.items.map((item) => (
+                  <div key={item.id}>
                   <Link
-                    key={item.id}
                     to={{ pathname: '/settings', hash: `#${item.id}` }}
                     className={activeSection === item.id ? 'settings-nav-link active' : 'settings-nav-link'}
-                    aria-current={activeSection === item.id ? 'location' : undefined}
-                    onClick={() => document.getElementById(item.id)?.scrollIntoView?.()}
+                    aria-current={activeSection === item.id && requestedSection !== 'paperless-schema' ? 'page' : undefined}
                   >
                     {item.label}
                   </Link>
+                  {item.id === 'paperless' && activeSection === 'paperless' && (
+                    <div className="settings-subnav">
+                      <Link
+                        to={{ pathname: '/settings', hash: '#paperless-schema' }}
+                        className={requestedSection === 'paperless-schema' ? 'settings-nav-link active' : 'settings-nav-link'}
+                        aria-current={requestedSection === 'paperless-schema' ? 'location' : undefined}
+                        onClick={() => {
+                          if (requestedSection === 'paperless-schema') document.getElementById('paperless-schema')?.scrollIntoView?.();
+                        }}
+                      >
+                        Metadata schema
+                      </Link>
+                    </div>
+                  )}
+                  </div>
                 ))}
               </div>
             ))}
@@ -803,9 +824,8 @@ export default function Settings() {
           </nav>
         </aside>
         <div className="settings-content">
-      <h2 className="settings-group-heading">General</h2>
-      <div className="section" id="view-groups"><Card title="Manage view groups"><ViewGroupSettings /></Card></div>
-      <div className="section" id="document-fields"><Card title="Document display fields"><DocumentFieldSettings /></Card></div>
+      <div className="section" id="view-groups" hidden={activeSection !== 'view-groups'}><Card title="Manage view groups"><ViewGroupSettings /></Card></div>
+      <div className="section" id="document-fields" hidden={activeSection !== 'document-fields'}><Card title="Document display fields"><DocumentFieldSettings /></Card></div>
 
       {loading ? (
         <><SkeletonLoader variant="stat-grid" /><div className="section"><SkeletonLoader variant="cards" /></div></>
@@ -813,7 +833,8 @@ export default function Settings() {
         <ErrorState message={error} onRetry={() => void loadSettings()} />
       ) : (
         <>
-          <details className="settings-status">
+          <div className="section" id="system-status" hidden={activeSection !== 'system-status'}>
+          <details className="settings-status" open>
             <summary>System status</summary>
           <StatGrid>
             <StatCard title="Paperless" metric={paperlessHealth?.status ?? 'unknown'} desc={`${paperlessStats?.document_count ?? 0} docs · ${paperlessStats?.tag_count ?? 0} tags · ${paperlessStats?.correspondent_count ?? 0} correspondents`} status={{ label: paperlessHealth?.status === 'ok' ? 'Connected' : 'Degraded', tone: paperlessHealth?.status === 'ok' ? 'success' : 'warning' }} />
@@ -823,8 +844,9 @@ export default function Settings() {
             <StatCard title="Enabled schedules" metric={enabledSchedules} desc="The built-in scheduler manages discovery, matching, action processing, and related-document suggestions." />
           </StatGrid>
           </details>
+          </div>
 
-          <div className="section" id="currency">
+          <div className="section" id="currency" hidden={activeSection !== 'currency'}>
             <Card title="Currency">
               <div className="form-group">
                 <label htmlFor="default-currency">Default currency</label>
@@ -839,8 +861,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <h2 className="settings-group-heading">Connections</h2>
-          <div className="section" id="paperless">
+          <div className="section" id="paperless" hidden={activeSection !== 'paperless'}>
             <Card title="Paperless connection" actions={<Badge tone={paperlessHealth?.status === 'ok' ? 'success' : 'warning'}>{paperlessHealth?.status ?? 'unknown'}</Badge>}>
               <div className="form-row">
                 <div className="form-group">
@@ -897,9 +918,12 @@ export default function Settings() {
                 </Button>
               </div>
             </Card>
+            <div className="section" id="paperless-schema">
+              <PaperlessMetadataSchema active={activeSection === 'paperless'} />
+            </div>
           </div>
 
-          <div className="section" id="tyrion">
+          <div className="section" id="tyrion" hidden={activeSection !== 'tyrion'}>
             <Card
               title="Tyrion insights connection"
               actions={
@@ -1061,7 +1085,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section" id="llm">
+          <div className="section" id="llm" hidden={activeSection !== 'llm'}>
             <Card title="LLM gateway" actions={<Badge tone={modelsInfo?.available === true ? 'success' : modelsInfo?.available === false ? 'danger' : 'warning'}>{modelsInfo?.available === true ? 'Model available' : modelsInfo?.available === false ? 'Model missing' : 'Unverified'}</Badge>}>
               <div className="form-row">
                 <div className="form-group">
@@ -1124,7 +1148,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section" id="document-investigations">
+          <div className="section" id="document-investigations" hidden={activeSection !== 'document-investigations'}>
             <Card title="Document investigations">
               <div className="form-group">
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontWeight: 600 }}>
@@ -1153,12 +1177,11 @@ export default function Settings() {
             </Card>
           </div>
 
-          <h2 className="settings-group-heading">Documents &amp; automation</h2>
-          <div className="section" id="correspondent-categories"><CorrespondentCategoryTagSettings /></div>
-          <div className="section" id="naming-rules"><NamingRulesSettings reviewRuleId={new URLSearchParams(search).get('titleRule')} /></div>
-          <div className="section" id="series-tags"><SeriesTagProjection /></div>
-          <div className="section" id="document-comparison"><DocumentComparisonSettings /></div>
-          <div className="section" id="schedules">
+          <div className="section" id="correspondent-categories" hidden={activeSection !== 'correspondent-categories'}><CorrespondentCategoryTagSettings /></div>
+          <div className="section" id="naming-rules" hidden={activeSection !== 'naming-rules'}><NamingRulesSettings reviewRuleId={new URLSearchParams(search).get('titleRule')} /></div>
+          <div className="section" id="series-tags" hidden={activeSection !== 'series-tags'}><SeriesTagProjection /></div>
+          <div className="section" id="document-comparison" hidden={activeSection !== 'document-comparison'}><DocumentComparisonSettings /></div>
+          <div className="section" id="schedules" hidden={activeSection !== 'schedules'}>
             <Card title="Schedules" actions={<Badge tone="info">{`${enabledSchedules} of 6 enabled`}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
                 Managed by the built-in scheduler. Changes take effect immediately. Background payment and related-document suggestion settings persist across restarts; other schedules last until restart.
@@ -1251,7 +1274,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section" id="action-source">
+          <div className="section" id="action-source" hidden={activeSection !== 'action-source'}>
             <Card
               title="Action Queue — Document Source"
               actions={<Badge tone="info">{aqSource.scan_mode === 'tags' ? `Tags: ${aqSource.monitor_tags.join(', ')}` : 'Saved view'}</Badge>}
@@ -1428,7 +1451,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <div className="section" id="document-types">
+          <div className="section" id="document-types" hidden={activeSection !== 'document-types'}>
             <Card
               title="Document type mapping"
               actions={
@@ -1504,8 +1527,7 @@ export default function Settings() {
             </Card>
           </div>
 
-          <h2 className="settings-group-heading">Data</h2>
-          <div className="section" id="storage">
+          <div className="section" id="storage" hidden={activeSection !== 'storage'}>
             <Card title="Data retention & storage" actions={<Badge tone="info">{storageStats?.total_size_human ?? (storageStats?.total_size_bytes ? `${(storageStats.total_size_bytes / 1_048_576).toFixed(1)} MB` : 'Storage unknown')}</Badge>}>
               <div className="text-muted" style={{ fontSize: '0.82rem', marginBottom: 16 }}>
                 Set any value to 0 to keep records forever. Cleanup permanently deletes stale records past the
