@@ -6,7 +6,7 @@ import Select from 'react-select';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
-import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, seriesDocumentAssignmentState, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SeriesDocumentBrowserQuery, type SourceDocument } from '../lib/documentSources';
+import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, matchesSeriesDocumentAssignmentFilter, seriesDocumentAssignmentState, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SeriesDocumentBrowserQuery, type SourceDocument } from '../lib/documentSources';
 import type { PeriodEvidence } from './PeriodEvidenceDetails';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import DocumentComparisonDialog from './document-workspace/DocumentComparisonDialog';
@@ -94,6 +94,7 @@ export interface ContextualDocumentBrowserProps {
   onPreview: (document: SourceDocument) => void;
   onAssignPeriod?: (document: SourceDocument, assignment?: SeriesDocumentAssignment) => void;
   onReviewTitle?: (document: SourceDocument) => void;
+  renderAssignmentDetails?: (document: SourceDocument | undefined, assignment: SeriesDocumentAssignment | undefined) => ReactNode;
   onAddSelected?: () => void;
   onDocumentDeleted?: (id: number) => void | Promise<void>;
   adding?: boolean;
@@ -132,17 +133,58 @@ function coveredDateState(evidence?: PeriodEvidence | null, status?: SeriesCover
   return 'Needs review';
 }
 
+function BrowserDocumentCard({ title, selected, disabled, onSelectionChange, thumbnail, children, className = '' }: {
+  title: string; selected: boolean; disabled: boolean; onSelectionChange: (checked: boolean) => void;
+  thumbnail: ReactNode; children: ReactNode; className?: string;
+}) {
+  return <article className={`browser-document ${className}`}>
+    <label className="browser-document-select"><input type="checkbox" aria-label={`Select ${title}`}
+      checked={selected} disabled={disabled} onChange={(event) => onSelectionChange(event.target.checked)} /></label>
+    {thumbnail}
+    <div className="browser-document-body">{children}</div>
+  </article>;
+}
+
+function BrowserLayoutControls({ layout, onChange, showSplit = false }: {
+  layout: 'grid' | 'list' | 'split'; onChange: (value: 'grid' | 'list' | 'split') => void; showSplit?: boolean;
+}) {
+  return <div className="browser-layout-selector" role="group" aria-label="Document layout">
+    <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={layout === 'grid'} onClick={() => onChange('grid')}><Grid2X2 size={16} aria-hidden="true" /></button>
+    <button type="button" aria-label="List view" title="List view" aria-pressed={layout === 'list'} onClick={() => onChange('list')}><List size={16} aria-hidden="true" /></button>
+    {showSplit ? <button type="button" aria-label="Split view" title="Split view" aria-pressed={layout === 'split'} onClick={() => onChange('split')}><Columns2 size={16} aria-hidden="true" /></button> : null}
+  </div>;
+}
+
+function BrowserPagination({ pageNumber, totalPages, onChange, label, numbered = false, top = false, nextPage }: {
+  pageNumber: number; totalPages: number; onChange: (value: number) => void; label: string;
+  numbered?: boolean; top?: boolean; nextPage?: number | null;
+}) {
+  const start = Math.max(1, Math.min(pageNumber - 2, totalPages - 4));
+  const pages = Array.from({ length: Math.max(0, Math.min(totalPages, 5)) }, (_, index) => start + index);
+  return <nav className="browser-pagination" aria-label={label}>
+    <button type="button" className="btn" aria-label={top ? 'Previous page, top' : undefined}
+      disabled={pageNumber <= 1} onClick={() => onChange(pageNumber - 1)}>Previous</button>
+    {numbered ? pages.map((number) => <button type="button" className="btn" key={number}
+      aria-label={top ? `Page ${number}, top` : undefined} aria-current={pageNumber === number ? 'page' : undefined}
+      disabled={pageNumber === number} onClick={() => onChange(number)}>{number}</button>)
+      : <span>{totalPages ? `Page ${pageNumber.toLocaleString('en-US')} of ${totalPages.toLocaleString('en-US')}` : 'No pages'}</span>}
+    <button type="button" className="btn" aria-label={top ? 'Next page, top' : undefined}
+      disabled={nextPage === null || nextPage === undefined && pageNumber >= totalPages}
+      onClick={() => onChange(nextPage ?? pageNumber + 1)}>Next</button>
+  </nav>;
+}
+
 export function SeriesDocumentBrowser({
   mode, series, allSeries, correspondentName, documents, memberDetailsState = 'ready', memberUnavailableIds = new Set(),
   assignments = [], titleFindings = new Set(), titleReviewState = 'loading',
   coveredEvidence = {}, coveredDateStatus = {}, coveredDateStatusError, onRescanCoveredDates, onRescanDocument,
   onRetryCoveredDateStatus, rescanError, rescanDisabled = true,
-  selectedIds, onSelectionChange, onPreview, onAssignPeriod, onReviewTitle, onAddSelected,
+  selectedIds, onSelectionChange, onPreview, onAssignPeriod, onReviewTitle, renderAssignmentDetails, onAddSelected,
   adding = false, selectionActions, pagination, onDocumentDeleted,
 }: ContextualDocumentBrowserProps) {
   const [localPageQuery, setLocalPageQuery] = useState(DEFAULT_SERIES_DOCUMENT_QUERY);
   const pageQuery = pagination?.query ?? localPageQuery;
-  const { query, sort, pageSize, pageNumber, periodFilter, titleFilter, availabilityFilter } = pageQuery;
+  const { query, sort, pageSize, pageNumber, periodFilter, titleFilter, availabilityFilter, layout = 'list' } = pageQuery;
   const updatePageQuery = <K extends keyof SeriesDocumentBrowserQuery>(
     key: K, value: SeriesDocumentBrowserQuery[K] | ((current: SeriesDocumentBrowserQuery[K]) => SeriesDocumentBrowserQuery[K]),
     resetPage = true,
@@ -211,9 +253,8 @@ export function SeriesDocumentBrowser({
       const document = row.document;
       const ownerIsHidden = mode === 'add' && row.owner && !showAssigned;
       if (ownerIsHidden || dateRangeInvalid) return false;
-      const periodState = seriesDocumentAssignmentState(row.assignment);
       if (mode === 'members') {
-        if (periodFilter !== 'all' && periodState !== periodFilter) return false;
+        if (!matchesSeriesDocumentAssignmentFilter(row.assignment, periodFilter, series.schedule?.status === 'confirmed')) return false;
         if (titleFilter === 'review' && titleReviewState === 'ready' && !titleFindings.has(row.id)) return false;
         if (titleFilter === 'clear' && titleReviewState === 'ready' && (!document || titleFindings.has(row.id))) return false;
         if (memberDetailsState === 'ready' && availabilityFilter === 'available' && !document) return false;
@@ -242,7 +283,7 @@ export function SeriesDocumentBrowser({
     });
   }, [baseRows, mode, query, periodFilter, titleFilter, titleReviewState, titleFindings, availabilityFilter,
     typeFilter, tagFilter, accountFilter, createdAfter, createdBefore, dateRangeInvalid, showAssigned, sort,
-    memberDetailsState, memberUnavailableIds, pagination]);
+    memberDetailsState, memberUnavailableIds, pagination, series.schedule?.status]);
   const matchingCount = pagination?.count ?? matchedRows.length;
   const totalPages = Math.ceil(matchingCount / pageSize);
   const boundedPage = Math.max(1, Math.min(pageNumber, Math.max(1, totalPages)));
@@ -279,10 +320,6 @@ export function SeriesDocumentBrowser({
     setCreatedAfter('');
     setCreatedBefore('');
   };
-  const pageButtons = Array.from({ length: Math.max(0, Math.min(totalPages, 5)) }, (_, index) => {
-    const start = Math.max(1, Math.min(pageNumber - 2, totalPages - 4));
-    return start + index;
-  });
   const assignedElsewhereCount = mode === 'add' ? candidateRows.filter((row) => row.owner).length : 0;
   const showingStart = matchingCount ? (pageNumber - 1) * pageSize + 1 : 0;
   const showingEnd = Math.min(pageNumber * pageSize, matchingCount);
@@ -299,7 +336,7 @@ export function SeriesDocumentBrowser({
     </header>
     {mode === 'members' ? <div className="series-document-browser-filters">
       <label>Period review<select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
-        <option value="all">All assignments</option><option value="review">Needs review</option><option value="confirmed">Confirmed assignment</option><option value="unassigned">No period assigned</option><option value="unknown">Assignment unavailable</option>
+        <option value="all">All assignments</option><option value="review">Needs review</option><option value="confirmed">Confirmed assignment</option><option value="unassigned">No period assigned</option><option value="no_current">No current schedule assignment</option><option value="unknown">Assignment unavailable</option>
       </select></label>
       <label>Title review<select value={titleFilter} disabled={titleReviewState !== 'ready'} onChange={(event) => setTitleFilter(event.target.value)}>
         <option value="all">All title states</option><option value="review">Needs title review</option><option value="clear">No title finding</option>
@@ -336,6 +373,7 @@ export function SeriesDocumentBrowser({
         <option value={25}>25</option><option value={50}>50</option><option value={100}>100</option>
       </select></label>
       <Button size="sm" onClick={clearFilters}>Clear filters</Button>
+      <BrowserLayoutControls layout={layout} onChange={(value) => { if (value !== 'split') updatePageQuery('layout', value, false); }} />
     </div>
     {dateRangeInvalid ? <p role="alert" className="series-document-browser-error">Start date must not be after the end date.</p> : null}
     <div className="series-document-browser-selection" aria-live="polite">
@@ -355,26 +393,26 @@ export function SeriesDocumentBrowser({
     {mode === 'members' && memberDetailsState === 'error' ? <p className="series-document-browser-error" role="alert">Complete document availability could not be verified. Retry the series document list; unknown records are not marked unavailable.</p> : null}
     {mode === 'members' && coveredDateStatusError ? <p className="series-document-browser-error" role="alert">Covered-date status is unavailable. <Button size="sm" onClick={onRetryCoveredDateStatus}>Retry status</Button></p> : null}
     {mode === 'members' && rescanError ? <p className="series-document-browser-error" role="alert">{rescanError}</p> : null}
-    <div className="series-document-browser-list" aria-live="polite">
+    <BrowserPagination pageNumber={pageNumber} totalPages={totalPages} onChange={setPageNumber} numbered top
+      label={mode === 'members' ? 'Series document pages, top' : 'Add document pages, top'} />
+    <div className={`browser-documents ${layout} series-document-browser-list`} aria-live="polite">
       {pageRows.map((row) => {
         const document = row.document;
         const disabled = mode === 'add' && Boolean(row.owner);
         const assignment = row.assignment;
-        const state = seriesDocumentAssignmentState(assignment);
+        const state = seriesDocumentAssignmentState(assignment, series.schedule?.status === 'confirmed');
         const titleState = titleReviewState === 'error' ? 'Review unavailable'
           : titleReviewState === 'loading' ? 'Checking title review'
             : titleFindings.has(row.id) ? 'Title review' : document ? 'Title clear' : 'Title status unknown';
         const evidence = coveredEvidence[row.id];
         const coveredStatus = coveredDateStatus[row.id];
-        return <article className="series-document-browser-row" key={row.id}>
-          <label className="series-document-browser-check">
-            <input type="checkbox" aria-label={`Select ${row.title}`} checked={selectedSet.has(row.id)} disabled={disabled}
-              onChange={(event) => setSelected(row.id, event.target.checked)} />
-          </label>
-          {document ? <button type="button" className="series-document-browser-thumb" aria-label={`Preview ${document.title}`}
-            onClick={() => onPreview(document)}><img src={endpoints.statements.documentThumb(String(row.id))} alt="" loading="lazy" />
-          </button> : <span className="series-document-browser-thumb unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}
-          <div className="series-document-browser-content">
+        return <BrowserDocumentCard key={row.id} className="series-document-browser-row"
+          title={row.title} selected={selectedSet.has(row.id)} disabled={disabled}
+          onSelectionChange={(checked) => setSelected(row.id, checked)}
+          thumbnail={document ? <DocumentThumbnail document={document} onPreview={() => onPreview(document)}
+            thumbnailUrl={endpoints.statements.documentThumb(String(row.id))} selectionCount={selectedIds.length}
+            selected={selectedSet.has(row.id)} disabled={disabled} onToggle={() => setSelected(row.id, !selectedSet.has(row.id))} />
+            : <span className="browser-thumbnail unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}>
             <strong>{row.title}</strong>
             <div className="series-document-browser-meta">
               <span>#{row.id}</span><span>{document?.created ? formatDate(document.created) : 'Date unavailable'}</span>
@@ -395,17 +433,18 @@ export function SeriesDocumentBrowser({
             </div> : row.owner ? <div className="series-document-browser-owner">
               Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · unavailable for Add
             </div> : <small>Account evidence is advisory and does not establish identity.</small>}
-          </div>
+            {mode === 'members' ? renderAssignmentDetails?.(document, assignment) : null}
           {mode === 'members' && document ? <div className="series-document-browser-actions">
-            {assignment && onAssignPeriod && !assignment.confirmed.length ? <Button size="sm" disabled={!onAssignPeriod}
-              onClick={() => onAssignPeriod(document, assignment)}>{assignment.pending.length || assignment.candidates.length ? 'Review period' : 'Assign period'}</Button> : null}
+            {assignment && onAssignPeriod ? <Button size="sm"
+              aria-label={`${state === 'review' && assignment.confirmed.length ? 'Review proposal' : assignment.confirmed.length ? 'Review match' : assignment.pending.length || assignment.candidates.length ? 'Review proposal' : 'Assign period'} for ${document.title}, document ${document.id}`}
+              onClick={() => onAssignPeriod(document, assignment)}>{state === 'review' && assignment.confirmed.length ? 'Review proposal' : assignment.confirmed.length ? 'Review match' : assignment.pending.length || assignment.candidates.length ? 'Review proposal' : 'Assign period'}</Button> : null}
             {titleFindings.has(row.id) && onReviewTitle ? <Button size="sm" onClick={() => onReviewTitle(document)}>Review title</Button> : null}
             {series.kind === 'statement' && onRescanDocument ? <Button size="sm" onClick={() => onRescanDocument(row.id)}>Re-scan covered dates</Button> : null}
             <Link to={`/inbox/${row.id}?tab=actions`}>Actions</Link>
             <Link to={`/ocr-quality/documents/${row.id}`}>OCR</Link>
           </div> : null}
           {mode === 'add' && disabled ? <span className="series-document-browser-owner-disabled">Assigned elsewhere</span> : null}
-        </article>;
+        </BrowserDocumentCard>;
       })}
       {!pageRows.length && !pagination?.loading ? <div className="series-document-browser-empty" role="status">
         {mode === 'members' ? 'No series documents match these filters.' : 'No addable documents match these filters.'}
@@ -413,12 +452,8 @@ export function SeriesDocumentBrowser({
     </div>
     <div className="series-document-browser-footer">
       <span>Showing {showingStart.toLocaleString('en-US')}–{showingEnd.toLocaleString('en-US')} of {matchingCount.toLocaleString('en-US')}</span>
-      <nav className="browser-pagination" aria-label={mode === 'members' ? 'Series document pages' : 'Add document pages'}>
-        <Button size="sm" disabled={pageNumber <= 1} onClick={() => setPageNumber((current) => current - 1)}>Previous</Button>
-        {pageButtons.map((number) => <Button key={number} size="sm" aria-current={pageNumber === number ? 'page' : undefined}
-          disabled={pageNumber === number} onClick={() => setPageNumber(number)}>{number}</Button>)}
-        <Button size="sm" disabled={pageNumber >= totalPages} onClick={() => setPageNumber((current) => current + 1)}>Next</Button>
-      </nav>
+      <BrowserPagination pageNumber={pageNumber} totalPages={totalPages} onChange={setPageNumber} numbered
+        label={mode === 'members' ? 'Series document pages' : 'Add document pages'} />
     </div>
     {mode === 'add' ? <p className="series-document-browser-note">
       Filters only help find documents; they do not become membership rules. Documents assigned elsewhere stay disabled here. Use Move in their owning series. Adding does not confirm a period.
@@ -530,9 +565,11 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   return { paidTag, paidField, fields };
 }
 
-function DocumentThumbnail({ document, target, selectionCount, selected, disabled, onToggle }: {
-  document: Document;
-  target: string;
+function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectionCount, selected, disabled, onToggle }: {
+  document: Pick<Document, 'id' | 'title'>;
+  target?: string;
+  onPreview?: () => void;
+  thumbnailUrl?: string;
   selectionCount: number;
   selected: boolean;
   disabled: boolean;
@@ -540,22 +577,25 @@ function DocumentThumbnail({ document, target, selectionCount, selected, disable
 }) {
   const [unavailable, setUnavailable] = useState(false);
   const linkRef = useRef<HTMLAnchorElement>(null);
+  const previewRef = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
   useEffect(() => {
     if (selectionCount === 0 && restoreFocus.current) {
-      linkRef.current?.focus();
+      (linkRef.current ?? previewRef.current)?.focus();
       restoreFocus.current = false;
     }
   }, [selectionCount]);
   const preview = unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
-    : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />;
+    : <img src={thumbnailUrl ?? endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />;
   return selectionCount > 0
     ? <button type="button" className="browser-thumbnail" aria-label={`Select ${document.title} using thumbnail`}
         aria-pressed={selected} disabled={disabled} onClick={(event) => {
           restoreFocus.current = selected && selectionCount === 1 && event.currentTarget === event.currentTarget.ownerDocument.activeElement;
           onToggle();
         }}>{preview}</button>
-    : <Link ref={linkRef} className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
+    : onPreview ? <button ref={previewRef} type="button" className="browser-thumbnail" onClick={onPreview}
+      aria-label={`Preview ${document.title}`}>{preview}</button>
+      : <Link ref={linkRef} className="browser-thumbnail" to={target ?? `/document-views/${document.id}`} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
 }
 
 function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, ocrAttention, onSelect }: {
@@ -1488,17 +1528,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                 const option = GROUPING_OPTIONS.find((item) => item.value === event.target.value);
                 if (option) setGroupBy(option.value);
               }}>{GROUPING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label> : null}
-              <div className="browser-layout-selector" role="group" aria-label="Document layout">
-                <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={layout === 'grid'} onClick={() => changeLayout('grid')}>
-                  <Grid2X2 size={16} aria-hidden="true" />
-                </button>
-                <button type="button" aria-label="List view" title="List view" aria-pressed={layout === 'list'} onClick={() => changeLayout('list')}>
-                  <List size={16} aria-hidden="true" />
-                </button>
-                <button type="button" aria-label="Split view" title="Split view" aria-pressed={layout === 'split'} onClick={() => changeLayout('split')}>
-                  <Columns2 size={16} aria-hidden="true" />
-                </button>
-              </div>
+              <BrowserLayoutControls layout={layout} onChange={changeLayout} showSplit />
             </div>
           </div>
           {layout !== 'split' && page?.results.length ? (
@@ -1683,15 +1713,12 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                 className="browser-group-items" hidden={activeGroupBy !== 'none' && groupCollapsed(group.key)}>
                 {group.documents.map((document) => {
               const { paidTag, paidField, fields } = documentEvidence(document, names.tags, document.document_type ? names.types.get(document.document_type) || '' : '');
-              return <article className="browser-document" key={document.id}>
-              <label className="browser-document-select">
-                <input type="checkbox" aria-label={`Select ${document.title}`} checked={selectedDocumentIds.has(document.id)}
-                  disabled={bulkDisabled} onChange={(event) => setDocumentSelection(document.id, event.target.checked)} />
-              </label>
-              <DocumentThumbnail document={document} target={`/document-views/${document.id}?${documentQuery.toString()}`}
+              return <BrowserDocumentCard key={document.id} title={document.title}
+                selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
+                onSelectionChange={(checked) => setDocumentSelection(document.id, checked)}
+                thumbnail={<DocumentThumbnail document={document} target={`/document-views/${document.id}?${documentQuery.toString()}`}
                 selectionCount={selectedDocumentIds.size} selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
-                onToggle={() => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id))} />
-              <div className="browser-document-body">
+                onToggle={() => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id))} />}>
                 <Link className="browser-document-title" to={`/document-views/${document.id}?${documentQuery.toString()}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}
@@ -1703,8 +1730,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                     ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</p>
                 ))}
                 <div>{document.tags?.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: names.tagColours.get(id) }} />{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
-              </div>
-            </article>;
+            </BrowserDocumentCard>;
               })}
               </div>
             </Fragment>)}
@@ -1786,11 +1812,8 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                 : <p className="browser-split-placeholder">Select a document to see its details.</p>}
             </div>
           </div> : null}
-          {layout !== 'split' && !loading && page ? <nav className="browser-pagination" aria-label="Document pages">
-            <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
-            <span>{totalPages ? `Page ${selectedPage.toLocaleString('en-US')} of ${totalPages.toLocaleString('en-US')}` : 'No pages'}</span>
-            <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
-          </nav> : null}
+          {layout !== 'split' && !loading && page ? <BrowserPagination pageNumber={selectedPage} totalPages={totalPages}
+            nextPage={page.next_page ?? null} label="Document pages" onChange={(value) => update({ page: String(value) }, false)} /> : null}
         </div>
       </div>
     </section>
