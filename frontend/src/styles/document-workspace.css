@@ -376,8 +376,8 @@
 }
 
 .workspace-filter-popover-group button.selected i {
-  border-color: var(--accent);
-  background: var(--accent);
+  border-color: var(--action-fill);
+  background: var(--action-fill);
   color: white;
 }
 
@@ -453,7 +453,7 @@
 }
 
 .workspace-segments button.active {
-  background: var(--accent);
+  background: var(--action-fill);
   color: white;
 }
 
@@ -1345,7 +1345,7 @@
 
 .payment-candidate-heading > input {
   margin: 0;
-  accent-color: var(--accent);
+  accent-color: var(--action-fill);
 }
 
 .payment-candidate-heading > .btn {

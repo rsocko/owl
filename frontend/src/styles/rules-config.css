@@ -448,7 +448,7 @@ textarea.editor-input {
   align-items: center;
   gap: 8px;
   background: var(--warning-bg);
-  border: 1px solid rgba(243, 156, 18, 0.3);
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
   border-radius: 8px;
   padding: 10px 14px;
   font-size: 12px;

@@ -28,7 +28,7 @@
   transition: background 0.15s, color 0.15s;
 }
 .insights-filter-tab.active {
-  background: var(--accent);
+  background: var(--action-fill);
   color: #fff;
 }
 .insights-filter-tab:hover:not(.active) {
@@ -343,9 +343,9 @@
 .insight-btn:hover { border-color: var(--accent); color: var(--accent); }
 .insight-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .insight-btn.primary {
-  background: var(--accent);
+  background: var(--action-fill);
   color: #fff;
-  border-color: var(--accent);
+  border-color: var(--action-fill);
 }
 .insight-btn.primary:hover { opacity: 0.85; }
 .insight-btn.auto-right { margin-left: auto; }

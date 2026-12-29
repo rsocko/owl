@@ -206,13 +206,13 @@
 
 .mm-result-card:hover {
   border-color: var(--accent);
-  box-shadow: 0 2px 8px rgba(52, 152, 219, 0.08);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .mm-result-card.selected {
   border-color: var(--accent);
   background: var(--selected-bg, #eef6ff);
-  box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.15);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 .mm-result-card.best-match {

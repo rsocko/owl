@@ -17,10 +17,10 @@
 }
 .btn:hover { border-color: var(--accent); background: var(--surface-hover); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-.btn.primary:hover { background: var(--accent-hover); opacity: 1; }
-.btn.success { background: var(--success); border-color: var(--success); color: #fff; }
-.btn.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.primary { background: var(--action-fill); border-color: var(--action-fill); color: #fff; }
+.btn.primary:hover { background: var(--action-fill-hover); opacity: 1; }
+.btn.success { background: var(--success-fill); border-color: var(--success-fill); color: #fff; }
+.btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-muted); }
 .btn.ghost:hover { background: var(--surface-hover); color: var(--text); }
 .btn.sm { padding: 5px 10px; font-size: 11.5px; }
