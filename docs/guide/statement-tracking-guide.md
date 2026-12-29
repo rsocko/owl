@@ -127,11 +127,13 @@ not automatically complete the PAY action. A missing summary does not establish
 that a document has no payment due.
 
 Adding a document to a series does not assign it to a period. On the series
-page, choose **Assign period** beside a member needing period review, or
+page, **Period review** opens **Series documents** with its review filter applied.
+Choose **Assign period** beside a member needing period review, or
 inspect a period and choose a series member. Period matching requires an active
 monitoring schedule. If migration review is required, follow **Review migrated
-series** to review and complete it in series settings first; monitoring and
-period matching remain paused until then. Quarterly setup defaults to March,
+series** to expand the migration signals and complete the review above the
+workspace tabs first; monitoring and period matching remain paused until then.
+Quarterly setup defaults to March,
 June, September and December;
 six-month setup defaults to June and December. Choose a different expected month
 if the document dates follow another cycle. These months set the expected window
@@ -148,8 +150,15 @@ use calendar quarters (Q1 is January–March), independently of the due month.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
 
-Select series documents in the period review to load their saved covered-date
-evidence or preview and analyze up to 50 selected documents. Fresh, conclusive
+The status strip and migration explanation remain available across all tabs.
+Series documents includes assignment history, suggestions, overlaps and
+review-required confirmations; Coverage retains only period-specific document
+rows. Use its filters and top or bottom pager to review the full membership.
+List and grid layouts use the shared document browser and do not reload the page
+of metadata.
+
+Select series documents in **Series documents** or a period review to load their
+saved covered-date evidence or preview and analyze up to 50 selected documents. Fresh, conclusive
 covered dates can suggest a month when the monthly schedule has a supported
 covered-period convention; otherwise the date hint remains advisory. The review
 shows possible overlaps and gaps among loaded, conclusive ranges and warns when
@@ -213,7 +222,7 @@ covered period or confirm a match.
 Document pages load on demand rather than preloading the entire series.
 Paperless lookups are restricted to member IDs in bounded batches, not a scan
 of every document in the deployment. Coverage loads only the metadata needed
-for its visible periods and member review.
+for its visible periods. Cross-period member review belongs in Series documents.
 
 **Add from correspondent** searches documents from the series' correspondent.
 Hide documents already assigned to another series by default; they can be
@@ -221,12 +230,13 @@ shown for context, but remain disabled for Add. To move one, open its current
 series and use **Move selected**. Account evidence is advisory, and search or
 filter criteria never become automatic membership rules.
 
-From Coverage or Series documents, **Move selected**, **Split selected**, and
-**Remove selected** open a correction preview before applying membership
+From Coverage or Series documents, use **Manage selected** for **Move selected**,
+**Split selected**, or **Preview removal**. Move and Split display their forms
+without changing tabs, then open a correction preview before applying membership
 changes. Review affected period matches and legacy period metadata and choose
 the requested resolutions; cancellation leaves the series unchanged. Merging
-is separate: it previews the entire source series regardless of the current
-selection. The emptied source series and its policy remain available until
+uses the separate **Merge entire series** action: it previews the entire source
+series regardless of the current selection. The emptied source series and its policy remain available until
 explicitly deleted.
 
 **Schedule & settings** embeds General, Icon, Payment, Monitoring, Recognition,
