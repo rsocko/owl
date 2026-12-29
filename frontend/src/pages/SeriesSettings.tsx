@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesIconSettings from '../components/SeriesIconSettings';
@@ -31,6 +31,7 @@ function errorMessage(error: unknown) {
 
 export default function SeriesSettings() {
   const { seriesId = '' } = useParams();
+  const { hash } = useLocation();
   const [data, setData] = useState<SettingsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -69,6 +70,14 @@ export default function SeriesSettings() {
     return () => { active = false; };
   }, [seriesId, attempt]);
 
+  const loadedSeriesId = data?.series.id;
+  useEffect(() => {
+    if (loading || !loadedSeriesId || !hash) return;
+    const target = document.getElementById(hash.slice(1));
+    target?.scrollIntoView?.();
+    target?.focus({ preventScroll: true });
+  }, [loadedSeriesId, hash, loading]);
+
   const updateSaved = useCallback((saved: DocumentSeries) => {
     setData((current) => current && {
       ...current,
@@ -104,7 +113,7 @@ export default function SeriesSettings() {
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
               <PaymentSettings series={data.series} documents={data.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
-              <div className="series-settings-intro" id="series-schedules">
+              <div className="series-settings-intro" id="series-schedules" tabIndex={-1}>
                 <h2>Monitoring and recognition</h2>
                 <p>Changes apply to this series; document membership and history are not changed.</p>
                 {data.documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
@@ -157,7 +166,7 @@ function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved:
       setSaving(false);
     }
   };
-  return <section className="series-settings-state">
+  return <section id="series-migration-review" tabIndex={-1} className="series-settings-state">
     <h2>Review migrated series</h2>
     <p>Monitoring is paused. Review the schedule, membership, and period matches before completing this review.</p>
     {error ? <p role="alert">{error}</p> : null}

@@ -23,8 +23,8 @@ const first: SeriesSchedule = {
 };
 const second: SeriesSchedule = { ...first, cadence: { ...first.cadence!, frequency: 'annual' } };
 
-function renderPage() {
-  return render(<MemoryRouter initialEntries={['/settings/series-1']}><Routes>
+function renderPage(path = '/settings/series-1') {
+  return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/settings/:seriesId" element={<SeriesSettings />} />
     <Route path="/coverage/series/:seriesId" element={<p>Series membership</p>} />
   </Routes></MemoryRouter>);
@@ -39,6 +39,14 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('focuses the migration review when opened from period matching', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, migration_review_required: true }]);
+    renderPage('/settings/series-1#series-migration-review');
+    const heading = await screen.findByRole('heading', { name: 'Review migrated series' });
+    await waitFor(() => expect(heading.closest('section')).toHaveFocus());
+    expect(endpoints.documentSources.completeSeriesMigrationReview).not.toHaveBeenCalled();
+  });
+
   it('shows a form skeleton while settings load', async () => {
     renderPage();
     const loading = screen.getByRole('status', { name: 'Loading series settings…' });

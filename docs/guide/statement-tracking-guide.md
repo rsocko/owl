@@ -126,9 +126,13 @@ Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
 that a document has no payment due.
 
-Adding a document to a series does not assign it to a period. On the Series
-page, use **Review unassigned members**, or inspect a period and choose a
-series member. Quarterly setup defaults to March, June, September and December;
+Adding a document to a series does not assign it to a period. On the series
+page, choose **Assign period** beside a member needing period review, or
+inspect a period and choose a series member. Period matching requires an active
+monitoring schedule. If migration review is required, follow **Review migrated
+series** to review and complete it in series settings first; monitoring and
+period matching remain paused until then. Quarterly setup defaults to March,
+June, September and December;
 six-month setup defaults to June and December. Choose a different expected month
 if the document dates follow another cycle. These months set the expected window
 used for monitoring and document-date comparisons, not a payment due date or a

@@ -629,7 +629,8 @@ export default function DocumentSeriesDetail() {
   ].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const visibleDocuments = matches.slice(0, visibleLimit);
   const hasActivePolicy = series?.schedule?.status === 'confirmed';
-  const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none' && !series?.migration_review_required;
+  const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none'
+    && series?.schedule?.expectation_mode !== 'not_expected' && !series?.migration_review_required;
   const assignmentByDocument = new Map((assignments ?? []).filter((item) => item.is_member).map((item) => [item.document_id, item]));
   const unknownAssignmentIds = assignments && series ? series.document_ids.filter((id) => !assignmentByDocument.has(id)) : [];
   const membersNeedingPeriodReview = (series?.document_ids ?? []).flatMap((id) => {
@@ -955,7 +956,10 @@ export default function DocumentSeriesDetail() {
           {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
           {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
             : periods === null ? <LoadingSkeleton label="Loading coverage periods…" rows={3} />
-              : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> : <>
+              : periods.length === 0 ? <p>No evaluated periods in this window. {series.migration_review_required
+                ? 'Complete the series migration review to resume monitoring.'
+                : !canReviewPeriod ? 'A confirmed monitoring schedule is needed to match documents to periods.'
+                  : <>Try an earlier window or check the <Link to={`/correspondents-home/${series.source_correspondent_id}`}>correspondent monitoring settings</Link>.</>}</p> : <>
                 <ol className="series-timeline-track" aria-label="Coverage periods">
                   {timelineGroups.map((group) => {
                     if (group.kind === 'gap') {
@@ -1104,8 +1108,11 @@ export default function DocumentSeriesDetail() {
         <p>Only confirmed members of this series are listed. Suggestions are not assignments; check the covered dates before confirming.</p>
         {series.kind === 'statement' ? <SeriesCoveredDateAnalysis key={seriesId} correspondentId={series.source_correspondent_id}
           selected={selected.filter((id) => series.document_ids.includes(id))} documents={memberDocuments} onEvidence={updateCoveredEvidence} /> : null}
-        {series.schedule?.monitoring_mode === 'none' ? <p>Period monitoring is off. Review series settings before assigning a monitored period.</p> : null}
-        {series.migration_review_required ? <p>Review the series migration before confirming period matches.</p> : null}
+        {series.migration_review_required ? <p>Period matching is paused until migration review is complete.{' '}
+          <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings#series-migration-review`}>Review migrated series</Link>
+        </p> : !canReviewPeriod ? <p>To choose periods for these documents, confirm an active monitoring schedule in{' '}
+          <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings#series-schedules`}>series settings</Link>.
+        </p> : <p>Choose <strong>Assign period</strong> beside a member to pick and confirm its period. Adding a document alone does not assign it.</p>}
         {membersNeedingPeriodReview.length ? <label className="series-review-search">Find a member needing review
           <input type="search" value={reviewSearch} onChange={(event) => { setReviewSearch(event.target.value); setReviewLimit(20); }}
             placeholder="Search title, date, period, type, tag, or document ID" />
