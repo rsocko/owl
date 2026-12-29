@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api';
 import { Badge, Button, Card } from './ui';
 import './SeriesTagProjection.css';
+import { TagPill } from './tags/TagPill';
+import TagSelect from './tags/TagSelect';
 
 type ProjectionItem = {
   document_id: number;
@@ -188,13 +190,9 @@ export default function SeriesTagProjection() {
           <p className="text-muted">Disabling stops new submissions but cannot cancel tasks already queued.</p>
           <div className="form-group">
             <label htmlFor="series-projection-tag">Existing Paperless tag</label>
-            <select id="series-projection-tag" value={tagId} disabled={busy || tagsLoading || Boolean(tagsError)} onChange={(event) => {
-              setTagId(event.target.value); setPreview(null); setNotice('');
-            }}>
-              <option value="">Select a tag</option>
-              {tagId && !tags.some((tag) => String(tag.id) === tagId) && <option value={tagId}>Unavailable tag #{tagId}</option>}
-              {tags.map((tag) => <option key={tag.id} value={tag.id}>{tag.name} (#{tag.id})</option>)}
-            </select>
+            <TagSelect inputId="series-projection-tag" value={tagId} disabled={busy || tagsLoading || Boolean(tagsError)}
+              catalog={tags} only={tags.map((tag) => String(tag.id))} emptyLabel="Select a tag"
+              onChange={(value) => { setTagId(value); setPreview(null); setNotice(''); }} />
             <p className="text-muted">The tag cannot be changed after projection history exists.</p>
             {tagsLoading && <p role="status">Loading Paperless tags…</p>}
             {tagsError && <><p role="alert" className="series-tag-error">{tagsError}</p><Button disabled={busy} onClick={() => void loadTags()}>Retry loading tags</Button></>}
@@ -228,7 +226,7 @@ export default function SeriesTagProjection() {
             {config.items.length === 0 ? <p className="text-muted">No projection activity to show.</p> : <ul className="series-tag-items">
               {config.items.map((item) => <li key={item.document_id}>
                 <div className="series-tag-item-heading"><strong>Document {item.document_id}</strong><Badge tone={item.status === 'failed' ? 'danger' : 'warning'}>{item.status.replaceAll('_', ' ')}</Badge></div>
-                <p>Tag #{item.tag_id}{item.reason ? ` · ${item.reason}` : ''}</p>
+                <p><TagPill tag={item.tag_id} catalog={tags} />{item.reason ? ` · ${item.reason}` : ''}</p>
                 {(item.can_leave_unchanged || item.can_remove_tag || item.can_add_tag || item.status === 'conflict') && <p>
                   Observed: {typeof item.observed_member === 'boolean' ? (item.observed_member ? 'confirmed OWL series member' : 'not a confirmed OWL series member') : 'series membership unavailable'}; {typeof item.observed_tagged === 'boolean' ? (item.observed_tagged ? 'tag present in Paperless' : 'tag absent from Paperless') : 'Paperless tag state unavailable'}.
                 </p>}

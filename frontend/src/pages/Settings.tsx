@@ -1,7 +1,7 @@
 import { parseApiDate } from '../lib/dateTime';
 import { useEffect, useMemo, useState } from 'react';
 import { api, endpoints } from '../lib/api';
-import { MetadataMultiTypeahead } from '../components/MetadataTypeahead';
+import TagSelect from '../components/tags/TagSelect';
 import { Badge, Button, Card, ErrorState, PageHeader, SkeletonLoader, StatCard, StatGrid, Toast } from '../components/ui';
 import { getToastDuration } from '../lib/toast';
 import { CronScheduleEditor } from '../components/CronScheduleEditor';
@@ -1318,10 +1318,12 @@ export default function Settings() {
                   {aqSource.scan_mode === 'tags' && (
                     <div style={{ border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: 12, marginBottom: 16, background: 'var(--bg)' }}>
                       <div style={{ fontWeight: 600, marginBottom: 8 }}>Monitor tags</div>
-                      <MetadataMultiTypeahead
+                      <TagSelect
+                        multi
                         ariaLabel="Monitor tags"
-                        options={aqAvailableTags.map((tag) => ({ value: tag.name, label: tag.name }))}
-                        values={aqSource.monitor_tags}
+                        valueKey="name"
+                        catalog={aqAvailableTags}
+                        value={aqSource.monitor_tags}
                         minimumSelections={1}
                         onChange={(monitorTags) => setAqSource((current) => ({
                           ...current,

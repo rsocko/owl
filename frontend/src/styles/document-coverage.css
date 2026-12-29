@@ -204,9 +204,7 @@
 .series-selection-toolbar > div { display: flex; flex-wrap: wrap; gap: .4rem; margin-left: auto; }
 .series-selection-form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; padding: .75rem 1.1rem; }
 .series-selection-form label { min-width: 14rem; }
-.series-document-tags { display: flex !important; flex-wrap: wrap; gap: .3rem !important; margin-top: .25rem; }
-.series-document-tags span { padding: .2rem .4rem; border-radius: var(--radius-sm); background: var(--muted-bg); font-size: .7rem; }
-.series-document-tags i { display: inline-block; width: .6rem; height: .6rem; margin-right: .3rem; border-radius: 50%; background: var(--text-muted); }
+.series-document-tags { margin-top: .25rem; }
 .series-document-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; margin-left: auto; }
 .series-document-actions:empty { display: none; }
 .series-document-actions a, .series-document-actions > button:not(.btn) { display: inline-flex; align-items: center; gap: .25rem; padding: .35rem .5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); font: inherit; font-size: .7rem; text-decoration: none; cursor: pointer; }

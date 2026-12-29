@@ -6,6 +6,7 @@ import { formatDate, type SourceDocument } from '../lib/documentSources';
 import { useCurrencySettings } from './CurrencySettings';
 import DocumentViewerModal from './DocumentViewerModal';
 import './source-document-evidence.css';
+import { TagList } from './tags/TagPill';
 
 export function SourceDocumentAmount({ document }: { document: SourceDocument }) {
   const { defaultCurrency } = useCurrencySettings();
@@ -41,7 +42,7 @@ export function SourceDocumentList({
             <strong>{document.title}</strong>
             <small>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</small>
             {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
-            {renderTags ? renderTags(document) : document.tags.length ? <small>{document.tags.join(' · ')}</small> : null}
+            {renderTags ? renderTags(document) : <TagList tags={document.tags} focusable />}
             <small>{document.account_identifier_display && document.account_identifier_source !== 'extraction_failed'
               ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : document.account_identifier_source === 'stored' ? 'stored metadata' : 'source unspecified'}`
               : 'Account unresolved'} · Paperless #{document.id}</small>

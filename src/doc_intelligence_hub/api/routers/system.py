@@ -215,6 +215,20 @@ async def paperless_health(request: Request) -> dict[str, Any]:
     return await _paperless_status(request)
 
 
+@router.get("/paperless/tags")
+async def paperless_tags(request: Request) -> list[dict[str, Any]]:
+    """Tag catalog shared by every tag display and picker."""
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        tags = await client.list_tags()
+    finally:
+        await client.aclose()
+    return [
+        {key: item.get(key) for key in ("id", "name", "color", "text_color", "parent")}
+        for item in tags
+    ]
+
+
 @router.get("/paperless/stats")
 async def paperless_stats(request: Request) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)

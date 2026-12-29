@@ -17,6 +17,8 @@ class DocumentRecord(BaseModel):
     added: str | None = None
     tag_ids: list[int] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
+    # Paperless parent tag name for each assigned tag ID that has one.
+    tag_parents: dict[int, str] = Field(default_factory=dict)
     original_file_name: str | None = None
     account_identifier: str | None = None
     account_identifier_source: Literal["stored", "extracted", "extraction_failed"] | None = None

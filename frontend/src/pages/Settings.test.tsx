@@ -510,6 +510,7 @@ describe('Action Queue settings', () => {
     expect(screen.getByText('Finance')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove Finance' }));
-    expect(screen.queryByText('Finance')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Finance' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Inbox' })).toBeDisabled();
   });
 });

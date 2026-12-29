@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
 import { documentDatePeriod } from '../../lib/documentDatePeriod';
 import { formatDate, humanize, type CoveragePeriodReview, type RecognitionConflict, type RecognitionReview, type SourceDocument } from '../../lib/documentSources';
-import { contrastText, normalizeTagColour, type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload, type TaxonomyValue } from './documentDetailsModel';
+import { type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload } from './documentDetailsModel';
+import { TagList } from '../tags/TagPill';
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
 
@@ -66,11 +67,6 @@ function expectedWindow(documentDate: string | null, period: CoveragePeriodRevie
   const endMs = Date.parse(`${end}T00:00:00Z`);
   const days = dateMs < startMs ? (startMs - dateMs) / 86400000 : dateMs > endMs ? (dateMs - endMs) / 86400000 : 0;
   return { start, end, state: days === 0 ? 'within' : days > 30 ? 'far' : 'outside' };
-}
-
-function tagColor(tag: TaxonomyValue): { backgroundColor?: string; color?: string } {
-  const colour = normalizeTagColour(tag);
-  return colour ? { backgroundColor: colour, color: contrastText(colour) } : {};
 }
 
 function conflictValues(conflict: RecognitionConflict, core?: IntakeCore): { expected: string; actual: string } {
@@ -412,9 +408,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   };
 
   const sourceCore = cores[documentId];
-  const sourceTags: TaxonomyValue[] = sourceCore
-    ? (sourceCore.document.tags ?? []).map((id) => sourceCore.taxonomies.tags.find((tag) => tag.id === id) ?? { id, name: `Tag #${id}` })
-    : (sourceDocument?.tags ?? []).map((name) => ({ id: 0, name }));
+  const sourceTags: Array<number | string> = sourceCore ? sourceCore.document.tags ?? [] : sourceDocument?.tags ?? [];
   const accountDisplay = sourceDocument?.account_identifier_source === 'extraction_failed' ? null
     : sourceDocument?.account_identifier_display || maskedAccount(sourceCore);
   const accountSource = sourceDocument?.account_identifier_display
@@ -451,7 +445,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         {onPreview ? <Button size="sm" aria-label={`View ${sourceDocument?.title ?? `document #${documentId}`}`} onClick={onPreview}>View document</Button> : null}
       </div>
       <div className="period-source-tags">
-        {sourceTags.map((tag, index) => <span className="period-source-tag" style={tagColor(tag)} key={`${tag.name}-${index}`}>{tag.name}</span>)}
+        <TagList tags={sourceTags} catalog={sourceCore?.taxonomies.tags} focusable />
         <span className={accountDisplay ? 'period-source-account' : 'period-source-account unresolved'}>
           {accountDisplay ? `Account ${accountDisplay}${accountSource}` : sourceDocument || sourceCore ? 'Account unresolved' : 'Account unavailable'}
         </span>

@@ -417,13 +417,19 @@ def _metadata_group_key(document: DocumentRecord) -> str | None:
 
 
 def _family_tag_group_key(document: DocumentRecord) -> str | None:
-    """Group by discriminating ``FAMILY:VALUE`` tags (e.g. ``DOG:Quinn``).
+    """Group by child tags (a Paperless tag with a parent, e.g. ``DOG > Quinn``).
 
     This is independent of title text and of unrelated one-off tags, so a
     correspondent without a configured document type still groups reliably
     when tagging conventions like this are present.
     """
-    family_tags = sorted({tag.strip().casefold() for tag in document.tags if _tag_family(tag)})
+    family_tags = sorted(
+        {
+            tag.strip().casefold()
+            for tag_id, tag in zip(document.tag_ids, document.tags, strict=False)
+            if tag_id in document.tag_parents
+        }
+    )
     return "|".join(family_tags) or None
 
 
@@ -687,10 +693,9 @@ def _suggest_metadata_policy(documents: list[DocumentRecord]) -> MetadataPolicyS
     all_of = set.intersection(*tag_sets) if tag_sets else set()
     any_of: set[int] = set()
     family_members: dict[str, set[int]] = defaultdict(set)
-    for tag_id, name in tag_names.items():
-        family = _tag_family(name)
-        if family:
-            family_members[family].add(tag_id)
+    for document in documents:
+        for tag_id, parent in document.tag_parents.items():
+            family_members[parent].add(tag_id)
     for members in family_members.values():
         if len(members) > 1 and all(members & assigned for assigned in tag_sets):
             any_of.update(members)
@@ -772,11 +777,10 @@ def _suggest_metadata_policy(documents: list[DocumentRecord]) -> MetadataPolicyS
 def _tag_family_counts(documents: list[DocumentRecord]) -> dict[str, int]:
     counts: Counter[str] = Counter()
     for document in documents:
+        parents = {
+            tag: document.tag_parents.get(tag_id)
+            for tag_id, tag in zip(document.tag_ids, document.tags, strict=False)
+        }
         for tag in document.tags:
-            counts[_tag_family(tag) or tag] += 1
+            counts[parents.get(tag) or tag] += 1
     return dict(sorted(counts.items(), key=lambda item: item[0].casefold()))
-
-
-def _tag_family(tag_name: str) -> str | None:
-    match = re.match(r"^\s*([^:]+):[^:]+\s*$", tag_name)
-    return match.group(1).strip() if match else None
