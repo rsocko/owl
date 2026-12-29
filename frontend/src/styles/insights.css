@@ -340,12 +340,12 @@
   cursor: pointer;
   transition: border-color 0.15s, color 0.15s;
 }
-.insight-btn:hover { border-color: var(--accent); color: var(--accent); }
+.insight-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
 .insight-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .insight-btn.primary {
   background: var(--action-fill);
   color: #fff;
   border-color: var(--action-fill);
 }
-.insight-btn.primary:hover { opacity: 0.85; }
+.insight-btn.primary:hover:not(:disabled) { opacity: 0.85; }
 .insight-btn.auto-right { margin-left: auto; }

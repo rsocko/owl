@@ -543,10 +543,12 @@ export default function DocumentDetailsEditor({
         }}>Discard changes</Button>
         {onSaveAndNext ? <SaveSplitButton variant="primary"
           disabled={!dirty || !core.write_enabled || Boolean(busy)}
+          saving={busy === 'save'}
           canNext={canSaveAndNext}
           onSave={(choice) => save(choice === 'next')}
-        /> : <Button variant="primary" disabled={!dirty || !core.write_enabled || Boolean(busy)} onClick={() => save()}>
-          Save changes
+        /> : <Button variant="primary" disabled={!dirty || !core.write_enabled || Boolean(busy)}
+          aria-busy={busy === 'save'} onClick={() => save()}>
+          {busy === 'save' ? 'Saving…' : 'Save changes'}
         </Button>}
       </div>
       {confirmExtraction ? (

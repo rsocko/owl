@@ -1091,6 +1091,7 @@ export default function InboxWorkflow() {
               <div className="intake-footer-actions">
                 <SaveSplitButton
                   disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty}
+                  saving={busyKey === 'save'}
                   canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
                   onSave={(choice) => void save('save', choice === 'next')}

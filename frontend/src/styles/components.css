@@ -15,14 +15,14 @@
   gap: 6px;
   transition: opacity 0.15s, border-color 0.15s, background 0.15s;
 }
-.btn:hover { border-color: var(--accent); background: var(--surface-hover); }
+.btn:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-hover); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn.primary { background: var(--action-fill); border-color: var(--action-fill); color: #fff; }
-.btn.primary:hover { background: var(--action-fill-hover); opacity: 1; }
+.btn.primary:hover:not(:disabled) { background: var(--action-fill-hover); opacity: 1; }
 .btn.success { background: var(--success-fill); border-color: var(--success-fill); color: #fff; }
 .btn.danger { background: var(--danger-fill); border-color: var(--danger-fill); color: #fff; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-muted); }
-.btn.ghost:hover { background: var(--surface-hover); color: var(--text); }
+.btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 .btn.sm { padding: 5px 10px; font-size: 11.5px; }
 .btn-group { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
