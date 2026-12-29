@@ -648,6 +648,12 @@
   font-size: .88rem;
 }
 
+.workspace-panel-heading h3.check-details-heading {
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+}
+
 .action-set-header span,
 .workspace-panel-heading p {
   margin: .15rem 0 0;
