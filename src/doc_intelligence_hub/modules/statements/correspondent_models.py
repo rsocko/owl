@@ -312,13 +312,6 @@ class TitleTagBinding(PolicyModel):
     parent: str = Field(min_length=1, max_length=128)
     mode: Literal["leaf", "full_path"] = "leaf"
 
-    @field_validator("parent")
-    @classmethod
-    def validate_parent(cls, value: str) -> str:
-        if not any(part.strip() for part in re.split(r"::|:|/|>|›", value)):
-            raise ValueError("A tag parent name is required")
-        return value
-
 
 class TitleConvention(PolicyModel):
     template: str = Field(min_length=1, max_length=256)

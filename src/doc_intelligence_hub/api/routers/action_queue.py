@@ -3792,7 +3792,7 @@ async def list_paperless_tags(request: Request) -> dict[str, Any]:
                 {
                     "id": item["id"],
                     "name": item["name"],
-                    "colour": item.get("colour"),
+                    "colour": item.get("colour") or item.get("color"),
                 }
                 for item in tags
             ],

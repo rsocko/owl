@@ -192,7 +192,7 @@ describe('Correspondent settings', () => {
     renderSettings();
     await edit();
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
-    expect(screen.getByText('Linked Paperless tag: Medical.')).toBeInTheDocument();
+    expect(screen.getByText('Linked Paperless tag:')).toHaveTextContent('Linked Paperless tag: Medical');
     expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
@@ -218,7 +218,7 @@ describe('Correspondent settings', () => {
   it('preserves a legacy category and tag link when editing other settings', async () => {
     renderSettings({ ...source, category: 'Health', category_tag_id: 2 });
     await edit();
-    expect(screen.getByText('Linked Paperless tag: Medical.')).toBeInTheDocument();
+    expect(screen.getByText('Linked Paperless tag:')).toHaveTextContent('Linked Paperless tag: Medical');
     fireEvent.change(screen.getByLabelText('Website'), { target: { value: 'https://example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
@@ -231,7 +231,7 @@ describe('Correspondent settings', () => {
     mocks.categoryTags.mockResolvedValue({ tag_ids: [], tags: [], available: false });
     renderSettings({ ...source, category: 'Health', category_tag_id: 42 });
     await edit();
-    expect(screen.getByText('Linked Paperless tag: #42 (unavailable).')).toBeInTheDocument();
+    expect(screen.getByText('Linked Paperless tag:', { exact: false })).toHaveTextContent('Linked Paperless tag: #42 (unavailable)');
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
     expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));

@@ -414,10 +414,12 @@ Saving settings does not rename documents. You can explicitly opt in to
 automatic title updates when newly confirmed members join a series. OWL only
 updates titles with complete, unambiguous evidence and Paperless writes enabled;
 membership remains saved if a title cannot be checked or changed.
-Under **Tag-derived placeholders**, name a binding such as `form`, enter its
-parent tag path (for example `Tax Form`), and use `{tag_form}` in the template.
+Under **Tag-derived placeholders**, name a binding such as `form`, pick its
+parent tag (for example `Tax Form`), and use `{tag_form}` in the template.
 Choose either the descendant's leaf name (`W-2`) or its full tag path
-(`Tax Form: W-2`). Each binding requires exactly one assigned descendant tag;
+(`Tax Form: W-2`). Hierarchy comes only from the parent set on each tag in
+Paperless; `:` or `/` in a tag name is never read as a path. Each binding
+requires exactly one assigned descendant tag;
 none or multiple require review. Tag names included in titles can also appear in
 downloads and storage paths.
 

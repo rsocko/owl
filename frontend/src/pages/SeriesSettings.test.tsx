@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { endpoints } from '../lib/api';
 import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
 import SeriesSettings, { SeriesSettingsPanel } from './SeriesSettings';
+import { TagCatalogContext } from '../components/tags/tagCatalog';
+import { pickTag } from '../components/tags/testUtils';
 
 vi.mock('../lib/api', () => ({
   endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
@@ -25,10 +27,10 @@ const second: SeriesSchedule = { ...first, cadence: { ...first.cadence!, frequen
 let initialSettingsTabReady = false;
 
 function renderPage(path = '/settings/series-1#schedule-monitoring') {
-  return render(<MemoryRouter initialEntries={[path]}><Routes>
+  return render(<TagCatalogContext.Provider value={[{ id: 1, name: 'Tax Form' }]}><MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/settings/:seriesId" element={<SeriesSettings />} />
     <Route path="/coverage/series/:seriesId" element={<p>Series membership</p>} />
-  </Routes></MemoryRouter>);
+  </Routes></MemoryRouter></TagCatalogContext.Provider>);
 }
 
 async function openSettingsSection(name: string) {
@@ -176,7 +178,7 @@ describe('Series settings', () => {
     fireEvent.click(screen.getByText('Tag-derived placeholders'));
     fireEvent.click(screen.getByRole('button', { name: 'Add tag placeholder' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'form' } });
-    fireEvent.change(screen.getByLabelText('Parent tag path'), { target: { value: 'Tax Form' } });
+    pickTag('Parent tag', 'Tax Form');
     fireEvent.change(screen.getByLabelText('Insert'), { target: { value: 'full_path' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {

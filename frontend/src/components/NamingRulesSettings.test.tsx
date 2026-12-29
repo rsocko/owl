@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NamingRulesSettings from './NamingRulesSettings';
 import { ApiError } from '../lib/api';
 import { namingRules } from '../lib/namingRules';
+import { pickTag } from './tags/testUtils';
 
 vi.mock('../lib/namingRules', () => ({
   namingRules: { list: vi.fn(), metadata: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() },
@@ -43,7 +44,8 @@ describe('naming rule settings', () => {
     fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Avery' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add tag placeholder' }));
     fireEvent.change(screen.getByLabelText('Name (for example, form)'), { target: { value: 'person' } });
-    fireEvent.change(screen.getByLabelText('Parent tag path'), { target: { value: 'Family' } });
+    expect(screen.getByRole('button', { name: 'Save rule' })).toBeDisabled();
+    pickTag('Parent tag', 'Family');
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
     await waitFor(() => expect(namingRules.create).toHaveBeenCalledWith({
       name: 'EOB', correspondent_id: 2, document_type_id: 3,
@@ -58,7 +60,7 @@ describe('naming rule settings', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add naming rule' }));
     fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Family EOB' } });
     fireEvent.change(screen.getByLabelText('Document type'), { target: { value: '3' } });
-    fireEvent.change(screen.getByLabelText('Tag condition'), { target: { value: '5' } });
+    pickTag('Tag condition', 'Family');
     fireEvent.change(screen.getByLabelText('Tag matching'), { target: { value: 'descendant' } });
     fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));

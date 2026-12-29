@@ -2,7 +2,8 @@ import { Fragment, type ReactNode, useCallback, useEffect, useId, useMemo, useRe
 import { Link, useSearchParams } from 'react-router-dom';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, FileText, Grid2X2, List, X } from 'lucide-react';
-import Select from 'react-select';
+import { TagList } from './tags/TagPill';
+import TagSelect from './tags/TagSelect';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
@@ -333,9 +334,11 @@ export function SeriesDocumentBrowser({
       <label>Document type<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPageNumber(1); }}>
         <option value="">All types</option>{typeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
       </select></label>
-      <label>Tag<select value={tagFilter} onChange={(event) => { setTagFilter(event.target.value); setPageNumber(1); }}>
-        <option value="">All tags</option>{tagOptions.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
-      </select></label>
+      <div className="series-document-browser-tag-filter">
+        <span>Tag</span>
+        <TagSelect ariaLabel="Tag" valueKey="name" only={tagOptions} value={tagFilter} emptyLabel="All tags"
+          onChange={(tag) => { setTagFilter(tag); setPageNumber(1); }} />
+      </div>
       <label>Account evidence<select value={accountFilter} onChange={(event) => { setAccountFilter(event.target.value); setPageNumber(1); }}>
         <option value="">All account evidence</option><option value="__unknown__">No account evidence</option>
         {accountOptions.map((account) => <option key={account} value={account}>{account}</option>)}
@@ -402,7 +405,7 @@ export function SeriesDocumentBrowser({
               {document?.document_amount ? <span>{document.document_amount} {document.document_currency ?? ''}</span> : null}
               {document?.account_identifier_display ? <span>Account evidence: {document.account_identifier_display} · advisory only</span> : null}
             </div>
-            {document?.tags.length ? <div className="series-document-browser-tags">{document.tags.map((tag) => <span className="browser-tag" key={tag}>{tag}</span>)}</div> : null}
+            {document?.tags.length ? <TagList tags={document.tags} focusable className="browser-tags" /> : null}
             {mode === 'members' ? <div className="series-document-browser-status">
               <span className={`coverage-status ${state}`}>{state === 'unknown' ? 'Assignment unknown' : state === 'confirmed' ? 'Period assigned' : state === 'review' ? 'Period review' : 'No period assigned'}</span>
               <span className={`coverage-status ${titleFindings.has(row.id) ? 'due_soon' : 'neutral'}`}>{titleState}</span>
@@ -530,13 +533,6 @@ function groupDocuments(
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
-const tagColour = (tag?: Tag) => {
-  const raw = tag?.colour || tag?.color || '';
-  const match = raw.trim().match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!match) return undefined;
-  const hex = match[1].length === 3 ? match[1].split('').map((digit) => digit + digit).join('') : match[1];
-  return `#${hex}`;
-};
 function documentEvidence(document: Document, tagNames: Map<number, string>, documentType: string) {
   const paidTag = document.tags?.some((id) => tagNames.get(id)?.trim().toLocaleLowerCase() === 'paid');
   const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
@@ -580,13 +576,13 @@ function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectio
       : <Link ref={linkRef} className="browser-thumbnail" to={target ?? `/document-views/${document.id}`} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
 }
 
-function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, ocrAttention, onSelect }: {
+function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagCatalog, needsAttention, ocrAttention, onSelect }: {
   document: Document;
   selected: boolean;
   correspondent: string;
   documentType: string;
   tagNames: Map<number, string>;
-  tagColours: Map<number, string | undefined>;
+  tagCatalog?: Tag[];
   needsAttention: boolean;
   ocrAttention: boolean;
   onSelect: () => void;
@@ -609,7 +605,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
       {paidTag ? <small>PAID tag in Paperless</small> : paidField ? <small>Paid · Paperless field</small> : null}
       {fields.map((field) => <small key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
         ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</small>)}
-      {document.tags?.length ? <span>{document.tags.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: tagColours.get(id) }} />{tagNames.get(id) || `Tag #${id}`}</span>)}</span> : null}
+      {document.tags?.length ? <TagList tags={document.tags} catalog={tagCatalog} className="browser-tags" /> : null}
       {unavailable ? <small>Thumbnail unavailable</small> : null}
     </span>
     <ChevronRight size={17} aria-hidden="true" />
@@ -955,7 +951,6 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
     correspondents: new Map(catalog?.correspondents.map((item) => [item.id, item.name])),
     types: new Map(catalog?.document_types.map((item) => [item.id, item.name])),
     tags: new Map(catalog?.tags.map((item) => [item.id, item.name])),
-    tagColours: new Map(catalog?.tags.map((item) => [item.id, tagColour(item)])),
   }), [catalog]);
   const groupingReady = !groupingUsesMetadata
     || (loadedQuery === requestQuery && groupingData.key === groupingKey);
@@ -1341,10 +1336,6 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
     { key: 'document_type', label: 'Type', items: catalog?.document_types ?? [] },
     { key: 'tag', label: 'Tag', items: catalog?.tags ?? [] },
   ];
-  const tagOptions = [
-    { value: '', label: 'All tags', colour: undefined },
-    ...(catalog?.tags ?? []).map((tag) => ({ value: String(tag.id), label: tag.name, colour: tagColour(tag) })),
-  ];
   const selectedTag = params.get('tag') || '';
   const showAllDocumentsCount = Boolean(page && loadedQuery === requestQuery && !selectedView
     && !['search', 'correspondent', 'document_type', 'tag'].some((key) => params.has(key)));
@@ -1438,23 +1429,8 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
             </select></label>
             <div className="browser-tag-filter">
               <label htmlFor="browser-tag-filter">Tag</label>
-              <Select
-                inputId="browser-tag-filter"
-                className="browser-tag-select"
-                classNamePrefix="browser-tag-select"
-                unstyled
-                options={tagOptions}
-                value={tagOptions.find((option) => option.value === selectedTag)
-                  ?? { value: selectedTag, label: `Tag #${selectedTag}`, colour: undefined }}
-                onChange={(option) => { if (option) update({ tag: option.value }); }}
-                formatOptionLabel={(option) => <span className="browser-tag-select-label">
-                  {option.colour ? <span className="browser-tag-select-swatch" aria-hidden="true" style={{ backgroundColor: option.colour }} /> : null}
-                  {option.label}
-                </span>}
-                menuPortalTarget={document.body}
-                styles={{ menuPortal: (base) => ({ ...base, zIndex: 100 }) }}
-                noOptionsMessage={() => 'No matching tags'}
-              />
+              <TagSelect inputId="browser-tag-filter" catalog={catalog?.tags} value={selectedTag}
+                emptyLabel="All tags" onChange={(tag) => update({ tag })} />
             </div>
             <label>Sort <select value={params.get('ordering') || ''} onChange={(event) => update({ ordering: event.target.value })}>
               <option value="">Created · newest (Default)</option><option value="-created">Created · newest</option><option value="created">Created · oldest</option>
@@ -1543,7 +1519,11 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                       <option value="remove_custom_field">Remove custom field</option>
                     </select>
                   </label>
-                  <label>
+                  {bulkMethod === 'add_tag' || bulkMethod === 'remove_tag' ? <div className="browser-tag-filter">
+                    <span>Value</span>
+                    <TagSelect ariaLabel="Paperless action value" catalog={catalog?.tags} value={bulkValue} disabled={bulkDisabled}
+                      emptyLabel="Choose a value" onChange={setBulkValue} />
+                  </div> : <label>
                     {isCustomMethod ? 'Custom field' : 'Value'}
                     <select aria-label={isCustomMethod ? 'Custom field' : 'Paperless action value'} value={bulkValue}
                       disabled={bulkDisabled || (bulkMethod === 'set_storage_path' && storagePaths === null) || (isCustomMethod && bulkCustomFields === null)}
@@ -1554,7 +1534,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                         ? bulkCustomFields?.map((item) => <option key={item.id} value={item.id} disabled={!item.editable}>{item.name}{item.editable ? '' : item.data_type === 'documentlink' ? ' (not available for bulk editing)' : ' (read-only in OWL)'}</option>)
                         : bulkOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                     </select>
-                  </label>
+                  </label>}
                   {bulkMethod === 'set_custom_field' && selectedCustomField ? (
                     <>
                       <label>
@@ -1711,7 +1691,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                   <p key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
                     ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</p>
                 ))}
-                <div>{document.tags?.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: names.tagColours.get(id) }} />{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
+                {document.tags?.length ? <TagList tags={document.tags} catalog={catalog?.tags} focusable className="browser-tags" /> : null}
             </BrowserDocumentCard>;
               })}
               </div>
@@ -1730,6 +1710,8 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                     label, mode: 'single' as const, selected: params.get(key) || '',
                     options: [{ value: '', label: `All ${label.toLowerCase()}s` }, ...items.map((item) => ({ value: String(item.id), label: item.name }))],
                     onSelect: (value: string) => update({ [key]: value }),
+                    content: key === 'tag' ? <TagSelect ariaLabel="Tag filter" catalog={catalog?.tags} value={selectedTag}
+                      emptyLabel="All tags" onChange={(tag) => update({ tag })} /> : undefined,
                   }))}
                   activeFilters={filters.flatMap(({ key, label, items }) => {
                     const value = params.get(key);
@@ -1767,7 +1749,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                     key={document.id} document={document} selected={selectedDocument === document.id}
                     correspondent={document.correspondent ? names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}` : 'Correspondent not set'}
                     documentType={document.document_type ? names.types.get(document.document_type) || `Type #${document.document_type}` : 'Type not set'}
-                    tagNames={names.tags} tagColours={names.tagColours} needsAttention={attention.includes(document.id)}
+                    tagNames={names.tags} tagCatalog={catalog?.tags} needsAttention={attention.includes(document.id)}
                     ocrAttention={ocrIndicators.attention.has(document.id)}
                     onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
                   />)}

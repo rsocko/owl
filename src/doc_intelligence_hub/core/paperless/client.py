@@ -28,6 +28,7 @@ from typing import Any
 
 import httpx
 
+from doc_intelligence_hub.core.paperless.tags import TagNames
 from doc_intelligence_hub.core.resilience import (
     CircuitOpenError,
     PaperlessError,
@@ -2187,12 +2188,14 @@ class PaperlessClient:
                 break
             page += 1
 
-        tags: dict[int, str] = {}
+        tags = TagNames()
         page = 1
         while True:
             data = await self._safe_list(client, "/api/tags/", page=page)
             for item in data.get("results", []):
                 tags[int(item["id"])] = item["name"]
+                if item.get("parent") is not None:
+                    tags.parents[int(item["id"])] = int(item["parent"])
             if not data.get("next"):
                 break
             page += 1

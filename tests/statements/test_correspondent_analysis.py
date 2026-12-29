@@ -28,6 +28,7 @@ def _document(
     document_type: str = "Statement",
     tag_ids: list[int] | None = None,
     tags: list[str] | None = None,
+    tag_parents: dict[int, str] | None = None,
 ) -> DocumentRecord:
     return DocumentRecord(
         id=document_id,
@@ -39,6 +40,7 @@ def _document(
         created=created,
         tag_ids=tag_ids or [7],
         tags=tags or ["Finance"],
+        tag_parents=tag_parents or {},
     )
 
 
@@ -243,6 +245,7 @@ def test_suggests_any_of_policy_for_consistent_tag_family() -> None:
             document_type="Invoice",
             tag_ids=[10, animal_tag],
             tags=["Veterinary", animal_name],
+            tag_parents={animal_tag: "DOG"},
         )
         for month, animal_tag, animal_name in (
             (1, 21, "DOG:Quinn"),
@@ -440,6 +443,7 @@ def test_family_tag_grouping_used_when_no_document_type() -> None:
             document_type=None,
             tag_ids=[10, animal_tag],
             tags=["Veterinary", animal_name],
+            tag_parents={animal_tag: "DOG"},
         )
         for month, animal_tag, animal_name in (
             (1, 21, "DOG:Quinn"),

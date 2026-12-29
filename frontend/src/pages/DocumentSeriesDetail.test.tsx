@@ -1529,7 +1529,7 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     const rows = await screen.findByRole('list', { name: 'Period details' });
     const tag = await within(rows).findByText('Finance');
-    await waitFor(() => expect(tag.querySelector('i')).toHaveStyle({ backgroundColor: '#228855' }));
+    await waitFor(() => expect(tag.closest('.tag-pill')).toHaveStyle({ backgroundColor: '#228855' }));
     expect(within(rows).getByText('#1')).toBeInTheDocument();
     expect(within(rows).queryByText(/Current · primary/)).not.toBeInTheDocument();
     expect(await within(rows).findByRole('link', { name: 'Review actions for January checking statement' })).toHaveAttribute('href', '/inbox/1?tab=actions');

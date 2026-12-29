@@ -18,6 +18,7 @@ import OrphanDetail from '../components/triage/OrphanDetail';
 import { endpoints } from '../lib/api';
 import { getToastDuration } from '../lib/toast';
 import '../styles/relationship-maintenance.css';
+import TagSelect from '../components/tags/TagSelect';
 
 type ToastState = {
   message: string;
@@ -560,22 +561,18 @@ export default function OrphansDupes() {
                             <option value="all">All Paperless documents</option>
                           </select>
                           {scanScope.kind === 'tag' && (
-                            <select
-                              aria-label="Paperless tag"
+                            <TagSelect
+                              ariaLabel="Paperless tag"
+                              valueKey="name"
+                              catalog={paperlessTags}
                               value={scanScope.tags[0] ?? ''}
                               disabled={scopeOptionsLoading}
-                              onChange={(event) => setScanScope((current) => ({
+                              emptyLabel={scopeOptionsLoading ? 'Loading tags…' : 'Choose a tag'}
+                              onChange={(value) => setScanScope((current) => ({
                                 ...current,
-                                tags: event.target.value ? [event.target.value] : [],
+                                tags: value ? [value] : [],
                               }))}
-                            >
-                              <option value="">
-                                {scopeOptionsLoading ? 'Loading tags…' : 'Choose a tag'}
-                              </option>
-                              {paperlessTags.map((tag) => (
-                                <option key={tag.id} value={tag.name}>{tag.name}</option>
-                              ))}
-                            </select>
+                            />
                           )}
                           {scanScope.kind === 'saved_view' && (
                             <select

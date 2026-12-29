@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from PIL import Image
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
+from doc_intelligence_hub.core.paperless.tags import TagNames
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
     DocumentSourceUpdate,
@@ -3588,7 +3589,7 @@ def test_reusable_naming_rules_resolve_scope_conflicts_and_draft_metadata(
     _configure_database(app, tmp_path)
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Example Bank"},
-        {7: "Family: Avery", 8: "Family: Quinn"},
+        TagNames({7: "Family: Avery", 8: "Family: Quinn", 9: "Family"}, parents={7: 9, 8: 9}),
         {3: "Statement"},
     )
     payload = {
@@ -3926,7 +3927,7 @@ def test_naming_tag_conditions_and_manual_override(client, app, mock_paperless, 
     app.state.hub_settings.write_to_paperless = True
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Bank"},
-        {5: "Family", 6: "Family: Avery", 7: "Other"},
+        TagNames({5: "Family", 6: "Family: Avery", 7: "Other"}, parents={6: 5}),
         {3: "Statement"},
     )
     document = {
@@ -4065,7 +4066,7 @@ def test_tag_rule_apply_rechecks_changed_tag_membership(client, app, mock_paperl
     app.state.hub_settings.write_to_paperless = True
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Bank"},
-        {5: "Family", 6: "Family: Avery"},
+        TagNames({5: "Family", 6: "Family: Avery"}, parents={6: 5}),
         {3: "Statement"},
     )
     document = {
@@ -4146,7 +4147,7 @@ def test_series_tag_title_placeholder_persists_and_previews(client, app, mock_pa
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Example Bank"},
-        {7: "Tax Form: W-2"},
+        TagNames({6: "Tax Form", 7: "Tax Form: W-2"}, parents={7: 6}),
         {},
     )
     mock_paperless.list_documents.return_value = [

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MetadataTypeahead, type MetadataOption } from '../components/MetadataTypeahead';
+import TagSelect from '../components/tags/TagSelect';
 import { Button, PageHeader, Toast } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { getToastDuration } from '../lib/toast';
@@ -363,7 +364,13 @@ function ThresholdBuilder({
           <select className="threshold-field" style={{ width: 50 }} value={c.operator} onChange={(e) => updateCondition(idx, { operator: e.target.value })}>
             {OPERATORS.map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
-          {c.field in metadataOptions ? (
+          {c.field === 'tag' ? (
+            <div className="threshold-metadata-value">
+              <TagSelect ariaLabel="tag value" valueKey="name" emptyLabel="Choose a tag"
+                only={metadataOptions.tag.map((option) => option.value)}
+                value={c.value} onChange={(value) => updateCondition(idx, { value })} />
+            </div>
+          ) : c.field in metadataOptions ? (
             <MetadataTypeahead
               ariaLabel={`${c.field.replaceAll('_', ' ')} value`}
               className="threshold-metadata-value"

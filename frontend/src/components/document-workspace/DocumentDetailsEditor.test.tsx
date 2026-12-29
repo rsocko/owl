@@ -428,11 +428,10 @@ describe('tag picker keyboard support', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Tags: Not set' }));
     const input = await screen.findByRole('combobox', { name: 'Add tag' });
     fireEvent.change(input, { target: { value: 'Insurance' } });
-    const options = within(input.closest('.intake-tag-combobox')!).getAllByRole('option');
+    const options = within(document.querySelector<HTMLElement>('.tag-select__menu')!).getAllByRole('option');
 
     fireEvent.keyDown(input, { key: 'ArrowDown' });
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
-    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(options[1]).toHaveClass('tag-select__option--is-focused');
     fireEvent.keyDown(input, { key: 'Enter' });
 
     expect(screen.getByRole('button', { name: 'Remove Insurance::Home' })).toBeInTheDocument();
