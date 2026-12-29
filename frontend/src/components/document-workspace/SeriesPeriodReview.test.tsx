@@ -493,7 +493,7 @@ it('adds a missing tag without dropping existing tags and reloads recognition', 
     disposition: 'save', action_versions: {}, initiated_by: 'owl-document-details',
   }));
   expect(await screen.findByRole('button', { name: 'Confirm period match' })).toBeEnabled();
-  expect(screen.getByText('Finance')).toHaveStyle({ backgroundColor: '#abcdef' });
+  expect(screen.getByText('Finance').closest('.tag-pill')).toHaveStyle({ backgroundColor: '#abcdef' });
   expect(recognition.mock.calls.length).toBeGreaterThanOrEqual(3);
   expect(confirm).not.toHaveBeenCalled();
 });

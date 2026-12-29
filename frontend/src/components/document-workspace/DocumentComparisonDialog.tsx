@@ -208,7 +208,6 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
     <header className="document-comparison-header">
       <h2 id="document-comparison-title">Compare documents</h2>
       {contextLabel ? <span className="text-muted">{contextLabel}</span> : null}
-      {review ? <strong className="document-comparison-score">{Math.round(review.score * 100)}% match</strong> : null}
       <div className="document-comparison-header-actions">
         {review?.onReviewLater ? <Button size="sm" onClick={review.onReviewLater}>Review later</Button> : null}
         {review?.onDismiss ? <Button size="sm" onClick={review.onDismiss}>Dismiss</Button> : null}
@@ -235,7 +234,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
           onChanged={onLinkChanged} onDelete={setConfirmingDelete} onClose={onClose} />
         {primaryRows}
       </>}
-      metadata={metadata} pageCounts={pageCounts} scores={scores} periodValue={periodValue}
+      metadata={metadata} pageCounts={pageCounts} scores={scores} periodValue={periodValue} revision={revision}
       autoAnalyze={autoAnalyze} settingsSaving={settingsSaving} settingsError={settingsError}
       onAutoAnalyzeChange={(enabled) => void changeAutoAnalyze(enabled)} onReload={retry} />}
     {pair.map((id) => {

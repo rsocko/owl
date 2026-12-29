@@ -570,7 +570,7 @@ function InlineSeriesTitleReview({ seriesId, onApplied, onPreview }: {
     documents={[]}
     memberCount={series.document_ids.length}
     onPreview={onPreview}
-    onApplied={onApplied}
+    onApplied={(allSucceeded) => { if (allSucceeded) onApplied(); }}
     autoOpen
   />;
 }

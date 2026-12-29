@@ -437,6 +437,90 @@ describe('DocumentSeriesDetail', () => {
     expect(await screen.findByText('Accepted variations')).toBeInTheDocument();
   });
 
+  it('shows confirmed per-document progress and retains completed rows after refresh', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', name: 'Monthly checking',
+      expectation_mode: 'recurring', status: 'confirmed', title_convention: { template: '{period}' },
+    });
+    const findings = [1, 2].map((id) => ({
+      preview_id: `token-${id}`, operation: { document_id: id, expected: { title: `Old ${id}` } },
+      proposed: { title: `New ${id}` }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [],
+    }));
+    const review = { matched_document_count: 2, findings, accepted_exceptions: [], expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3, writes_enabled: true };
+    mocks.previewTitleReview.mockResolvedValueOnce(review).mockResolvedValueOnce(review)
+      .mockResolvedValue({ ...review, findings: [] });
+    let finishFirst!: (result: object) => void;
+    let finishSecond!: (result: object) => void;
+    mocks.applyTitleReview.mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve; }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishSecond = resolve; }));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review titles' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply 2 selected' }));
+    expect(screen.getByText('Updating…')).toBeInTheDocument();
+    expect(screen.getByText('Waiting')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Title review progress' })).toHaveValue(0);
+    expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
+    await act(async () => finishFirst({ results: [{ document_id: 1, status: 'succeeded', message: 'Renamed' }] }));
+    expect(mocks.applyTitleReview).toHaveBeenCalledTimes(2);
+    expect(mocks.applyTitleReview.mock.calls[1][1].selections).toEqual([{ document_id: 2, preview_id: 'token-2', title: 'New 2' }]);
+    expect(screen.getByText('Done')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Title review progress' })).toHaveValue(1);
+    await act(async () => finishSecond({ results: [{ document_id: 2, status: 'succeeded', message: 'Renamed' }] }));
+    expect(await screen.findByText('Finished: 2 succeeded.')).toBeInTheDocument();
+    expect(screen.getAllByText('Done')).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
+  });
+
+  it('stops after an uncertain result and distinguishes unattempted documents', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', name: 'Monthly checking',
+      expectation_mode: 'recurring', status: 'confirmed', title_convention: { template: '{period}' },
+    });
+    const findings = [1, 2].map((id) => ({
+      preview_id: `token-${id}`, operation: { document_id: id, expected: { title: `Old ${id}` } },
+      proposed: { title: `New ${id}` }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [],
+    }));
+    mocks.previewTitleReview.mockResolvedValue({ matched_document_count: 2, findings, accepted_exceptions: [], expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3, writes_enabled: true });
+    mocks.applyTitleReview.mockRejectedValue(new Error('Connection lost'));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review titles' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply 2 selected' }));
+    expect(await screen.findByText('Outcome unknown: Connection lost')).toBeInTheDocument();
+    expect(screen.getByText('Not attempted')).toBeInTheDocument();
+    expect(screen.getByText(/Stopped after 0 of 2 confirmed results/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select document 1' })).toBeDisabled();
+    expect(mocks.applyTitleReview).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps individual failures visible and selectable after a partial review', async () => {
+    setNamingSchedule({
+      id: 'policy', series_id: 'series-a', name: 'Monthly checking',
+      expectation_mode: 'recurring', status: 'confirmed', title_convention: { template: '{period}' },
+    });
+    const findings = [1, 2].map((id) => ({
+      preview_id: `token-${id}`, operation: { document_id: id, expected: { title: `Old ${id}` } },
+      proposed: { title: `New ${id}` }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [],
+    }));
+    const review = { matched_document_count: 2, findings, accepted_exceptions: [], expectation_updated_at: '2026-01-01T00:00:00Z', membership_revision: 3, writes_enabled: true };
+    mocks.previewTitleReview.mockResolvedValueOnce(review).mockResolvedValueOnce(review)
+      .mockResolvedValue({ ...review, findings: [findings[1]] });
+    mocks.applyTitleReview.mockResolvedValueOnce({ results: [{ document_id: 1, status: 'succeeded', message: 'Renamed' }] })
+      .mockResolvedValueOnce({ results: [{ document_id: 2, status: 'failed', message: 'Paperless unavailable' }] });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review titles' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply 2 selected' }));
+    expect(await screen.findByText('Finished: 1 succeeded, 1 failed.')).toBeInTheDocument();
+    expect(screen.getByText('Done')).toBeInTheDocument();
+    expect(screen.getByText('Failed: Paperless unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply 1 selected' })).toBeEnabled();
+  });
+
   it('limits each bulk review to 100 selections', async () => {
     setNamingSchedule({
       id: 'policy', series_id: 'series-a', name: 'Monthly checking',
@@ -1445,7 +1529,7 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     const rows = await screen.findByRole('list', { name: 'Period details' });
     const tag = await within(rows).findByText('Finance');
-    await waitFor(() => expect(tag.querySelector('i')).toHaveStyle({ backgroundColor: '#228855' }));
+    await waitFor(() => expect(tag.closest('.tag-pill')).toHaveStyle({ backgroundColor: '#228855' }));
     expect(within(rows).getByText('#1')).toBeInTheDocument();
     expect(within(rows).queryByText(/Current · primary/)).not.toBeInTheDocument();
     expect(await within(rows).findByRole('link', { name: 'Review actions for January checking statement' })).toHaveAttribute('href', '/inbox/1?tab=actions');

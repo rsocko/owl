@@ -10,6 +10,7 @@ import { matchingAlgorithms, type DocumentSource, type PaperlessCorrespondentSet
 import { Button } from './ui';
 import CorrespondentWebsiteLookup from './CorrespondentWebsiteLookup';
 import CorrespondentLifecycle from './CorrespondentLifecycle';
+import { TagPill } from './tags/TagPill';
 import { useCorrespondentDecision } from './useCorrespondentDecision';
 
 type LocalDraft = { category: string; categoryTagId: number | null; website: string; icon: string | null };
@@ -297,7 +298,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
             || tag.id === local.categoryTagId))
           .map((tag) => <option key={tag.id} value={tag.name} />)}
       </datalist>
-      {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag?.name ?? `#${local.categoryTagId} (unavailable)`}.</p> : null}
+      {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag ? <TagPill tag={linkedTag} /> : `#${local.categoryTagId} (unavailable)`}</p> : null}
       {local.category.trim() && local.categoryTagId == null && categoryMatches.length > 1
         ? <p>Multiple Paperless tags have this name. This category will not be linked to a tag.</p>
         : null}

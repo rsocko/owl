@@ -13,6 +13,7 @@ import { CALENDAR_MONTHS, humanize, type DocumentExpectation, type DocumentSerie
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
+import TagSelect from '../components/tags/TagSelect';
 
 type SettingsData = {
   series: DocumentSeries;
@@ -640,7 +641,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   const tagNames = tagBindings.map((binding) => binding.name);
   const referencedTags = [...(draft.title_convention?.template.matchAll(/\{tag_([a-z][a-z0-9_]{0,31})\}/g) ?? [])].map((match) => match[1]);
   const invalidTagBindings = tagBindings.some((binding) => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name)
-    || !binding.parent.split(/::|:|\/|>|›/).some((part) => part.trim()))
+    || !binding.parent.trim())
     || new Set(tagNames).size !== tagNames.length
     || referencedTags.some((name) => !tagNames.includes(name));
   const exampleTooLong = (draft.title_convention?.example?.length ?? 0) > 128;
@@ -923,11 +924,11 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             </details>
             <details className="series-settings-title-fields">
               <summary>Tag-derived placeholders</summary>
-              <p>Use a named tag below a parent, such as <code>Tax Form: W-2</code> or <code>Family: Avery</code>. Exactly one matching assigned tag is required. Names may appear in titles, downloads, and storage paths.</p>
+              <p>Use a tag that has a Paperless parent, such as a <code>W-2</code> tag under <code>Tax Form</code>. Exactly one matching assigned tag is required. Names may appear in titles, downloads, and storage paths.</p>
               {tagBindings.map((binding, bindingIndex) => <fieldset key={bindingIndex} className="series-settings-fields">
                 <legend>Tag placeholder {bindingIndex + 1}</legend>
                 <label>Name<input value={binding.name} maxLength={32} placeholder="form" onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, name: event.target.value } : item) } })} /></label>
-                <label>Parent tag path<input value={binding.parent} maxLength={128} placeholder="Tax Form" onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, parent: event.target.value } : item) } })} /></label>
+                <div className="series-settings-tag-field"><label htmlFor={`series-tag-parent-${bindingIndex}`}>Parent tag</label><TagSelect inputId={`series-tag-parent-${bindingIndex}`} valueKey="name" emptyLabel="Choose a parent tag" value={binding.parent} onChange={(parent) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, parent } : item) } })} /></div>
                 <label>Insert<select value={binding.mode} onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, mode: event.target.value as 'leaf' | 'full_path' } : item) } })}>
                   <option value="leaf">Leaf name (W-2)</option><option value="full_path">Full path (Tax Form: W-2)</option>
                 </select></label>

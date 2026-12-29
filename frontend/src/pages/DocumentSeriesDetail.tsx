@@ -24,6 +24,8 @@ import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, matchesSeriesDocumentAssignmentFilter, seriesScheduleViews, type SeriesAcquisition, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
+import { TagList } from '../components/tags/TagPill';
+import type { PaperlessTag } from '../lib/tags';
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'The series membership change could not be saved.';
@@ -205,17 +207,11 @@ function formatExpectedWindow(start: string, end: string, periodKey: string) {
   return `${month(first)} ${first.getDate()} – ${month(last)} ${last.getDate()}`;
 }
 
-type CatalogTag = { id?: number; name: string; colour?: string | null; color?: string | null };
+type CatalogTag = PaperlessTag;
 type CatalogOption = { id: number; name: string };
 
 function DocumentTags({ document, tags }: { document: SourceDocument; tags: CatalogTag[] }) {
-  if (!document.tags.length) return null;
-  return <div className="series-document-tags" aria-label="Tags">{document.tags.map((name) => {
-    const tag = tags.find((item) => item.name === name);
-    const raw = tag?.colour || tag?.color || '';
-    const color = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.trim()) ? `#${raw.trim().replace(/^#/, '')}` : undefined;
-    return <span key={name}><i aria-hidden="true" style={{ backgroundColor: color }} />{name}</span>;
-  })}</div>;
+  return <TagList tags={document.tags} catalog={tags} focusable className="series-document-tags" />;
 }
 
 function DocumentTitle({ document, id, loading, failed }: {
@@ -246,6 +242,7 @@ function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPr
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [applying, setApplying] = useState(false);
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
@@ -257,11 +254,11 @@ function TitleReviewDialog({ schedules, seriesName, documents, memberCount, onPr
     };
   }, []);
   return <dialog ref={dialog} className="series-period-dialog" aria-labelledby="series-title-dialog-title"
-    onCancel={(event) => { event.preventDefault(); onClose(); }}>
-    <header><h2 id="series-title-dialog-title">Review document titles</h2><Button onClick={onClose}>Close</Button></header>
+    onCancel={(event) => { event.preventDefault(); if (!applying) onClose(); }}>
+    <header><h2 id="series-title-dialog-title">Review document titles</h2><Button disabled={applying} onClick={onClose}>Close</Button></header>
     <div className="series-period-dialog-content">
       {schedules.map((schedule) => <SeriesTitlePreview key={schedule.id} schedule={schedule} seriesName={seriesName}
-        documents={documents} memberCount={memberCount} onPreview={onPreview} onApplied={onApplied} autoOpen />)}
+        documents={documents} memberCount={memberCount} onPreview={onPreview} onApplied={onApplied} onApplyingChange={setApplying} autoOpen />)}
     </div>
   </dialog>;
 }
