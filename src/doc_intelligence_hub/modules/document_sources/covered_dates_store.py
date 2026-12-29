@@ -94,6 +94,27 @@ class CoveredDatesStore:
                 attempt_token TEXT NOT NULL, PRIMARY KEY (deployment_id, document_id)
             )"""
         )
+        self.connection.execute(
+            """CREATE TABLE IF NOT EXISTS covered_date_series_queue (
+                deployment_id TEXT NOT NULL, document_id INTEGER NOT NULL,
+                generation INTEGER NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'pending',
+                force INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+                PRIMARY KEY (deployment_id, document_id)
+            )"""
+        )
+        self.connection.execute(
+            """CREATE TABLE IF NOT EXISTS covered_date_series_queue_sequence (
+                deployment_id TEXT PRIMARY KEY, generation INTEGER NOT NULL
+            )"""
+        )
+        self.connection.execute(
+            """INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+               SELECT deployment_id, MAX(generation) FROM covered_date_series_queue
+               GROUP BY deployment_id
+               ON CONFLICT(deployment_id) DO UPDATE SET
+               generation = excluded.generation
+               WHERE excluded.generation > covered_date_series_queue_sequence.generation"""
+        )
         self.connection.commit()
 
     def close(self) -> None:
@@ -112,6 +133,140 @@ class CoveredDatesStore:
             (self.deployment_id,),
         ).fetchone()
         return int(row[0]) if row else None
+
+    def enqueue_series_documents(
+        self, document_ids: list[int], *, force: bool, series_id: str | None = None
+    ) -> None:
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            if series_id is not None:
+                members = {
+                    row[0]
+                    for row in self.connection.execute(
+                        """SELECT m.document_id FROM document_series_members_v2 m
+                           JOIN document_series_v2 s ON s.id = m.series_id
+                           WHERE s.deployment_id = ? AND s.id = ?""",
+                        (self.deployment_id, series_id),
+                    )
+                }
+                if not set(document_ids).issubset(members):
+                    raise ValueError("Some documents are no longer members.")
+            self._enqueue_series_documents(document_ids, force=force)
+
+    def _enqueue_series_documents(
+        self, document_ids: list[int], *, force: bool, only_missing: bool = False
+    ) -> None:
+        for document_id in document_ids:
+            self.connection.execute(
+                """INSERT INTO covered_date_series_queue_sequence VALUES (?, 1)
+                   ON CONFLICT(deployment_id) DO UPDATE SET generation = generation + 1""",
+                (self.deployment_id,),
+            )
+            self.connection.execute(
+                """INSERT INTO covered_date_series_queue (deployment_id, document_id, generation, force)
+                   SELECT ?, ?, generation, ? FROM covered_date_series_queue_sequence
+                   WHERE deployment_id = ?
+                   ON CONFLICT(deployment_id, document_id) DO UPDATE SET
+                   generation = excluded.generation, state = 'pending',
+                   force = MAX(force, excluded.force), last_error = NULL
+                   WHERE ? = 0""",
+                (
+                    self.deployment_id,
+                    document_id,
+                    int(force),
+                    self.deployment_id,
+                    int(only_missing),
+                ),
+            )
+
+    def queue_series_backlog(self) -> None:
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_series_members_v2'"
+        ).fetchone():
+            return
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.connection.execute(
+                """DELETE FROM covered_date_series_queue
+                   WHERE deployment_id = ? AND NOT EXISTS (
+                       SELECT 1 FROM document_series_members_v2 m
+                       JOIN document_series_v2 s ON s.id = m.series_id
+                       WHERE s.deployment_id = covered_date_series_queue.deployment_id
+                         AND m.document_id = covered_date_series_queue.document_id
+                   )""",
+                (self.deployment_id,),
+            )
+            rows = self.connection.execute(
+                """SELECT DISTINCT m.document_id
+                   FROM document_series_members_v2 m
+                   JOIN document_series_v2 s ON s.id = m.series_id
+                   LEFT JOIN covered_date_evidence e
+                     ON e.deployment_id = s.deployment_id AND e.document_id = m.document_id
+                   LEFT JOIN covered_date_series_queue q
+                     ON q.deployment_id = s.deployment_id AND q.document_id = m.document_id
+                   WHERE s.deployment_id = ? AND e.document_id IS NULL AND q.document_id IS NULL
+                   LIMIT 20""",
+                (self.deployment_id,),
+            ).fetchall()
+            self._enqueue_series_documents([row[0] for row in rows], force=False, only_missing=True)
+
+    def pending_series_documents(self, limit: int = 5) -> list[tuple[int, int, bool]]:
+        if not self.connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_series_members_v2'"
+        ).fetchone():
+            return []
+        return [
+            (row[0], row[1], bool(row[2]))
+            for row in self.connection.execute(
+                """SELECT document_id, generation, force FROM covered_date_series_queue
+                   WHERE deployment_id = ? AND state = 'pending' AND EXISTS (
+                       SELECT 1 FROM document_series_members_v2 m
+                       JOIN document_series_v2 s ON s.id = m.series_id
+                       WHERE s.deployment_id = covered_date_series_queue.deployment_id
+                         AND m.document_id = covered_date_series_queue.document_id
+                   )
+                   ORDER BY document_id LIMIT ?""",
+                (self.deployment_id, limit),
+            )
+        ]
+
+    def finish_series_document(
+        self, document_id: int, generation: int, owner: str, *, error: str | None = None
+    ) -> None:
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            self.assert_lease(owner)
+            self.connection.execute(
+                """UPDATE covered_date_series_queue SET state = ?, force = 0, last_error = ?
+                   WHERE deployment_id = ? AND document_id = ? AND generation = ?""",
+                (
+                    "failed" if error else "complete",
+                    error,
+                    self.deployment_id,
+                    document_id,
+                    generation,
+                ),
+            )
+
+    def series_document_status(self, document_ids: list[int]) -> list[dict[str, Any]]:
+        result = []
+        for document_id in document_ids:
+            row = self.connection.execute(
+                """SELECT state, last_error FROM covered_date_series_queue
+                   WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
+            ).fetchone()
+            result.append(
+                {
+                    "document_id": document_id,
+                    "state": row[0]
+                    if row
+                    else ("complete" if self.get(document_id) else "pending"),
+                    "last_error": row[1] if row else None,
+                    "background_retry": self.get_retry(document_id),
+                }
+            )
+        return result
 
     def claim_lease(self, owner: str, duration: float) -> bool:
         with self.connection:
