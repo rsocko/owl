@@ -204,13 +204,15 @@ export default function ComparisonReview({ ids, headings, leadingRows, metadata,
   const duplicateConfidence = analysis?.result.duplicate_confidence;
   return <>
     <section className="document-comparison-verdict" aria-label="Comparison analysis">
-      <strong className={`document-comparison-pill ${assessment ?? 'none'}`}>{assessment ? VERDICTS[assessment] : 'Not analyzed'}</strong>
-      {assessment === 'possibly_same' ? <span>
-        {typeof duplicateConfidence === 'number' && Number.isFinite(duplicateConfidence)
-          && duplicateConfidence >= 0 && duplicateConfidence <= 1
-          ? `AI duplicate confidence: ${Math.round(duplicateConfidence * 100)}%`
-          : 'AI duplicate confidence unavailable'}
-      </span> : null}
+      <div className={`document-comparison-signal ${assessment ?? 'none'}`} role="status" aria-atomic="true">
+        <strong className={`document-comparison-pill ${assessment ?? 'none'}`}>{assessment ? VERDICTS[assessment] : 'Not analyzed'}</strong>
+        {assessment === 'possibly_same' ? <span className="document-comparison-confidence">
+          {typeof duplicateConfidence === 'number' && Number.isFinite(duplicateConfidence)
+            && duplicateConfidence >= 0 && duplicateConfidence <= 1
+            ? `AI duplicate confidence: ${Math.round(duplicateConfidence * 100)}%`
+            : 'AI duplicate confidence unavailable'}
+        </span> : null}
+      </div>
       <span>{compared.length - differing.length} match · {differing.length} differ</span>
       {analysis ? <button type="button" className="intake-series-link" aria-expanded={showWhy} onClick={() => setShowWhy((value) => !value)}>Why?</button> : null}
       <span className="text-muted" title="Paperless file checksums. Different files can still contain the same document.">
