@@ -690,6 +690,21 @@ def test_cross_correspondent_membership_guard_and_legacy_overlap_removal(tmp_pat
         database.close()
 
 
+def test_series_membership_uniqueness_is_scoped_to_deployment(tmp_path):
+    database = _database(tmp_path)
+    other_deployment = SourceDatabase(database.path, "paperless:other")
+    try:
+        _sync_bank(database)
+        _sync_bank(other_deployment)
+        _series(database)
+        other = _series(other_deployment)
+        assert other.document_ids == [101, 102]
+        assert other.overlapping_document_ids == []
+    finally:
+        database.close()
+        other_deployment.close()
+
+
 def test_guarded_schedule_update_preserves_other_fields_and_rejects_stale(tmp_path):
     database = _database(tmp_path)
     try:
