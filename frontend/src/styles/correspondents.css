@@ -223,6 +223,16 @@
 .correspondent-relationship-review-link { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 1.5rem; font-weight: 600; }
 .correspondent-relationship-actions a, a.correspondent-relationship-review-link { color: color-mix(in srgb, var(--text) 45%, var(--accent)); }
 .correspondent-relationships a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.correspondent-account-disclosure { margin-top: .75rem; }
+.correspondent-account-disclosure summary { cursor: pointer; color: color-mix(in srgb, var(--text) 45%, var(--accent)); font-weight: 600; }
+.correspondent-account-picker > label { display: grid; gap: .3rem; margin-top: .75rem; font-size: 14px; font-weight: 600; }
+.correspondent-account-picker input[type="search"] { width: 100%; padding: .5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); font: inherit; }
+.correspondent-account-options { max-height: 18rem; overflow-y: auto; list-style: none; margin: .5rem 0; padding: 0; }
+.correspondent-account-options li + li { border-top: 1px solid var(--border); }
+.correspondent-account-options label { display: flex; align-items: flex-start; gap: .5rem; padding: .5rem 0; font-size: 14px; }
+.correspondent-account-options label span { min-width: 0; overflow-wrap: anywhere; }
+.correspondent-account-options small { display: block; color: var(--text-muted); }
+.correspondent-account-picker-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; margin-top: .75rem; font-size: 14px; }
 .correspondent-relationship-review > nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
 .correspondent-relationship-review > nav a[aria-current] { font-weight: 700; }
 .relationship-review-page .signal-workspace { margin-top: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; background: var(--card); overflow: hidden; }
