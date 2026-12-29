@@ -459,11 +459,12 @@ links each created series to the selected account. This account describes the
 documents and is separate from the **Paid From** funding account in series
 settings.
 
-The correspondent workspace shows up to three associated relationships initially;
-use **Show all** to expand the list. **Add accounts** finds Tyrion accounts and
-lets you associate multiple unreviewed accounts without creating a series or
-schedule. Accounts already assigned to another correspondent show its name and
-must be changed through relationship review: a signal has only one correspondent.
+The correspondent workspace shows all associated relationships. **Add account
+relationships** finds Tyrion accounts, showing accounts without a Paperless
+correspondent first, and lets you associate multiple unreviewed accounts without
+creating a series or schedule. Accounts already assigned to another correspondent
+show its name and must be changed through relationship review: a signal has only
+one correspondent.
 
 Timing suggestions are advisory and are applied only when you choose **Use timing
 suggestion**. Suggested extra days include a seven-day minimum buffer, which you
