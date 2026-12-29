@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, endpoints } from '../lib/api';
+import { isRejectedSeriesSetup } from '../lib/seriesSetupRecovery';
 import { humanize, type DocumentSeries, type SeriesAnalysisResult, type SourceDocument } from '../lib/documentSources';
 import { SourceDocumentList } from './SourceDocumentEvidence';
 import HistoricalPeriodAnalysis from './HistoricalPeriodAnalysis';
@@ -21,8 +22,7 @@ type DocumentExclusion = { document_id: number; origin: 'source' | 'legacy'; upd
 type PendingSetup = {
   request_id: string;
   series: { source_correspondent_id: number; name: string; kind: Proposal['kind']; document_ids: number[] };
-  expectation: null;
-};
+} & ({ schedule: null } | { expectation: null });
 
 function readRecovery(key: string, correspondentId: number): { pending: PendingSetup | null; error: string | null } {
   try {
@@ -30,7 +30,8 @@ function readRecovery(key: string, correspondentId: number): { pending: PendingS
     if (!stored) return { pending: null, error: null };
     const value: unknown = JSON.parse(stored);
     if (value && typeof value === 'object' && 'request_id' in value && typeof value.request_id === 'string'
-      && 'expectation' in value && value.expectation === null && 'series' in value && value.series
+      && (('schedule' in value && value.schedule === null) || ('expectation' in value && value.expectation === null))
+      && 'series' in value && value.series
       && typeof value.series === 'object' && 'source_correspondent_id' in value.series
       && value.series.source_correspondent_id === correspondentId && 'name' in value.series && typeof value.series.name === 'string'
       && 'kind' in value.series && typeof value.series.kind === 'string'
@@ -45,7 +46,7 @@ function readRecovery(key: string, correspondentId: number): { pending: PendingS
   }
 }
 
-function ProposalReview({ proposal, documents, series, onPreview, onClose, onSaved, onBusyChange, onCreate, pending }: {
+function ProposalReview({ proposal, documents, series, onPreview, onClose, onSaved, onBusyChange, onCreate, pending, restored }: {
   proposal: Proposal;
   documents: SourceDocument[];
   series: DocumentSeries[];
@@ -55,10 +56,12 @@ function ProposalReview({ proposal, documents, series, onPreview, onClose, onSav
   onBusyChange: (busy: boolean) => void;
   onCreate: (name: string, ids: number[], kind: Proposal['kind']) => void;
   pending: boolean;
+  restored?: PendingSetup | null;
 }) {
-  const [selected, setSelected] = useState<number[]>([]);
-  const [targetId, setTargetId] = useState('');
-  const [name, setName] = useState(proposal.name);
+  const [selected, setSelected] = useState<number[]>(() => restored?.series.document_ids.filter((id) =>
+    documents.some((document) => document.id === id) && !series.some((item) => item.document_ids.includes(id))) ?? []);
+  const [targetId, setTargetId] = useState(restored ? '__new__' : '');
+  const [name, setName] = useState(restored?.series.name ?? proposal.name);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reviewRef = useRef<HTMLElement>(null);
@@ -143,6 +146,8 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   const [recovery] = useState(() => readRecovery(storageKey, correspondentId));
   const [pending, setPending] = useState<PendingSetup | null>(recovery.pending);
   const [recoveryError, setRecoveryError] = useState<string | null>(recovery.error);
+  const [setupRejection, setSetupRejection] = useState<string | null>(null);
+  const [restoredSetup, setRestoredSetup] = useState<PendingSetup | null>(null);
   const [setupBusy, setSetupBusy] = useState(false);
   const [resultScope, setResultScope] = useState<AnalysisScope | null>(null);
   const [dismissals, setDismissals] = useState<CandidateDismissal[] | null>(null);
@@ -159,6 +164,8 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
     if (!suggestionRequest || suggestionRequest === handledRequest.current || reviewBusy || setupBusy || decisionBusy) return;
     handledRequest.current = suggestionRequest;
     const { suggestion } = suggestionRequest;
+    setRestoredSetup(null);
+    setSetupRejection(null);
     setProposal({
       name: suggestion.series_discriminator === 'default' ? 'Possible series' : humanize(suggestion.series_discriminator),
       kind: suggestion.kind,
@@ -185,6 +192,8 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
   const matchingDocuments = documents.filter((document) => [document.title, String(document.id), document.document_type ?? '', document.account_identifier_display ?? ''].some((value) => value.toLowerCase().includes(documentSearch.trim().toLowerCase())));
 
   function review(next: Proposal) {
+    setRestoredSetup(null);
+    setSetupRejection(null);
     setProposal(next);
     setReviewKey((key) => key + 1);
   }
@@ -200,7 +209,20 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
         onSaved(`Created ${request.series.name} with ${request.series.document_ids.length} reviewed documents.`);
       }
     } catch (reason) {
-      if (mounted.current) setRecoveryError(reason instanceof Error ? reason.message : 'The setup outcome could not be confirmed.');
+      if (mounted.current) {
+        if (isRejectedSeriesSetup(reason)) {
+          sessionStorage.removeItem(storageKey);
+          setPending(null);
+          setRestoredSetup(request);
+          if (!proposal) {
+            setProposal({ name: request.series.name, kind: request.series.kind, document_ids: request.series.document_ids });
+            setReviewKey((key) => key + 1);
+          }
+          setSetupRejection(`No series was created: ${reason.message}. Review the selection and correct the issue before submitting again.`);
+        } else {
+          setRecoveryError(reason instanceof Error ? reason.message : 'The setup outcome could not be confirmed.');
+        }
+      }
     } finally {
       if (mounted.current) setSetupBusy(false);
     }
@@ -208,6 +230,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
 
   function createSeries(name: string, ids: number[], kind: Proposal['kind']) {
     if (pending || recoveryError || setupBusy) return;
+    setSetupRejection(null);
     const bytes = new Uint8Array(16);
     try {
       crypto.getRandomValues(bytes);
@@ -218,7 +241,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
     const request: PendingSetup = {
       request_id: Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(''),
       series: { source_correspondent_id: correspondentId, name, kind, document_ids: ids },
-      expectation: null,
+      schedule: null,
     };
     try {
       sessionStorage.setItem(storageKey, JSON.stringify(request));
@@ -316,6 +339,7 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
       {recoveryError ? <p role="alert">{recoveryError}</p> : null}
       {pending ? <Button disabled={setupBusy} onClick={() => void sendSetup(pending)}>{setupBusy ? 'Saving…' : 'Retry same setup'}</Button> : null}
     </section> : null}
+    {setupRejection ? <p role="alert">{setupRejection}</p> : null}
     <HistoricalPeriodAnalysis correspondentId={correspondentId} documents={documents} onPreview={onPreview}
       seriesReviewDisabled={decisionDisabled || proposal !== null}
       onReviewSeries={(ids) => { setScope('selected'); setSelected(ids); setResult(null); setResultScope(null); setError(null); seriesAnalysisRef.current?.focus(); }} />
@@ -374,6 +398,6 @@ export default function CorrespondentAnalysis({ correspondentId, documents, seri
       </details>
     </section>
     <fieldset className="analysis-fields" disabled={busy || decisionBusy || reviewBusy || setupBusy}><SourceSeriesAIAnalysis correspondentId={correspondentId} documents={documents} onReviewProposal={review} onResultsCleared={() => setProposal(null)} onBusyChange={setAiBusy} /></fieldset>
-    {proposal ? <ProposalReview key={reviewKey} proposal={proposal} documents={documents} series={series} onPreview={onPreview} onClose={() => setProposal(null)} onSaved={onSaved} onBusyChange={setReviewBusy} onCreate={createSeries} pending={Boolean(pending || recoveryError || setupBusy || decisionBusy)} /> : null}
+    {proposal ? <ProposalReview key={reviewKey} proposal={proposal} documents={documents} series={series} onPreview={onPreview} onClose={() => { setProposal(null); setRestoredSetup(null); setSetupRejection(null); }} onSaved={onSaved} onBusyChange={setReviewBusy} onCreate={createSeries} pending={Boolean(pending || recoveryError || setupBusy || decisionBusy)} restored={restoredSetup} /> : null}
   </div>;
 }

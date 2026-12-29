@@ -486,6 +486,14 @@ all** to start over. A series accepts at most 5,000 documents; an operation
 that would exceed the limit leaves the selection unchanged. Changing pages or
 filters does not replace the required review acknowledgement.
 
+If OWL confirms a setup was rejected without creating a series, the wizard
+restores the draft so you can correct it and submit a new request. An
+interrupted or otherwise uncertain save stays in recovery: check its result or
+retry the same request before starting another setup. Recovery checks compare
+the saved request, not just its ID. Rejected request IDs are retained so a
+delayed retry cannot create a series after the rejection. Older recovery records
+without a saved request cannot be verified automatically.
+
 The correspondent workspace shows all associated relationships. **Add account
 relationships** finds Tyrion accounts, showing accounts without a Paperless
 correspondent first, and lets you associate multiple unreviewed accounts without
