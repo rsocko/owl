@@ -18,6 +18,7 @@ import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { api, ApiError, endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
+import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, matchesSeriesDocumentAssignmentFilter, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
@@ -1562,7 +1563,11 @@ export default function DocumentSeriesDetail() {
         </label> : null}
       </nav>
       <header>
-        <div><h1><SeriesIcon series={series} />{' '}{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
+        <div>
+          <h1><SeriesIcon series={series} />{' '}{series.name}</h1>
+          <p>{humanize(series.kind)} series · {series.schedule?.cadence ? humanize(series.schedule.cadence.frequency) : 'No cadence'} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'} · membership revision {series.membership_revision}</p>
+          <p>{documentDateRange(series.document_ids, documentsLoading ? undefined : documentsError ? { error: true } : { documents })}{series.document_ids.length ? ' · Member dates, not continuous coverage' : ''}</p>
+        </div>
         <Button variant="primary" onClick={() => setActiveTab('add')}>Add documents</Button>
       </header>
       {migrationReview}
