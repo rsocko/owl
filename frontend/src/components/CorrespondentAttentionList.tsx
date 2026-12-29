@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from './ui';
 
 const PAGE_SIZE = 5;
@@ -11,13 +11,19 @@ export interface AttentionItem {
   content: ReactNode;
 }
 
-export default function CorrespondentAttentionList({ items }: { items: AttentionItem[] }) {
+export default function CorrespondentAttentionList({ items, focus }: {
+  items: AttentionItem[];
+  /** Jump to and highlight one entry; a new nonce repeats the jump. */
+  focus?: { id: string; nonce: number } | null;
+}) {
   const [sort, setSort] = useState('priority');
   const [page, setPage] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const handled = useRef(0);
   const lastPage = Math.max(0, Math.ceil(items.length / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, lastPage);
   const start = currentPage * PAGE_SIZE;
-  const visible = [...items].sort((a, b) => {
+  const sorted = [...items].sort((a, b) => {
     const priority = Number(Boolean(b.urgent)) - Number(Boolean(a.urgent));
     if (priority) return priority;
     if (sort === 'type') return a.type.localeCompare(b.type);
@@ -26,10 +32,25 @@ export default function CorrespondentAttentionList({ items }: { items: Attention
       return Number(Boolean(b.dueDate)) - Number(Boolean(a.dueDate));
     }
     return 0;
-  }).slice(start, start + PAGE_SIZE);
+  });
+  const visible = sorted.slice(start, start + PAGE_SIZE);
+  const focusIndex = focus ? sorted.findIndex((item) => item.id === focus.id) : -1;
+
+  useEffect(() => {
+    if (!focus || focusIndex < 0 || handled.current === focus.nonce) return;
+    const targetPage = Math.floor(focusIndex / PAGE_SIZE);
+    if (targetPage !== currentPage) {
+      setPage(targetPage);
+      return;
+    }
+    handled.current = focus.nonce;
+    const target = list.current?.querySelector<HTMLElement>('[data-focused="true"]');
+    target?.scrollIntoView?.({ block: 'center' });
+    target?.focus({ preventScroll: true });
+  }, [currentPage, focus, focusIndex]);
 
   if (!items.length) return null;
-  return <>
+  return <div ref={list}>
     <div className="correspondent-attention-controls">
       <label>Sort attention
         <select value={sort} onChange={(event) => { setSort(event.target.value); setPage(0); }}>
@@ -47,8 +68,8 @@ export default function CorrespondentAttentionList({ items }: { items: Attention
     {[{ label: 'Due or missing', urgent: true }, { label: 'Review', urgent: false }].map(({ label, urgent }) => {
       const group = visible.filter((item) => Boolean(item.urgent) === urgent);
       return group.length ? <section key={label} aria-label={label}><h3>{label}</h3>
-        {group.map((item) => <div key={item.id}>{item.content}</div>)}
+        {group.map((item) => <div key={item.id} tabIndex={-1} data-focused={focus?.id === item.id} className="desk-todo-item">{item.content}</div>)}
       </section> : null;
     })}
-  </>;
+  </div>;
 }

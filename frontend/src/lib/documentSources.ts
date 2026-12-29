@@ -83,6 +83,7 @@ export interface DocumentSeries {
   schedule_review_required?: boolean;
   migration_review_required?: boolean;
   document_ids: number[];
+  overlapping_document_ids?: number[];
   membership_revision: number;
   created_at: string;
   updated_at: string;
@@ -97,6 +98,29 @@ export interface SeriesDocumentAssignment {
   candidates: SeriesPeriodMatch[];
   pending: { occurrence_id: string; period_key: string; document_date: string | null; schedule_status: DocumentExpectation['status'] }[];
   dismissed_period_suggestions?: string[];
+}
+
+export interface SeriesDocumentBrowserQuery {
+  query: string;
+  sort: 'newest' | 'oldest' | 'title' | 'id';
+  pageSize: number;
+  pageNumber: number;
+  periodFilter: string;
+  titleFilter: string;
+  availabilityFilter: string;
+}
+
+export const DEFAULT_SERIES_DOCUMENT_QUERY: SeriesDocumentBrowserQuery = {
+  query: '', sort: 'newest', pageSize: 25, pageNumber: 1,
+  periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all',
+};
+
+export function seriesDocumentAssignmentState(assignment?: SeriesDocumentAssignment) {
+  if (!assignment) return 'unknown';
+  if (assignment.pending.length || assignment.candidates.length
+    || assignment.confirmed.some((item) => item.review_required)
+    || !assignment.confirmed.length && assignment.legacy_period) return 'review';
+  return assignment.confirmed.length ? 'confirmed' : 'unassigned';
 }
 
 export interface SeriesAssignmentHistory {
@@ -184,12 +208,42 @@ export interface SourceDocument {
   id: number;
   title: string;
   created: string;
+  correspondent_id?: number | null;
   document_type?: string | null;
   tags: string[];
   account_identifier_display?: string | null;
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
   document_amount?: string | null;
   document_currency?: string | null;
+}
+
+export interface SeriesBrowseDocument {
+  id: number;
+  title?: string;
+  created?: string;
+  correspondent?: number | null;
+  document_type?: number | string | null;
+  tags?: Array<number | string>;
+  series_member_unavailable?: true;
+  account_identifier_display?: string | null;
+  account_identifier_source?: SourceDocument['account_identifier_source'];
+  document_amount?: string | null;
+  document_currency?: string | null;
+  display_fields?: Array<{ label: string; value: string | number | boolean }>;
+}
+
+export interface SeriesBrowsePage {
+  results: SeriesBrowseDocument[];
+  count: number;
+  next_page: number | null;
+  series_metadata_unavailable?: boolean;
+  series_metadata_error?: { code: string; message: string; retryable: boolean };
+  series_membership: {
+    total: number;
+    matching: number;
+    unavailable: number | null;
+    revision: number;
+  };
 }
 
 export const CALENDAR_MONTHS = [
@@ -205,6 +259,25 @@ export interface CorrespondentActivity {
   paid_tag: { document_id: number; observed_at: string | null; refresh_failed: boolean } | null;
   pending_actions?: (ActivityAction & { urgency: string | null; due_date: string | null })[];
   payment_reviews?: { action_id: number | null; document_id: number; candidate_count: number }[];
+  bills?: ActivityBill[];
+}
+
+export interface ActivityBill {
+  action_id: number;
+  document_id: number;
+  title: string;
+  status: 'pending' | 'acknowledged' | 'completed';
+  due_date: string | null;
+  amount: number | null;
+  currency: string | null;
+  completed_at: string | null;
+  receipt_document_ids: number[];
+}
+
+export interface CorrespondentDesk {
+  standalone_document_ids: number[];
+  /** Keyed by document ID. A document that is absent has never been analyzed. */
+  amount_states: Record<string, 'suggested' | 'none'>;
 }
 
 interface ActivityAction {
@@ -287,6 +360,39 @@ export interface DocumentExpectation {
 
 export type SeriesSchedule = Omit<DocumentExpectation,
   'id' | 'series_id' | 'source_correspondent_id' | 'name' | 'kind' | 'updated_at' | 'schedule_review_required'>;
+
+export type DocumentExpectationUpdate = Partial<SeriesSchedule>;
+
+export interface SeriesDeletionImpact {
+  members: number;
+  occurrences: number;
+  recognition_pending: number;
+  recognition_events: number;
+  matches: number;
+  match_documents: number;
+  match_events: number;
+  signal_links: number;
+  aliases: number;
+  [key: string]: number;
+}
+
+export interface SeriesDeletionPreview {
+  series_id: string;
+  member_document_ids: number[];
+  impact: SeriesDeletionImpact;
+  revision: string;
+}
+
+export interface SeriesCoveredDateStatusItem {
+  document_id: number;
+  state: 'pending' | 'complete' | 'failed';
+  last_error: string | null;
+  background_retry: Record<string, unknown> | null;
+}
+
+export interface SeriesCoveredDateStatus {
+  items: SeriesCoveredDateStatusItem[];
+}
 
 export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectation[] {
   return series.flatMap((item) => item.schedule ? [{

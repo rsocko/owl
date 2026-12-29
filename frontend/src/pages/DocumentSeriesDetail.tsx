@@ -1,5 +1,5 @@
 import { ArrowLeft, ChevronLeft, ChevronRight, ClipboardList, Pencil, ScanText } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Button, Toast } from '../components/ui';
 import { OccurrenceDrawer } from '../components/CoverageOccurrenceReview';
@@ -11,17 +11,32 @@ import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
+import DocumentBrowser from '../components/DocumentBrowser';
+import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
-import { endpoints } from '../lib/api';
+import { api, ApiError, endpoints } from '../lib/api';
 import { documentDatePeriod } from '../lib/documentDatePeriod';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
-import { formatDate, humanize, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
+import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, seriesDocumentAssignmentState, seriesScheduleViews, type AcquisitionSource, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : 'The series membership change could not be saved.';
+}
+
+function focusReviewSection(event: MouseEvent<HTMLAnchorElement>, targetId = 'members-period-review') {
+  event.preventDefault();
+  const target = document.getElementById(targetId);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView?.();
+}
+
+function withLatestMembership(saved: DocumentSeries, current: DocumentSeries | null | undefined): DocumentSeries {
+  return current?.id === saved.id && current.membership_revision > saved.membership_revision
+    ? { ...saved, document_ids: current.document_ids, membership_revision: current.membership_revision }
+    : saved;
 }
 
 function coverageWindow(offset: number) {
@@ -36,6 +51,18 @@ function coverageHistoryStart(today: string) {
   const start = new Date(`${today}T00:00:00Z`);
   start.setUTCDate(start.getUTCDate() - 1098);
   return start.toISOString().slice(0, 10);
+}
+
+async function fetchSeriesCoveredDateStatus(seriesId: string, documentIds: number[]) {
+  const batches = Array.from({ length: Math.ceil(documentIds.length / 50) }, (_, index) =>
+    documentIds.slice(index * 50, (index + 1) * 50));
+  const responses = [];
+  for (let index = 0; index < batches.length; index += 10) {
+    responses.push(...await Promise.all(batches.slice(index, index + 10)
+      .map((batch) => endpoints.documentSources.seriesCoveredDateStatus(seriesId, batch))));
+  }
+  return Object.fromEntries(responses.flatMap((response) => response.items)
+    .map((item) => [item.document_id, item])) as Record<number, SeriesCoveredDateStatusItem>;
 }
 
 function periodWindowOffset(dueStart: string) {
@@ -150,7 +177,8 @@ function formatExpectedWindow(start: string, end: string, periodKey: string) {
   return `${month(first)} ${first.getDate()} – ${month(last)} ${last.getDate()}`;
 }
 
-type CatalogTag = { name: string; colour?: string | null; color?: string | null };
+type CatalogTag = { id?: number; name: string; colour?: string | null; color?: string | null };
+type CatalogOption = { id: number; name: string };
 
 function DocumentTags({ document, tags }: { document: SourceDocument; tags: CatalogTag[] }) {
   if (!document.tags.length) return null;
@@ -361,15 +389,17 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, period, suggestion, quarterlyDateSuggestion, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, quarterlyDateSuggestion, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
+  correspondentId: number;
   period?: { id: string; key: string };
   suggestion: { month: string; source: 'covered dates' | 'document date' } | null;
   quarterlyDateSuggestion: boolean;
   priorMonthOnFirst: boolean;
   dismissedPeriods: string[];
+  onEvidence: (results: Record<number, PeriodEvidence | null>) => void;
   onClose: () => void;
   onConfirmed: () => void;
   onDismissed: () => void;
@@ -397,6 +427,10 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, per
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
         showDateSuggestion={Boolean(initialSuggestion)} suggestedPeriodKey={initialSuggestion?.month ?? null} suggestionSource={initialSuggestion?.source}
         quarterlyDateSuggestion={quarterlyDateSuggestion} priorMonthOnFirst={priorMonthOnFirst} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+      {sourceDocument.correspondent_id === undefined || sourceDocument.correspondent_id === correspondentId
+        ? <SeriesCoveredDateAnalysis correspondentId={correspondentId}
+          selected={[sourceDocument.id]} documents={documents} onEvidence={onEvidence} />
+        : <p>Manual analysis is unavailable because this member now belongs to another correspondent. Series re-scan remains available from the document list.</p>}
     </div>
     {previewOpen ? <DocumentViewerModal documentId={sourceDocument.id} title={sourceDocument.title}
       showMonarchDelivery={false} preserveContext onClose={() => setPreviewOpen(false)} /> : null}
@@ -432,9 +466,15 @@ export default function DocumentSeriesDetail() {
   const [newName, setNewName] = useState('');
   const [targetId, setTargetId] = useState('');
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
+  const [seriesBrowseRows, setSeriesBrowseRows] = useState<SeriesBrowseDocument[]>([]);
+  const [seriesBrowseMembership, setSeriesBrowseMembership] = useState<SeriesBrowsePage['series_membership'] | null>(null);
+  const [seriesMetadataUnavailable, setSeriesMetadataUnavailable] = useState(false);
+  const [seriesMetadataError, setSeriesMetadataError] = useState<string | null>(null);
+  const [seriesBrowseLoading, setSeriesBrowseLoading] = useState(false);
+  const [seriesBrowseError, setSeriesBrowseError] = useState<string | null>(null);
+  const [seriesBrowseRevision, setSeriesBrowseRevision] = useState(0);
+  const [seriesBrowseQuery, setSeriesBrowseQuery] = useState(DEFAULT_SERIES_DOCUMENT_QUERY);
   const [adding, setAdding] = useState<number[]>([]);
-  const [search, setSearch] = useState('');
-  const [visibleLimit, setVisibleLimit] = useState(20);
   const [reviewSearch, setReviewSearch] = useState('');
   const [reviewLimit, setReviewLimit] = useState(20);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
@@ -449,8 +489,9 @@ export default function DocumentSeriesDetail() {
   const [offerTitleReview, setOfferTitleReview] = useState(false);
   const [titleDialogOpen, setTitleDialogOpen] = useState(false);
   const openedTitleDeepLink = useRef<string | null>(null);
-  const [membershipAction, setMembershipAction] = useState<'split' | 'move' | null>(null);
+  const [membershipAction, setMembershipAction] = useState<'split' | 'move' | 'merge' | null>(null);
   const [catalogTags, setCatalogTags] = useState<CatalogTag[]>([]);
+  const [catalogDocumentTypes, setCatalogDocumentTypes] = useState<CatalogOption[]>([]);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const [actionAttention, setActionAttention] = useState<Set<number>>(new Set());
@@ -476,7 +517,31 @@ export default function DocumentSeriesDetail() {
   const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [acquisitionSourceRevision, setAcquisitionSourceRevision] = useState(0);
   const [assignments, setAssignments] = useState<SeriesDocumentAssignment[] | null>(null);
+  const [coveredDateStatus, setCoveredDateStatus] = useState<Record<number, SeriesCoveredDateStatusItem>>({});
+  const [coveredDateStatusError, setCoveredDateStatusError] = useState<string | null>(null);
+  const [coveredDateStatusRevision, setCoveredDateStatusRevision] = useState(0);
+  const [coveredDateStatusPollRevision, setCoveredDateStatusPollRevision] = useState(0);
+  const coveredDateStatusPollCursor = useRef(0);
+  const [rescanBusy, setRescanBusy] = useState(false);
+  const [rescanError, setRescanError] = useState<string | null>(null);
   const [coveredEvidence, setCoveredEvidence] = useState<Record<number, PeriodEvidence | null>>({});
+  const [coveredEvidenceError, setCoveredEvidenceError] = useState<string | null>(null);
+  const [correspondentName, setCorrespondentName] = useState('');
+  const [activeTab, setActiveTab] = useState<'coverage' | 'documents' | 'add' | 'settings'>('coverage');
+  const [settingsVisited, setSettingsVisited] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'settings') setSettingsVisited(true);
+  }, [activeTab]);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [deletionOpen, setDeletionOpen] = useState(false);
+  const [deletionPreview, setDeletionPreview] = useState<SeriesDeletionPreview | null>(null);
+  const [deletionLoading, setDeletionLoading] = useState(false);
+  const [deletionBusy, setDeletionBusy] = useState(false);
+  const [deletionAcknowledged, setDeletionAcknowledged] = useState(false);
+  const [deletionError, setDeletionError] = useState<string | null>(null);
+  const [deletionUncertain, setDeletionUncertain] = useState(false);
+  const deletionDialogRef = useRef<HTMLDialogElement>(null);
   const updateCoveredEvidence = useCallback((results: Record<number, PeriodEvidence | null>) => {
     setCoveredEvidence((current) => ({ ...current, ...results }));
   }, []);
@@ -484,6 +549,8 @@ export default function DocumentSeriesDetail() {
   const [periodFilter, setPeriodFilter] = useState('all');
   const [windowOffset, setWindowOffset] = useState(0);
   const loadRevision = useRef(0);
+  const seriesMembershipRevision = series?.id === seriesId ? series.membership_revision : undefined;
+  const seriesMembershipIds = useMemo(() => series?.id === seriesId ? series.document_ids : [], [series?.id, series?.document_ids, seriesId]);
 
   const load = useCallback(async () => {
     const revision = ++loadRevision.current;
@@ -494,9 +561,12 @@ export default function DocumentSeriesDetail() {
     try {
       const seriesResponse = await endpoints.documentSources.series() as DocumentSeries[];
       if (revision !== loadRevision.current) return;
-      setAllSeries(seriesResponse);
+      setAllSeries((previous) => seriesResponse.map((item) => {
+        const existing = previous.find((entry) => entry.id === item.id);
+        return withLatestMembership(item, existing);
+      }));
       const current = seriesResponse.find((item) => item.id === seriesId) ?? null;
-      setSeries(current);
+      setSeries((previous) => current ? withLatestMembership(current, previous) : current);
       if (current) {
         loadingDocuments = true;
         const evidence = await endpoints.documentSources.documents(current.source_correspondent_id) as SourceDocument[];
@@ -527,12 +597,90 @@ export default function DocumentSeriesDetail() {
     }
   }, [series, titleReview]);
   useEffect(() => { setOfferTitleReview(false); }, [seriesId]);
+  const seriesMembershipIdsKey = JSON.stringify(seriesMembershipIds);
+  const seriesMemberIdSet = useMemo(() => new Set(JSON.parse(seriesMembershipIdsKey) as number[]), [seriesMembershipIdsKey]);
+  const seriesBrowseFilterIds = useMemo(() => {
+    if (seriesBrowseQuery.periodFilter === 'all' && seriesBrowseQuery.titleFilter === 'all') return undefined;
+    const byId = new Map((assignments ?? []).map((item) => [item.document_id, item]));
+    return (JSON.parse(seriesMembershipIdsKey) as number[]).filter((id) =>
+      (seriesBrowseQuery.periodFilter === 'all' || seriesDocumentAssignmentState(byId.get(id)) === seriesBrowseQuery.periodFilter)
+      && (seriesBrowseQuery.titleFilter === 'all' || titleFindings.has(id) === (seriesBrowseQuery.titleFilter === 'review')));
+  }, [seriesMembershipIdsKey, seriesBrowseQuery.periodFilter, seriesBrowseQuery.titleFilter, assignments, titleFindings]);
+  const coverageBrowseIdsKey = JSON.stringify([...new Set([
+    ...(periods ?? []).flatMap((period) => [...periodDocumentIds(period), ...(period.pending_document_id == null ? [] : [period.pending_document_id])]),
+    ...(assignments ?? []).filter((item) => item.pending.length || item.candidates.length
+      || item.confirmed.some((match) => match.review_required)
+      || !item.confirmed.length && (series?.schedule?.status === 'confirmed' || item.legacy_period))
+      .slice(0, 50).map((item) => item.document_id),
+  ])].filter((id) => seriesMemberIdSet.has(id)).slice(0, 100));
+  const coverageRequestIdsKey = activeTab === 'coverage' ? coverageBrowseIdsKey : '[]';
+  useEffect(() => {
+    const coverageIds = JSON.parse(coverageRequestIdsKey) as number[];
+    if (seriesMembershipRevision === undefined || activeTab !== 'documents' && (activeTab !== 'coverage' || !coverageIds.length)) return;
+    let active = true;
+    const controller = new AbortController();
+    setSeriesBrowseRows([]);
+    setSeriesBrowseMembership(null);
+    setSeriesMetadataUnavailable(false);
+    setSeriesMetadataError(null);
+    setSeriesBrowseError(null);
+    setSeriesBrowseLoading(true);
+    const loadPage = async () => {
+      const pageSize = activeTab === 'coverage' ? 100 : seriesBrowseQuery.pageSize;
+      const page = await endpoints.documentViews.browseSeriesDocuments(seriesId, activeTab === 'coverage' ? 1 : seriesBrowseQuery.pageNumber, {
+        pageSize,
+        ordering: activeTab === 'coverage' ? 'id' : { newest: '-created', oldest: 'created', title: 'title', id: 'id' }[seriesBrowseQuery.sort],
+        search: activeTab === 'coverage' ? '' : seriesBrowseQuery.query,
+        membershipRevision: seriesMembershipRevision,
+        signal: controller.signal,
+        documentIds: activeTab === 'coverage' ? coverageIds
+          : seriesBrowseQuery.titleFilter === 'clear' && seriesBrowseQuery.availabilityFilter === 'unavailable' ? [] : seriesBrowseFilterIds,
+        availability: activeTab === 'coverage' ? undefined : seriesBrowseQuery.titleFilter === 'clear' ? 'available'
+          : seriesBrowseQuery.availabilityFilter === 'available' || seriesBrowseQuery.availabilityFilter === 'unavailable'
+            ? seriesBrowseQuery.availabilityFilter : undefined,
+      });
+      if (!active) return;
+      const membership = page.series_membership;
+      const ids = new Set(JSON.parse(seriesMembershipIdsKey) as number[]);
+      if (!membership || membership.revision !== seriesMembershipRevision || membership.total !== ids.size
+        || page.results.length > pageSize || new Set(page.results.map((row) => row.id)).size !== page.results.length
+        || page.results.some((row) => !ids.has(row.id)) || membership.matching !== page.count) {
+        throw new ApiError('Series membership changed while loading its document page. Reload the series and retry.', 409);
+      }
+      setSeriesBrowseRows(page.results);
+      setSeriesBrowseMembership(membership);
+      setSeriesMetadataUnavailable(page.series_metadata_unavailable === true);
+      setSeriesMetadataError(page.series_metadata_error?.message ?? null);
+    };
+    const loadSafely = () => loadPage().catch(async (reason: unknown) => {
+      if (!active) return;
+      setSeriesBrowseError(message(reason));
+      if (reason instanceof ApiError && reason.status === 409) await load();
+    }).finally(() => {
+      if (active) setSeriesBrowseLoading(false);
+    });
+    const timeout = activeTab === 'documents' && seriesBrowseQuery.query.trim()
+      ? window.setTimeout(() => void loadSafely(), 300) : null;
+    if (timeout === null) void loadSafely();
+    return () => {
+      active = false;
+      controller.abort();
+      if (timeout !== null) window.clearTimeout(timeout);
+    };
+  }, [seriesId, seriesBrowseRevision, seriesMembershipRevision, seriesMembershipIdsKey, seriesBrowseQuery, seriesBrowseFilterIds, activeTab, coverageRequestIdsKey, load]);
+  useEffect(() => { setSeriesBrowseQuery(DEFAULT_SERIES_DOCUMENT_QUERY); }, [seriesId]);
   useEffect(() => {
     setSeries(null);
     setDocuments([]);
+    setSeriesBrowseRows([]);
+    setSeriesBrowseMembership(null);
+    setSeriesMetadataUnavailable(false);
+    setSeriesMetadataError(null);
     setSelected([]);
     setCoveredEvidence({});
     setAdding([]);
+    setActiveTab('coverage');
+    setSettingsVisited(false);
     setPreview(null);
     setDetailPeriod(null);
     setReviewDocument(null);
@@ -549,6 +697,15 @@ export default function DocumentSeriesDetail() {
     return () => { loadRevision.current += 1; };
   }, [load]);
   useLayoutEffect(() => { if (correctionPreview) correctionPreviewRef.current?.focus(); }, [correctionPreview]);
+  useEffect(() => {
+    const dialog = deletionDialogRef.current;
+    if (!deletionOpen || !dialog) return;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.open = true;
+    return () => {
+      if (dialog.open && typeof dialog.close === 'function') dialog.close();
+    };
+  }, [deletionOpen]);
   useEffect(() => {
     if (!series || searchParams.get('section') !== 'member-period-review') return;
     const target = document.getElementById('members-period-review');
@@ -590,6 +747,7 @@ export default function DocumentSeriesDetail() {
     setPendingMissingJump(null);
   }, [pendingMissingJump, periods, windowOffset]);
   useEffect(() => {
+    if (seriesMembershipRevision === undefined) return;
     let active = true;
     setAssignments(null);
     setAssignmentError(null);
@@ -599,7 +757,74 @@ export default function DocumentSeriesDetail() {
       if (active) setAssignmentError(reason instanceof Error ? reason.message : 'Assignment history could not be loaded.');
     });
     return () => { active = false; };
-  }, [seriesId, periodRevision]);
+  }, [seriesId, periodRevision, seriesMembershipRevision]);
+  const coveredDateSeriesId = series?.id;
+  const evidenceScopeKey = JSON.stringify(series?.kind === 'statement' ? [...new Set([
+    ...(activeTab === 'documents' ? seriesBrowseRows.map((row) => row.id) : JSON.parse(coverageBrowseIdsKey) as number[]),
+    ...selected.filter((id) => seriesMemberIdSet.has(id)),
+  ])].slice(0, 100) : []);
+  const memberDocumentIds = useMemo(() => JSON.parse(evidenceScopeKey) as number[], [evidenceScopeKey]);
+  const pendingCoveredDateIdsKey = Object.values(coveredDateStatus)
+    .filter((item) => item.state === 'pending')
+    .map((item) => item.document_id)
+    .join(',');
+  const completedCoveredDateIdsKey = Object.values(coveredDateStatus)
+    .filter((item) => item.state === 'complete').map((item) => item.document_id).join(',');
+  useEffect(() => {
+    let active = true;
+    setCoveredEvidenceError(null);
+    const loadEvidence = async () => {
+      for (let index = 0; index < memberDocumentIds.length; index += 10) {
+        if (!active) return;
+        const results = await Promise.all(memberDocumentIds.slice(index, index + 10).map(async (id) =>
+          [id, await api.get<PeriodEvidence | null>(`/api/covered-date-evidence/${id}`)] as const));
+        if (active) updateCoveredEvidence(Object.fromEntries(results));
+      }
+    };
+    void loadEvidence().catch((reason: unknown) => { if (active) setCoveredEvidenceError(message(reason)); });
+    return () => { active = false; };
+  }, [memberDocumentIds, completedCoveredDateIdsKey, coveredDateSeriesId, coveredDateStatusRevision, updateCoveredEvidence]);
+  useEffect(() => {
+    let active = true;
+    setCoveredDateStatus({});
+    setCoveredDateStatusError(null);
+    coveredDateStatusPollCursor.current = 0;
+    if (!coveredDateSeriesId || !memberDocumentIds.length) return () => { active = false; };
+    void fetchSeriesCoveredDateStatus(coveredDateSeriesId, memberDocumentIds)
+      .then((result) => {
+        if (active) setCoveredDateStatus(result);
+      })
+      .catch((reason: unknown) => {
+        if (active) setCoveredDateStatusError(reason instanceof Error ? reason.message : 'Covered-date status could not be loaded.');
+      });
+    return () => { active = false; };
+  }, [coveredDateSeriesId, memberDocumentIds, coveredDateStatusRevision]);
+  useEffect(() => {
+    const pendingIds = pendingCoveredDateIdsKey.split(',').filter(Boolean).map(Number);
+    if (!coveredDateSeriesId || !pendingIds.length) return;
+    const start = coveredDateStatusPollCursor.current % pendingIds.length;
+    const ids = Array.from({ length: Math.min(50, pendingIds.length) }, (_, index) =>
+      pendingIds[(start + index) % pendingIds.length]);
+    coveredDateStatusPollCursor.current = (start + ids.length) % pendingIds.length;
+    let active = true;
+    void endpoints.documentSources.seriesCoveredDateStatus(coveredDateSeriesId, ids).then((response) => {
+      if (active) {
+        setCoveredDateStatusError(null);
+        setCoveredDateStatus((current) => ({
+        ...current,
+        ...Object.fromEntries(response.items.map((item) => [item.document_id, item])),
+        }));
+      }
+    }).catch((reason: unknown) => {
+      if (active) setCoveredDateStatusError(reason instanceof Error ? reason.message : 'Covered-date status could not be loaded.');
+    });
+    return () => { active = false; };
+  }, [coveredDateSeriesId, pendingCoveredDateIdsKey, coveredDateStatusPollRevision]);
+  useEffect(() => {
+    if (!pendingCoveredDateIdsKey) return;
+    const timeout = window.setTimeout(() => setCoveredDateStatusPollRevision((value) => value + 1), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [pendingCoveredDateIdsKey, coveredDateStatusPollRevision]);
   useEffect(() => {
     let active = true;
     const sourceId = series?.schedule?.acquisition_source_id;
@@ -620,14 +845,39 @@ export default function DocumentSeriesDetail() {
   }, [series?.schedule?.acquisition_source_id, acquisitionSourceRevision]);
 
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
-  const memberDocuments = documents.filter((document) => series?.document_ids.includes(document.id));
-  const assignedIds = new Set(allSeries.filter((item) => item.source_correspondent_id === series?.source_correspondent_id).flatMap((item) => item.document_ids));
-  const availableDocuments = documents.filter((document) => !assignedIds.has(document.id));
-  const matches = availableDocuments.filter((document) => [
-    document.title, document.document_type, document.created, document.account_identifier_display,
-    ...document.tags, String(document.id),
-  ].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase()));
-  const visibleDocuments = matches.slice(0, visibleLimit);
+  const detailDocuments = useMemo(() => {
+    const correspondentById = new Map(documents.map((document) => [document.id, document]));
+    const browserDocuments = seriesBrowseRows.flatMap((row) => {
+      if (row.series_member_unavailable || !row.title) return [];
+      const existing = correspondentById.get(row.id);
+      const accountField = row.display_fields?.find((field) => /account/i.test(field.label));
+      const accountEvidence = accountField ? String(accountField.value) : null;
+      const typeName = typeof row.document_type === 'number'
+        ? catalogDocumentTypes.find((item) => item.id === row.document_type)?.name ?? `Type #${row.document_type}`
+        : row.document_type;
+      const tags = row.tags?.map((tag) => typeof tag === 'number'
+        ? catalogTags.find((item) => item.id === tag)?.name ?? `Tag #${tag}`
+        : tag).filter((tag): tag is string => Boolean(tag)) ?? existing?.tags ?? [];
+      return [{
+        ...row,
+        ...existing,
+        id: row.id,
+        title: existing?.title ?? row.title ?? `Document #${row.id}`,
+        created: existing?.created ?? row.created ?? '',
+        correspondent_id: row.correspondent ?? existing?.correspondent_id,
+        document_type: existing?.document_type ?? typeName ?? null,
+        tags: existing?.tags.length ? existing.tags : tags,
+        account_identifier_display: row.account_identifier_display ?? existing?.account_identifier_display ?? accountEvidence,
+        account_identifier_source: row.account_identifier_source ?? existing?.account_identifier_source,
+        document_amount: row.document_amount ?? existing?.document_amount,
+        document_currency: row.document_currency ?? existing?.document_currency,
+      }];
+    });
+    const merged = new Map(documents.map((document) => [document.id, document]));
+    browserDocuments.forEach((document) => merged.set(document.id, document));
+    return [...merged.values()];
+  }, [documents, seriesBrowseRows, catalogTags, catalogDocumentTypes]);
+  const memberDocuments = detailDocuments.filter((document) => series?.document_ids.includes(document.id));
   const hasActivePolicy = series?.schedule?.status === 'confirmed';
   const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none'
     && series?.schedule?.expectation_mode !== 'not_expected' && !series?.migration_review_required;
@@ -647,12 +897,12 @@ export default function DocumentSeriesDetail() {
       && assignment.confirmed.every((match) => match.schedule_status !== 'confirmed')
       && !assignment.pending.length && !assignment.candidates.length && !assignment.legacy_period);
   const dateSuggestions = series ? membersNeedingPeriodReview.flatMap((assignment) => {
-    const sourceDocument = documents.find((item) => item.id === assignment.document_id);
+    const sourceDocument = detailDocuments.find((item) => item.id === assignment.document_id);
     const suggestion = sourceDocument ? possibleDocumentMonth(sourceDocument, assignment, series, coveredEvidence[assignment.document_id]) : null;
     return sourceDocument && suggestion ? [{ document: sourceDocument, ...suggestion }] : [];
   }) : [];
   const reviewMatches = membersNeedingPeriodReview.filter((assignment) => {
-    const sourceDocument = documents.find((item) => item.id === assignment.document_id);
+    const sourceDocument = detailDocuments.find((item) => item.id === assignment.document_id);
     return [sourceDocument?.title, sourceDocument?.created, sourceDocument?.document_type,
       sourceDocument?.account_identifier_display, ...(sourceDocument?.tags ?? []), String(assignment.document_id),
       assignment.legacy_period?.period_key, ...assignment.pending.map((item) => item.period_key),
@@ -700,12 +950,17 @@ export default function DocumentSeriesDetail() {
     let active = true;
     setCatalogError(null);
     void endpoints.documentViews.browseCatalog().then((result) => {
-      if (active) setCatalogTags((result as { tags: CatalogTag[] }).tags);
+      if (active) {
+        const catalog = result as { tags: CatalogTag[]; document_types?: CatalogOption[]; correspondents?: CatalogOption[] };
+        setCatalogTags(catalog.tags);
+        setCatalogDocumentTypes(catalog.document_types ?? []);
+        setCorrespondentName(catalog.correspondents?.find((item) => item.id === series?.source_correspondent_id)?.name ?? '');
+      }
     }).catch((reason: unknown) => {
       if (active) setCatalogError(reason instanceof Error ? reason.message : 'Tag colors could not be loaded.');
     });
     return () => { active = false; };
-  }, [catalogRevision]);
+  }, [catalogRevision, series?.source_correspondent_id]);
   useEffect(() => {
     let active = true;
     const ids = JSON.parse(visibleDocumentIdsKey) as number[];
@@ -745,6 +1000,11 @@ export default function DocumentSeriesDetail() {
   }, [titleScheduleId, series?.migration_review_required, series?.membership_revision, indicatorRevision]);
   const toggleSelected = (id: number) => setSelected((current) =>
     current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const selectedMembers = selected.filter((id) => series?.document_ids.includes(id));
+  const selectMemberIds = (ids: number[]) => setSelected((current) => [
+    ...current.filter((id) => !series?.document_ids.includes(id)),
+    ...ids,
+  ]);
   const documentActions = (id: number, title: string) => <>
     {titleFindings.has(id) ? <button type="button" onClick={() => setTitleDialogOpen(true)} aria-label={`Review suggested title for ${title}`}><Pencil aria-hidden="true" /> Title</button> : null}
     {actionAttention.has(id) ? <Link to={`/inbox/${id}?tab=actions`} aria-label={`Review actions for ${title}`}><ClipboardList aria-hidden="true" /> Actions</Link> : null}
@@ -766,6 +1026,102 @@ export default function DocumentSeriesDetail() {
       setError(message(requestError));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const completeMigrationReview = async () => {
+    const currentSeries = series;
+    if (!currentSeries?.migration_review_required || migrationBusy) return;
+    setMigrationBusy(true);
+    setMigrationError(null);
+    try {
+      const saved = await endpoints.documentSources.completeSeriesMigrationReview(currentSeries.id);
+      if (saved.migration_review_required) throw new Error('The server did not confirm that the migration hold was removed.');
+      setSeries(saved);
+      setAllSeries((current) => current.map((item) => item.id === saved.id ? saved : item));
+      setToast('Migration review completed. The hold was removed; membership and period assignments were not changed.');
+    } catch (requestError) {
+      setMigrationError(message(requestError));
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
+
+  const loadDeletionPreview = async () => {
+    setDeletionLoading(true);
+    setDeletionError(null);
+    setDeletionUncertain(false);
+    setDeletionAcknowledged(false);
+    setDeletionPreview(null);
+    try {
+      const preview = await endpoints.documentSources.seriesDeletionPreview(seriesId);
+      if (preview.series_id !== seriesId || !preview.revision || !Array.isArray(preview.member_document_ids)
+        || preview.member_document_ids.some((id) => !Number.isSafeInteger(id) || id <= 0)
+        || Object.values(preview.impact).some((count) => !Number.isFinite(count) || count < 0)) {
+        throw new Error('The server returned an invalid deletion preview.');
+      }
+      setDeletionPreview(preview);
+    } catch (requestError) {
+      setDeletionError(message(requestError));
+    } finally {
+      setDeletionLoading(false);
+    }
+  };
+
+  const openDeletionPreview = () => {
+    setDeletionOpen(true);
+    void loadDeletionPreview();
+  };
+
+  const submitSeriesDeletion = async () => {
+    if (!deletionPreview || !deletionAcknowledged || deletionBusy || deletionUncertain) return;
+    setDeletionBusy(true);
+    setDeletionError(null);
+    try {
+      await endpoints.documentSources.deleteSeries(seriesId, deletionPreview.revision);
+      setDeletionOpen(false);
+      navigate('/series', { replace: true });
+    } catch (requestError) {
+      if (requestError instanceof ApiError && requestError.status === 409) {
+        setDeletionPreview(null);
+        setDeletionAcknowledged(false);
+        setDeletionError('The series changed after this preview. Load a fresh preview before deciding whether to delete.');
+      } else {
+        setDeletionUncertain(true);
+        setDeletionError(`${message(requestError)} The deletion outcome is unconfirmed; do not submit again until a fresh preview has loaded.`);
+      }
+    } finally {
+      setDeletionBusy(false);
+    }
+  };
+
+  const updateSavedSeries = (saved: DocumentSeries) => {
+    setSeries((current) => current?.id === saved.id ? withLatestMembership(saved, current) : current);
+    setAllSeries((current) => current.map((item) => item.id === saved.id ? withLatestMembership(saved, item) : item));
+  };
+
+  const rescanCoveredDates = async (documentIds: number[] = selectedMembers) => {
+    if (rescanBusy) return;
+    if (!documentIds.length || documentIds.length > 50) {
+      setRescanError(documentIds.length > 50
+        ? 'Select no more than 50 series documents per covered-date re-scan.'
+        : 'Select at least one series document to re-scan.');
+      return;
+    }
+    setRescanBusy(true);
+    setRescanError(null);
+    try {
+      const response = await endpoints.documentSources.rescanSeriesCoveredDates(seriesId, documentIds);
+      if (response.queued_document_ids.length !== documentIds.length
+        || documentIds.some((id) => !response.queued_document_ids.includes(id))) {
+        throw new Error('The server did not confirm that every selected member was queued. Refresh status before retrying.');
+      }
+      setToast(`${response.queued_document_ids.length} covered-date ${response.queued_document_ids.length === 1 ? 're-scan was' : 're-scans were'} queued. This does not confirm any period.`);
+      setCoveredDateStatusRevision((value) => value + 1);
+    } catch (requestError) {
+      setRescanError(message(requestError));
+    } finally {
+      setRescanBusy(false);
     }
   };
 
@@ -844,25 +1200,34 @@ export default function DocumentSeriesDetail() {
     ...dateSuggestions.filter((item) => item.month === comparisonOccurrence.period_key).map((item) => item.document.id),
   ])] : [];
 
+  const memberSelectionActions = <>
+    <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => setSelected((current) => current.filter((id) => !series.document_ids.includes(id)))}>Clear member selection</Button>
+    <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => setMembershipAction('split')}>Split selected</Button>
+    <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => setMembershipAction('move')}>Move selected</Button>
+    <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => void prepareCorrection({ operation: 'remove', document_ids: selectedMembers })}>Preview removal</Button>
+  </>;
+  const showStoredMemberPage = Boolean(seriesBrowseError && !seriesBrowseQuery.query.trim()
+    && [seriesBrowseQuery.periodFilter, seriesBrowseQuery.titleFilter, seriesBrowseQuery.availabilityFilter].every((value) => value === 'all'));
+  const storedPageStart = (seriesBrowseQuery.pageNumber - 1) * seriesBrowseQuery.pageSize;
   const selectionControls = <>
     <div className="series-selection-toolbar">
-      <strong>{selected.length} document{selected.length === 1 ? '' : 's'} selected</strong>
+      <strong>{selectedMembers.length} member{selectedMembers.length === 1 ? '' : 's'} selected</strong>
       <span>Selection stays across period pages</span>
-      <Button size="sm" disabled={!selected.length || busy} onClick={() => setSelected([])}>Clear</Button>
-      <div>
-        <Button size="sm" disabled={!selected.length || busy} onClick={() => setMembershipAction('split')}>Split selected</Button>
-        <Button size="sm" disabled={!series.document_ids.length || busy} onClick={() => setMembershipAction('move')}>Move / merge</Button>
-        <Button size="sm" disabled={!selected.length || busy} onClick={() => void prepareCorrection({ operation: 'remove', document_ids: selected })}>Preview removal</Button>
-      </div>
+      {memberSelectionActions}
+      {series.kind === 'statement' ? <Button size="sm" disabled={!selectedMembers.length || selectedMembers.length > 50 || rescanBusy}
+        onClick={() => void rescanCoveredDates()}>Re-scan covered dates</Button> : null}
     </div>
+    {coveredEvidenceError ? <p role="alert">Saved covered-date evidence could not be loaded: {coveredEvidenceError}
+      <Button size="sm" onClick={() => setCoveredDateStatusRevision((value) => value + 1)}>Retry saved evidence</Button></p> : null}
+    {rescanError ? <p role="alert">{rescanError}</p> : null}
     {membershipAction === 'split' ? <div className="series-selection-form">
       <label>New series name<input value={newName} onChange={(event) => setNewName(event.target.value)} /></label>
-      <Button size="sm" disabled={busy || !newName.trim() || !selected.length} onClick={() => void prepareCorrection({ operation: 'split', document_ids: selected, new_series_name: newName.trim() })}>Preview split</Button>
+      <Button size="sm" disabled={busy || !newName.trim() || !selectedMembers.length} onClick={() => void prepareCorrection({ operation: 'split', document_ids: selectedMembers, new_series_name: newName.trim() })}>Preview split</Button>
       <Button size="sm" onClick={() => setMembershipAction(null)}>Cancel</Button>
     </div> : null}
     {membershipAction === 'move' ? <div className="series-selection-form">
       <label>Target series<select value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">Choose a series</option>{otherSeries.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-      <Button size="sm" disabled={busy || !targetId || !selected.length} onClick={() => void prepareCorrection({ operation: 'move', document_ids: selected, target_series_id: targetId })}>Preview move</Button>
+      <Button size="sm" disabled={busy || !targetId || !selectedMembers.length} onClick={() => void prepareCorrection({ operation: 'move', document_ids: selectedMembers, target_series_id: targetId })}>Preview move</Button>
       <Button size="sm" disabled={busy || !targetId || !series.document_ids.length} onClick={() => void prepareCorrection({ operation: 'merge', document_ids: series.document_ids, target_series_id: targetId })}>Preview merge of all members</Button>
       <Button size="sm" onClick={() => setMembershipAction(null)}>Cancel</Button>
     </div> : null}
@@ -882,21 +1247,27 @@ export default function DocumentSeriesDetail() {
       </nav>
       <header>
         <div><h1><SeriesIcon series={series} />{' '}{series.name}</h1><p>{humanize(series.kind)} series · membership revision {series.membership_revision}</p></div>
-        <Link className="coverage-primary-link" to={`/coverage/series/${series.id}/settings`}>Series settings</Link>
+        <Button variant="primary" onClick={() => setActiveTab('add')}>Add documents</Button>
       </header>
+      <nav className="series-detail-tabs" role="tablist" aria-label="Series workspace">
+        <button id="series-tab-coverage" type="button" role="tab" aria-selected={activeTab === 'coverage'} aria-controls="series-panel-coverage"
+          onClick={() => setActiveTab('coverage')}>Coverage</button>
+        <button id="series-tab-documents" type="button" role="tab" aria-selected={activeTab === 'documents'} aria-controls="series-panel-documents"
+          onClick={() => setActiveTab('documents')}>Series documents</button>
+        <button id="series-tab-add" type="button" role="tab" aria-selected={activeTab === 'add'} aria-controls="series-panel-add"
+          onClick={() => setActiveTab('add')}>Add from {correspondentName || 'correspondent'}</button>
+        <button id="series-tab-settings" type="button" role="tab" aria-selected={activeTab === 'settings'} aria-controls="series-panel-settings"
+          onClick={() => setActiveTab('settings')}>Schedule &amp; settings</button>
+      </nav>
+      {activeTab === 'coverage' ? <div id="series-panel-coverage" role="tabpanel" aria-labelledby="series-tab-coverage">
       <section className="series-review-prompts" aria-label="Series review actions">
         <div role="group" aria-label="Members needing period review" className={`series-review-prompt--${memberPromptHealth}`}>
-          <strong>Members needing period review</strong>
-          <a href="#members-period-review" onClick={(event) => {
-            event.preventDefault();
-            const target = document.getElementById('members-period-review');
-            target?.focus({ preventScroll: true });
-            target?.scrollIntoView?.();
-          }}>{assignmentError || assignments === null ? 'Review members' : `Review ${membersNeedingPeriodReview.length} member${membersNeedingPeriodReview.length === 1 ? '' : 's'}${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a>
+          <strong>Period review</strong>
+          <a href="#members-period-review" onClick={focusReviewSection}>{assignmentError || assignments === null ? 'Review members' : `Review ${membersNeedingPeriodReview.length} member${membersNeedingPeriodReview.length === 1 ? '' : 's'}${unknownAssignmentIds.length ? ` · ${unknownAssignmentIds.length} assignment${unknownAssignmentIds.length === 1 ? '' : 's'} unknown` : ''}`}</a>
         </div>
         <div role="group" aria-label="Document titles" className={`series-review-prompt--${titlePromptHealth}`}>
-          <strong>Document titles</strong>
-          <Button disabled={!titleSchedules.length || series.migration_review_required} onClick={() => setTitleDialogOpen(true)}>Review titles</Button>
+          <strong>Title review</strong>
+          <Button size="sm" disabled={!titleSchedules.length || series.migration_review_required} onClick={() => setTitleDialogOpen(true)}>Review titles</Button>
         </div>
         <div role="group" aria-label="Missing periods" aria-live="polite" className={`series-review-prompt--${missingPromptHealth}`}>
           <strong>Missing periods</strong>
@@ -906,25 +1277,56 @@ export default function DocumentSeriesDetail() {
                 <Button size="sm" onClick={() => setMissingSummaryRevision((value) => value + 1)}>Retry count</Button></>
                 : missingSummaryPeriods === null ? <span role="status">Checking the last three years…</span>
                   : missingSummary.length ? <>
-                    <span><b>{missingSummary.length}</b> missing {missingSummary.length === 1 ? 'period' : 'periods'} in the last three years</span>
-                    {firstMissingPeriod ? <Button size="sm" onClick={() => {
+                    <span id="series-missing-summary" className={firstMissingPeriod ? 'sr-only' : undefined}><b>{missingSummary.length}</b> missing {missingSummary.length === 1 ? 'period' : 'periods'} in the last three years</span>
+                    {firstMissingPeriod ? <Button size="sm" aria-label={`Jump to oldest missing · ${firstMissingPeriod.period_key}`}
+                      aria-describedby="series-missing-summary" title="Show the oldest missing period in the last three years" onClick={() => {
                       const targetOffset = periodWindowOffset(firstMissingPeriod.due_start);
                       setPeriodFilter('missing');
                       setPendingMissingJump({ periodId: firstMissingPeriod.id, windowOffset: targetOffset });
                       setWindowOffset(targetOffset);
-                    }}>Jump to oldest missing · {firstMissingPeriod.period_key}</Button> : null}
+                    }}>{missingSummary.length} missing</Button> : null}
                   </> : <span>No missing periods in the last three years.</span>}
         </div>
         {titleReview && (!series.schedule || series.schedule.status !== 'confirmed' || series.schedule.expectation_mode === 'not_expected' || !series.schedule.title_convention) &&
           <p role="alert">This title convention is no longer available. Refresh Needs Review.</p>}
-        {series.migration_review_required && <p role="alert">Complete the series migration review before reviewing titles.</p>}
+        {series.migration_review_required ? <section id="series-migration-review" className="series-migration-review" aria-label="Migration review" tabIndex={-1}>
+          <h2>Review the migrated series</h2>
+          <p>Existing membership and period assignments are preserved. Completing this review removes only the monitoring hold; it does not change documents or period matches.</p>
+          <p>The server does not provide legacy-source provenance. The following records have verifiable review signals:</p>
+          {series.overlapping_document_ids?.length ? <div>
+            <strong>Verified legacy period overlaps</strong>
+            <ul>{series.overlapping_document_ids.map((id) => <li key={id}>
+              <button type="button" className="coverage-text-link" onClick={() => {
+                setActiveTab('documents');
+                selectMemberIds([...selectedMembers, id]);
+              }}>Review document #{id} in Series documents</button>
+            </li>)}</ul>
+          </div> : null}
+          {membersNeedingPeriodReview.length ? <div><strong>Members needing period review</strong>
+            <ul>{membersNeedingPeriodReview.map((assignment) => <li key={assignment.document_id}>
+              <a href="#members-period-review" onClick={focusReviewSection}>Review document #{assignment.document_id}</a>
+            </li>)}</ul>
+          </div> : null}
+          {unknownAssignmentIds.length ? <div><strong>Assignment state unavailable</strong>
+            <ul>{unknownAssignmentIds.map((id) => <li key={id}><a href="#members-period-review" onClick={focusReviewSection}>Review document #{id}</a></li>)}</ul>
+          </div> : null}
+          {!series.overlapping_document_ids?.length && !membersNeedingPeriodReview.length && !unknownAssignmentIds.length
+            ? <p>No specific blocking member IDs were returned.</p> : null}
+          {migrationError ? <p role="alert">{migrationError}</p> : null}
+          <Button variant="primary" disabled={migrationBusy} onClick={() => void completeMigrationReview()}>
+            {migrationBusy ? 'Saving review…' : 'Mark migration review complete'}
+          </Button>
+        </section> : null}
         {!series.schedule ? <p>No schedule configured; schedules are optional.</p> : null}
         {!titleSchedules.length ? <p>No confirmed title convention. Configure one in Series settings.</p> : null}
       </section>
       <section className="series-coverage-periods" aria-label="Series coverage periods">
         <h2>Coverage timeline</h2>
         <p>Review periods or select documents to manage series membership.</p>
-        <Link to={`/document-views?correspondent=${series.source_correspondent_id}&series=${encodeURIComponent(series.id)}`}>View all documents in this series</Link>
+        <div className="series-document-entrypoints">
+          <Link to={`/document-views?series=${encodeURIComponent(series.id)}`}>Open this series in Documents</Link>
+          <Button size="sm" onClick={() => setActiveTab('add')}>Add documents to this series</Button>
+        </div>
         <div className="series-timeline-toolbar">
           <label className="series-timeline-filter">Show periods
             <select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
@@ -1013,11 +1415,11 @@ export default function DocumentSeriesDetail() {
                     const comparisonOther = ids.find((id) => id !== comparisonBase);
                     const potentialId = period.pending_document_id;
                     const review = periodNeedsReview(period);
-                    const linked = ids.map((id) => documents.find((item) => item.id === id));
-                    const potentialDocument = potentialId == null ? null : documents.find((item) => item.id === potentialId);
+                    const linked = ids.map((id) => detailDocuments.find((item) => item.id === id));
+                    const potentialDocument = potentialId == null ? null : detailDocuments.find((item) => item.id === potentialId);
                     const suggestedMembers = dateSuggestions.filter((item) => item.month === period.period_key);
                     const baselineId = comparisonBase ?? potentialId ?? suggestedMembers[0]?.document.id;
-                    const baseline = documents.find((item) => item.id === baselineId);
+                    const baseline = detailDocuments.find((item) => item.id === baselineId);
                     return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
                       <div className="series-period-title">
                         <strong>{period.period_key}</strong>
@@ -1106,12 +1508,10 @@ export default function DocumentSeriesDetail() {
       <section id="members-period-review" tabIndex={-1} className="series-member-review" aria-labelledby="members-period-review-heading">
         <h2 id="members-period-review-heading">Members needing period review</h2>
         <p>Only confirmed members of this series are listed. Suggestions are not assignments; check the covered dates before confirming.</p>
-        {series.kind === 'statement' ? <SeriesCoveredDateAnalysis key={seriesId} correspondentId={series.source_correspondent_id}
-          selected={selected.filter((id) => series.document_ids.includes(id))} documents={memberDocuments} onEvidence={updateCoveredEvidence} /> : null}
         {series.migration_review_required ? <p>Period matching is paused until migration review is complete.{' '}
-          <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings#series-migration-review`}>Review migrated series</Link>
+          <a href="#series-migration-review" onClick={(event) => focusReviewSection(event, 'series-migration-review')}>Review migrated series</a>
         </p> : !canReviewPeriod ? <p>To choose periods for these documents, confirm an active monitoring schedule in{' '}
-          <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings#series-schedules`}>series settings</Link>.
+          <Button size="sm" onClick={() => setActiveTab('settings')}>Schedule &amp; settings</Button>.
         </p> : <p>Choose <strong>Assign period</strong> beside a member to pick and confirm its period. Adding a document alone does not assign it.</p>}
         {membersNeedingPeriodReview.length ? <label className="series-review-search">Find a member needing review
           <input type="search" value={reviewSearch} onChange={(event) => { setReviewSearch(event.target.value); setReviewLimit(20); }}
@@ -1124,7 +1524,7 @@ export default function DocumentSeriesDetail() {
               {!membersNeedingPeriodReview.length && !unknownAssignmentIds.length ? <p>No members currently need period review.</p> : null}
               {membersNeedingPeriodReview.length && !reviewMatches.length ? <p>No members match this search.</p> : null}
               {reviewMatches.slice(0, reviewLimit).map((assignment) => {
-                const document = documents.find((item) => item.id === assignment.document_id);
+                const document = detailDocuments.find((item) => item.id === assignment.document_id);
                 const suggestion = dateSuggestions.find((item) => item.document.id === assignment.document_id);
                 const possibleOverlapIds = suggestion && series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly' ? Array.from(new Set([
                   ...dateSuggestions.filter((item) => item.document.id !== assignment.document_id && item.month === suggestion.month).map((item) => item.document.id),
@@ -1173,19 +1573,77 @@ export default function DocumentSeriesDetail() {
                 Show more members ({Math.min(reviewLimit, reviewMatches.length)} of {reviewMatches.length} shown)
               </Button> : null}
               {unknownAssignmentIds.map((id) => <label key={id}><input type="checkbox" checked={selected.includes(id)}
-                onChange={() => toggleSelected(id)} /> Select {documents.find((document) => document.id === id)?.title ?? `document #${id}`} · assignment unknown</label>)}
+                onChange={() => toggleSelected(id)} /> Select {detailDocuments.find((document) => document.id === id)?.title ?? `document #${id}`} · assignment unknown</label>)}
             </>}
       </section>
       {membersWithoutPeriod.length ? <section className="series-member-review" aria-label="Members without current schedule assignments">
         <h2>Members without current schedule assignments</h2>
         <p>These members have no current schedule assignment; historical matches may still exist. A schedule is optional.</p>
         {membersWithoutPeriod.map((assignment) => {
-          const document = documents.find((item) => item.id === assignment.document_id);
+          const document = detailDocuments.find((item) => item.id === assignment.document_id);
           return document ? <SourceDocumentList key={document.id} documents={[document]} selected={selected}
             onToggle={toggleSelected} onPreview={setPreview} renderTags={(item) => <DocumentTags document={item} tags={catalogTags} />} />
             : <label key={assignment.document_id}><input type="checkbox" checked={selected.includes(assignment.document_id)}
               onChange={() => toggleSelected(assignment.document_id)} /> Select document #{assignment.document_id}</label>;
         })}
+      </section> : null}
+      </div> : activeTab === 'documents' ? <section id="series-panel-documents" role="tabpanel" aria-labelledby="series-tab-documents">
+        {coveredEvidenceError ? <p role="alert">Saved covered-date evidence could not be loaded: {coveredEvidenceError}
+          <Button size="sm" onClick={() => setCoveredDateStatusRevision((value) => value + 1)}>Retry saved evidence</Button></p> : null}
+        {seriesBrowseError ? <p role="alert">Series documents could not be loaded: {seriesBrowseError}
+          <Button size="sm" onClick={() => { void load(); setSeriesBrowseRevision((value) => value + 1); }}>Retry series documents</Button></p> : null}
+        {seriesMetadataUnavailable ? <p role="status" className="series-document-browser-error">
+          {seriesMetadataError ?? 'Paperless metadata is temporarily unavailable. Stored member IDs are shown, but individual document availability is unknown; this does not mean the documents were deleted.'}
+          <Button size="sm" onClick={() => setSeriesBrowseRevision((value) => value + 1)}>Retry metadata</Button>
+        </p> : null}
+        {documentsError ? <p role="alert">Document details could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
+        <DocumentBrowser contextual={{
+          mode: 'members', series, allSeries, correspondentName, documents: detailDocuments,
+          pagination: {
+            query: seriesBrowseQuery, ids: showStoredMemberPage
+              ? series.document_ids.slice(storedPageStart, storedPageStart + seriesBrowseQuery.pageSize)
+              : seriesBrowseRows.map((row) => row.id),
+            count: seriesBrowseMembership?.matching ?? (showStoredMemberPage ? series.document_ids.length : 0),
+            loading: seriesBrowseLoading || seriesBrowseMembership === null && !seriesBrowseError,
+            onChange: setSeriesBrowseQuery,
+          },
+          memberDetailsState: seriesBrowseError || seriesMetadataUnavailable ? 'error' : seriesBrowseLoading || seriesBrowseMembership === null ? 'loading' : 'ready',
+          memberUnavailableIds: new Set(seriesMetadataUnavailable ? [] : seriesBrowseRows.filter((row) => row.series_member_unavailable).map((row) => row.id)),
+          assignments: assignments ?? [], titleFindings,
+          titleReviewState: titleIndicatorError ? 'error' : titleIndicatorsLoaded ? 'ready' : 'loading',
+          coveredEvidence, coveredDateStatus, coveredDateStatusError,
+          rescanError,
+          onRetryCoveredDateStatus: () => setCoveredDateStatusRevision((value) => value + 1),
+          onRescanCoveredDates: () => void rescanCoveredDates(),
+          onRescanDocument: (id) => void rescanCoveredDates([id]),
+          rescanDisabled: rescanBusy || !selectedMembers.length || selectedMembers.length > 50,
+          selectedIds: selectedMembers, onSelectionChange: selectMemberIds, onPreview: setPreview,
+          onAssignPeriod: (document, assignment) => {
+            const proposed = assignment?.pending[0] ?? assignment?.candidates[0];
+            setReviewDocument({ document, period: proposed?.occurrence_id ? { id: proposed.occurrence_id, key: proposed.period_key } : undefined });
+          },
+          onReviewTitle: () => setTitleDialogOpen(true), selectionActions: memberSelectionActions,
+        }} />
+      </section> : activeTab === 'add' ? <section id="series-panel-add" role="tabpanel" aria-labelledby="series-tab-add">
+        {documentsError ? <p role="alert">Correspondent documents could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
+        <DocumentBrowser contextual={{
+          mode: 'add', series, allSeries, correspondentName, documents,
+          selectedIds: adding, onSelectionChange: setAdding, onPreview: setPreview,
+          onAddSelected: () => void addDocuments(), adding: busy,
+        }} />
+        {offerTitleReview && titleSchedules.length ? <p role="status">
+          <button type="button" className="coverage-text-link" onClick={() => { setActiveTab('coverage'); setTitleDialogOpen(true); }}>Review titles in this series</button>
+        </p> : null}
+      </section> : null}
+      {settingsVisited ? <section id="series-panel-settings" role="tabpanel" aria-labelledby="series-tab-settings" className="series-embedded-settings"
+        hidden={activeTab !== 'settings'}>
+        <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings`}>Open standalone settings</Link>
+        <SeriesSettingsPanel seriesId={series.id} embedded onSeriesChanged={updateSavedSeries} />
+        <div className="series-delete-entry">
+          <h2>Delete this series</h2>
+          <p>Preview all stored members and related records before deleting. Paperless documents are never deleted.</p>
+          <Button variant="danger" onClick={openDeletionPreview}>Review deletion</Button>
+        </div>
       </section> : null}
       {error ? <div className="coverage-inline-error" role="alert">{error}</div> : null}
       {correctionPreview ? (
@@ -1194,7 +1652,7 @@ export default function DocumentSeriesDetail() {
           <p>{humanize(correctionPreview.correction.operation)} {correctionPreview.correction.document_ids.length} document{correctionPreview.correction.document_ids.length === 1 ? '' : 's'}
             {correctionPreview.target ? ` to ${correctionPreview.target.name}` : correctionPreview.correction.new_series_name ? ` to new series ${correctionPreview.correction.new_series_name}` : ''}.
             {' '}{correctionPreview.source_members.length - correctionPreview.correction.document_ids.length} {correctionPreview.source_members.length - correctionPreview.correction.document_ids.length === 1 ? 'member remains' : 'members remain'} in {correctionPreview.source.name}.</p>
-          <ul>{correctionPreview.correction.document_ids.map((id) => <li key={id}>{documents.find((document) => document.id === id)?.title ?? `Document #${id}`}</li>)}</ul>
+          <ul>{correctionPreview.correction.document_ids.map((id) => <li key={id}>{detailDocuments.find((document) => document.id === id)?.title ?? `Document #${id}`}</li>)}</ul>
           {correctionPreview.schedules.length ? <div><p>Monitoring policies stay attached to their current series. Coverage may change when a match is cleared.</p>
             <ul>{correctionPreview.schedules.map((item) => <li key={item.series_id}>{item.series_name} ({item.status})</li>)}</ul>
           </div> : null}
@@ -1203,7 +1661,7 @@ export default function DocumentSeriesDetail() {
               <p>Matches cannot transfer between schedules. Clear each one here; confirm a new match separately in coverage if needed. Other matches remain unchanged.</p>
               {correctionPreview.affected_schedule_matches.map((item) => {
                 const key = JSON.stringify([item.series_id, item.period_key, item.document_id]);
-                const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
+                const title = detailDocuments.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
                 return <label key={key}>{title} · {item.series_name} ({item.schedule_status}) · {item.period_key}{item.document_date ? ` · ${item.document_date}` : ''}
                   <select value={resolutions[key] ?? ''} onChange={(event) => setResolutions((current) => ({ ...current, [key]: event.target.value as 'unmatch' }))}>
                     <option value="">Choose a resolution</option>
@@ -1217,7 +1675,7 @@ export default function DocumentSeriesDetail() {
             <div><strong>Resolve legacy member period data</strong>
               <p>This older membership metadata is separate from schedule matches. Choose whether to clear or retain it with the document.</p>
               {correctionPreview.affected_matches.map((item) => {
-                const title = documents.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
+                const title = detailDocuments.find((document) => document.id === item.document_id)?.title ?? `Document #${item.document_id}`;
                 const occupied = correctionPreview.target_members.some((member) => member.period_key === item.period_key)
                   || correctionPreview.affected_matches.some((other) => other.document_id !== item.document_id
                     && other.period_key === item.period_key && resolutions[`legacy:${other.document_id}`] === 'move');
@@ -1239,37 +1697,21 @@ export default function DocumentSeriesDetail() {
             <Button disabled={busy} onClick={() => setCorrectionPreview(null)}>Cancel preview</Button></div>
         </section>
       ) : null}
-      <details className="series-evidence-picker">
-        <summary>Add documents from this correspondent</summary>
-        <p>Choose documents not already in a reviewed series. Adding a member does not confirm its period.</p>
-        <label>Find documents<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setVisibleLimit(20); }}
-          placeholder="Search title, date, type, tag, or account suffix" /></label>
-        <p>{matches.length} matching documents · showing {visibleDocuments.length}. {adding.length} selected.</p>
-        <SourceDocumentList documents={visibleDocuments} selected={adding}
-          onToggle={(id) => setAdding((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])}
-          onPreview={setPreview} renderTags={(item) => <DocumentTags document={item} tags={catalogTags} />} />
-        {visibleDocuments.length < matches.length ? <Button onClick={() => setVisibleLimit((current) => current + 20)}>Show more documents</Button> : null}
-        {!documentsLoading && !documentsError && !matches.length ? <p>No unassigned documents match. Change the search or review another series to move its members.</p> : null}
-        <Button variant="primary" disabled={busy || documentsLoading || !adding.length}
-          onClick={() => void addDocuments()}>Add {adding.length || ''} selected documents</Button>
-        {offerTitleReview && titleSchedules.length ? <p role="status">
-          <button type="button" className="coverage-text-link" onClick={() => setTitleDialogOpen(true)}>Review titles in this series</button>
-        </p> : null}
-      </details>
       {toast ? <Toast message={toast} tone="success" onDismiss={() => setToast(null)} /> : null}
       {titleDialogOpen && titleSchedules.length && !series.migration_review_required ? <TitleReviewDialog schedules={titleSchedules} seriesName={series.name}
-        documents={documents} memberCount={series.document_ids.length} onPreview={setPreview}
+        documents={detailDocuments} memberCount={series.document_ids.length} onPreview={setPreview}
         onApplied={() => { void load(); setIndicatorRevision((value) => value + 1); }}
         onClose={() => { setTitleDialogOpen(false); setIndicatorRevision((value) => value + 1); }} /> : null}
       {detailPeriod ? <PeriodDetailsDialog period={detailPeriod} seriesName={series.name}
-        migrationReviewRequired={series.migration_review_required === true} acquisitionSource={acquisitionSource} documents={documents}
+        migrationReviewRequired={series.migration_review_required === true} acquisitionSource={acquisitionSource} documents={detailDocuments}
         documentsLoading={documentsLoading} documentsFailed={documentsError !== null} members={memberDocuments}
         suggestions={dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document)}
         onClose={() => setDetailPeriod(null)} onPreview={(sourceDocument) => { setDetailPeriod(null); setPreview(sourceDocument); }}
         onCompare={(current, other) => { setDetailPeriod(null); setComparison({ current, other, periodId: detailPeriod.id, periodKey: detailPeriod.period_key, suggestionIds: dateSuggestions.filter((item) => item.month === detailPeriod.period_key).map((item) => item.document.id) }); }}
         onAssign={(document, period) => { setDetailPeriod(null); setReviewDocument({ document, period: { id: period.id, key: period.period_key } }); }}
         onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
-      {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={documents} seriesId={seriesId} period={reviewDocument.period}
+      {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={detailDocuments} seriesId={seriesId}
+        correspondentId={series.source_correspondent_id} period={reviewDocument.period}
         quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
         priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
         suggestion={dateSuggestions.find((item) => item.document.id === reviewDocument.document.id) ?? null}
@@ -1280,8 +1722,8 @@ export default function DocumentSeriesDetail() {
         onCompare={(otherId, periodKey) => {
           setComparison({ current: reviewDocument.document.id, other: otherId, currentLabel: `Reviewing ${periodKey}`, periodId: periods?.find((period) => period.period_key === periodKey)?.id, periodKey, suggestionIds: dateSuggestions.filter((item) => item.month === periodKey).map((item) => item.document.id) });
           setReviewDocument(null);
-        }} /> : null}
-      {preview ? <SourceDocumentInspector document={preview} documents={documents}
+        }} onEvidence={updateCoveredEvidence} /> : null}
+      {preview ? <SourceDocumentInspector document={preview} documents={detailDocuments}
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}
       {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel}
         periodKey={comparison.periodKey} suggestionIds={comparison.suggestionIds} reviewableIds={series.document_ids}
@@ -1301,12 +1743,45 @@ export default function DocumentSeriesDetail() {
           setPeriodRevision((value) => value + 1);
         } : undefined}
         onReviewPeriod={comparison.periodId && comparison.periodKey ? (id) => {
-          const document = documents.find((item) => item.id === id);
+          const document = detailDocuments.find((item) => item.id === id);
           if (!document || !series.document_ids.includes(id)) return;
           setComparison(null);
           setReviewDocument({ document, period: { id: comparison.periodId!, key: comparison.periodKey! } });
         } : undefined}
         onClose={() => setComparison(null)} /> : null}
+      {deletionOpen ? <dialog ref={deletionDialogRef} className="series-period-dialog series-deletion-dialog" aria-labelledby="series-deletion-title"
+        onCancel={(event) => { event.preventDefault(); if (!deletionBusy) setDeletionOpen(false); }}>
+        <header><div><h2 id="series-deletion-title">Delete {series.name}?</h2>
+          <p>This removes series records and membership, not the Paperless documents.</p></div>
+          <Button disabled={deletionBusy} onClick={() => setDeletionOpen(false)}>Close</Button></header>
+        <div className="series-period-dialog-content">
+          {deletionLoading ? <p role="status">Loading complete deletion preview…</p> : null}
+          {deletionError ? <p role="alert">{deletionError}</p> : null}
+          {deletionPreview ? <>
+            <p>All {deletionPreview.member_document_ids.length} stored member IDs are included, including unavailable documents. Related counts are the server's current deletion impact.</p>
+            <ul className="series-deletion-members">
+              {deletionPreview.member_document_ids.map((id) => <li key={id}>
+                {detailDocuments.find((document) => document.id === id)?.title ?? `Document #${id}${seriesMetadataUnavailable ? ' · availability unknown' : ''}`}
+              </li>)}
+            </ul>
+            <h3>Related records to remove</h3>
+            <dl className="series-deletion-impact">{Object.entries(deletionPreview.impact).map(([key, count]) =>
+              <div key={key}><dt>{humanize(key)}</dt><dd>{count}</dd></div>)}</dl>
+            <label className="series-deletion-acknowledgment">
+              <input type="checkbox" checked={deletionAcknowledged} onChange={(event) => setDeletionAcknowledged(event.target.checked)} />
+              I reviewed all member IDs and impact counts. Keep every underlying Paperless document.
+            </label>
+          </> : null}
+        </div>
+        <footer className="series-deletion-actions">
+          {(deletionUncertain || (deletionError && !deletionPreview && !deletionLoading)) ? <Button disabled={deletionBusy || deletionLoading} onClick={() => void loadDeletionPreview()}>
+            Load fresh preview
+          </Button> : null}
+          <Button variant="danger" disabled={!deletionPreview || !deletionAcknowledged || deletionBusy || deletionLoading || deletionUncertain}
+            onClick={() => void submitSeriesDeletion()}>{deletionBusy ? 'Deleting…' : 'Delete series'}</Button>
+          <Button disabled={deletionBusy} onClick={() => setDeletionOpen(false)}>Cancel</Button>
+        </footer>
+      </dialog> : null}
     </main>
   );
 }

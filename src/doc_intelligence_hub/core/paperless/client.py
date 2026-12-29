@@ -913,6 +913,7 @@ class PaperlessClient:
         page_size: int,
         include_custom_fields: bool = True,
         document_ids: set[int] | None = None,
+        availability: str | None = None,
         display_fields_by_type: dict[int, list[int]] | None = None,
         display_fields_by_view: dict[int, list[int]] | None = None,
         detail_groups_by_type: dict[int, list[dict[str, Any]]] | None = None,
@@ -977,65 +978,97 @@ class PaperlessClient:
                 params["fields"] = "id,title,created,added,correspondent,document_type,tags"
                 return await self._browse_page("/api/documents/", params)
 
+        membership_summary = None
         if document_ids is None:
             result = await browse_page()
         elif not document_ids:
             result = {"results": [], "count": 0, "next": None}
+            membership_summary = {
+                "total": 0,
+                "matching": 0,
+                "unavailable": 0
+                if not any((saved_view, search, correspondent, document_type, tag))
+                else None,
+            }
         else:
-            # Scan the correspondent-scoped Paperless result in its own order so
-            # membership is applied before pagination, including for title sorts.
+            unfiltered = not any((saved_view, search, correspondent, document_type, tag))
+            if len(document_ids) > 100_000:
+                raise SeriesBrowseError("Series browsing supports at most 100,000 members.")
             sort = params.get("ordering", "-created")
             params["ordering"] = f"{sort},{'-' if sort.startswith('-') else ''}id"
             params["page_size"] = 100
-            params["page"] = 1
-            selected: list[dict[str, Any]] = []
+            matched_documents: list[dict[str, Any]] = []
             seen: set[int] = set()
-            matched = 0
-            expected_count: int | None = None
             start = (page - 1) * page_size
-            while True:
-                current = await browse_page()
-                if expected_count is None:
-                    expected_count = current["count"]
-                    if expected_count > 100_000:
+            ids = sorted(document_ids)
+            for offset in range(0, len(ids), 200):
+                batch = set(ids[offset : offset + 200])
+                params["id__in"] = ",".join(str(item) for item in sorted(batch))
+                params["page"] = 1
+                expected_count: int | None = None
+                batch_seen: set[int] = set()
+                while True:
+                    current = await browse_page()
+                    if expected_count is None:
+                        expected_count = current["count"]
+                    if current["count"] != expected_count or expected_count > len(batch):
                         raise SeriesBrowseError(
-                            "Series filtering requires scanning more than 100,000 documents; narrow the filters."
+                            "Paperless returned inconsistent results or ignored the member-ID filter."
                         )
-                if current["count"] != expected_count:
+                    for document in current["results"]:
+                        document_id = document.get("id")
+                        if (
+                            isinstance(document_id, bool)
+                            or not isinstance(document_id, int)
+                            or document_id not in batch
+                            or document_id in seen
+                        ):
+                            raise SeriesBrowseError(
+                                "Paperless returned invalid or duplicate documents during series filtering; retry the request."
+                            )
+                        seen.add(document_id)
+                        batch_seen.add(document_id)
+                        matched_documents.append(document)
+                    if current["next"] is None:
+                        break
+                    if not current["results"] or len(batch_seen) >= expected_count:
+                        raise SeriesBrowseError(
+                            "Paperless returned inconsistent pagination during series filtering; retry the request."
+                        )
+                    params["page"] += 1
+                if len(batch_seen) != expected_count:
                     raise SeriesBrowseError(
                         "Paperless results changed during series filtering; retry the request."
                     )
-                for document in current["results"]:
-                    document_id = document.get("id")
-                    if (
-                        isinstance(document_id, bool)
-                        or not isinstance(document_id, int)
-                        or document_id <= 0
-                        or document_id in seen
-                    ):
-                        raise SeriesBrowseError(
-                            "Paperless returned invalid or duplicate documents during series filtering; retry the request."
-                        )
-                    seen.add(document_id)
-                    if document_id in document_ids:
-                        if start <= matched < start + page_size:
-                            selected.append(document)
-                        matched += 1
-                if current["next"] is None:
-                    break
-                if not current["results"] or len(seen) >= expected_count:
-                    raise SeriesBrowseError(
-                        "Paperless returned inconsistent pagination during series filtering; retry the request."
-                    )
-                params["page"] += 1
-            if len(seen) != expected_count:
-                raise SeriesBrowseError(
-                    "Paperless results changed during series filtering; retry the request."
+            field = sort.lstrip("+-")
+            if len(ids) > 200:
+                matched_documents.sort(
+                    key=lambda document: (
+                        document["id"]
+                        if field == "id"
+                        else str(document.get(field) or "").casefold(),
+                        document["id"],
+                    ),
+                    reverse=sort.startswith("-"),
                 )
+            missing = sorted(document_ids - seen) if unfiltered else []
+            if availability == "unavailable":
+                matched_documents = []
+            if availability != "available":
+                matched_documents.extend(
+                    {"id": document_id, "series_member_unavailable": True}
+                    for document_id in missing
+                )
+            matching = len(matched_documents)
+            membership_summary = {
+                "total": len(document_ids),
+                "matching": matching,
+                "unavailable": len(missing) if unfiltered else None,
+            }
             result = {
-                "results": selected,
-                "count": matched,
-                "next": "more" if start + page_size < matched else None,
+                "results": matched_documents[start : start + page_size],
+                "count": matching,
+                "next": "more" if start + page_size < matching else None,
             }
         allowed_fields = (
             "id",
@@ -1045,6 +1078,7 @@ class PaperlessClient:
             "correspondent",
             "document_type",
             "tags",
+            "series_member_unavailable",
         )
         display_names = {
             "document amount": "Amount",
@@ -1060,7 +1094,9 @@ class PaperlessClient:
             for document in result["results"]
         ]
         custom_fields_available = include_custom_fields and all(
-            isinstance(document.get("custom_fields"), list) for document in result["results"]
+            isinstance(document.get("custom_fields"), list)
+            for document in result["results"]
+            if not document.get("series_member_unavailable")
         )
         if result["results"] and custom_fields_available:
             try:
@@ -1115,6 +1151,8 @@ class PaperlessClient:
                     and str(item.get("name") or "").strip().casefold() == "action amount"
                 }
                 for source, target in zip(result["results"], documents, strict=True):
+                    if source.get("series_member_unavailable"):
+                        continue
                     fields: list[tuple[int, dict[str, Any]]] = []
                     configured_ids = (
                         display_fields_by_view.get(saved_view)
@@ -1261,12 +1299,15 @@ class PaperlessClient:
             except (RuntimeError, ValueError, httpx.HTTPError, PaperlessError, CircuitOpenError):
                 logger.warning("Paperless browse custom fields are unavailable")
                 custom_fields_available = False
-        return {
+        response = {
             "results": documents,
             "count": result["count"],
             "next_page": page + 1 if result["next"] is not None else None,
             "custom_fields_available": custom_fields_available if include_custom_fields else None,
         }
+        if membership_summary is not None:
+            response["series_membership"] = membership_summary
+        return response
 
     async def preview_browse_view(
         self,

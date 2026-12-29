@@ -402,6 +402,7 @@ class DocumentSeries(ContractModel):
     schedule_review_required: bool = False
     migration_review_required: bool = False
     document_ids: list[int] = Field(default_factory=list)
+    overlapping_document_ids: list[int] = Field(default_factory=list)
     membership_revision: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
@@ -768,6 +769,15 @@ class DocumentExpectationUpdate(ContractModel):
     metadata_policy: MetadataPolicy | None = None
     acquisition_source_id: str | None = None
     acquisition_notes: str | None = Field(default=None, max_length=4000)
+
+
+class GuardedScheduleUpdate(ContractModel):
+    expected_updated_at: datetime
+    update: DocumentExpectationUpdate
+
+
+class SeriesDeletionRequest(ContractModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class DocumentExpectation(DocumentExpectationCreate):

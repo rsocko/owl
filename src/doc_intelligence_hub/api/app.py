@@ -26,6 +26,7 @@ from doc_intelligence_hub.api.routers import (
     analysis_invalidation,
     check_extraction,
     check_writeback,
+    correspondent_desk,
     covered_dates,
     dashboard,
     document_sources,
@@ -479,6 +480,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
     app.include_router(system.router)
     app.include_router(document_sources.router)
+    app.include_router(correspondent_desk.router)
     app.include_router(series_tag_projection.router)
     app.include_router(statements.router, prefix="/api/statements")
     app.include_router(eob.router)

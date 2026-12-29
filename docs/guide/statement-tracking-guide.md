@@ -202,6 +202,64 @@ submissions but does not cancel already queued Paperless tasks. Once projection
 history exists, changing the selected tag is not supported; disabling
 projection does not remove any tags.
 
+### Series workspace
+
+The Series page opens on **Coverage**. **Series documents** lists complete
+stored membership, including IDs whose Paperless metadata is unavailable. Use
+search, sorting, period-review, title-review, and availability filters, then
+select a page or keep a selection while moving between pages and filters.
+Counts describe the full matching set. Adding a member does not assign a
+covered period or confirm a match.
+Document pages load on demand rather than preloading the entire series.
+Paperless lookups are restricted to member IDs in bounded batches, not a scan
+of every document in the deployment. Coverage loads only the metadata needed
+for its visible periods and member review.
+
+**Add from correspondent** searches documents from the series' correspondent.
+Hide documents already assigned to another series by default; they can be
+shown for context, but remain disabled for Add. To move one, open its current
+series and use **Move selected**. Account evidence is advisory, and search or
+filter criteria never become automatic membership rules.
+
+From Coverage or Series documents, **Move selected**, **Split selected**, and
+**Remove selected** open a correction preview before applying membership
+changes. Review affected period matches and legacy period metadata and choose
+the requested resolutions; cancellation leaves the series unchanged. Merging
+is separate: it previews the entire source series regardless of the current
+selection. The emptied source series and its policy remain available until
+explicitly deleted.
+
+**Schedule & settings** embeds General, Icon, Payment, Monitoring, Recognition,
+Acquisition & retrieval, and Naming & filing. One section is visible at a time.
+Save or discard each section independently; unsaved drafts in other sections
+remain local, including when switching to another main Series tab.
+Schedule saves use a revision guard. If another change makes the saved schedule
+stale, choose **Reload saved schedule; keep drafts**. This updates the saved
+revision and unchanged fields while retaining edits in every schedule section.
+Review the latest saved policy and your retained edits before saving again;
+nothing is automatically resubmitted. Renaming a series or changing its policy does
+not rewrite membership, period assignments, or history.
+Creating an acquisition source is separate from attaching it: save the
+Acquisition & retrieval section to attach the new source to this series.
+
+For statement series, covered-date evidence is shown as a concise status.
+Select up to 50 members and choose **Re-scan selected covered dates** to queue
+work, or re-scan one member from its row. Pending, found, review, and failed
+states are evidence only: they do not confirm a covered period. Review
+supporting evidence and uncertainty in **Assign period** or **Review match**.
+Pending status continues refreshing while work remains queued. Saved evidence
+loads for the visible documents and refreshes when their background work completes.
+
+If a migrated series needs review, the page identifies known blocking member
+IDs and links to their review. Completing the review removes only the migration
+hold; it does not change members or period assignments. Deletion requires a
+fresh preview of every stored member ID and related-record impact, including
+unavailable members. Confirming the preview removes series records and
+membership, but never deletes the underlying Paperless documents.
+A minimal setup-request tombstone prevents a delayed retry of an old setup from
+recreating the deleted series. Deliberately starting a new setup uses a new request
+ID and can reuse the documents; it is not blocked by that tombstone.
+
 ## API Reference
 
 | Endpoint | Method | Description |
@@ -213,6 +271,15 @@ projection does not remove any tags.
 | `/api/statements/series/{id}/rename` | POST | Rename a detected series |
 | `/api/statements/series/{id}/merge` | POST | Merge two series that represent the same provider |
 | `/api/statements/series/{id}/split` | POST | Split a series that was incorrectly grouped |
+| `/api/document-views/browse/documents?series={id}&page={n}&page_size=100` | GET | Page through complete Series membership, including unavailable IDs |
+| `/api/series/{id}/correction/preview` | POST | Preview a selected-member move, split, or removal |
+| `/api/series/{id}/correction/apply` | POST | Apply a reviewed membership correction |
+| `/api/series/{id}/schedule/guarded` | PATCH | Save schedule fields against the current `schedule_updated_at` revision |
+| `/api/series/{id}/migration-review` | POST | Remove the migration review hold without changing members or period assignments |
+| `/api/series/{id}/deletion-preview` | GET | Preview all member IDs and related deletion impact |
+| `/api/series/{id}/delete` | POST | Delete the series using the preview revision; Paperless documents remain untouched |
+| `/api/covered-date-evidence/series/{id}/status` | POST | Read covered-date status for 1–50 current members |
+| `/api/covered-date-evidence/series/{id}/rescan` | POST | Queue a covered-date re-scan for 1–50 current members |
 
 ### Optional AI series proposals
 
@@ -260,10 +327,32 @@ include every match. After assigning documents, use **Review period** to
 open each document's related-workflow view; period confirmation remains
 optional and separate.
 
-The correspondent workspace puts **Needs attention**, **Series**, and
-**Recent documents** in the main column. Series and recent documents appear
-side by side when the available column is wide enough and stack otherwise.
-Recent tiles show their reviewed series and document type when available.
+The correspondent workspace is a single page for day-to-day work: **To do**,
+then **Filed here** (**Series** beside **Loose documents**), then settings,
+Tyrion relationships and recent activity. On narrow screens everything stacks.
+
+**Filed here** has three views. **Desk** shows each series as a stack with its
+recent periods, **Ledger** shows one slot per period, and **Amounts** charts the
+amounts read from statements. **Show amounts** overlays them on documents.
+**Not read** means nothing has tried to read an amount yet, and it is left out
+of averages; use **Read amounts** to review and start extraction. Period colors
+are red for missing, amber for due or unverified, blue for upcoming, green for
+matched and grey when not evaluated; hatching marks a possible match that still
+needs confirmation.
+
+Unpaid bills from the Action Queue appear in **To do**, on the series and above
+the matching month. **Mark paid** completes the action (with **Undo**) and only
+then stamps the document **Paid**. **Link to a bill** attaches a receipt as
+evidence; it does not mark anything paid. A matching amount is shown only as a
+hint. When a statement is expected and the series records how you get it, a
+prompt such as **Ready to download** shows the saved instructions. OWL does not
+download statements for you.
+
+**Loose documents** lists documents outside every series, six per page, with
+search, type and receipt filters. **Mark standalone** stops a receipt being
+offered for matching. **Suggest where these go** checks for series candidates;
+review each suggestion before adding it.
+
 Opening a document from a series or correspondent shows the centered document
 preview. Use **Previous** and **Next** to browse the current preview list, or
 **View side by side** to inspect a document while selecting or reviewing
@@ -273,9 +362,7 @@ Payment indicators link to review and distinguish possible matches from
 recorded matches; the activity feed is limited and may be stale, so no indicator
 does not establish that no payment exists. **View all documents** opens the
 correspondent-filtered document browser, including its paging and filters.
-On wide screens, Paperless source
-details, Tyrion relationships, and recent activity sit beside them; on narrow
-screens, that context follows the main column. A series page shows
+A series page shows
 the past year's evaluated periods and their associated document counts; open
 a period in Coverage to inspect evidence and confirm it. Series membership
 alone is not a period confirmation. A series filter cannot be saved as a
@@ -352,7 +439,7 @@ migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**Needs attention** shows five items at a time, with due or missing items before
+**To do** shows five items at a time, with due or missing items before
 other reviews. Sort by due date or type within each group, and expand **Preview
 evidence** on an item to inspect its documents. On-demand payee suggestions are
 under **Tyrion relationships**, separate from the attention count.

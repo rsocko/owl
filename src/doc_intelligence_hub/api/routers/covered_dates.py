@@ -6,14 +6,16 @@ import logging
 from datetime import date
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
     make_paperless_client,
     raise_api_error,
 )
+from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.document_sources.covered_dates import (
     CoveredDateResult,
     extract_covered_dates,
@@ -24,6 +26,7 @@ from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
     analysis_lease,
     source_revision,
 )
+from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
@@ -72,12 +75,70 @@ class AnalysisBatchResult(BaseModel):
     complete: bool
 
 
+class SeriesEvidenceSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document_ids: list[int] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def valid_ids(self) -> SeriesEvidenceSelection:
+        if any(type(item) is not int or item <= 0 for item in self.document_ids):
+            raise ValueError("document IDs must be positive integers")
+        if len(set(self.document_ids)) != len(self.document_ids):
+            raise ValueError("document IDs must be unique")
+        return self
+
+
 def _store(request: Request) -> CoveredDatesStore:
     config = load_statement_config_from_request(request)
     url = request.app.state.hub_settings.paperless_url or config.source.paperless_url
     if not url:
         raise_api_error(503, "paperless_not_configured", "Paperless is not configured.")
     return CoveredDatesStore(config.runtime.database_path, paperless_deployment_identity(url))
+
+
+def _validate_series_selection(
+    request: Request, store: CoveredDatesStore, series_id: str, document_ids: list[int]
+) -> None:
+    config = load_statement_config_from_request(request)
+    database = SourceDatabase(config.runtime.database_path, store.deployment_id)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+        if not set(document_ids).issubset(series.document_ids):
+            raise_api_error(
+                409, "series_membership_changed", "Some documents are no longer members."
+            )
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/rescan")
+async def rescan_series_evidence(
+    request: Request, series_id: str, body: SeriesEvidenceSelection
+) -> dict[str, Any]:
+    store = _store(request)
+    try:
+        _validate_series_selection(request, store, series_id, body.document_ids)
+        try:
+            store.enqueue_series_documents(body.document_ids, force=True, series_id=series_id)
+        except ValueError as exc:
+            raise_api_error(409, "series_membership_changed", str(exc))
+        return {"queued_document_ids": body.document_ids}
+    finally:
+        store.close()
+
+
+@router.post("/series/{series_id}/status")
+async def series_evidence_status(
+    request: Request, series_id: str, body: SeriesEvidenceSelection
+) -> dict[str, Any]:
+    store = _store(request)
+    try:
+        _validate_series_selection(request, store, series_id, body.document_ids)
+        return {"items": store.series_document_status(body.document_ids)}
+    finally:
+        store.close()
 
 
 async def _scope_documents(client: Any, scope: AnalysisScope) -> tuple[list[dict], bool]:
@@ -327,6 +388,41 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                 store.advance_cursor(None, cursor, owner)
                 return {"initialized": True, "processed": 0, "last_document_id": cursor}
             ai_enabled = request.app.state.hub_settings.covered_date_ai_enabled
+            store.queue_series_backlog()
+            series_pending = store.pending_series_documents()
+            series_definitions = await client.list_custom_fields() if series_pending else None
+            series_failures = []
+            for document_id, generation, force in series_pending:
+                try:
+                    await _analyze_document(
+                        client,
+                        store,
+                        document_id,
+                        series_definitions or [],
+                        reuse_fresh=not force,
+                        lease_owner=owner,
+                        ai_enabled=ai_enabled,
+                        queue_failure=True,
+                    )
+                except LeaseLostError:
+                    raise
+                except (
+                    HTTPException,
+                    httpx.HTTPError,
+                    PaperlessError,
+                    CircuitOpenError,
+                    TimeoutError,
+                    ValidationError,
+                ):
+                    logger.exception(
+                        "Series covered-date analysis failed for document %s", document_id
+                    )
+                    store.finish_series_document(
+                        document_id, generation, owner, error="document_error"
+                    )
+                    series_failures.append(document_id)
+                else:
+                    store.finish_series_document(document_id, generation, owner)
             due_retries = store.list_retries(due_only=True, limit=5) if ai_enabled else []
             retry_results = []
             retry_failures = []
@@ -422,6 +518,8 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                 "retry_failures": retry_failures,
                 "new_failures": new_failures,
                 "retry_deferred": retry_deferred,
+                "series_processed": len(series_pending),
+                "series_failures": series_failures,
             }
     except LeaseLostError:
         raise_api_error(409, "analysis_lease_lost", "Analysis stopped; retry the run.")
