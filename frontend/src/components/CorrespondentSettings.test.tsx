@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CorrespondentSettings from './CorrespondentSettings';
 import type { DocumentSource } from '../lib/documentSources';
 
-const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn(), categoryTags: vi.fn(), createTag: vi.fn() }));
+const mocks = vi.hoisted(() => ({ read: vi.fn(), update: vi.fn(), metadata: vi.fn(), upload: vi.fn(), get: vi.fn(), websiteSettings: vi.fn(), setWebsiteSettings: vi.fn(), website: vi.fn(), startWebsite: vi.fn(), applyWebsite: vi.fn(), searchLogo: vi.fn(), categoryTags: vi.fn(), createTag: vi.fn() }));
 const githubIconUrl = 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/github.svg';
 vi.mock('../lib/api', () => ({
   ApiError: class extends Error {
@@ -17,7 +17,7 @@ vi.mock('../lib/api', () => ({
     }
   },
   endpoints: {
-    documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite },
+    documentSources: { paperlessSettings: mocks.read, updatePaperlessSettings: mocks.update, setMetadata: mocks.metadata, uploadCustomIcon: mocks.upload, get: mocks.get, websiteLookupSettings: mocks.websiteSettings, setWebsiteLookupSettings: mocks.setWebsiteSettings, websiteLookup: mocks.website, startWebsiteLookup: mocks.startWebsite, applyWebsiteLookup: mocks.applyWebsite, searchLogo: mocks.searchLogo },
     sourceCategoryTags: { get: mocks.categoryTags },
     intake: { createTaxonomy: mocks.createTag },
   },
@@ -52,6 +52,7 @@ beforeEach(() => {
   mocks.website.mockReset().mockResolvedValue(null);
   mocks.startWebsite.mockReset().mockResolvedValue({});
   mocks.applyWebsite.mockReset().mockResolvedValue({ ...source, icon: 'upload' });
+  mocks.searchLogo.mockReset().mockResolvedValue({ image: btoa('image') });
   mocks.categoryTags.mockReset().mockResolvedValue({ tag_ids: [2], tags: [{ id: 2, name: 'Medical' }], available: true });
   mocks.createTag.mockReset().mockResolvedValue({ value: { id: 3, name: 'Utilities' } });
 });
@@ -72,7 +73,7 @@ describe('Correspondent settings', () => {
   it('reviews website suggestions without replacing an existing icon', async () => {
     mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: 'Example', category: 'Finance', has_icon: true, warning: null, error: null });
     const { onSaved } = renderSettings({ ...source, website_url: 'https://example.com' });
-    fireEvent.click(screen.getByText('Website metadata lookup'));
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
     fireEvent.click(await screen.findByRole('checkbox', { name: /Automatically look up/ }));
     await waitFor(() => expect(mocks.setWebsiteSettings).toHaveBeenCalledWith(true));
     fireEvent.click(await screen.findByRole('button', { name: 'Use website icon' }));
@@ -83,9 +84,30 @@ describe('Correspondent settings', () => {
   it('blocks website icon replacement when an icon is already set', async () => {
     mocks.website.mockResolvedValue({ id: 'lookup', website_url: 'https://example.com', status: 'ready', site_title: null, category: null, has_icon: true, warning: null, error: null });
     renderSettings({ ...source, website_url: 'https://example.com', icon: 'lucide:building' });
-    fireEvent.click(screen.getByText('Website metadata lookup'));
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
     expect(await screen.findByRole('button', { name: 'Use website icon' })).toBeDisabled();
     expect(screen.getByText('Your existing icon will not be replaced.')).toBeInTheDocument();
+  });
+  it('previews a Logo.dev result and only saves it when selected', async () => {
+    const { onSaved } = renderSettings({ ...source, website_url: 'https://example.com' });
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
+    fireEvent.click(screen.getByRole('button', { name: 'Search Logo.dev' }));
+    expect(await screen.findByAltText('Logo.dev suggestion')).toBeInTheDocument();
+    expect(mocks.searchLogo).toHaveBeenCalledWith(7);
+    expect(mocks.upload).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use Logo.dev logo' }));
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(7, source.updated_at, expect.any(File)));
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ icon: 'upload' }));
+  });
+
+  it('surfaces Logo.dev errors and does not replace an existing icon', async () => {
+    mocks.searchLogo.mockRejectedValueOnce(new Error('Logo.dev has no logo for this website.'));
+    renderSettings({ ...source, website_url: 'https://example.com', icon: 'lucide:building' });
+    fireEvent.click(screen.getByText('Website metadata lookup and logo search'));
+    fireEvent.click(screen.getByRole('button', { name: 'Search Logo.dev' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Logo.dev has no logo');
+    fireEvent.click(screen.getByRole('button', { name: 'Search Logo.dev' }));
+    expect(await screen.findByRole('button', { name: 'Use Logo.dev logo' })).toBeDisabled();
   });
   it('opens directly and saves a brand icon with the chosen color', async () => {
     const { container } = renderSettings();
@@ -166,11 +188,38 @@ describe('Correspondent settings', () => {
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ current_name: 'Updated Bank' }));
   });
 
-  it('saves an existing tag link separately from the OWL category text', async () => {
+  it('links an existing Paperless tag selected as the category', async () => {
     renderSettings();
     await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
+    expect(screen.getByText('Linked Paperless tag: Medical.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Medical',
+      category_tag_id: 2,
+    })));
+    expect(mocks.createTag).not.toHaveBeenCalled();
+  });
+
+  it('saves a new category locally and removes its previous tag link by default', async () => {
+    renderSettings({ ...source, category: 'Medical', category_tag_id: 2 });
+    await edit();
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Health' } });
-    fireEvent.change(screen.getByLabelText('Linked Paperless tag'), { target: { value: '2' } });
+    expect(screen.getByRole('button', { name: 'Create in Paperless' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Health',
+      category_tag_id: null,
+    })));
+    expect(mocks.createTag).not.toHaveBeenCalled();
+  });
+
+  it('preserves a legacy category and tag link when editing other settings', async () => {
+    renderSettings({ ...source, category: 'Health', category_tag_id: 2 });
+    await edit();
+    expect(screen.getByText('Linked Paperless tag: Medical.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Website'), { target: { value: 'https://example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
       category: 'Health',
@@ -178,11 +227,26 @@ describe('Correspondent settings', () => {
     })));
   });
 
+  it('preserves an unavailable link until the category is changed', async () => {
+    mocks.categoryTags.mockResolvedValue({ tag_ids: [], tags: [], available: false });
+    renderSettings({ ...source, category: 'Health', category_tag_id: 42 });
+    await edit();
+    expect(screen.getByText('Linked Paperless tag: #42 (unavailable).')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Utilities',
+      category_tag_id: null,
+    })));
+  });
+
   it('creates a Paperless tag only after explicit action and links it in the draft', async () => {
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('New Paperless tag name'), { target: { value: 'Utilities' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create and link tag' }));
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    expect(mocks.createTag).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Paperless' }));
     await waitFor(() => expect(mocks.createTag).toHaveBeenCalledWith('tag', 'Utilities'));
     expect(await screen.findByRole('status')).toHaveTextContent('created in Paperless and linked in this draft');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
@@ -190,6 +254,39 @@ describe('Correspondent settings', () => {
       category: 'Utilities',
       category_tag_id: 3,
     })));
+  });
+
+  it('does not silently link or create an ambiguous tag name', async () => {
+    mocks.categoryTags.mockResolvedValue({ tag_ids: [], tags: [{ id: 2, name: 'Medical' }, { id: 3, name: 'medical' }], available: true });
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
+    expect(screen.getByText(/Multiple Paperless tags have this name/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ category: 'Medical', category_tag_id: null })));
+    expect(mocks.createTag).not.toHaveBeenCalled();
+  });
+
+  it('keeps the category draft when Paperless tag creation fails', async () => {
+    mocks.createTag.mockRejectedValue(new Error('Paperless is offline'));
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Paperless' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not create Paperless tag: Paperless is offline');
+    expect(screen.getByLabelText('Category')).toHaveValue('Utilities');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ category: 'Utilities', category_tag_id: null })));
+  });
+
+  it('does not offer tag creation when Paperless writes are disabled', async () => {
+    mocks.read.mockResolvedValue({ ...paperless, writes_enabled: false });
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    expect(screen.getByRole('button', { name: 'Create in Paperless' })).toBeDisabled();
+    expect(mocks.createTag).not.toHaveBeenCalled();
   });
 
   it('preserves local success and requires a Paperless reload after an uncertain write', async () => {

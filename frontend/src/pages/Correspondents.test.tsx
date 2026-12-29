@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
@@ -112,6 +112,15 @@ describe('Correspondents', () => {
     });
   });
 
+  it('offers historical correspondents in their own filter', async () => {
+    mocks.list.mockResolvedValue([...sources, { ...sources[1], correspondent_id: 3, current_name: 'Closed Bank', disposition: 'historical_only' }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+    expect(screen.queryByRole('link', { name: 'Closed Bank' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'historical_only' } });
+    expect(screen.getByRole('link', { name: 'Closed Bank' })).toBeInTheDocument();
+  });
+
   it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
     render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
 
@@ -142,6 +151,27 @@ describe('Correspondents', () => {
     expect(attentionHeading.querySelector('.correspondent-icon img')).toHaveAttribute(
       'src', '/api/sources/1/custom-icon?revision=rev%2F1',
     );
+  });
+
+  it('shows assigned and default series icons next to their names in the directory', async () => {
+    mocks.series.mockResolvedValue([
+      { ...series[0], icon: 'upload', updated_at: 'rev/1' },
+      { ...series[0], id: 's2', name: 'Credit card', icon: 'lucide:credit-card@#3b82f6' },
+      { ...series[0], id: 's3', name: 'Credit card default', icon: null },
+      { ...series[0], id: 's4', name: 'Savings' },
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+
+    const checking = (await screen.findByRole('link', { name: 'Checking' })).closest('.correspondents-series')!;
+    expect(checking.querySelector('.correspondent-icon img')).toHaveAttribute('src', '/api/series/s1/custom-icon?revision=rev%2F1');
+    const creditCard = screen.getByRole('link', { name: 'Credit card' }).closest('.correspondents-series')!;
+    await waitFor(() => expect(creditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card'));
+    const defaultCreditCard = screen.getByRole('link', { name: 'Credit card default' }).closest('.correspondents-series')!;
+    const savings = screen.getByRole('link', { name: 'Savings' }).closest('.correspondents-series')!;
+    await waitFor(() => {
+      expect(defaultCreditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card');
+      expect(savings.querySelector('.correspondent-icon svg')).toHaveClass('lucide-landmark');
+    });
   });
 
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {

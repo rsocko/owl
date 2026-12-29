@@ -6,7 +6,7 @@ import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
 import SeriesSettings from './SeriesSettings';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), createSeriesSchedule: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -23,8 +23,8 @@ const first: SeriesSchedule = {
 };
 const second: SeriesSchedule = { ...first, cadence: { ...first.cadence!, frequency: 'annual' } };
 
-function renderPage() {
-  return render(<MemoryRouter initialEntries={['/settings/series-1']}><Routes>
+function renderPage(path = '/settings/series-1') {
+  return render(<MemoryRouter initialEntries={[path]}><Routes>
     <Route path="/settings/:seriesId" element={<SeriesSettings />} />
     <Route path="/coverage/series/:seriesId" element={<p>Series membership</p>} />
   </Routes></MemoryRouter>);
@@ -39,6 +39,14 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('focuses the migration review when opened from period matching', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, migration_review_required: true }]);
+    renderPage('/settings/series-1#series-migration-review');
+    const heading = await screen.findByRole('heading', { name: 'Review migrated series' });
+    await waitFor(() => expect(heading.closest('section')).toHaveFocus());
+    expect(endpoints.documentSources.completeSeriesMigrationReview).not.toHaveBeenCalled();
+  });
+
   it('shows a form skeleton while settings load', async () => {
     renderPage();
     const loading = screen.getByRole('status', { name: 'Loading series settings…' });
@@ -89,8 +97,7 @@ describe('Series settings', () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...first, title_convention: convention } });
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
-    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: convention.example } });
+    expect(screen.getByLabelText('Example title')).toHaveValue(convention.example);
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', { title_convention: convention }));
     expect(await screen.findByText('Schedule saved.')).toBeInTheDocument();
@@ -124,7 +131,7 @@ describe('Series settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       title_convention: {
-        template: '{period} - {tag_form}', date_basis: 'period', example: '2026-01',
+        template: '{period} - {tag_form}', date_basis: 'period', example: '2026-01 - Example',
         tag_bindings: [{ name: 'form', parent: 'Tax Form', mode: 'full_path' }],
       },
     }));
@@ -173,6 +180,51 @@ describe('Series settings', () => {
     }));
     expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
     expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+  });
+
+  it('suggests a recorded Paid From account and changes nothing until it is saved', async () => {
+    vi.mocked(endpoints.documentSources.paidFromSuggestion).mockResolvedValue({
+      accounts: [
+        { account_id: 'account-1', account_display_name: 'Checking', account_last_four: '1234', transactions: [{ transaction_date: '2026-01-05', document_ids: [1] }] },
+        { account_id: null, account_display_name: 'Old Card', account_last_four: null, transactions: [{ transaction_date: null, document_ids: [2] }] },
+      ],
+      unidentified_count: 0,
+    });
+    renderPage();
+    await screen.findByRole('option', { name: /checking.*1234/i });
+    fireEvent.click(screen.getByRole('button', { name: 'Find from recorded payments' }));
+    expect(await screen.findByText(/name more than one account/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Use Old Card/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Paid From')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Use Checking · ending 1234' }));
+    expect(screen.getByLabelText('Paid From')).toHaveValue('account-1');
+    expect(screen.getByRole('button', { name: 'Save payment settings' })).toBeEnabled();
+    expect(endpoints.documentSources.updateSeries).not.toHaveBeenCalled();
+  });
+
+  it('does not treat an empty recorded-payment lookup as proof of no payment', async () => {
+    vi.mocked(endpoints.documentSources.paidFromSuggestion)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ accounts: [], unidentified_count: 0 });
+    renderPage();
+    const find = await screen.findByRole('button', { name: 'Find from recorded payments' });
+    fireEvent.click(find);
+    expect(await screen.findByText(/Recorded payments could not be checked: Offline/)).toBeInTheDocument();
+    fireEvent.click(find);
+    expect(await screen.findByText(/This does not mean nothing was paid/)).toBeInTheDocument();
+  });
+
+  it('saves not-applicable payment mode separately from an unset mode', async () => {
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({
+      ...series, expected_payment_mode: 'not_applicable',
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Expected payment mode'), { target: { value: 'not_applicable' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
+      expected_payment_mode: 'not_applicable',
+    }));
+    expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
   });
 
   it('preserves a stale account and allows clearing it when discovery fails', async () => {
@@ -458,22 +510,24 @@ describe('Series settings', () => {
     }));
   });
 
-  it('edits only the title template and explains both grace values', async () => {
+  it('updates the example when the title template changes and preserves other policy', async () => {
     const titled = {
       ...first,
       title_convention: { template: '{correspondent} - {period}', date_basis: 'document_date', example: 'Original example', extra: 'preserve me' },
     };
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: titled }]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
-      ...series, schedule: { ...titled, title_convention: { ...titled.title_convention, template: '{kind} - {period}' } },
+      ...series, schedule: { ...titled, title_convention: { ...titled.title_convention, template: '{kind} - {period}', example: 'Statement - 2026-01' } },
     });
     renderPage();
     const form = (await screen.findByRole('heading', { name: 'Schedule settings' })).closest('form')!;
     expect(within(form).getByText(/stored cadence grace is 9 days; the schedule grace is 7 days/i)).toHaveTextContent(/adds cadence grace.*then adds schedule grace/i);
+    expect(within(form).getByLabelText('Example title')).toHaveValue('Original example');
     fireEvent.change(within(form).getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
+    expect(within(form).getByLabelText('Example title')).toHaveValue('Statement - 2026-01');
     fireEvent.click(within(form).getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
-      title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Original example', extra: 'preserve me' },
+      title_convention: { template: '{kind} - {period}', date_basis: 'document_date', example: 'Statement - 2026-01', extra: 'preserve me' },
     }));
   });
 
@@ -501,11 +555,22 @@ describe('Series settings', () => {
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
     fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
-    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Statement - 2026-01' } });
+    expect(screen.getByLabelText('Example title')).toHaveValue('Statement - 2026-01');
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'My example' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
-      title_convention: { template: '{kind} - {period}', date_basis: 'period', example: 'Statement - 2026-01' },
+      title_convention: { template: '{kind} - {period}', date_basis: 'period', example: 'My example' },
     }));
+  });
+
+  it('blocks an oversized generated example until corrected', async () => {
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: `{period} ${'x'.repeat(125)}` } });
+    expect(screen.getByRole('alert')).toHaveTextContent('exceeds 128 characters');
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Short example' } });
+    expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeEnabled();
   });
 
   it('uses the series name and has no separate schedule name field', async () => {

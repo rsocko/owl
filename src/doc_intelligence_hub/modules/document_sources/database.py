@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS document_sources (
     current_name TEXT NOT NULL,
     review_state TEXT NOT NULL CHECK (review_state IN ('needs_review', 'resolved')),
     disposition TEXT CHECK (disposition IN (
-        'expectations_configured', 'no_series_expected',
+        'expectations_configured', 'no_series_expected', 'historical_only',
         'waiting_for_history', 'ignored_retired'
     )),
     lifecycle TEXT NOT NULL DEFAULT 'active'
@@ -661,6 +661,7 @@ class SourceDatabase:
                         )
             self._connection.commit()
             try:
+                self._migrate_source_dispositions(self._connection)
                 with self._connection:
                     self._connection.execute("BEGIN IMMEDIATE")
                     row = self._connection.execute(
@@ -722,6 +723,54 @@ class SourceDatabase:
             self._create_series_schedule_view(self._connection)
             self._create_document_expectations_compatibility_view(self._connection)
         return self._connection
+
+    @staticmethod
+    def _migrate_source_dispositions(conn: sqlite3.Connection) -> None:
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'document_sources'"
+        ).fetchone()["sql"]
+        if "'historical_only'" in sql:
+            return
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                sql = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'document_sources'"
+                ).fetchone()["sql"]
+                if "'historical_only'" in sql:
+                    return
+                compatibility_view = conn.execute(
+                    "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
+                ).fetchone()
+                if compatibility_view is not None and compatibility_view["type"] == "view":
+                    # Its insert trigger references document_sources during the table rebuild.
+                    conn.execute("DROP VIEW document_expectations")
+                updated = sql.replace(
+                    "CREATE TABLE document_sources", "CREATE TABLE document_sources_migrated", 1
+                ).replace("'no_series_expected'", "'no_series_expected', 'historical_only'", 1)
+                if (
+                    updated == sql
+                    or "CREATE TABLE document_sources_migrated" not in updated
+                    or "'historical_only'" not in updated
+                ):
+                    raise RuntimeError("Cannot migrate the document source disposition constraint")
+                objects = conn.execute(
+                    """SELECT sql FROM sqlite_master WHERE tbl_name = 'document_sources'
+                       AND type IN ('index', 'trigger') AND sql IS NOT NULL"""
+                ).fetchall()
+                conn.execute(updated)
+                conn.execute("INSERT INTO document_sources_migrated SELECT * FROM document_sources")
+                conn.execute("DROP TABLE document_sources")
+                conn.execute("ALTER TABLE document_sources_migrated RENAME TO document_sources")
+                for obj in objects:
+                    conn.execute(obj["sql"])
+                if conn.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError(
+                        "Document source disposition migration failed foreign key validation"
+                    )
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
 
     @staticmethod
     def _create_series_schedule_view(conn: sqlite3.Connection) -> None:
@@ -2563,6 +2612,8 @@ class SourceDatabase:
                 raise KeyError("document_source_not_found")
             if request.clear_no_series_expected and source.disposition != "no_series_expected":
                 raise ValueError("The no-series-expected decision has changed; refresh the source.")
+            if request.clear_historical_only and source.disposition != "historical_only":
+                raise ValueError("The historical-only decision has changed; refresh the source.")
             reasons = list(dict.fromkeys([*source.reopen_reasons, request.reason]))
             evidence_at = request.evidence_at.isoformat() if request.evidence_at else _now()
             conn.execute(
@@ -2574,7 +2625,9 @@ class SourceDatabase:
                     json.dumps(reasons),
                     evidence_at,
                     _now(),
-                    None if request.clear_no_series_expected else source.disposition,
+                    None
+                    if request.clear_no_series_expected or request.clear_historical_only
+                    else source.disposition,
                     self.deployment_id,
                     correspondent_id,
                 ),
@@ -3362,10 +3415,10 @@ class SourceDatabase:
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
         if not (
-            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4])", period_key)
+            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2]))", period_key)
             and period_key[:4] != "0000"
         ):
-            raise ValueError("Invalid monthly or quarterly period.")
+            raise ValueError("Invalid period key.")
         conn = self.connect()
         with _attachment_transaction(conn):
             assignments = self.series_assignments(series_id)
@@ -3639,7 +3692,8 @@ class SourceDatabase:
                     candidate is None
                     or source is None
                     or source.lifecycle != "active"
-                    or source.disposition in {"no_series_expected", "ignored_retired"}
+                    or source.disposition
+                    in {"no_series_expected", "historical_only", "ignored_retired"}
                     or relationship is None
                     or relationship.resolution != "linked"
                     or relationship.source_correspondent_id != setup.series.source_correspondent_id
@@ -4219,7 +4273,7 @@ class SourceDatabase:
             elif cadence.frequency == "quarterly":
                 period_key = f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
             elif cadence.frequency == "semi_annual":
-                period_key = f"{cursor.year:04d}-S{cursor.month:02d}"
+                period_key = f"{cursor.year:04d}-H{1 if cursor.month <= 6 else 2}"
             else:
                 period_key = f"{cursor.year:04d}"
             periods.append((period_key, due_start, due_end))

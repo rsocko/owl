@@ -63,6 +63,11 @@ const DISPOSITIONS: Array<{ value: SourceDisposition; label: string; description
     description: 'Documents from this correspondent are isolated or one-off.',
   },
   {
+    value: 'historical_only',
+    label: 'Historical only — no future series expected',
+    description: 'Past documents may form a series, but no further documents are expected.',
+  },
+  {
     value: 'waiting_for_history',
     label: 'Waiting for more history',
     description: 'Evidence is too sparse; revisit after more history or on a chosen date.',

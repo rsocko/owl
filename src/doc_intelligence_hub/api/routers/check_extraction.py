@@ -8,11 +8,14 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import StreamingResponse
 
 from doc_intelligence_hub.api.document_access import (
@@ -21,6 +24,11 @@ from doc_intelligence_hub.api.document_access import (
 )
 from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.api.routers.intake_review import _load_taxonomies, _review_custom_fields
+from doc_intelligence_hub.modules.action_queue.database import (
+    CheckExtractionSnapshot,
+    get_session,
+    init_db,
+)
 from doc_intelligence_hub.modules.check_extraction import (
     CheckExtractionError,
     ProgressCallback,
@@ -38,6 +46,58 @@ HEARTBEAT_INTERVAL_SECONDS = 5.0
 class ExtractCheckRequest(BaseModel):
     expected_modified: str = Field(min_length=1, max_length=100)
     send_to_ai: Literal[True]
+    persist_result: bool = False
+
+
+def _persist_result(document_id: int, result: dict[str, Any]) -> None:
+    try:
+        init_db()
+        with get_session() as db:
+            statement = sqlite_insert(CheckExtractionSnapshot).values(
+                document_id=document_id,
+                source_modified=result["source_modified"],
+                result=result,
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+            db.execute(
+                statement.on_conflict_do_update(
+                    index_elements=[CheckExtractionSnapshot.document_id],
+                    set_={
+                        "source_modified": statement.excluded.source_modified,
+                        "result": statement.excluded.result,
+                        "created_at": statement.excluded.created_at,
+                    },
+                )
+            )
+            db.commit()
+    except SQLAlchemyError as exc:
+        logger.exception("Could not save check extraction document=%s", document_id)
+        raise HTTPException(
+            500,
+            detail={
+                "code": "check_result_save_failed",
+                "message": "Check extraction finished, but its suggestions could not be saved for review.",
+            },
+        ) from exc
+
+
+@router.get("/documents/{document_id}/check-extraction")
+async def saved_check_extraction(request: Request, document_id: int) -> dict[str, Any]:
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        document = await client.get_document(document_id)
+        init_db()
+        with get_session() as db:
+            snapshot = db.get(CheckExtractionSnapshot, document_id)
+            if snapshot is None:
+                return {"result": None, "stale": False}
+            if snapshot.source_modified != document.get("modified"):
+                return {"result": None, "stale": True}
+            return {"result": snapshot.result, "stale": False}
+    except DOCUMENT_ACCESS_ERRORS as exc:
+        raise_document_access_error(exc, document_id)
+    finally:
+        await client.aclose()
 
 
 @router.post("/documents/{document_id}/extract-check")
@@ -67,6 +127,8 @@ async def _extract_document_check(
     try:
         async with asyncio.timeout(EXTRACTION_TIMEOUT_SECONDS):
             result = await _extract_source(request, document_id, body, on_progress)
+            if body.persist_result:
+                _persist_result(document_id, result)
         logger.info(
             "Check extraction completed document=%s reference=%s elapsed_seconds=%.1f",
             document_id,

@@ -118,6 +118,48 @@ def _sync_bank(database: SourceDatabase) -> None:
     database.sync_sources([{"id": 42, "name": "Example Bank"}])
 
 
+def test_historical_disposition_migrates_existing_sources_and_references(tmp_path, monkeypatch):
+    schema = source_database_module._SCHEMA
+    monkeypatch.setattr(
+        source_database_module, "_SCHEMA", schema.replace(", 'historical_only'", "")
+    )
+    migrate_source_dispositions = SourceDatabase._migrate_source_dispositions
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_source_dispositions", staticmethod(lambda conn: None)
+    )
+    database = _database(tmp_path)
+    _sync_bank(database)
+    database.update_source(42, DocumentSourceUpdate(disposition="no_series_expected", notes="Old"))
+    series = _series(database)
+    database.close()
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_source_dispositions", staticmethod(migrate_source_dispositions)
+    )
+    monkeypatch.setattr(source_database_module, "_SCHEMA", schema)
+
+    database = _database(tmp_path)
+    try:
+        conn = database.connect()
+        assert database.get_source(42).notes == "Old"
+        assert database.get_series(series.id).source_correspondent_id == 42
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_document_sources_queue'"
+        ).fetchone()
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'document_expectations_insert'"
+        ).fetchone()
+        assert (
+            database.update_source(
+                42, DocumentSourceUpdate(disposition="historical_only", notes="Closed")
+            ).disposition
+            == "historical_only"
+        )
+    finally:
+        database.close()
+
+
 def _use_legacy_expectation_table(conn: sqlite3.Connection) -> dict[str, str]:
     conn.execute("CREATE TABLE source_expectations_legacy AS SELECT * FROM source_expectations")
     conn.execute("DROP VIEW source_expectations")
@@ -748,9 +790,13 @@ def test_series_payment_settings_persist_without_changing_membership(tmp_path) -
         assert persisted.paid_from_account_id == "account-1"
         assert persisted.expected_payment_mode == "autopay"
         updated = database.update_series(
-            series.id, DocumentSeriesUpdate(expected_payment_mode="manual")
+            series.id, DocumentSeriesUpdate(expected_payment_mode="not_applicable")
         )
         assert updated.paid_from_account_id == "account-1"
+        assert updated.expected_payment_mode == "not_applicable"
+        database.close()
+        database = _database(tmp_path)
+        assert database.get_series(series.id).expected_payment_mode == "not_applicable"
         cleared = database.update_series(
             series.id, DocumentSeriesUpdate(paid_from_account_id=None, expected_payment_mode=None)
         )
@@ -1486,9 +1532,9 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
             "semi_annual",
             11,
             [
-                ("2025-S11", date(2025, 11, 5)),
-                ("2026-S05", date(2026, 5, 5)),
-                ("2026-S11", date(2026, 11, 5)),
+                ("2025-H2", date(2025, 11, 5)),
+                ("2026-H1", date(2026, 5, 5)),
+                ("2026-H2", date(2026, 11, 5)),
             ],
         ),
         ("annual", 1, [("2026", date(2026, 1, 5)), ("2027", date(2027, 1, 5))]),
@@ -1633,8 +1679,8 @@ def test_six_month_occurrences_respect_date_bounds_and_month_end(tmp_path) -> No
         database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
         occurrences = database.evaluate_coverage(date(2025, 12, 31), horizon_start=date(2024, 1, 1))
         assert [(item.period_key, item.due_start) for item in occurrences] == [
-            ("2024-S08", date(2024, 8, 31)),
-            ("2025-S02", date(2025, 2, 28)),
+            ("2024-H2", date(2024, 8, 31)),
+            ("2025-H1", date(2025, 2, 28)),
         ]
     finally:
         database.close()
@@ -1660,7 +1706,7 @@ def test_six_month_schedule_does_not_inherit_monthly_matches(tmp_path) -> None:
             ),
         )
         six_month = database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[0]
-        assert six_month.period_key == "2026-S01"
+        assert six_month.period_key == "2026-H1"
         assert six_month.fulfilled_document_id is None
         assert six_month.state == "missing"
         _confirm(database, six_month.id, 102, date(2026, 1, 5), as_of=date(2026, 1, 31))

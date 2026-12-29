@@ -27,10 +27,10 @@ vi.mock('../lib/api', () => ({
   },
   endpoints: {
     currencySettings: { get: vi.fn(), update: vi.fn() },
-    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
+    documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), browseStoragePaths: vi.fn(), bulkCustomFields: vi.fn(), bulkEdit: vi.fn(), bulkEditTask: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn(), addSeriesMembers: vi.fn() },
-    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn() },
+    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn(), extractCheck: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -38,6 +38,8 @@ vi.mock('../lib/api', () => ({
 describe('DocumentBrowser', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    sessionStorage.clear();
+    vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [] });
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
       views: [{ id: 7, name: 'Invoices' }],
       correspondents: [{ id: 3, name: 'Energy' }], document_types: [], tags: [],
@@ -147,6 +149,240 @@ describe('DocumentBrowser', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('Added 2 documents to Checking.');
   });
 
+  it('selects in grid and preserves the selection when switching to list', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
+    expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
+  });
+
+  it.each(['Grid', 'List'])('toggles thumbnail selection in %s view and restores open behavior', async (layout) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Open Bill in document review' })).toHaveAttribute('href', '/document-views/42');
+    if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
+    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    const statement = screen.getByRole('button', { name: 'Select Statement using thumbnail' });
+    expect(statement).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(statement);
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(statement).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Select Bill using thumbnail' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+    statement.focus();
+    fireEvent.click(statement);
+    expect(screen.getByRole('link', { name: 'Open Statement in document review' })).toHaveFocus();
+    expect(screen.getByText('0 selected on this page')).toBeInTheDocument();
+  });
+
+  it('warns about other document types and reports each batch result without blocking them', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [{ id: 1, name: 'Check-Paid' }, { id: 2, name: 'Letter' }], tags: [],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Check', document_type: 1 }, { id: 43, title: 'Letter', document_type: 2 }],
+      count: 2, next_page: null,
+    });
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({ document: { id, modified: 'v1' } }));
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation(async (id) => {
+      if (id === 43) throw new Error('No check found');
+      return { document_id: 42, source_modified: 'v1', page: 1, direction: 'unknown', suggestions: [], warnings: [] };
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check image analysis' }));
+    expect(screen.getByText(/1 selected document is not classified as Check-Paid/)).toBeInTheDocument();
+    expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send first pages to AI' }));
+    expect(await screen.findByRole('link', { name: 'Review Check' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByText(/No check found/)).toBeInTheDocument();
+    expect(endpoints.intake.extractCheck).toHaveBeenCalledWith(42, 'v1', expect.any(Function), expect.any(AbortSignal), true);
+    expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits concurrent check extractions to two and cancels them on navigation', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [42, 43, 44].map((id) => ({ id, title: `Check ${id}` })), count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({ document: { id, modified: 'v1' } }));
+    let finish!: (value: Awaited<ReturnType<typeof endpoints.intake.extractCheck>>) => void;
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const { unmount } = render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check image analysis' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send first pages to AI' }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2));
+    const calls = vi.mocked(endpoints.intake.extractCheck).mock.calls;
+    const second = calls[1][0];
+    await act(async () => finish({ document_id: Number(second), source_modified: 'v1', page: 1, direction: 'unknown', suggestions: [], warnings: [] }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(3));
+    const signal = calls[0][3];
+    unmount();
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('submits a Paperless tag edit and refreshes only after task completion', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [], tags: [{ id: 8, name: 'Review' }],
+    });
+    vi.mocked(endpoints.documentViews.bulkEdit).mockResolvedValue({ task_id: 'task-1' });
+    let finish!: (value: { status: 'success' }) => void;
+    vi.mocked(endpoints.documentViews.bulkEditTask).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'add_tag' } });
+    fireEvent.change(screen.getByLabelText('Paperless action value'), { target: { value: '8' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
+      document_ids: [42], method: 'add_tag', value: 8,
+    }));
+    expect(await screen.findByText(/Waiting for completion/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Select Bill using thumbnail' })).toBeDisabled();
+    await waitFor(() => expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledWith('task-1'));
+    await act(async () => finish({ status: 'success' }));
+    expect(await screen.findByText('Paperless completed the bulk edit.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+  });
+
+  it('does not silently retry an unconfirmed Paperless write', async () => {
+    vi.mocked(endpoints.documentViews.bulkEdit).mockRejectedValue(new ApiError('Timeout', 502));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action value'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    expect(await screen.findByText(/may have been submitted/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply Paperless action' })).toBeDisabled();
+    expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'I checked Paperless' }));
+    expect(screen.getByRole('button', { name: 'Apply Paperless action' })).toBeEnabled();
+  });
+
+  it('handles synchronous bulk edits from older Paperless releases', async () => {
+    vi.mocked(endpoints.documentViews.bulkEdit).mockResolvedValue({ status: 'completed' });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action value'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    expect(await screen.findByText('Paperless completed the bulk edit.')).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+    expect(endpoints.documentViews.bulkEditTask).not.toHaveBeenCalled();
+  });
+
+  it('sets a boolean custom field to false and reports read-only fields', async () => {
+    vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [
+      { id: 8, name: 'Approved', data_type: 'boolean', editable: true, is_account_identifier: false, options: [] },
+      { id: 9, name: 'Action Status', data_type: 'string', editable: false, is_account_identifier: false, options: [] },
+    ] });
+    vi.mocked(endpoints.documentViews.bulkEdit).mockResolvedValue({ task_id: 'task-custom' });
+    vi.mocked(endpoints.documentViews.bulkEditTask).mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'set_custom_field' } });
+    expect(await screen.findByRole('option', { name: 'Action Status (read-only in OWL)' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Custom field'), { target: { value: '8' } });
+    fireEvent.change(screen.getByLabelText('Custom field value'), { target: { value: 'false' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
+      document_ids: [42], method: 'set_custom_field', value: 8, custom_value: false,
+    }));
+    expect(await screen.findByText(/Waiting for completion/)).toBeInTheDocument();
+  });
+
+  it('removes a custom field without sending a replacement value', async () => {
+    vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [
+      { id: 8, name: 'Note', data_type: 'string', editable: true, is_account_identifier: false, options: [] },
+    ] });
+    vi.mocked(endpoints.documentViews.bulkEdit).mockResolvedValue({ task_id: 'task-custom' });
+    vi.mocked(endpoints.documentViews.bulkEditTask).mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'remove_custom_field' } });
+    await screen.findByRole('option', { name: 'Note' });
+    fireEvent.change(screen.getByLabelText('Custom field'), { target: { value: '8' } });
+    expect(screen.getByText(/removes the field and its value/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
+      document_ids: [42], method: 'remove_custom_field', value: 8,
+    }));
+  });
+
+  it('shows document links as unavailable for bulk editing', async () => {
+    vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [
+      { id: 8, name: 'Links', data_type: 'documentlink', editable: false, is_account_identifier: false, options: [] },
+    ] });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'set_custom_field' } });
+    expect(await screen.findByRole('option', { name: 'Links (not available for bulk editing)' })).toBeDisabled();
+  });
+
+  it.each([
+    ['monetary', 'USD12.30'],
+    ['longtext', 'First line\nSecond line'],
+  ])('sets a %s custom field', async (dataType, value) => {
+    vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [
+      { id: 8, name: 'Field', data_type: dataType, editable: true, is_account_identifier: false, options: [] },
+    ] });
+    vi.mocked(endpoints.documentViews.bulkEdit).mockResolvedValue({ task_id: 'task-custom' });
+    vi.mocked(endpoints.documentViews.bulkEditTask).mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'set_custom_field' } });
+    await screen.findByRole('option', { name: 'Field' });
+    fireEvent.change(screen.getByLabelText('Custom field'), { target: { value: '8' } });
+    fireEvent.change(screen.getByLabelText('Custom field value'), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
+      document_ids: [42], method: 'set_custom_field', value: 8, custom_value: value,
+    }));
+  });
+
+  it('requires an identifier type when editing account identifiers', async () => {
+    vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [
+      { id: 8, name: 'Account Identifier', data_type: 'string', editable: true, is_account_identifier: true, options: [] },
+    ] });
+    vi.mocked(endpoints.documentViews.bulkEdit).mockResolvedValue({ task_id: 'task-custom' });
+    vi.mocked(endpoints.documentViews.bulkEditTask).mockImplementation(() => new Promise(() => {}));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'set_custom_field' } });
+    await screen.findByRole('option', { name: 'Account Identifier' });
+    fireEvent.change(screen.getByLabelText('Custom field'), { target: { value: '8' } });
+    fireEvent.change(screen.getByLabelText('Custom field value'), { target: { value: 'ACCT-12345678' } });
+    fireEvent.change(screen.getByLabelText('Identifier type'), { target: { value: 'bank_account' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
+    await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
+      document_ids: [42], method: 'set_custom_field', value: 8, custom_value: 'ACCT-12345678', identifier_class: 'bank_account',
+    }));
+  });
+
+  it('resumes checking a queued task after remounting', async () => {
+    sessionStorage.setItem('owl.document-browser.bulk-task', 'task-resume');
+    vi.mocked(endpoints.documentViews.bulkEditTask).mockResolvedValue({ status: 'failure' });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByText(/bulk edit task task-resume failed or was revoked/)).toBeInTheDocument();
+    expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledWith('task-resume');
+    expect(sessionStorage.getItem('owl.document-browser.bulk-task')).toBeNull();
+  });
+
+  it('shows and retries a task status check without resubmitting the edit', async () => {
+    sessionStorage.setItem('owl.document-browser.bulk-task', 'task-resume');
+    vi.mocked(endpoints.documentViews.bulkEditTask)
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValueOnce({ status: 'success' });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check the Paperless task');
+    fireEvent.click(screen.getByRole('button', { name: 'Check task again' }));
+    expect(await screen.findByText('Paperless completed the bulk edit.')).toBeInTheDocument();
+    expect(endpoints.documentViews.bulkEdit).not.toHaveBeenCalled();
+  });
+
   it('runs metadata and action analysis separately for selected list documents', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'List view' }));
@@ -158,6 +394,26 @@ describe('DocumentBrowser', () => {
     await waitFor(() => expect(endpoints.intake.documentCore).toHaveBeenCalledWith(42));
     await waitFor(() => expect(endpoints.intake.refresh).toHaveBeenCalledWith(42, '2025-01-01T00:00:00Z', false));
     expect(await screen.findByRole('status')).toHaveTextContent('Action analysis completed for 1 document.');
+  });
+
+  it('does not assign a series from the previous correspondent after selection changes', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill', correspondent: 3 }, { id: 43, title: 'Letter', correspondent: 4 }],
+      count: 2, next_page: null,
+    });
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      id: 'series-1', name: 'Checking', source_correspondent_id: 3, kind: 'statement',
+      document_ids: [], membership_revision: 1, created_at: '', updated_at: '',
+    }]);
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    await screen.findByRole('option', { name: 'Checking' });
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Assign selected documents to series' }), { target: { value: 'series-1' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Letter' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
+    expect(screen.getByRole('combobox', { name: 'Assign selected documents to series' })).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Assign series' })).toBeDisabled();
+    expect(endpoints.documentSources.addSeriesMembers).not.toHaveBeenCalled();
   });
 
   it('clears selected documents when moving to another page', async () => {

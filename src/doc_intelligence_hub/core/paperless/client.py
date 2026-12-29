@@ -915,6 +915,9 @@ class PaperlessClient:
         document_ids: set[int] | None = None,
         display_fields_by_type: dict[int, list[int]] | None = None,
         display_fields_by_view: dict[int, list[int]] | None = None,
+        detail_groups_by_type: dict[int, list[dict[str, Any]]] | None = None,
+        detail_default_groups: list[dict[str, Any]] | None = None,
+        detail_default_configured: bool = False,
     ) -> dict[str, Any]:
         params: dict[str, Any] = {
             "page": page,
@@ -1079,6 +1082,10 @@ class PaperlessClient:
                     and isinstance(item.get("id"), int)
                     and isinstance(item.get("name"), str)
                 }
+                detail_names = {
+                    field_id: aliases.get(field_id, definition["name"].strip())
+                    for field_id, definition in definitions_by_id.items()
+                }
                 paid_field_ids = {
                     field_id
                     for field_id, definition in definitions_by_id.items()
@@ -1108,7 +1115,7 @@ class PaperlessClient:
                     and str(item.get("name") or "").strip().casefold() == "action amount"
                 }
                 for source, target in zip(result["results"], documents, strict=True):
-                    fields = []
+                    fields: list[tuple[int, dict[str, Any]]] = []
                     configured_ids = (
                         display_fields_by_view.get(saved_view)
                         if saved_view is not None and saved_view in (display_fields_by_view or {})
@@ -1130,61 +1137,127 @@ class PaperlessClient:
                         if configured_ids is not None
                         else aliases
                     )
-                    names.update({field_id: "Paid" for field_id in paid_field_ids})
+                    document_type_id = source.get("document_type")
+                    detail_groups = None
+                    if document_type_id is not None and document_type_id in (
+                        detail_groups_by_type or {}
+                    ):
+                        detail_groups = (detail_groups_by_type or {})[document_type_id]
+                    elif detail_default_configured:
+                        detail_groups = detail_default_groups or []
+                    detail_layout_configured = detail_groups is not None
+                    target["detail_fields_configured"] = detail_layout_configured
                     has_canonical_amount = any(
                         isinstance(field, dict)
                         and isinstance(field.get("field"), int)
                         and field["field"] in canonical_amount_ids
                         for field in source["custom_fields"]
                     )
+                    detail_values: dict[int, dict[str, Any]] = {}
                     for field in source["custom_fields"]:
-                        if (
-                            isinstance(field, dict)
-                            and isinstance(field.get("field"), int)
-                            and field["field"] in currency_definitions
-                        ):
-                            definition = currency_definitions[field["field"]]
-                            value = field.get("value")
-                            if definition.get("data_type") == "select":
-                                extra = definition.get("extra_data")
-                                options = (
-                                    extra.get("select_options") if isinstance(extra, dict) else None
-                                )
-                                value = next(
-                                    (
-                                        option.get("label")
-                                        for option in (options if isinstance(options, list) else [])
-                                        if isinstance(option, dict)
-                                        and str(option.get("id")) == str(value)
-                                    ),
-                                    value,
-                                )
-                            if isinstance(value, str) and value.strip():
-                                target["currency"] = value.strip()
+                        if not isinstance(field, dict) or not isinstance(field.get("field"), int):
                             continue
-                        if (
-                            isinstance(field, dict)
-                            and isinstance(field.get("field"), int)
-                            and has_canonical_amount
-                            and field["field"] in legacy_amount_ids
-                        ):
-                            continue
-                        if (
-                            not isinstance(field, dict)
-                            or not isinstance(field.get("field"), int)
-                            or field["field"] not in names
-                        ):
+                        field_id = field["field"]
+                        if has_canonical_amount and field_id in legacy_amount_ids:
                             continue
                         value = field.get("value")
+                        definition = definitions_by_id.get(field_id, {})
+                        if definition.get("data_type") == "select":
+                            extra = definition.get("extra_data")
+                            options = (
+                                extra.get("select_options") if isinstance(extra, dict) else None
+                            )
+                            value = next(
+                                (
+                                    option.get("label")
+                                    for option in (options if isinstance(options, list) else [])
+                                    if isinstance(option, dict)
+                                    and str(option.get("id")) == str(value)
+                                ),
+                                value,
+                            )
+                        if (
+                            field_id in currency_definitions
+                            and isinstance(value, str)
+                            and value.strip()
+                        ):
+                            target["currency"] = value.strip()
+                        if definition.get("data_type") == "documentlink" and isinstance(
+                            value, list
+                        ):
+                            if not all(
+                                isinstance(document_id, int)
+                                and not isinstance(document_id, bool)
+                                and document_id > 0
+                                for document_id in value
+                            ):
+                                continue
+                            value = ", ".join(f"Document #{document_id}" for document_id in value)
                         if not isinstance(value, (str, int, float, bool)) or value == "":
                             continue
-                        if names[field["field"]] == "Paid" and not isinstance(value, bool):
+                        if field_id in paid_field_ids and not isinstance(value, bool):
                             continue
-                        if len(str(value)) > 200:
-                            continue
-                        fields.append({"label": names[field["field"]], "value": value})
+                        value_length = len(str(value))
+                        if field_id in names and value_length <= 200:
+                            fields.append(
+                                (
+                                    field_id,
+                                    {"label": names[field_id], "value": value},
+                                )
+                            )
+                        if field_id in detail_names and value_length <= 2000:
+                            detail_values[field_id] = {
+                                "field_id": field_id,
+                                "label": detail_names[field_id],
+                                "value": value,
+                            }
+                    if configured_ids is not None:
+                        field_order = {
+                            field_id: index for index, field_id in enumerate(configured_ids)
+                        }
+                        fields.sort(key=lambda item: field_order.get(item[0], len(field_order)))
+                    if detail_layout_configured:
+                        groups = detail_groups or []
+                        assigned_ids = {
+                            field_id for group in groups for field_id in group["field_ids"]
+                        }
+                        detail_fields = []
+                        for group in groups:
+                            if not group["visible"]:
+                                continue
+                            for field_id in group["field_ids"]:
+                                value = detail_values.get(field_id)
+                                if value is not None:
+                                    detail_fields.append(
+                                        {
+                                            **value,
+                                            "group_id": group["id"],
+                                            "group_name": group["name"],
+                                        }
+                                    )
+                        detail_fields.extend(
+                            {
+                                **value,
+                                "group_id": "other",
+                                "group_name": "Other fields",
+                            }
+                            for field_id, value in detail_values.items()
+                            if field_id not in assigned_ids
+                        )
+                    else:
+                        detail_fields = [
+                            {
+                                **value,
+                                "group_id": "other",
+                                "group_name": "Other fields",
+                            }
+                            for field_id, value in fields
+                            if field_id not in paid_field_ids
+                        ]
                     if fields:
-                        target["display_fields"] = fields
+                        target["display_fields"] = [value for _, value in fields]
+                    if detail_fields:
+                        target["detail_fields"] = detail_fields
             except (RuntimeError, ValueError, httpx.HTTPError, PaperlessError, CircuitOpenError):
                 logger.warning("Paperless browse custom fields are unavailable")
                 custom_fields_available = False
@@ -1731,6 +1804,17 @@ class PaperlessClient:
                 "method": "remove_tag" if remove else "add_tag",
                 "parameters": {"tag": tag_id},
             },
+            max_attempts=1,
+        )
+
+    async def submit_document_bulk_edit(
+        self, document_ids: list[int], method: str, parameters: dict[str, Any]
+    ) -> httpx.Response:
+        """Submit a bulk edit once; an interrupted write must not be retried blindly."""
+        return await self._request(
+            "POST",
+            "/api/documents/bulk_edit/",
+            json={"documents": document_ids, "method": method, "parameters": parameters},
             max_attempts=1,
         )
 

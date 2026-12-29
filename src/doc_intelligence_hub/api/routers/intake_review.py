@@ -166,6 +166,7 @@ _HIDDEN_CUSTOM_FIELD_NAMES = {
 }
 _ORDINARY_CUSTOM_FIELD_TYPES = {
     "string",
+    "longtext",
     "url",
     "date",
     "boolean",
@@ -627,7 +628,7 @@ def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> A
         return None
     field_type = definition.get("data_type")
     try:
-        if field_type in {"string", "url"} and isinstance(value, str):
+        if field_type in {"string", "longtext", "url"} and isinstance(value, str):
             return value
         if field_type == "boolean" and isinstance(value, bool):
             return value
@@ -645,6 +646,13 @@ def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> A
             ) and len(value) == len(set(value)):
                 return value
         if field_type in {"float", "decimal", "monetary"} and not isinstance(value, bool):
+            if (
+                field_type == "monetary"
+                and isinstance(value, str)
+                and len(value) <= 128
+                and re.fullmatch(r"[A-Z]{3}-?\d+\.\d{1,2}", value)
+            ):
+                return value
             number = Decimal(str(value))
             if number.is_finite():
                 return value
@@ -660,6 +668,41 @@ def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> A
             "field_ids": [definition["id"]],
         },
     )
+
+
+def _validate_custom_field_value(
+    definition: dict[str, Any],
+    value: Any,
+    identifier_class: AccountIdentifierClass | None,
+    definitions: list[dict[str, Any]],
+) -> tuple[int, Any]:
+    matched = _metadata_spec_by_name(str(definition.get("name") or ""))
+    if not matched or matched[0] is not MetadataFieldKey.ACCOUNT_IDENTIFIER:
+        return definition["id"], _validate_ordinary_custom_value(definition, value)
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return definition["id"], None
+    if identifier_class is None:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "account_identifier_class_required",
+                "message": "Identifier type is required for Account Identifier.",
+                "field_ids": [definition["id"]],
+            },
+        )
+    try:
+        schema = resolve_metadata_schema(definitions, (MetadataFieldKey.ACCOUNT_IDENTIFIER,))
+        update, _projection = build_account_identifier_update(value, identifier_class, 1.0, schema)
+    except (MetadataSchemaError, MetadataValueError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_account_identifier",
+                "message": str(exc),
+                "field_ids": [definition["id"]],
+            },
+        ) from exc
+    return int(update["field"]), update["value"]
 
 
 def _review_custom_fields(
@@ -3089,47 +3132,10 @@ async def save_intake_document(
             requested_by_id: dict[int, Any] = {}
             for item in body.metadata.custom_fields:
                 definition = editable_definitions_by_id[item.field]
-                matched = _metadata_spec_by_name(str(definition.get("name") or ""))
-                key = matched[0] if matched else None
-                if key is MetadataFieldKey.ACCOUNT_IDENTIFIER:
-                    if item.value is None or (
-                        isinstance(item.value, str) and not item.value.strip()
-                    ):
-                        requested_by_id[item.field] = None
-                        continue
-                    if item.identifier_class is None:
-                        raise HTTPException(
-                            status_code=422,
-                            detail={
-                                "code": "account_identifier_class_required",
-                                "message": "Identifier type is required for Account Identifier.",
-                                "field_ids": [item.field],
-                            },
-                        )
-                    try:
-                        schema = resolve_metadata_schema(
-                            definitions, (MetadataFieldKey.ACCOUNT_IDENTIFIER,)
-                        )
-                        update, _projection = build_account_identifier_update(
-                            item.value,
-                            item.identifier_class,
-                            1.0,
-                            schema,
-                        )
-                    except (MetadataSchemaError, MetadataValueError) as exc:
-                        raise HTTPException(
-                            status_code=422,
-                            detail={
-                                "code": "invalid_account_identifier",
-                                "message": str(exc),
-                                "field_ids": [item.field],
-                            },
-                        ) from exc
-                    requested_by_id[int(update["field"])] = update["value"]
-                else:
-                    requested_by_id[item.field] = _validate_ordinary_custom_value(
-                        definition, item.value
-                    )
+                field_id, normalized_value = _validate_custom_field_value(
+                    definition, item.value, item.identifier_class, definitions
+                )
+                requested_by_id[field_id] = normalized_value
             merged_custom_fields = [
                 {
                     "field": item["field"],

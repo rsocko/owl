@@ -47,6 +47,7 @@ DocumentKind = Literal[
 SourceDisposition = Literal[
     "expectations_configured",
     "no_series_expected",
+    "historical_only",
     "waiting_for_history",
     "ignored_retired",
 ]
@@ -337,11 +338,16 @@ class SourceReopenRequest(ContractModel):
     evidence_at: datetime | None = None
     detail: str | None = Field(default=None, max_length=500)
     clear_no_series_expected: bool = False
+    clear_historical_only: bool = False
 
     @model_validator(mode="after")
     def validate_clear_decision(self) -> SourceReopenRequest:
-        if self.clear_no_series_expected and self.reason != "manual":
-            raise ValueError("clearing no_series_expected requires a manual review decision")
+        if self.clear_no_series_expected and self.clear_historical_only:
+            raise ValueError("only one correspondent decision can be cleared")
+        if (
+            self.clear_no_series_expected or self.clear_historical_only
+        ) and self.reason != "manual":
+            raise ValueError("clearing a correspondent decision requires a manual review decision")
         return self
 
 
@@ -366,7 +372,7 @@ class DocumentSeriesUpdate(ContractModel):
     icon: str | None = Field(default=None, min_length=1, max_length=120)
     document_ids: list[int] | None = Field(default=None, max_length=5000)
     paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
-    expected_payment_mode: Literal["autopay", "manual"] | None = None
+    expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
 
     _validate_icon = field_validator("icon")(SourceMetadataUpdate.validate_icon.__func__)
 
@@ -390,7 +396,7 @@ class DocumentSeries(ContractModel):
     discriminator: str | None = None
     icon: str | None = None
     paid_from_account_id: str | None = None
-    expected_payment_mode: Literal["autopay", "manual"] | None = None
+    expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
     schedule: DocumentExpectationPolicy | None = None
     schedule_updated_at: datetime | None = None
     schedule_review_required: bool = False

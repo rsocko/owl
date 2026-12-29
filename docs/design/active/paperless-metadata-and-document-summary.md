@@ -172,6 +172,7 @@ Canonical Paperless names contain **no `di_` prefix**:
 | `patient_name` | `Patient Name` | text | `di_patient_name` |
 | `provider_name` | `Provider Name` | text | `di_provider_name` |
 | `date_of_service` | `Date of Service` | date | `di_date_of_service` |
+| `date_of_service_end` | `Date of Service End` | date | — |
 | `patient_responsibility` | `Patient Responsibility` | monetary | `di_patient_resp` |
 | `claim_number` | `Claim Number` | text | `di_claim_number` |
 | `invoice_number` | `Invoice Number` | text | `di_invoice_number` |

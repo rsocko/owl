@@ -94,8 +94,14 @@ async def _public_target(url: str) -> tuple[str, str, str]:
         ) from exc
 
 
-async def _fetch(url: str, limit: int) -> tuple[bytes, str, str]:
+async def _fetch(
+    url: str, limit: int, *, allowed_host: str | None = None
+) -> tuple[bytes, str, str]:
     for _ in range(4):
+        if allowed_host and (
+            urlsplit(url).scheme.lower() != "https" or urlsplit(url).hostname != allowed_host
+        ):
+            raise WebsiteLookupError("Image download redirected to an untrusted host.")
         target, host_header, host = await _public_target(url)
         try:
             async with httpx.AsyncClient(

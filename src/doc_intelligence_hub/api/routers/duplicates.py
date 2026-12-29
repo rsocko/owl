@@ -17,13 +17,26 @@ import hashlib
 import json
 import logging
 from datetime import date
+from decimal import Decimal
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 from pydantic import BaseModel, Field, model_validator
 
 from doc_intelligence_hub.api.document_summary import build_document_summary
-from doc_intelligence_hub.api.routers import make_paperless_client
+from doc_intelligence_hub.api.routers import make_paperless_client, raise_api_error
+from doc_intelligence_hub.core.llm import get_llm_settings
+from doc_intelligence_hub.core.paperless import (
+    AccountIdentifierClass,
+    MetadataFieldKey,
+    MetadataSchemaError,
+    MetadataValueError,
+    PaperlessMetadataResolver,
+    build_account_identifier_update,
+    build_metadata_update,
+    mask_account_identifier,
+    resolve_metadata_value,
+)
 from doc_intelligence_hub.core.paperless.client import ProgressCallback
 from doc_intelligence_hub.modules.action_queue.config import settings as action_queue_settings
 from doc_intelligence_hub.modules.action_queue.database import (
@@ -37,10 +50,17 @@ from doc_intelligence_hub.modules.action_queue.database import (
     init_db as init_action_queue_db,
 )
 from doc_intelligence_hub.modules.triage.database import (
+    create_extraction_correction,
+    get_comparison_analysis,
     get_duplicate_pair,
     get_triage_setting,
+    has_correction_for_field,
     list_duplicate_pairs,
+    save_comparison_analysis,
     set_triage_setting,
+)
+from doc_intelligence_hub.modules.triage.database import (
+    init_db as init_triage_db,
 )
 from doc_intelligence_hub.modules.triage.duplicates import (
     get_document_metadata,
@@ -126,6 +146,50 @@ class CompareDocumentsRequest(BaseModel):
     def distinct_documents(self) -> CompareDocumentsRequest:
         if self.first_id == self.second_id:
             raise ValueError("Choose two different documents.")
+        return self
+
+
+class AnalyzeComparisonRequest(CompareDocumentsRequest):
+    force: bool = False
+
+
+ComparisonField = Literal[
+    "account_identifier",
+    "invoice_number",
+    "document_amount",
+    "document_due_date",
+    "document_date",
+]
+# Comparison field -> key in the extracted page values.
+_COMPARISON_PAGE_KEYS: dict[str, str] = {
+    "account_identifier": "account_number",
+    "invoice_number": "invoice_number",
+    "document_amount": "amount",
+    "document_due_date": "due_date",
+    "document_date": "date",
+}
+
+
+class ComparisonValueChange(BaseModel):
+    document_id: int = Field(gt=0)
+    field_name: ComparisonField
+    replace: bool = False
+
+
+class SaveComparisonValuesRequest(CompareDocumentsRequest):
+    changes: list[ComparisonValueChange] = Field(min_length=1, max_length=10)
+    expected_modified: dict[int, str]
+
+    @model_validator(mode="after")
+    def valid_changes(self) -> SaveComparisonValuesRequest:
+        keys = [(change.document_id, change.field_name) for change in self.changes]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Each value can only be saved once.")
+        documents = {change.document_id for change in self.changes}
+        if not documents <= {self.first_id, self.second_id}:
+            raise ValueError("Values can only be saved to the compared documents.")
+        if not documents <= set(self.expected_modified):
+            raise ValueError("A document revision is required for each change.")
         return self
 
 
@@ -315,23 +379,265 @@ async def comparison_page_count(request: Request, document_id: int) -> dict[str,
         await client.aclose()
 
 
+async def _preview_pair(client: Any, first_id: int, second_id: int) -> tuple[bytes, bytes]:
+    first, _ = await client.get_document_preview(first_id)
+    second, _ = await client.get_document_preview(second_id)
+    return first, second
+
+
+def _current_analysis(
+    first_id: int, second_id: int, first_pdf: bytes, second_pdf: bytes
+) -> dict[str, Any] | None:
+    """Return the saved analysis in request order, or None if missing or out of date."""
+    from doc_intelligence_hub.modules.triage.document_comparison import PROMPT_VERSION
+
+    init_triage_db()
+    reversed_order = first_id > second_id
+    saved = get_comparison_analysis(*sorted((first_id, second_id)))
+    if saved is None or saved["prompt_version"] != PROMPT_VERSION:
+        return None
+    hashes = [hashlib.sha256(pdf).hexdigest() for pdf in (first_pdf, second_pdf)]
+    if reversed_order:
+        hashes.reverse()
+    if hashes != [saved["low_hash"], saved["high_hash"]]:
+        return None
+    if reversed_order:
+        result = saved["result"]
+        saved["result"] = {**result, "first": result["second"], "second": result["first"]}
+        saved["page_counts"] = saved["page_counts"][::-1]
+    return saved
+
+
+def _analysis_payload(first_id: int, second_id: int, saved: dict[str, Any]) -> dict[str, Any]:
+    from doc_intelligence_hub.modules.triage.document_comparison import MAX_PAGES, public_result
+
+    return {
+        "result": public_result(saved["result"]),
+        "page_counts": saved["page_counts"],
+        "page_limit": MAX_PAGES,
+        "analyzed_at": saved["analyzed_at"],
+        # Values the operator set before; replacing them needs an explicit choice.
+        "corrected_fields": {
+            side: [
+                name
+                for name in _COMPARISON_PAGE_KEYS
+                if has_correction_for_field(document_id, name)
+            ]
+            for side, document_id in (("first", first_id), ("second", second_id))
+        },
+    }
+
+
+@router.get("/comparison/analysis")
+async def get_saved_comparison(request: Request, first_id: int, second_id: int) -> dict[str, Any]:
+    """Return a saved analysis without calling the AI provider."""
+    if first_id <= 0 or second_id <= 0 or first_id == second_id:
+        raise HTTPException(status_code=422, detail={"message": "Choose two different documents."})
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        first, second = await _preview_pair(client, first_id, second_id)
+        saved = _current_analysis(first_id, second_id, first, second)
+        return {"analysis": _analysis_payload(first_id, second_id, saved) if saved else None}
+    finally:
+        await client.aclose()
+
+
 @router.post("/comparison/analyze")
-async def analyze_comparison(request: Request, body: CompareDocumentsRequest) -> dict[str, Any]:
-    from doc_intelligence_hub.modules.triage.document_comparison import MAX_PAGES, compare_previews
+async def analyze_comparison(request: Request, body: AnalyzeComparisonRequest) -> dict[str, Any]:
+    from doc_intelligence_hub.modules.triage.document_comparison import (
+        PROMPT_VERSION,
+        compare_previews,
+        normalize_result,
+    )
 
     client = make_paperless_client(request, timeout=60.0)
     try:
-        first, _ = await client.get_document_preview(body.first_id)
-        second, _ = await client.get_document_preview(body.second_id)
+        first, second = await _preview_pair(client, body.first_id, body.second_id)
+        if not body.force:
+            saved = _current_analysis(body.first_id, body.second_id, first, second)
+            if saved:
+                return _analysis_payload(body.first_id, body.second_id, saved)
         try:
             result, page_counts = await compare_previews(first, second)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
         except RuntimeError as exc:
             raise HTTPException(status_code=502, detail={"message": str(exc)}) from exc
-        return {"result": result.model_dump(), "page_counts": page_counts, "page_limit": MAX_PAGES}
+        data = normalize_result(result)
+        stored = {**data}
+        hashes = [hashlib.sha256(pdf).hexdigest() for pdf in (first, second)]
+        counts = list(page_counts)
+        if body.first_id > body.second_id:
+            stored["first"], stored["second"] = data["second"], data["first"]
+            hashes.reverse()
+            counts.reverse()
+        low_id, high_id = sorted((body.first_id, body.second_id))
+        llm = get_llm_settings()
+        init_triage_db()
+        save_comparison_analysis(
+            low_id=low_id,
+            high_id=high_id,
+            low_hash=hashes[0],
+            high_hash=hashes[1],
+            model=llm.vision_model or llm.model,
+            prompt_version=PROMPT_VERSION,
+            result=stored,
+            page_counts=counts,
+        )
+        saved = _current_analysis(body.first_id, body.second_id, first, second)
+        return _analysis_payload(body.first_id, body.second_id, saved)
     finally:
         await client.aclose()
+
+
+@router.post("/comparison/save")
+async def save_comparison_values(
+    request: Request, body: SaveComparisonValuesRequest
+) -> dict[str, Any]:
+    """Write page values from the saved analysis to Paperless.
+
+    Values come from the server's saved analysis, never from the browser. An existing
+    or previously corrected value is only overwritten when ``replace`` is set.
+    """
+    if not request.app.state.hub_settings.write_to_paperless:
+        raise_api_error(409, "paperless_writes_disabled", "Paperless writes are disabled.")
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        first, second = await _preview_pair(client, body.first_id, body.second_id)
+        saved = _current_analysis(body.first_id, body.second_id, first, second)
+        if saved is None:
+            raise_api_error(409, "analysis_unavailable", "Run the analysis again before saving.")
+        results: list[dict[str, Any]] = []
+        for side, document_id in (("first", body.first_id), ("second", body.second_id)):
+            changes = [change for change in body.changes if change.document_id == document_id]
+            if changes:
+                results.extend(
+                    await _save_document_values(
+                        client,
+                        document_id,
+                        saved["result"][side],
+                        changes,
+                        body.expected_modified[document_id],
+                    )
+                )
+        return {"results": results}
+    finally:
+        await client.aclose()
+
+
+async def _save_document_values(
+    client: Any,
+    document_id: int,
+    page_values: dict[str, Any],
+    changes: list[ComparisonValueChange],
+    expected_modified: str,
+) -> list[dict[str, Any]]:
+    document = await client.get_document(document_id)
+    if document.get("modified") != expected_modified:
+        raise_api_error(
+            409, "source_revision_conflict", f"Document #{document_id} changed. Reload and retry."
+        )
+    custom_keys = {
+        change.field_name: MetadataFieldKey(change.field_name)
+        for change in changes
+        if change.field_name != "document_date"
+    }
+    results: list[dict[str, Any]] = []
+    updates: list[dict[str, Any]] = []
+    pending: list[tuple[str, Any, Any]] = []
+    numeric_ids: set[int] = set()
+    new_date: tuple[str, Any] | None = None
+
+    def outcome(field_name: str, status: str, message: str | None = None) -> None:
+        results.append(
+            {"document_id": document_id, "field_name": field_name, "status": status}
+            | ({"message": message} if message else {})
+        )
+
+    schema = None
+    if custom_keys:
+        try:
+            schema = await PaperlessMetadataResolver(client).resolve(list(custom_keys.values()))
+        except (MetadataSchemaError, MetadataValueError) as exc:
+            raise HTTPException(status_code=422, detail={"message": str(exc)}) from exc
+    for change in changes:
+        name = change.field_name
+        value = page_values.get(_COMPARISON_PAGE_KEYS[name])
+        if value in (None, ""):
+            outcome(name, "unavailable")
+            continue
+        try:
+            if name == "document_date":
+                current = str(document.get("created") or "")[:10] or None
+            else:
+                current = resolve_metadata_value(
+                    custom_keys[name], document.get("custom_fields", []), schema
+                ).value
+            if not change.replace:
+                if has_correction_for_field(document_id, name):
+                    outcome(name, "skipped_human_correction")
+                    continue
+                if current not in (None, ""):
+                    outcome(name, "skipped_existing_value")
+                    continue
+            if name == "document_date":
+                new_date = (value, current)
+                continue
+            key = custom_keys[name]
+            persisted = value
+            if key is MetadataFieldKey.ACCOUNT_IDENTIFIER:
+                # The operator chose this value, so it counts as reviewed.
+                update, projection = build_account_identifier_update(
+                    value, AccountIdentifierClass.PROVIDER_ACCOUNT, 1.0, schema
+                )
+                persisted = projection.display_value
+                current = mask_account_identifier(current)
+            elif key is MetadataFieldKey.DOCUMENT_AMOUNT:
+                update = build_metadata_update(key, Decimal(value), schema)
+                numeric_ids.add(schema.field(key).canonical_id)
+            else:
+                update = build_metadata_update(key, value, schema)
+            updates.append(update)
+            pending.append((name, persisted, current))
+        except (MetadataSchemaError, MetadataValueError, ValueError, KeyError) as exc:
+            outcome(name, "not_saved", str(exc))
+
+    def record(field_name: str, value: Any, previous: Any) -> None:
+        create_extraction_correction(
+            document_id=document_id,
+            field_name=field_name,
+            corrected_value=str(value),
+            original_value=None if previous in (None, "") else str(previous),
+            correction_type="added" if previous in (None, "") else "corrected",
+            notes="Chosen from a reviewed document comparison",
+        )
+        outcome(field_name, "saved")
+
+    revision = expected_modified
+    if updates:
+        try:
+            verified = await client.update_custom_fields_verified(
+                document_id, updates, numeric_field_ids=numeric_ids, expected_modified=revision
+            )
+            revision = verified.get("modified")
+        except Exception:
+            logger.exception("Comparison values could not be verified for doc_id=%s", document_id)
+            for name, _, _ in pending:
+                outcome(name, "not_saved", "Paperless could not confirm this update.")
+        else:
+            for name, persisted, previous in pending:
+                record(name, persisted, previous)
+    if new_date:
+        try:
+            await client.update_document(
+                document_id, {"created": new_date[0]}, expected_modified=revision
+            )
+        except Exception:
+            logger.exception("Comparison date could not be saved for doc_id=%s", document_id)
+            outcome("document_date", "not_saved", "Paperless could not confirm this update.")
+        else:
+            record("document_date", *new_date)
+    return results
 
 
 @router.post("/scan")

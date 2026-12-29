@@ -204,6 +204,17 @@ class IntakeSuggestionSnapshot(Base):
     fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class CheckExtractionSnapshot(Base):
+    """Review-only check suggestions for one source document revision."""
+
+    __tablename__ = "check_extraction_snapshots"
+
+    document_id = Column(Integer, primary_key=True)
+    source_modified = Column(String, nullable=False)
+    result = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class ObligationDocument(Base):
     """A document attached to an obligation timeline."""
 

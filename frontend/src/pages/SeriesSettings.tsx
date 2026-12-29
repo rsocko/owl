@@ -1,14 +1,16 @@
 import { ArrowLeft } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
+import PaidFromLookup from '../components/PaidFromLookup';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 
 type SettingsData = {
@@ -29,6 +31,7 @@ function errorMessage(error: unknown) {
 
 export default function SeriesSettings() {
   const { seriesId = '' } = useParams();
+  const { hash } = useLocation();
   const [data, setData] = useState<SettingsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +70,14 @@ export default function SeriesSettings() {
     return () => { active = false; };
   }, [seriesId, attempt]);
 
+  const loadedSeriesId = data?.series.id;
+  useEffect(() => {
+    if (loading || !loadedSeriesId || !hash) return;
+    const target = document.getElementById(hash.slice(1));
+    target?.scrollIntoView?.();
+    target?.focus({ preventScroll: true });
+  }, [loadedSeriesId, hash, loading]);
+
   const updateSaved = useCallback((saved: DocumentSeries) => {
     setData((current) => current && {
       ...current,
@@ -101,8 +112,8 @@ export default function SeriesSettings() {
             <div className="series-settings-content">
               <GeneralSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
               <SeriesIconSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={updateSaved} onReload={() => setAttempt((value) => value + 1)} />
-              <PaymentSettings series={data.series} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
-              <div className="series-settings-intro" id="series-schedules">
+              <PaymentSettings series={data.series} documents={data.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(series) => setData((current) => current && { ...current, series })} />
+              <div className="series-settings-intro" id="series-schedules" tabIndex={-1}>
                 <h2>Monitoring and recognition</h2>
                 <p>Changes apply to this series; document membership and history are not changed.</p>
                 {data.documentHistoryUnavailable ? <p className="series-settings-warning">Timing suggestions are unavailable because document history could not be loaded. Existing settings are unaffected.</p> : null}
@@ -155,7 +166,7 @@ function MigrationReview({ series, onSaved }: { series: DocumentSeries; onSaved:
       setSaving(false);
     }
   };
-  return <section className="series-settings-state">
+  return <section id="series-migration-review" tabIndex={-1} className="series-settings-state">
     <h2>Review migrated series</h2>
     <p>Monitoring is paused. Review the schedule, membership, and period matches before completing this review.</p>
     {error ? <p role="alert">{error}</p> : null}
@@ -285,12 +296,12 @@ function GeneralSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   </form>;
 }
 
-function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps) {
+function PaymentSettings({ series, documents, saving, setSaving, onSaved }: SeriesFormProps & { documents: SourceDocument[] }) {
   const [accounts, setAccounts] = useState<ExternalSignal[] | null>(null);
   const [accountError, setAccountError] = useState('');
   const [attempt, setAttempt] = useState(0);
   const [paidFrom, setPaidFrom] = useState(series.paid_from_account_id ?? '');
-  const [mode, setMode] = useState<'autopay' | 'manual' | ''>(series.expected_payment_mode ?? '');
+  const [mode, setMode] = useState<'autopay' | 'manual' | 'not_applicable' | ''>(series.expected_payment_mode ?? '');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -310,7 +321,7 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!dirty || saving) return;
-    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | null } = {};
+    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null } = {};
     if (paidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = paidFrom || null;
     if (mode !== (series.expected_payment_mode ?? '')) patch.expected_payment_mode = mode || null;
     setSaving(true);
@@ -340,10 +351,15 @@ function PaymentSettings({ series, saving, setSaving, onSaved }: SeriesFormProps
           </label>
           <label>Expected payment mode
             <select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setSaved(false); }}>
-              <option value="">Not set</option><option value="autopay">Autopay</option><option value="manual">Manual</option>
+              <option value="">Not set</option>
+              <option value="autopay">Autopay</option>
+              <option value="manual">Manual</option>
+              <option value="not_applicable">Not applicable</option>
             </select>
           </label>
         </div>
+        <PaidFromLookup seriesId={series.id} documents={documents} selectedAccountId={paidFrom} selectableAccountIds={accounts?.map((account) => account.id) ?? []} onUse={(accountId) => { setPaidFrom(accountId); setSaved(false); }} />
+        <p>Not set means the payment mode is unknown or unrecorded; Not applicable means this series does not require payment.</p>
         <p>Paid From prioritizes matching transactions when account details can be compared; it does not exclude other accounts or confirm a payment.</p>
         {accountError ? <p role="alert">Tyrion accounts could not be loaded: {accountError} <Button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry accounts</Button></p> : accounts && !accounts.length ? <p>No active Tyrion account signals are available.</p> : null}
         {error ? <p className="series-settings-error" role="alert">Could not save payment settings: {error} Your edits are still here.</p> : null}
@@ -427,7 +443,8 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
     || !binding.parent.split(/::|:|\/|>|›/).some((part) => part.trim()))
     || new Set(tagNames).size !== tagNames.length
     || referencedTags.some((name) => !tagNames.includes(name));
-  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || invalidTagBindings));
+  const exampleTooLong = (draft.title_convention?.example?.length ?? 0) > 128;
+  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || exampleTooLong || invalidTagBindings));
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -560,12 +577,13 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
           <h3>Filing</h3>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
-              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value } })} /></label>
+              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind) } })} /></label>
               <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
               <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
                 <option value="period">Covered period</option><option value="document_date">Document date</option>
               </select></label>
             </div>
+            {exampleTooLong ? <p role="alert">The example title exceeds 128 characters. Shorten the convention or edit the example.</p> : null}
             <details className="series-settings-title-fields">
               <summary>Available placeholders</summary>
               <dl>
@@ -604,7 +622,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
               <Button type="button" disabled={tagBindings.length >= 4} onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: [...tagBindings, { name: '', parent: '', mode: 'leaf' }] } })}>Add tag placeholder</Button>
               {invalidTagBindings ? <p role="alert">Use unique lowercase names starting with a letter, choose a parent for each, and configure every tag placeholder used in the title.</p> : null}
             </details>
-            <p>The example is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
+            <p>The example updates when the template changes and can be edited. It is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
             <label>When a document joins this series
               <select value={draft.title_convention.on_add ?? 'review'} onChange={(event) => {
                 const value = event.target.value;
@@ -620,7 +638,7 @@ function ScheduleEditor({ series, schedule, acquisitionSources, documents, onSav
             <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
             <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
           </> : <><p>No title convention is recorded.</p>
-            <Button type="button" onClick={() => update({ title_convention: { template: '{period} - {series}', date_basis: 'period', example: '' } })}>Add title convention</Button></>}
+            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind) } })}>Add title convention</Button></>}
         </section>
         <details className="series-settings-record">
           <summary>Review complete saved schedule policy</summary>

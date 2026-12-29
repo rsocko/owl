@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import uuid
 from datetime import UTC, date, datetime
@@ -43,6 +45,7 @@ from doc_intelligence_hub.modules.document_sources.database import (
     SourceDatabase,
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
+from doc_intelligence_hub.modules.document_sources.logo_lookup import LogoLookupError, lookup_logo
 from doc_intelligence_hub.modules.document_sources.models import (
     CoverageEvaluationRequest,
     CoverageGraceExtension,
@@ -113,6 +116,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     WebsiteLookupApply,
     WebsiteLookupSettingUpdate,
 )
+from doc_intelligence_hub.modules.document_sources.paid_from import suggest_paid_from
 from doc_intelligence_hub.modules.document_sources.payee_suggestions import payee_suggestions
 from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.document_sources.website_lookup import (
@@ -382,6 +386,24 @@ async def list_source_documents(
         return [
             _document_evidence(document)
             for document in await _source_documents(client, correspondent_id)
+        ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.get("/sources/{correspondent_id}/document-dates")
+async def list_source_document_dates(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        documents = await client.list_documents(correspondent_id=correspondent_id)
+        return [
+            {"id": item["id"], "created": item.get("created")}
+            for item in documents
+            if item.get("correspondent") == correspondent_id
         ]
     finally:
         database.close()
@@ -741,6 +763,24 @@ async def get_website_lookup_settings(request: Request) -> dict:
     database = _database(request)
     try:
         return {"enabled": database.website_lookup_enabled()}
+    finally:
+        database.close()
+
+
+@router.post("/sources/{correspondent_id}/logo-lookup")
+async def search_correspondent_logo(request: Request, correspondent_id: int) -> dict:
+    database = _database(request)
+    try:
+        source = database.get_source(correspondent_id)
+        if source is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        if not source.website_url:
+            raise_api_error(422, "website_required", "Save a website before searching for a logo.")
+        try:
+            image = await lookup_logo(source.website_url, os.getenv("OWL_LOGO_DEV_API_KEY", ""))
+        except LogoLookupError as exc:
+            raise_api_error(422, "logo_lookup_failed", str(exc))
+        return {"image": base64.b64encode(image).decode("ascii")}
     finally:
         database.close()
 
@@ -2536,6 +2576,26 @@ async def update_series_schedule(
             _domain_error(exc)
     finally:
         database.close()
+
+
+@router.get("/series/{series_id}/paid-from-suggestion")
+async def series_paid_from_suggestion(request: Request, series_id: str) -> dict:
+    from doc_intelligence_hub.modules.action_queue.database import get_session
+
+    database = _database(request)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+    finally:
+        database.close()
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        signals = legacy_database.list_external_candidates(deployment_id)
+    finally:
+        legacy_database.close()
+    with get_session() as session:
+        return suggest_paid_from(session, series.document_ids, signals)
 
 
 @router.patch("/series/{series_id}", response_model=DocumentSeries)

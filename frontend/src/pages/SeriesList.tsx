@@ -4,12 +4,34 @@ import { Button } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { Status } from './Correspondents';
-import { humanize } from '../lib/documentSources';
+import { humanize, type AcquisitionSource } from '../lib/documentSources';
 import { needsScheduleReview, seriesHealth, useCorrespondentData } from '../lib/correspondentWorkspace';
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../lib/useSeriesAssignmentHistory';
 import { endpoints } from '../lib/api';
 import '../styles/correspondents.css';
+
+type DocumentLookup = { documents: Array<{ id: number; created: string | null }> } | { error: true };
+
+function documentDateRange(ids: number[], lookup: DocumentLookup | undefined): string {
+  if (!ids.length) return 'No documents';
+  if (!lookup) return 'Loading document dates…';
+  if ('error' in lookup) return 'Document dates unavailable';
+  const documents = new Map(lookup.documents.map((document) => [document.id, document]));
+  const dates = ids.flatMap((id) => {
+    const date = documents.get(id)?.created?.slice(0, 10);
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return [];
+    const parsed = new Date(`${date}T00:00:00Z`);
+    return !Number.isNaN(parsed.valueOf()) && parsed.toISOString().slice(0, 10) === date ? [date] : [];
+  }).sort();
+  if (!dates.length) return 'Document dates unavailable';
+  const format = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, {
+    month: 'short', year: 'numeric', timeZone: 'UTC',
+  });
+  const first = format(dates[0]);
+  const last = format(dates[dates.length - 1]);
+  return `Document dates: ${first === last ? first : `${first} – ${last}`}${dates.length < ids.length ? ' (incomplete)' : ''}`;
+}
 
 export default function SeriesList() {
   const { data, loading, error, coverageError, retry } = useCorrespondentData();
@@ -19,6 +41,38 @@ export default function SeriesList() {
   const [obligations, setObligations] = useState<Record<string, Record<string, string>> | null>(null);
   const [obligationError, setObligationError] = useState(false);
   const [obligationRevision, setObligationRevision] = useState(0);
+  const [documentLookups, setDocumentLookups] = useState<Record<number, DocumentLookup>>({});
+  const [inventoryRevision, setInventoryRevision] = useState(0);
+  const [acquisitionSources, setAcquisitionSources] = useState<AcquisitionSource[] | null>(null);
+  const [acquisitionError, setAcquisitionError] = useState(false);
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    setDocumentLookups({});
+    setAcquisitionSources(null);
+    setAcquisitionError(false);
+    const sourceIds = [...new Set(data.series.filter((series) => series.document_ids.length).map((series) => series.source_correspondent_id))];
+    async function loadDocuments() {
+      for (let index = 0; index < sourceIds.length && active; index += 4) {
+        await Promise.all(sourceIds.slice(index, index + 4).map(async (id) => {
+          let result: DocumentLookup;
+          try {
+            result = { documents: await endpoints.documentSources.documentDates(id) };
+          } catch {
+            result = { error: true };
+          }
+          if (active) setDocumentLookups((current) => ({ ...current, [id]: result }));
+        }));
+      }
+    }
+    void loadDocuments();
+    if (data.series.some((series) => series.schedule?.acquisition_source_id)) {
+      void (endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>)
+        .then((sources) => { if (active) setAcquisitionSources(sources); })
+        .catch(() => { if (active) setAcquisitionError(true); });
+    }
+    return () => { active = false; };
+  }, [data, inventoryRevision]);
   useEffect(() => {
     if (!data) return;
     let active = true;
@@ -68,12 +122,15 @@ export default function SeriesList() {
     {obligationError ? <div className="correspondents-notice" role="alert">
       Obligation statuses are unavailable. <Button size="sm" onClick={() => setObligationRevision((value) => value + 1)}>Retry obligation statuses</Button>
     </div> : null}
+    {acquisitionError || Object.values(documentLookups).some((lookup) => 'error' in lookup) ? <div className="correspondents-notice" role="alert">
+      Some series inventory details are unavailable. <Button size="sm" onClick={() => setInventoryRevision((value) => value + 1)}>Retry inventory details</Button>
+    </div> : null}
     {!loading && !error && data ? <>
       <div className="correspondents-toolbar">
         <label>Search series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Series or correspondent" /></label>
         <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="all">All series</option><option value="attention">Needs attention</option></select></label>
       </div>
-      <p className="correspondents-hint">Coverage indicators use the past 12 months. A series without a schedule is valid; coverage cannot be assessed when it is unavailable.</p>
+      <p className="correspondents-hint">Document dates show the range of stored members, not continuous coverage. Coverage indicators use the past 12 months. A series without a schedule is valid; coverage cannot be assessed when it is unavailable.</p>
       {!rows.length ? <p className="correspondents-empty">{show === 'attention' && (assignments.loading || assignments.error || incompleteAssignments)
         ? 'No known series match. Member review data is incomplete.' : 'No series match these filters.'}</p> : null}
       <section className="correspondents-group" aria-label="Series list">
@@ -88,12 +145,20 @@ export default function SeriesList() {
           }).filter(Boolean);
           const otherCount = statuses.filter((value) => !['settled', 'payment_detected', 'open'].includes(value)).length;
           if (otherCount) obligationLabels.push(`${otherCount} other status`);
+          const acquisitionId = series.schedule?.acquisition_source_id;
+          const acquisition = acquisitionSources?.find((item) => item.id === acquisitionId);
+          const acquisitionLabel = !acquisitionId ? 'Source not configured'
+            : acquisition ? `${humanize(acquisition.channel)} · ${humanize(acquisition.delivery_mode)}`
+              : acquisitionError || acquisitionSources ? 'Source unavailable' : 'Loading source…';
           return <article className="correspondents-row" key={series.id}>
-          <div><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
-            <p className="correspondents-source-line">
+          <div><div className="correspondents-icon-line series-list-heading"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+              <span className="series-list-correspondent">
               {source ? <CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /> : null}
               <Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link>
-              <span> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</span>
+              </span>
+            </div>
+            <p className="series-list-summary">
+              {humanize(series.kind)} · {series.schedule?.cadence ? humanize(series.schedule.cadence.frequency) : 'No cadence'} · {acquisitionLabel} · {documentDateRange(series.document_ids, documentLookups[series.source_correspondent_id])} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}
             </p>
             <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
             {obligations && statuses.length ? <p>Linked obligations: {obligationLabels.join(' · ')}</p> : null}

@@ -442,6 +442,8 @@ export default function DocumentSeriesDetail() {
   const [reviewDocument, setReviewDocument] = useState<{ document: SourceDocument; period?: { id: string; key: string } } | null>(null);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const [comparison, setComparison] = useState<{ current: number; other: number; currentLabel?: string; periodId?: string; periodKey?: string; suggestionIds?: number[] } | null>(null);
+  // Periods reload after a save; keep the compared one so the open dialog does not lose its footer.
+  const comparedPeriod = useRef<CoveragePeriodReview | null>(null);
   const [correctionPreview, setCorrectionPreview] = useState<CorrectionPreview | null>(null);
   const correctionPreviewRef = useRef<HTMLElement>(null);
   const [offerTitleReview, setOfferTitleReview] = useState(false);
@@ -627,7 +629,8 @@ export default function DocumentSeriesDetail() {
   ].filter(Boolean).join(' ').toLowerCase().includes(search.trim().toLowerCase()));
   const visibleDocuments = matches.slice(0, visibleLimit);
   const hasActivePolicy = series?.schedule?.status === 'confirmed';
-  const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none' && !series?.migration_review_required;
+  const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none'
+    && series?.schedule?.expectation_mode !== 'not_expected' && !series?.migration_review_required;
   const assignmentByDocument = new Map((assignments ?? []).filter((item) => item.is_member).map((item) => [item.document_id, item]));
   const unknownAssignmentIds = assignments && series ? series.document_ids.filter((id) => !assignmentByDocument.has(id)) : [];
   const membersNeedingPeriodReview = (series?.document_ids ?? []).flatMap((id) => {
@@ -809,8 +812,37 @@ export default function DocumentSeriesDetail() {
     }
   };
 
+  const removeMissingDocument = async (id: number, periodKey?: string) => {
+    if (series?.document_ids.includes(id)) {
+      const result = await endpoints.documentSources.previewSeriesCorrection(seriesId, { operation: 'remove', document_ids: [id] }) as CorrectionPreview;
+      await endpoints.documentSources.applySeriesCorrection(seriesId, {
+        correction: result.correction,
+        preview: result,
+        resolutions: [
+          ...result.affected_matches.map((item) => ({ document_id: item.document_id, action: 'unmatch' })),
+          ...result.affected_schedule_matches.map((item) => ({
+            document_id: item.document_id, series_id: item.series_id, period_key: item.period_key, action: 'unmatch',
+          })),
+        ],
+      });
+      await load();
+    } else if (periodKey) {
+      await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, periodKey);
+    }
+    setPeriodRevision((value) => value + 1);
+  };
+
   if (error && !series) return <div className="coverage-state-panel error" role="alert">{error}</div>;
   if (!series) return <LoadingSkeleton label="Loading reviewed series…" variant="detail" />;
+
+  const foundPeriod = periods?.find((item) => item.id === comparison?.periodId);
+  if (foundPeriod) comparedPeriod.current = foundPeriod;
+  const comparisonOccurrence = comparison && comparedPeriod.current?.id === comparison.periodId ? comparedPeriod.current : null;
+  const comparisonCandidates = comparisonOccurrence ? [...new Set([
+    ...periodDocumentIds(comparisonOccurrence),
+    ...(comparisonOccurrence.pending_document_id == null ? [] : [comparisonOccurrence.pending_document_id]),
+    ...dateSuggestions.filter((item) => item.month === comparisonOccurrence.period_key).map((item) => item.document.id),
+  ])] : [];
 
   const selectionControls = <>
     <div className="series-selection-toolbar">
@@ -924,7 +956,10 @@ export default function DocumentSeriesDetail() {
           {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
           {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
             : periods === null ? <LoadingSkeleton label="Loading coverage periods…" rows={3} />
-              : periods.length === 0 ? <p>No evaluated periods in this window. A series without a schedule is valid.</p> : <>
+              : periods.length === 0 ? <p>No evaluated periods in this window. {series.migration_review_required
+                ? 'Complete the series migration review to resume monitoring.'
+                : !canReviewPeriod ? 'A confirmed monitoring schedule is needed to match documents to periods.'
+                  : <>Try an earlier window or check the <Link to={`/correspondents-home/${series.source_correspondent_id}`}>correspondent monitoring settings</Link>.</>}</p> : <>
                 <ol className="series-timeline-track" aria-label="Coverage periods">
                   {timelineGroups.map((group) => {
                     if (group.kind === 'gap') {
@@ -1073,8 +1108,11 @@ export default function DocumentSeriesDetail() {
         <p>Only confirmed members of this series are listed. Suggestions are not assignments; check the covered dates before confirming.</p>
         {series.kind === 'statement' ? <SeriesCoveredDateAnalysis key={seriesId} correspondentId={series.source_correspondent_id}
           selected={selected.filter((id) => series.document_ids.includes(id))} documents={memberDocuments} onEvidence={updateCoveredEvidence} /> : null}
-        {series.schedule?.monitoring_mode === 'none' ? <p>Period monitoring is off. Review series settings before assigning a monitored period.</p> : null}
-        {series.migration_review_required ? <p>Review the series migration before confirming period matches.</p> : null}
+        {series.migration_review_required ? <p>Period matching is paused until migration review is complete.{' '}
+          <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings#series-migration-review`}>Review migrated series</Link>
+        </p> : !canReviewPeriod ? <p>To choose periods for these documents, confirm an active monitoring schedule in{' '}
+          <Link to={`/coverage/series/${encodeURIComponent(series.id)}/settings#series-schedules`}>series settings</Link>.
+        </p> : <p>Choose <strong>Assign period</strong> beside a member to pick and confirm its period. Adding a document alone does not assign it.</p>}
         {membersNeedingPeriodReview.length ? <label className="series-review-search">Find a member needing review
           <input type="search" value={reviewSearch} onChange={(event) => { setReviewSearch(event.target.value); setReviewLimit(20); }}
             placeholder="Search title, date, period, type, tag, or document ID" />
@@ -1247,6 +1285,17 @@ export default function DocumentSeriesDetail() {
         onChange={setPreview} onClose={() => setPreview(null)} /> : null}
       {comparison ? <DocumentComparisonDialog documentId={comparison.current} otherId={comparison.other} currentLabel={comparison.currentLabel}
         periodKey={comparison.periodKey} suggestionIds={comparison.suggestionIds} reviewableIds={series.document_ids}
+        candidates={comparisonCandidates}
+        contextLabel={comparison.periodKey ? `${series.name} · Period ${comparison.periodKey}` : series.name}
+        period={comparisonOccurrence && canReviewPeriod ? {
+          occurrenceId: comparisonOccurrence.id,
+          key: comparisonOccurrence.period_key,
+          primaryId: comparisonOccurrence.fulfilled_document_id ?? null,
+          documentIds: periodDocumentIds(comparisonOccurrence),
+          memberIds: series.document_ids,
+        } : undefined}
+        onPrimarySaved={() => setPeriodRevision((value) => value + 1)}
+        onRemoveDocument={(id) => removeMissingDocument(id, comparison.periodKey)}
         onDismissSuggestion={comparison.periodKey ? async (id) => {
           await endpoints.documentSources.dismissPeriodSuggestion(seriesId, id, comparison.periodKey!);
           setPeriodRevision((value) => value + 1);
