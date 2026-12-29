@@ -19,6 +19,7 @@ vi.mock('../lib/api', () => ({
     documents: { previewUrl: (id: number) => `/preview/${id}`, thumbnailUrl: (id: number) => `/thumb/${id}` },
     documentViews: {
       browseDocuments: vi.fn(), browseCatalog: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(),
+      fieldSettings: vi.fn().mockResolvedValue({ detail_default: [], detail_default_configured: false, detail_document_types: [] }),
     },
     ocrQuality: { indicators: vi.fn().mockResolvedValue({ assessments: [] }) },
   },

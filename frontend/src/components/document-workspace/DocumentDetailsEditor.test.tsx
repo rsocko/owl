@@ -6,7 +6,7 @@ import type { CheckExtractionResult } from './documentDetailsModel';
 import { CheckExtractionFailure } from '../../lib/checkExtraction';
 
 vi.mock('../../lib/api', () => ({
-  endpoints: { intake: {
+  endpoints: { documentViews: { fieldSettings: vi.fn() }, intake: {
     documentCore: vi.fn(), documentSuggestions: vi.fn(), extractCheck: vi.fn(), savedCheckExtraction: vi.fn(),
     saveDocument: vi.fn(), createTaxonomy: vi.fn(), refresh: vi.fn(),
   } },
@@ -54,6 +54,9 @@ beforeEach(() => {
     },
   });
   vi.mocked(endpoints.intake.documentCore).mockResolvedValue(core);
+  vi.mocked(endpoints.documentViews.fieldSettings).mockResolvedValue({
+    detail_default: [], detail_default_configured: false, detail_document_types: [],
+  });
   vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
     suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' }],
     suggestion_sources: {}, cached: false,
@@ -62,6 +65,92 @@ beforeEach(() => {
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValue({ result: null, stale: false });
   vi.mocked(endpoints.intake.saveDocument).mockResolvedValue({});
   vi.mocked(endpoints.intake.refresh).mockResolvedValue({ core });
+});
+
+describe('configured detail layout', () => {
+  it('shows populated unassigned fields without a configured layout', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
+      ...core, document: { ...core.document, review_fields: [
+        ...core.document.review_fields,
+        { field: 15, name: 'Paperless field', value: 'Present', data_type: 'string', editable: true, audit: false },
+      ] },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const other = (await screen.findByText('Other fields')).closest('details')!;
+    expect(other).toHaveAttribute('open');
+    expect(within(other).getByRole('button', { name: 'Edit Paperless field: Present' })).toBeVisible();
+  });
+
+  it('orders editable fields, shows empty configured fields and preserves populated hidden and unassigned fields', async () => {
+    vi.mocked(endpoints.documentViews.fieldSettings).mockResolvedValue({
+      detail_default: [], detail_default_configured: false,
+      detail_document_types: [{ subject_id: 2, groups: [
+        { id: 'check', name: 'Check Details', visible: true, field_ids: [12, 11] },
+        { id: 'hidden', name: 'Hidden', visible: false, field_ids: [13, 14] },
+      ] }],
+    });
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
+      ...core,
+      document: { ...core.document, custom_fields: [{ field: 16, value: 'not_an_action' }], review_fields: [
+        ...core.document.review_fields,
+        { field: 13, name: 'Hidden flag', value: false, data_type: 'boolean', editable: true, audit: false },
+        { field: 14, name: 'Hidden empty', value: null, data_type: 'string', editable: true, audit: false },
+        { field: 15, name: 'Unassigned count', value: 0, data_type: 'integer', editable: true, audit: false },
+        { field: 17, name: 'Available field', value: null, data_type: 'string', editable: true, audit: false },
+      ] },
+      taxonomies: { ...core.taxonomies, custom_fields: [{ id: 16, name: 'Action Status', data_type: 'string' }] },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const group = (await screen.findByText('Check Details')).closest('details')!;
+    const buttons = within(group).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
+    expect(buttons).toEqual(['Edit Check Number: Not set', 'Edit Document Amount: Not set']);
+    const other = screen.getByText('Other fields').closest('details')!;
+    expect(other).toHaveAttribute('open');
+    expect(within(other).getByRole('button', { name: 'Edit Hidden flag: No' })).toBeInTheDocument();
+    expect(within(other).getByRole('button', { name: 'Edit Unassigned count: 0' })).toBeInTheDocument();
+    expect(within(other).getByText('Action Status')).toBeInTheDocument();
+    expect(within(other).getByText('not_an_action')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit Hidden empty/ })).not.toBeInTheDocument();
+    expect(within(other).getByRole('option', { name: 'Hidden empty' })).toBeInTheDocument();
+    fireEvent.change(within(other).getByLabelText('Add field'), { target: { value: '17' } });
+    expect(within(other).getByRole('button', { name: 'Edit Available field: Not set' })).toBeInTheDocument();
+  });
+
+  it('switches layouts with the draft document type without losing edited values', async () => {
+    vi.mocked(endpoints.documentViews.fieldSettings).mockResolvedValue({
+      detail_default: [{ id: 'default', name: 'Default fields', visible: true, field_ids: [11] }],
+      detail_default_configured: true,
+      detail_document_types: [{ subject_id: 2, groups: [{ id: 'check', name: 'Check fields', visible: true, field_ids: [12] }] }],
+    });
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
+      ...core, taxonomies: { ...core.taxonomies, document_types: [
+        { id: 2, name: 'Letter' }, { id: 3, name: 'Invoice' },
+      ] },
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Check Number: Not set' }));
+    fireEvent.change(screen.getByLabelText('Check Number'), { target: { value: '123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Document type: Letter' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Document type' }), { target: { value: 'Invoice' } });
+    fireEvent.click(screen.getByRole('option', { name: 'Invoice' }));
+    expect(screen.getByText('Default fields')).toBeInTheDocument();
+    const other = screen.getByText('Other fields').closest('details')!;
+    expect(within(other).getByRole('button', { name: 'Edit Check Number: 123' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(endpoints.intake.saveDocument).toHaveBeenCalledWith(42, expect.objectContaining({
+      metadata: expect.objectContaining({ document_type: 3, custom_fields: [{ field: 12, value: '123' }] }),
+    })));
+  });
+
+  it('reports layout loading failures and retries without losing the document', async () => {
+    vi.mocked(endpoints.documentViews.fieldSettings).mockRejectedValueOnce(new Error('Unavailable'))
+      .mockResolvedValueOnce({ detail_default: [], detail_default_configured: true, detail_document_types: [] });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the detail layout: Unavailable');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry layout' }));
+    await waitFor(() => expect(screen.queryByText(/Could not load the detail layout/)).not.toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Edit Title: Old title' })).toBeInTheDocument();
+  });
 });
 
 it('restores saved batch suggestions and never applies stale results', async () => {
@@ -207,10 +296,16 @@ describe('saved Paperless suggestions', () => {
     vi.mocked(endpoints.intake.saveDocument).mockRejectedValueOnce(new Error('Save failed'));
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
-    expect(await screen.findByText(/Could not save changes: Save failed/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not save changes: Save failed Your edits remain in the form;',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    expect(screen.getByText(/Could not save changes: Save failed/)).toHaveClass('intake-inline-error');
+    expect(screen.getByRole('button', { name: 'Save & next' })).toBeEnabled();
     expect(advance).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     await waitFor(() => expect(advance).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Could not save changes: Save failed/)).not.toBeInTheDocument();
     view.unmount();
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
       onSaveAndNext={advance} canSaveAndNext />);
@@ -226,7 +321,16 @@ describe('saved Paperless suggestions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     expect(await screen.findByText(/Review the warnings before moving/)).toBeInTheDocument();
+    expect(screen.getByText('Changes saved with warnings. Review the details below.').closest('.toast'))
+      .toHaveClass('warning');
     expect(advance).not.toHaveBeenCalled();
+  });
+
+  it('shows a success toast after saving', async () => {
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await screen.findByText('Changes saved.')).closest('.toast')).toHaveClass('success');
   });
 
   it('saves in place at the end without losing the remembered next choice', async () => {
@@ -381,6 +485,22 @@ describe('taxonomy lookup keyboard support', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(endpoints.intake.createTaxonomy).toHaveBeenCalledWith('correspondent', 'New provider'));
+    expect((await screen.findByText('New provider created.')).closest('.toast')).toHaveClass('success');
+  });
+
+  it('shows a persistent error toast when creating a correspondent fails', async () => {
+    vi.mocked(endpoints.intake.createTaxonomy).mockRejectedValueOnce(new Error('Paperless unavailable'));
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Correspondent: Bank' }));
+    const input = screen.getByRole('combobox', { name: 'Correspondent' });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'New provider' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not create value: Paperless unavailable');
+    expect(screen.getByRole('button', { name: 'Dismiss notification' })).toBeInTheDocument();
+    expect(input).toHaveValue('Bank');
   });
 });
 

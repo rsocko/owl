@@ -18,7 +18,10 @@
 #   GET /api/admin/storage          (API)
 #   Settings → Data & Storage       (UI)
 #
-# Scheduled: weekly, Sunday 2:00 AM (see scheduling.md)
+# A policy saved in Settings (data/retention-policy.json) overrides this file
+# and the environment variables.
+#
+# Cleanup is not scheduled automatically (see scheduling.md).
 
 retention:
   # Action Queue — processing history (which docs were scanned)

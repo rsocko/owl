@@ -2387,7 +2387,8 @@ def test_save_updates_durable_medical_fields(client, mock_paperless, name, field
     )
 
 
-def test_save_updates_exact_classified_account_identifier(client, mock_paperless):
+@pytest.mark.parametrize("value", ["ACCT-2025-8675309", "12345-678901-2", "7"])
+def test_save_updates_exact_classified_account_identifier(client, mock_paperless, value):
     mock_paperless.get_document.return_value = _document(
         custom_fields=[{"field": 9, "value": "ending 2025"}]
     )
@@ -2403,7 +2404,7 @@ def test_save_updates_exact_classified_account_identifier(client, mock_paperless
                 "custom_fields": [
                     {
                         "field": 9,
-                        "value": "ACCT-2025-8675309",
+                        "value": value,
                         "identifier_class": "service_account",
                     }
                 ]
@@ -2415,7 +2416,7 @@ def test_save_updates_exact_classified_account_identifier(client, mock_paperless
     assert response.status_code == 200
     mock_paperless.update_document.assert_awaited_once_with(
         42,
-        {"custom_fields": [{"field": 9, "value": "ACCT-2025-8675309"}]},
+        {"custom_fields": [{"field": 9, "value": value}]},
         expected_modified="2026-10-16T12:00:00Z",
     )
 
