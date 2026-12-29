@@ -14,10 +14,24 @@ import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 import '../styles/mobile-triage.css';
 
-type Filter = 'all' | 'related' | 'payment' | 'inbox' | 'action' | 'review';
+type Filter = 'related' | 'payment' | 'inbox' | 'action' | 'review';
 type ReviewType = 'all' | 'action_classification' | 'eob_match_review' | 'ocr_quality_review' | 'naming_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'source_coverage';
+type Sort = 'due' | 'newest';
 type CompletionOffer = { action_id: number; action_title: string; action_version: number; reason: string };
 type Preview = { id: number; title: string };
+type ReviewStats = { pending: number; by_type_status: Record<string, Record<string, number>> };
+
+const REVIEW_TYPES: ReadonlyArray<readonly [ReviewType, string]> = [
+  ['all', 'All pending reviews'],
+  ['action_classification', 'Actions'],
+  ['eob_match_review', 'EOB'],
+  ['ocr_quality_review', 'OCR'],
+  ['naming_review', 'Titles'],
+  ['grouping_anomaly', 'Groups'],
+  ['orphan_document', 'Orphans'],
+  ['duplicate_document', 'Duplicates'],
+  ['source_coverage', 'Series & coverage'],
+];
 
 function formatDate(value?: string | null) {
   if (!value) return 'No date';
@@ -39,18 +53,24 @@ export default function MobileTriage() {
   const [data, setData] = useState<MobileTriageResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [scope, setScope] = useState<'ready' | 'all'>('ready');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter] = useState<Filter | null>(null);
+  const [reviewMenu, setReviewMenu] = useState(false);
   const [reviewType, setReviewType] = useState<ReviewType>('all');
+  const [reviewStats, setReviewStats] = useState<ReviewStats | null>(null);
+  const [reviewStatsError, setReviewStatsError] = useState('');
+  const [inboxTotal, setInboxTotal] = useState<number | null>(null);
+  const [inboxCountError, setInboxCountError] = useState('');
+  const [actionType, setActionType] = useState('all');
+  const [sort, setSort] = useState<Sort>('due');
   const [inbox, setInbox] = useState<InboxTriageDocument[]>([]);
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [inboxLoading, setInboxLoading] = useState(false);
   const [inboxCursor, setInboxCursor] = useState<string | null>(null);
   const [inboxError, setInboxError] = useState('');
   const [reviews, setReviews] = useState<TriageReviewCandidate[]>([]);
-  const [reviewsLoaded, setReviewsLoaded] = useState(false);
   const [reviewsLoading, setReviewsLoading] = useState(false);
   const [reviewsError, setReviewsError] = useState('');
+  const [reviewTotal, setReviewTotal] = useState(0);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [decided, setDecided] = useState<Set<string>>(new Set());
   const [paymentDecisions, setPaymentDecisions] = useState(0);
@@ -64,12 +84,45 @@ export default function MobileTriage() {
   const [undoDismissal, setUndoDismissal] = useState<{ key: string; documentId: number; otherId: number } | null>(null);
   const [paymentUndo, setPaymentUndo] = useState<PaymentDismissalUndo | null>(null);
   const request = useRef(0);
+  const reviewRequest = useRef(0);
+  const countsRequest = useRef(0);
+
+  const loadCounts = useCallback(async () => {
+    const generation = ++countsRequest.current;
+    setReviewStatsError('');
+    setInboxCountError('');
+    setReviewStats(null);
+    setInboxTotal(null);
+    await Promise.all([
+      (async () => {
+        try {
+          const stats = await endpoints.triage.stats() as ReviewStats;
+          if (!stats || !Number.isInteger(stats.pending) || stats.pending < 0 || !stats.by_type_status || typeof stats.by_type_status !== 'object') throw new Error('The server returned invalid Needs Review counts.');
+          if (generation === countsRequest.current) setReviewStats(stats);
+        } catch (reason) {
+          if (generation === countsRequest.current) setReviewStatsError(`Could not load Needs Review counts: ${message(reason)}`);
+        }
+      })(),
+      (async () => {
+        try {
+          const result = await endpoints.intake.documents({ pageSize: 1 }) as { total?: number };
+          if (!result || typeof result.total !== 'number' || !Number.isInteger(result.total) || result.total < 0) throw new Error('The server returned an invalid Inbox count.');
+          if (generation === countsRequest.current) setInboxTotal(result.total);
+        } catch (reason) {
+          if (generation === countsRequest.current) setInboxCountError(`Could not load the Inbox count: ${message(reason)}`);
+        }
+      })(),
+    ]);
+  }, []);
 
   const loadQueue = useCallback(async () => {
     const generation = ++request.current;
     setError('');
     try {
       const result = await endpoints.intake.mobileTriage();
+      if (!Array.isArray(result.related) || !Array.isArray(result.payments) || !Array.isArray(result.actions)) {
+        throw new Error('The server returned an invalid triage response.');
+      }
       if (request.current === generation) setData(result);
     } catch (reason) {
       if (request.current === generation) setError(`Could not load the review queue: ${message(reason)}`);
@@ -83,6 +136,12 @@ export default function MobileTriage() {
     void loadQueue();
     return () => { activeRequest.current++; };
   }, [loadQueue]);
+
+  useEffect(() => {
+    if (filter !== null) return;
+    void loadCounts();
+    return () => { countsRequest.current++; };
+  }, [filter, loadCounts]);
 
   const loadInbox = useCallback(async (cursor: string | null = null) => {
     setInboxLoading(true);
@@ -102,35 +161,66 @@ export default function MobileTriage() {
     }
   }, []);
 
-  const loadReviews = useCallback(async () => {
+  const loadReviews = useCallback(async (offset = 0) => {
+    const generation = ++reviewRequest.current;
     setReviewsLoading(true);
     setReviewsError('');
     try {
-      const result = await endpoints.triage.queue('status=pending&limit=200') as { items: TriageReviewCandidate[] };
-      setReviews(result.items);
-      setReviewsLoaded(true);
+      const params = new URLSearchParams({ status: 'pending', limit: '200', offset: String(offset) });
+      if (reviewType !== 'all') params.set('type', reviewType);
+      const result = await endpoints.triage.queue(params.toString()) as { items: TriageReviewCandidate[]; total: number };
+      if (reviewRequest.current === generation) {
+        setReviews((current) => offset ? [...current, ...result.items.filter((item) => !current.some((existing) => existing.id === item.id))] : result.items);
+        setReviewTotal(result.total);
+      }
     } catch (reason) {
-      setReviewsError(`Could not load Needs Review items: ${message(reason)}`);
+      if (reviewRequest.current === generation) setReviewsError(`Could not load Needs Review items: ${message(reason)}`);
     } finally {
-      setReviewsLoading(false);
+      if (reviewRequest.current === generation) setReviewsLoading(false);
     }
-  }, []);
+  }, [reviewType]);
 
   useEffect(() => {
-    if (scope === 'all' && !inboxLoaded && !inboxLoading && !inboxError) void loadInbox();
-  }, [scope, inboxLoaded, inboxLoading, inboxError, loadInbox]);
+    if (filter === 'inbox' && !inboxLoaded && !inboxLoading && !inboxError) void loadInbox();
+  }, [filter, inboxLoaded, inboxLoading, inboxError, loadInbox]);
   useEffect(() => {
-    if (scope === 'all' && !reviewsLoaded && !reviewsLoading && !reviewsError) void loadReviews();
-  }, [scope, reviewsLoaded, reviewsLoading, reviewsError, loadReviews]);
+    if (filter !== 'review') return;
+    setReviews([]);
+    setReviewTotal(0);
+    void loadReviews();
+    return () => { reviewRequest.current++; };
+  }, [filter, loadReviews]);
 
   const available = useMemo(() => data
-    ? triageItems(data, inbox, scope === 'all', reviews).filter((item) => (
-      (filter === 'all' || item.kind === filter)
-      && (filter !== 'review' || reviewType === 'all' || (item.kind === 'review' && item.review.item_type === reviewType))
+    ? triageItems(data, inbox, true, reviews).filter((item) => (
+      (item.kind === filter || (filter === 'action' && item.kind === 'payment'))
+      && (filter !== 'action' || actionType === 'all' || ((item.kind === 'action' || item.kind === 'payment') && item.action.action_type?.toUpperCase() === actionType))
       && !skipped.has(item.key) && !decided.has(item.key)
-    ))
-    : [], [data, inbox, reviews, scope, filter, reviewType, skipped, decided]);
+    )).sort((left, right) => {
+      if (sort === 'due') {
+        return left.kind === 'review' && right.kind === 'review' ? right.review.priority - left.review.priority : 0;
+      }
+      const date = (item: TriageItem) => item.kind === 'related' ? item.suggestion.fetched_at
+        : item.kind === 'review' ? item.review.created_at
+          : item.kind === 'inbox' ? item.document.created
+            : item.action.document_date;
+      return (date(right) ?? '').localeCompare(date(left) ?? '');
+    })
+    : [], [data, inbox, reviews, filter, actionType, sort, skipped, decided]);
   const item = available[0];
+  const counts: Record<Filter, number | null> = {
+    action: error ? null : data?.actions.length ?? null,
+    payment: error ? null : data?.payments.length ?? null,
+    related: error ? null : data?.related.length ?? null,
+    inbox: inboxTotal,
+    review: reviewStats?.pending ?? null,
+  };
+  const reviewCount = (type: ReviewType) => type === 'all'
+    ? reviewStats?.pending ?? null
+    : reviewStats ? reviewStats.by_type_status[type]?.pending ?? 0 : null;
+  const countLabel = (count: number | null, failed: boolean, suffix: string) => count === null
+    ? failed ? 'Count unavailable' : 'Loading count…'
+    : `${count} ${suffix}`;
   const handled = (key: string, text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => {
     setDecided((current) => new Set(current).add(key));
     setUndoDismissal(dismissal ? { key, ...dismissal } : null);
@@ -207,44 +297,75 @@ export default function MobileTriage() {
         <div className="mobile-triage-progress"><CheckCircle2 size={17} /> {decided.size + paymentDecisions} {decided.size + paymentDecisions === 1 ? 'decision' : 'decisions'} this session</div>
       </header>
       <div className="mobile-triage-body">
-        <div className="mobile-triage-scopes" role="group" aria-label="Queue scope">
-          <button type="button" disabled={locked || dirty} aria-pressed={scope === 'ready'} onClick={() => { setScope('ready'); if (filter === 'inbox' || filter === 'action' || filter === 'review') setFilter('all'); }}>Ready to review</button>
-          <button type="button" disabled={locked || dirty} aria-pressed={scope === 'all'} onClick={() => setScope('all')}>View all items</button>
-        </div>
-        <p className="mobile-triage-hint">{scope === 'ready' ? 'Suggestions and payment indicators already found by OWL. Opening this queue does not run checks.' : 'Review Needs Review items, Inbox documents, or actions.'}</p>
-        <div className="mobile-triage-filters" role="group" aria-label="Review type">
-          {(['all', 'related', 'payment', ...(scope === 'all' ? ['inbox', 'action', 'review'] as const : [])] as Filter[]).map((value) => (
-            <button type="button" disabled={locked || dirty} key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>
-              {({ all: 'All', related: 'Related', payment: 'Payment', inbox: 'Inbox', action: 'Actions', review: 'Needs Review' })[value]}
-            </button>
-          ))}
-        </div>
-        {scope === 'all' && filter === 'review' ? (
+        {!filter && reviewMenu ? (
+          <section aria-labelledby="triage-review-choose">
+            <button type="button" onClick={() => setReviewMenu(false)}>Change category</button>
+            <h2 id="triage-review-choose">Needs Review</h2>
+            <p className="mobile-triage-hint">Choose a review type to focus on those decisions.</p>
+            <div className="mobile-triage-categories">
+              {REVIEW_TYPES.map(([type, label]) => {
+                const count = reviewCount(type);
+                return <button type="button" key={type} disabled={count === 0} onClick={() => { setReviewType(type); setFilter('review'); }}>
+                  <strong>{label}</strong><span className="mobile-triage-category-count">{countLabel(count, !!reviewStatsError, 'pending')}</span>
+                </button>;
+              })}
+            </div>
+          </section>
+        ) : !filter ? (
+          <section aria-labelledby="triage-choose">
+            <h2 id="triage-choose">Choose where to start</h2>
+            <p className="mobile-triage-hint">Pick a kind of work. You can change categories at any time.</p>
+            <div className="mobile-triage-categories">
+              {([
+                ['action', 'Actions', 'Ready actions, including payments.'],
+                ['payment', 'Payment review', 'Payments with existing evidence or indicators.'],
+                ['review', 'Needs Review', 'Decisions about actions, documents, OCR, and more.'],
+                ['related', 'Related documents', 'Stored relationship and duplicate suggestions.'],
+                ['inbox', 'Inbox', 'Documents waiting to be reviewed and filed.'],
+              ] as const).map(([value, label, description]) => (
+                <button type="button" key={value} disabled={counts[value] === 0} onClick={() => value === 'review' ? setReviewMenu(true) : setFilter(value)}>
+                  <strong>{label}</strong><span>{description}</span>
+                  <span className="mobile-triage-category-count">{countLabel(counts[value], value === 'review' ? !!reviewStatsError : value === 'inbox' ? !!inboxCountError : !!error, 'in queue')}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <div className="mobile-triage-workspace">
+            <div className="mobile-triage-workspace-heading">
+              <div><button type="button" disabled={locked || dirty} onClick={() => { setReviewMenu(filter === 'review'); setFilter(null); }}>{filter === 'review' ? 'Change review type' : 'Change category'}</button>
+                <h2>{({ related: 'Related documents', payment: 'Payment review', inbox: 'Inbox', action: 'Actions', review: 'Needs Review' })[filter]}</h2></div>
+              <p className="mobile-triage-hint">{filter === 'payment' || filter === 'related' ? 'Showing stored suggestions. Opening this queue does not run checks.' : filter === 'action' ? 'Includes payments and other ready actions.' : filter === 'review' ? 'Filter pending decisions by type.' : 'Review and file documents in Inbox.'}</p>
+            </div>
+            <div className="mobile-triage-controls">
+        {filter === 'review' ? (
           <label className="mobile-triage-subtype">
             <span>Needs Review subtype</span>
-            <select value={reviewType} onChange={(event) => setReviewType(event.target.value as ReviewType)}>
-              {([
-                ['all', 'All subtypes'],
-                ['action_classification', 'Actions'],
-                ['eob_match_review', 'EOB'],
-                ['ocr_quality_review', 'OCR'],
-                ['naming_review', 'Titles'],
-                ['grouping_anomaly', 'Groups'],
-                ['orphan_document', 'Orphans'],
-                ['duplicate_document', 'Duplicates'],
-                ['source_coverage', 'Series & coverage'],
-              ] as const).map(([value, label]) => {
-                const count = value === 'all'
-                  ? reviews.length
-                  : reviews.filter((review) => review.item_type === value).length;
-                return <option key={value} value={value}>{label} ({count})</option>;
-              })}
+            <select disabled={locked || dirty} value={reviewType} onChange={(event) => setReviewType(event.target.value as ReviewType)}>
+              {REVIEW_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
         ) : null}
+        {filter === 'action' ? (
+          <label className="mobile-triage-subtype"><span>Action type</span>
+            <select disabled={locked || dirty} value={actionType} onChange={(event) => setActionType(event.target.value)}>
+              <option value="all">All action types</option>
+              {Array.from(new Set(data?.actions.map((action) => action.action_type?.toUpperCase()).filter((value): value is string => !!value))).sort().map((type) => <option key={type} value={type}>{type}</option>)}
+            </select>
+          </label>
+        ) : null}
+        <label className="mobile-triage-subtype"><span>Sort loaded cards</span>
+          <select disabled={locked || dirty} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
+            <option value="due">{filter === 'review' ? 'Priority' : 'Due date'}</option><option value="newest">Most recent</option>
+          </select>
+        </label>
+            </div>
+          </div>
+        )}
+        {!filter && (reviewStatsError || (!reviewMenu && inboxCountError)) ? <div className="mobile-triage-alert" role="alert">{[reviewStatsError, !reviewMenu && inboxCountError].filter(Boolean).join(' ')} <button type="button" onClick={() => void loadCounts()}>Retry counts</button></div> : null}
         {error ? <div className="mobile-triage-alert" role="alert">{error} <button type="button" onClick={() => void loadQueue()}>Retry</button></div> : null}
-        {inboxError && scope === 'all' ? <div className="mobile-triage-alert" role="alert">{inboxError} <button type="button" onClick={() => void loadInbox(inboxLoaded ? inboxCursor : null)}>Retry</button></div> : null}
-        {reviewsError && scope === 'all' ? <div className="mobile-triage-alert" role="alert">{reviewsError} <button type="button" onClick={() => void loadReviews()}>Retry</button></div> : null}
+        {inboxError && filter === 'inbox' ? <div className="mobile-triage-alert" role="alert">{inboxError} <button type="button" onClick={() => void loadInbox(inboxLoaded ? inboxCursor : null)}>Retry</button></div> : null}
+        {reviewsError && filter === 'review' ? <div className="mobile-triage-alert" role="alert">{reviewsError} <button type="button" onClick={() => void loadReviews(reviews.length)}>Retry</button></div> : null}
         {notice ? <div className="mobile-triage-notice" role="status">{notice} {undoDismissal ? <button type="button" disabled={locked || dirty} onClick={() => void undo()}>Undo dismissal</button> : null}{titleReviewSeriesId ? <> <Link to={`/coverage/series/${encodeURIComponent(titleReviewSeriesId)}`}>Review titles in this series</Link></> : null}</div> : null}
         {titleReviewSeriesId ? <InlineSeriesTitleReview seriesId={titleReviewSeriesId} onApplied={() => {
           setNotice('Series document titles reviewed.');
@@ -252,13 +373,13 @@ export default function MobileTriage() {
         }} onPreview={setPreview} /> : null}
         {paymentUndo ? <div className="mobile-triage-notice" role="status">{paymentUndo.all ? 'Transaction suggestions dismissed.' : 'Transaction dismissed.'} <button type="button" disabled={locked || dirty} onClick={() => void undoPayment()}>Undo</button></div> : null}
         {dirty ? <p className="mobile-triage-hint">Save action changes before moving to another card.</p> : null}
-        {data?.prefetch_failures || data?.inbox_prefetch_failed ? <p className="mobile-triage-hint">Some background relationship or duplicate checks failed. Existing suggestions may be out of date.</p> : null}
-        {data?.prefetch_attempts === 0 && !data.inbox_prefetch_failed ? <p className="mobile-triage-hint">Background discovery has not run yet. Suggestions can appear after the scheduled job runs.</p> : null}
-        <div className="mobile-triage-count">{loading ? 'Loading review queue…' : `${available.length} ${available.length === 1 ? 'card' : 'cards'} available`}{scope === 'all' && inboxCursor ? ' · more Inbox items available' : ''}</div>
+        {filter === 'related' && (data?.prefetch_failures || data?.inbox_prefetch_failed) ? <p className="mobile-triage-hint">Some background relationship or duplicate checks failed. Existing suggestions may be out of date.</p> : null}
+        {filter === 'related' && data?.prefetch_attempts === 0 && !data.inbox_prefetch_failed ? <p className="mobile-triage-hint">Background discovery has not run yet. Suggestions can appear after the scheduled job runs.</p> : null}
+        {filter && (loading || data) ? <div className="mobile-triage-count">{loading || (filter === 'review' && reviewsLoading && !reviews.length) || (filter === 'inbox' && inboxLoading && !inbox.length) ? 'Loading review queue…' : `${available.length} ${available.length === 1 ? 'card' : 'cards'} loaded`}{filter === 'review' && reviewTotal > reviews.length ? ` · ${reviewTotal} total` : ''}{filter === 'inbox' && inboxCursor ? ' · more Inbox items available' : ''}</div> : null}
         {item?.kind === 'related' ? (
           <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} onPreview={setPreview} onHandled={(text, dismissal, seriesId) => handled(item.key, text, dismissal, seriesId)} />
         ) : item?.kind === 'payment' || item?.kind === 'action' ? (
-          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} allowChecks={scope === 'all'} onBusyChange={setChildBusy} onPaymentDecision={() => setPaymentDecisions((current) => current + 1)} onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
+          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} allowChecks={filter === 'action'} onBusyChange={setChildBusy} onPaymentDecision={() => setPaymentDecisions((current) => current + 1)} onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
         ) : item?.kind === 'inbox' ? (
           <section className="mobile-triage-card">
             <div className="mobile-triage-card-heading"><span>Inbox review</span><h2>{item.document.correspondent_name || 'Unknown correspondent'}</h2><p>{item.document.title}</p></div>
@@ -271,12 +392,13 @@ export default function MobileTriage() {
           </section>
         ) : item?.kind === 'review' ? (
           <ReviewCard item={item.review} onPreview={setPreview} onHandled={(text) => handled(item.key, text)} />
-        ) : loading || (scope === 'all' && (inboxLoading || reviewsLoading)) ? <LoadingSkeleton label={loading ? 'Loading review queue…' : 'Loading review items…'} variant="detail" rows={2} /> : data ? (
-          <section className="mobile-triage-empty"><CheckCircle2 size={28} /><h2>Nothing ready</h2><p>{skipped.size ? 'Skipped cards are set aside for this session.' : scope === 'ready' ? 'No stored evidence is available for review right now.' : 'No cards are available in this view.'}</p>{scope === 'ready' ? <button type="button" onClick={() => setScope('all')}>View all items</button> : null}</section>
+        ) : filter && (loading || (filter === 'inbox' && inboxLoading) || (filter === 'review' && reviewsLoading)) ? <LoadingSkeleton label="Loading review queue…" variant="detail" rows={2} /> : filter && data && !(filter === 'inbox' && inboxError) && !(filter === 'review' && reviewsError) ? (
+          <section className="mobile-triage-empty"><CheckCircle2 size={28} /><h2>No cards in this view</h2><p>{skipped.size ? 'Skipped cards are set aside for this session.' : 'Try another category or filter.'}</p></section>
         ) : null}
         {item ? <button className="mobile-triage-skip" type="button" disabled={locked || dirty} onClick={() => { setSkipped((current) => new Set(current).add(item.key)); setTitleReviewSeriesId(null); setNotice('Skipped for this session.'); }}>Skip for now</button> : null}
-        {scope === 'all' && inboxCursor ? <button className="mobile-triage-load-more" type="button" disabled={inboxLoading || locked || dirty} onClick={() => void loadInbox(inboxCursor)}>{inboxLoading ? 'Loading Inbox…' : 'Load more Inbox items'}</button> : null}
-        {skipped.size ? <button className="mobile-triage-restore" type="button" disabled={locked || dirty} onClick={() => setSkipped(new Set())}>Show skipped cards</button> : null}
+        {filter === 'inbox' && inboxCursor ? <button className="mobile-triage-load-more" type="button" disabled={inboxLoading || locked || dirty} onClick={() => void loadInbox(inboxCursor)}>{inboxLoading ? 'Loading Inbox…' : 'Load more Inbox items'}</button> : null}
+        {filter === 'review' && reviewTotal > reviews.length ? <button className="mobile-triage-load-more" type="button" disabled={reviewsLoading || locked || dirty} onClick={() => void loadReviews(reviews.length)}>{reviewsLoading ? 'Loading reviews…' : 'Load more reviews'}</button> : null}
+        {filter && skipped.size ? <button className="mobile-triage-restore" type="button" disabled={locked || dirty} onClick={() => setSkipped(new Set())}>Show skipped cards</button> : null}
       </div>
       {preview ? <DocumentViewerModal documentId={preview.id} title={preview.title} onClose={() => setPreview(null)} /> : null}
     </div>
