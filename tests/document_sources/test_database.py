@@ -123,11 +123,18 @@ def test_historical_disposition_migrates_existing_sources_and_references(tmp_pat
     monkeypatch.setattr(
         source_database_module, "_SCHEMA", schema.replace(", 'historical_only'", "")
     )
+    migrate_source_dispositions = SourceDatabase._migrate_source_dispositions
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_source_dispositions", staticmethod(lambda conn: None)
+    )
     database = _database(tmp_path)
     _sync_bank(database)
     database.update_source(42, DocumentSourceUpdate(disposition="no_series_expected", notes="Old"))
     series = _series(database)
     database.close()
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_source_dispositions", staticmethod(migrate_source_dispositions)
+    )
     monkeypatch.setattr(source_database_module, "_SCHEMA", schema)
 
     database = _database(tmp_path)
@@ -139,6 +146,9 @@ def test_historical_disposition_migrates_existing_sources_and_references(tmp_pat
         assert not conn.execute("PRAGMA foreign_key_check").fetchall()
         assert conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_document_sources_queue'"
+        ).fetchone()
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'document_expectations_insert'"
         ).fetchone()
         assert (
             database.update_source(
