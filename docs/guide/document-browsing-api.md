@@ -3,6 +3,9 @@
 Grid and List layouts support selecting individual documents or the current
 page. Selection is preserved when switching between those layouts, but cleared
 when the page or filters change or Split layout opens. Selected documents can
+be added or removed by clicking their thumbnails while any selection is active;
+when nothing is selected, thumbnails open documents. Document titles always
+open documents. Selected documents can
 be assigned to an existing series for their shared correspondent, analyzed by
 OWL, or edited in Paperless: set or clear correspondent, document type, or
 storage path, add or remove a tag, or set or remove an editable custom field.
