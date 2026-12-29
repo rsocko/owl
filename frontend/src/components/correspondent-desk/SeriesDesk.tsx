@@ -128,7 +128,7 @@ export default function SeriesDesk({ source, series, occurrences, coverageError,
   }
   return <>
     <ul className="desk-legend" aria-label="Period colors">
-      {([['matched', 'Matched'], ['due', 'Due now'], ['missing', 'Missing'], ['upcoming', 'Upcoming'], ['off', 'Not evaluated'], ['candidate', 'Possible match']] as const)
+      {([['matched', 'Matched'], ['due', 'Available now'], ['missing', 'Missing'], ['upcoming', 'Upcoming'], ['off', 'Not evaluated'], ['candidate', 'Possible match']] as const)
         .map(([tone, label]) => <li key={tone}><i className={`desk-key ${tone}`} />{label}</li>)}
     </ul>
     <details className="desk-amount-help">
