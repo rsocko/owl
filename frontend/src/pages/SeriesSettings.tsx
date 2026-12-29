@@ -7,15 +7,15 @@ import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import PaidFromLookup from '../components/PaidFromLookup';
+import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import { endpoints } from '../lib/api';
-import { CALENDAR_MONTHS, humanize, type AcquisitionSource, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 
 type SettingsData = {
   series: DocumentSeries;
-  acquisitionSources: AcquisitionSource[];
 };
 type DocumentHistory = {
   documents: SourceDocument[];
@@ -90,15 +90,12 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
     setLoadedHistory({ documents: [], loading: true, unavailable: false });
     const load = async () => {
       try {
-        const [allSeries, acquisitionSources] = await Promise.all([
-          initialSeriesRef.current?.id === seriesId && attempt === 0
+        const allSeries = await (initialSeriesRef.current?.id === seriesId && attempt === 0
             ? Promise.resolve([initialSeriesRef.current])
-            : endpoints.documentSources.series() as Promise<DocumentSeries[]>,
-          endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
-        ]);
+            : endpoints.documentSources.series() as Promise<DocumentSeries[]>);
         const series = allSeries.find((item) => item.id === seriesId);
         if (!series) throw new Error('This series could not be found. Return to Document Coverage or retry.');
-        if (active) setData({ series, acquisitionSources });
+        if (active) setData({ series });
       } catch (requestError) {
         if (active) setError(errorMessage(requestError));
       } finally {
@@ -240,7 +237,7 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
             /> : null}
           </section>)}
           <ScheduleEditor key={data.series.id} activeSection={activeSection} series={data.series} schedule={data.series.schedule ?? null}
-            acquisitionSources={data.acquisitionSources} documents={history.documents}
+            documents={history.documents}
             onSaved={(saved) => updateSaved(saved, ['schedule', 'schedule_updated_at', 'schedule_review_required', 'updated_at'])}
             onDraftChange={markDirty}
             documentHistoryLoading={history.loading} documentHistoryUnavailable={history.unavailable} />
@@ -533,15 +530,14 @@ type ScheduleSection = Extract<SettingsSection, 'monitoring' | 'recognition' | '
 const scheduleSectionKeys: Record<ScheduleSection, (keyof SeriesSchedule)[]> = {
   monitoring: ['status', 'importance', 'monitoring_mode', 'cadence', 'calendar_rule', 'grace_period_days'],
   recognition: ['covered_period_convention', 'fulfillment_rule'],
-  acquisition: ['acquisition_source_id', 'acquisition_notes'],
+  acquisition: ['acquisition', 'acquisition_source_id', 'acquisition_notes'],
   filing: ['title_convention'],
 };
 
-function ScheduleEditor({ activeSection, series, schedule, acquisitionSources, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
+function ScheduleEditor({ activeSection, series, schedule, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
   activeSection: SettingsSection;
   series: DocumentSeries;
   schedule: SeriesSchedule | null;
-  acquisitionSources: AcquisitionSource[];
   documents: SourceDocument[];
   onSaved: (saved: DocumentSeries) => void;
   onDraftChange: (section: ScheduleSection, dirty: boolean) => void;
@@ -553,7 +549,7 @@ function ScheduleEditor({ activeSection, series, schedule, acquisitionSources, d
     onDraftChange={(dirty) => onDraftChange('monitoring', dirty)} documentHistoryLoading={documentHistoryLoading} documentHistoryUnavailable={documentHistoryUnavailable}
   />;
   return <ExistingScheduleSections activeSection={activeSection} series={series} schedule={schedule}
-    acquisitionSources={acquisitionSources} documents={documents} onSaved={onSaved} onDraftChange={onDraftChange}
+    documents={documents} onSaved={onSaved} onDraftChange={onDraftChange}
     documentHistoryLoading={documentHistoryLoading} documentHistoryUnavailable={documentHistoryUnavailable} />;
 }
 
@@ -590,11 +586,10 @@ function UnconfiguredScheduleSections({ activeSection, series, documents, onSave
   </>;
 }
 
-function ExistingScheduleSections({ activeSection, series, schedule, acquisitionSources, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
+function ExistingScheduleSections({ activeSection, series, schedule, documents, onSaved, onDraftChange, documentHistoryLoading, documentHistoryUnavailable }: {
   activeSection: SettingsSection;
   series: DocumentSeries;
   schedule: SeriesSchedule;
-  acquisitionSources: AcquisitionSource[];
   documents: SourceDocument[];
   onSaved: (saved: DocumentSeries) => void;
   onDraftChange: (section: ScheduleSection, dirty: boolean) => void;
@@ -604,28 +599,16 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
   const [draft, setDraft] = useState(schedule);
   const [baseSchedule, setBaseSchedule] = useState(schedule);
   const [scheduleRevision, setScheduleRevision] = useState(series.schedule_updated_at ?? null);
-  const [sources, setSources] = useState(acquisitionSources);
   const [savingSection, setSavingSection] = useState<ScheduleSection | null>(null);
   const [errors, setErrors] = useState<Partial<Record<ScheduleSection, string>>>({});
   const [savedSection, setSavedSection] = useState<ScheduleSection | null>(null);
   const [recoveryNotice, setRecoveryNotice] = useState('');
-  const [sourceOpen, setSourceOpen] = useState(false);
-  const [sourceTouched, setSourceTouched] = useState(false);
-  const [sourceSaving, setSourceSaving] = useState(false);
-  const [sourceError, setSourceError] = useState('');
-  const [sourceChannel, setSourceChannel] = useState('portal_manual');
-  const [sourceDeliveryMode, setSourceDeliveryMode] = useState('pull');
-  const [sourceUrl, setSourceUrl] = useState('');
-  const [sourceInstructions, setSourceInstructions] = useState('');
 
   const changed = useCallback((key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(baseSchedule[key]), [draft, baseSchedule]);
   const changedSection = useCallback((section: ScheduleSection) => scheduleSectionKeys[section].some(changed), [changed]);
   useEffect(() => {
     for (const section of Object.keys(scheduleSectionKeys) as ScheduleSection[]) onDraftChange(section, changedSection(section));
   }, [changedSection, onDraftChange]);
-  useEffect(() => {
-    onDraftChange('acquisition', changedSection('acquisition') || sourceOpen || sourceTouched);
-  }, [sourceOpen, sourceTouched, changedSection, onDraftChange]);
 
   const update = (patch: Partial<SeriesSchedule>) => {
     setDraft((current) => ({ ...current, ...patch }));
@@ -711,15 +694,6 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
       for (const key of scheduleSectionKeys[section]) Object.assign(next, { [key]: baseSchedule[key] });
       return next;
     });
-    if (section === 'acquisition') {
-      setSourceOpen(false);
-      setSourceTouched(false);
-      setSourceError('');
-      setSourceChannel('portal_manual');
-      setSourceDeliveryMode('pull');
-      setSourceUrl('');
-      setSourceInstructions('');
-    }
     setErrors((current) => ({ ...current, [section]: undefined }));
     setSavedSection(null);
   };
@@ -752,35 +726,13 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
     ? <Button type="button" disabled={savingSection !== null} onClick={() => void reloadSavedSchedule(section)}>Reload saved schedule; keep drafts</Button>
     : null;
 
-  const createSource = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setSourceSaving(true);
-    setSourceError('');
-    try {
-      const created = await endpoints.documentSources.createAcquisitionSource({
-        channel: sourceChannel,
-        delivery_mode: sourceDeliveryMode,
-        instructions: sourceInstructions.trim() || null,
-        portal_url: sourceUrl.trim() || null,
-      }) as AcquisitionSource;
-      setSources((current) => [...current, created]);
-      update({ acquisition_source_id: created.id });
-      setSourceOpen(false);
-      setSourceTouched(false);
-    } catch (failure) {
-      setSourceError(errorMessage(failure));
-    } finally {
-      setSourceSaving(false);
-    }
-  };
-
   const monitoringError = errors.monitoring;
   const recognitionError = errors.recognition;
   const acquisitionError = errors.acquisition;
   const filingError = errors.filing;
   const monitoringDirty = changedSection('monitoring');
   const recognitionDirty = changedSection('recognition');
-  const acquisitionDirty = changedSection('acquisition') || sourceOpen || sourceTouched;
+  const acquisitionDirty = changedSection('acquisition');
   const filingDirty = changedSection('filing');
 
   return <>
@@ -922,17 +874,15 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
     </section>
 
     <section className="series-settings-panel" id="settings-panel-acquisition" role="tabpanel" aria-labelledby="settings-tab-acquisition" tabIndex={-1} hidden={activeSection !== 'acquisition'}>
-      <header className="series-settings-schedule-header"><h2>Acquisition and retrieval</h2><p>Acquisition sources are shared across series. Retrieval guidance belongs to this series.</p></header>
+      <header className="series-settings-schedule-header"><h2>Acquisition and retrieval</h2><p>These details apply only to this series.</p></header>
       <form id="schedule-acquisition" className="series-settings-schedule" onSubmit={(event) => void save('acquisition', event)}>
         <fieldset disabled={savingSection !== null}>
           <div className="series-settings-fields">
-            <label>Acquisition source<select value={draft.acquisition_source_id ?? ''} onChange={(event) => update({ acquisition_source_id: event.target.value || null })}>
-              <option value="">Not configured</option>
-              {draft.acquisition_source_id && !sources.some((item) => item.id === draft.acquisition_source_id) ? <option value={draft.acquisition_source_id}>Unavailable source ({draft.acquisition_source_id})</option> : null}
-              {sources.map((item) => <option key={item.id} value={item.id}>{humanize(item.channel)} · {humanize(item.delivery_mode)}</option>)}
-            </select></label>
-            <label>Retrieval guidance<textarea maxLength={4000} rows={3} value={draft.acquisition_notes ?? ''} onChange={(event) => update({ acquisition_notes: event.target.value || null })} /></label>
+            <SeriesAcquisitionFields acquisition={draft.acquisition ?? null} notes={draft.acquisition_notes ?? ''} onChange={(acquisition, notes) => update({
+              acquisition, acquisition_source_id: acquisition === (draft.acquisition ?? null) ? draft.acquisition_source_id : null, acquisition_notes: notes || null,
+            })} />
           </div>
+          {draft.acquisition_source_id && !draft.acquisition ? <p role="alert">The previous acquisition source is unavailable. Choose a method to replace it.</p> : null}
           {acquisitionError ? <p className="series-settings-error" role="alert">Could not save acquisition settings: {acquisitionError} Your edits are still here.</p> : null}
           {recoveryControl('acquisition')}
           {savedSection === 'acquisition' ? <p role="status">Schedule saved.</p> : null}
@@ -942,32 +892,6 @@ function ExistingScheduleSections({ activeSection, series, schedule, acquisition
           </div>
         </fieldset>
       </form>
-      <div className="series-settings-schedule series-settings-source-create">
-        <Button type="button" onClick={() => { setSourceOpen((open) => !open); setSourceTouched(true); setSourceError(''); }}>
-          {sourceOpen ? 'Cancel adding source' : 'Add acquisition source'}
-        </Button>
-        {sourceOpen ? <form onSubmit={(event) => void createSource(event)}>
-          <div className="series-settings-fields">
-            <label>Channel<select value={sourceChannel} onChange={(event) => { setSourceChannel(event.target.value); setSourceTouched(true); }}>
-              {['paperless_mail', 'email_manual', 'direct_api', 'portal_manual', 'snail_mail', 'linked_storage', 'unknown'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
-            </select></label>
-            <label>Delivery mode<select value={sourceDeliveryMode} onChange={(event) => { setSourceDeliveryMode(event.target.value); setSourceTouched(true); }}>
-              {['push', 'pull', 'physical'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
-            </select></label>
-          </div>
-          <label>Portal URL (optional)<input type="url" value={sourceUrl} onChange={(event) => { setSourceUrl(event.target.value); setSourceTouched(true); }} /></label>
-          <label>Source instructions (optional)<textarea rows={2} maxLength={2000} value={sourceInstructions} onChange={(event) => { setSourceInstructions(event.target.value); setSourceTouched(true); }} /></label>
-          <p>This creates a reusable source and does not change other series. Save acquisition settings separately to attach it here.</p>
-          {sourceError ? <p className="series-settings-error" role="alert">Could not create acquisition source: {sourceError} Your source details are still here.</p> : null}
-          <div className="series-settings-actions">
-            <Button type="submit" variant="primary" disabled={sourceSaving}>{sourceSaving ? 'Adding…' : 'Create reusable source'}</Button>
-            <Button type="button" disabled={sourceSaving} onClick={() => {
-              setSourceOpen(false); setSourceTouched(false); setSourceError('');
-              setSourceChannel('portal_manual'); setSourceDeliveryMode('pull'); setSourceUrl(''); setSourceInstructions('');
-            }}>Cancel source creation</Button>
-          </div>
-        </form> : null}
-      </div>
     </section>
 
     <section className="series-settings-panel" id="settings-panel-filing" role="tabpanel" aria-labelledby="settings-tab-filing" tabIndex={-1} hidden={activeSection !== 'filing'}>

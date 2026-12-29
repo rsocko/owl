@@ -95,7 +95,7 @@ export function paymentLinks(activity: CorrespondentActivity | null, documentId:
 }
 
 /** How to get an expected statement, going by the series' recorded acquisition source. */
-export function statementDirective(source: AcquisitionSource) {
+export function statementDirective(source: Pick<AcquisitionSource, 'channel' | 'delivery_mode'>) {
   if (source.delivery_mode === 'pull' && source.channel === 'portal_manual') return 'Ready to download';
   if (source.delivery_mode === 'pull' && source.channel === 'email_manual') return 'Check email';
   if (source.delivery_mode === 'physical' && source.channel === 'snail_mail') return 'Waiting for mail';

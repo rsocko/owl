@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
+import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
@@ -16,7 +17,7 @@ import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
 import {
   CALENDAR_MONTHS,
   humanize,
-  type AcquisitionSource,
+  type SeriesAcquisition,
   type DocumentKind,
   type DocumentSeries,
   type DocumentSource,
@@ -33,9 +34,10 @@ type SetupDraft = {
   periodConvention: 'start_date' | 'end_date' | 'ask_me' | ''; selected: number[]; reviewed: boolean;
   monitor: boolean; day: string; grace: string; dueStart: string; dueEnd: string;
   importance: 'routine' | 'important' | 'critical'; titleTemplate: string;
-  acquisitionId: string; acquisitionNotes: string; showAcquisitionCreator: boolean;
-  acquisitionChannel: string; acquisitionDeliveryMode: string; acquisitionInstructions: string;
-  acquisitionPortalUrl: string; enableSource: boolean; proposals: SeriesProposal[] | null;
+  acquisition?: SeriesAcquisition | null; acquisitionId?: string; acquisitionNotes: string;
+  showAcquisitionCreator?: boolean;
+  acquisitionChannel?: string; acquisitionDeliveryMode?: string; acquisitionInstructions?: string;
+  acquisitionPortalUrl?: string; enableSource: boolean; proposals: SeriesProposal[] | null;
   activeProposal: string | null;
 };
 type PendingRequest = { requestId: string; body?: object; proposal?: ProposalContext; draft?: SetupDraft };
@@ -48,6 +50,7 @@ type LegacySetupBody = {
     calendar_rule?: { due_start?: string; due_end?: string } | null;
     title_convention?: { template?: string } | null;
     acquisition_source_id?: string | null; acquisition_notes?: string | null;
+    acquisition?: SeriesAcquisition | null;
   } | null;
   disposition?: string | null;
 };
@@ -75,7 +78,6 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [source, setSource] = useState<DocumentSource | null>(null);
   const [series, setSeries] = useState<DocumentSeries[]>([]);
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
-  const [acquisitionSources, setAcquisitionSources] = useState<AcquisitionSource[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadVersion, setLoadVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -97,15 +99,9 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [dueEnd, setDueEnd] = useState('');
   const [importance, setImportance] = useState<'routine' | 'important' | 'critical'>('routine');
   const [titleTemplate, setTitleTemplate] = useState(DEFAULT_SERIES_TITLE_TEMPLATE);
-  const [acquisitionId, setAcquisitionId] = useState('');
+  const [acquisition, setAcquisition] = useState<SeriesAcquisition | null>(null);
+  const [legacyAcquisitionId, setLegacyAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
-  const [showAcquisitionCreator, setShowAcquisitionCreator] = useState(false);
-  const [acquisitionChannel, setAcquisitionChannel] = useState('portal_manual');
-  const [acquisitionDeliveryMode, setAcquisitionDeliveryMode] = useState('pull');
-  const [acquisitionInstructions, setAcquisitionInstructions] = useState('');
-  const [acquisitionPortalUrl, setAcquisitionPortalUrl] = useState('');
-  const [creatingAcquisitionSource, setCreatingAcquisitionSource] = useState(false);
-  const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [enableSource, setEnableSource] = useState(false);
   const [pending, setPending] = useState<PendingRequest | null>(null);
@@ -140,9 +136,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       endpoints.documentSources.get(sourceId) as Promise<DocumentSource>,
       endpoints.documentSources.series(sourceId) as Promise<DocumentSeries[]>,
       endpoints.documentSources.documents(sourceId) as Promise<SourceDocument[]>,
-      endpoints.documentSources.acquisitionSources() as Promise<AcquisitionSource[]>,
       signalId === null ? null : endpoints.documentSources.externalSignals(true) as Promise<ExternalSignal[]>,
-    ]).then(([nextSource, nextSeries, nextDocuments, nextAcquisition, evidence]) => {
+    ]).then(([nextSource, nextSeries, nextDocuments, evidence]) => {
       if (!active) return;
       if (evidence) {
         const signal = evidence.find((item) => item.id === signalId);
@@ -163,7 +158,6 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       setSource(nextSource);
       setSeries(nextSeries);
       setDocuments(nextDocuments);
-      setAcquisitionSources(nextAcquisition);
     }).catch((loadError: unknown) => {
       if (active) setError(errorMessage(loadError));
     }).finally(() => {
@@ -251,7 +245,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         setDueEnd(schedule?.calendar_rule?.due_end ?? '');
         setImportance(schedule?.importance ?? 'routine');
         setTitleTemplate(schedule?.title_convention?.template ?? DEFAULT_SERIES_TITLE_TEMPLATE);
-        setAcquisitionId(schedule?.acquisition_source_id ?? '');
+        setAcquisition(schedule?.acquisition ?? null);
+        setLegacyAcquisitionId(schedule?.acquisition_source_id ?? '');
         setAcquisitionNotes(schedule?.acquisition_notes ?? '');
         setEnableSource(body.disposition === 'expectations_configured');
         setProposals(request.proposal?.groups ?? null);
@@ -266,10 +261,10 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       setSelected(draft.selected); setReviewed(draft.reviewed); setMonitor(draft.monitor);
       setDay(draft.day); setGrace(draft.grace); setDueStart(draft.dueStart); setDueEnd(draft.dueEnd);
       setImportance(draft.importance); setTitleTemplate(draft.titleTemplate);
-      setAcquisitionId(draft.acquisitionId); setAcquisitionNotes(draft.acquisitionNotes);
-      setShowAcquisitionCreator(draft.showAcquisitionCreator); setAcquisitionChannel(draft.acquisitionChannel);
-      setAcquisitionDeliveryMode(draft.acquisitionDeliveryMode); setAcquisitionInstructions(draft.acquisitionInstructions);
-      setAcquisitionPortalUrl(draft.acquisitionPortalUrl); setEnableSource(draft.enableSource);
+      setAcquisition(draft.acquisition ?? (draft.showAcquisitionCreator && draft.acquisitionChannel && draft.acquisitionDeliveryMode
+        ? { channel: draft.acquisitionChannel, delivery_mode: draft.acquisitionDeliveryMode, instructions: draft.acquisitionInstructions || null, portal_url: draft.acquisitionPortalUrl || null }
+        : null)); setLegacyAcquisitionId(draft.acquisitionId ?? '');
+      setAcquisitionNotes(draft.acquisitionNotes); setEnableSource(draft.enableSource);
       setProposals(draft.proposals); setActiveProposal(draft.activeProposal); setStep(2);
     }
     sessionStorage.removeItem(recoveryKey);
@@ -365,7 +360,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         date_basis: 'period',
         example,
       } : null,
-      acquisition_source_id: acquisitionId || null,
+      acquisition,
+      acquisition_source_id: legacyAcquisitionId || null,
       acquisition_notes: acquisitionNotes.trim() || null,
     };
     const requestId = crypto.randomUUID();
@@ -378,33 +374,11 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     };
     const draft: SetupDraft = {
       name, kind, mode, frequency, anchorMonth, periodConvention, selected, reviewed, monitor,
-      day, grace, dueStart, dueEnd, importance, titleTemplate, acquisitionId, acquisitionNotes,
-      showAcquisitionCreator, acquisitionChannel, acquisitionDeliveryMode, acquisitionInstructions,
-      acquisitionPortalUrl, enableSource, proposals, activeProposal,
+      day, grace, dueStart, dueEnd, importance, titleTemplate, acquisition, acquisitionId: legacyAcquisitionId, acquisitionNotes,
+      enableSource, proposals, activeProposal,
     };
     const proposal = currentProposal && proposals ? { groups: proposals, groupId: currentProposal.id, selected, sourceActivated: Boolean(needsSourceConfirmation && enableSource) } : undefined;
     await submit({ requestId, body, proposal, draft });
-  };
-
-  const createAcquisitionSource = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setCreatingAcquisitionSource(true);
-    setAcquisitionSourceError(null);
-    try {
-      const created = await endpoints.documentSources.createAcquisitionSource({
-        channel: acquisitionChannel,
-        delivery_mode: acquisitionDeliveryMode,
-        instructions: acquisitionInstructions.trim() || null,
-        portal_url: acquisitionPortalUrl.trim() || null,
-      }) as AcquisitionSource;
-      setAcquisitionSources((current) => [...current, created]);
-      setAcquisitionId(created.id);
-      setShowAcquisitionCreator(false);
-    } catch (createError) {
-      setAcquisitionSourceError(errorMessage(createError));
-    } finally {
-      setCreatingAcquisitionSource(false);
-    }
   };
 
   if (loading) return <div className="guided-series-state"><LoadingSkeleton label="Loading source and documents…" variant="form" rows={3} /></div>;
@@ -499,30 +473,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               {titleTemplate.trim() ? <p className="guided-series-hint">Example title: {example}</p> : null}
               {exampleTooLong ? <p className="guided-series-warning" role="alert">The example title exceeds 128 characters. Shorten the convention or series name.</p> : null}
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
-              <label>Acquisition source<select value={acquisitionId} onChange={(event) => setAcquisitionId(event.target.value)}><option value="">Not configured</option>{acquisitionSources.map((item) => <option key={item.id} value={item.id}>{humanize(item.channel)} · {humanize(item.delivery_mode)}</option>)}</select></label>
-              {acquisitionSources.length === 0
-                ? <p className="guided-series-hint">No acquisition sources are configured for this OWL deployment. Add one here, or leave this as Not configured.</p>
-                : <p className="guided-series-hint">These acquisition sources are shared across series in this OWL deployment.</p>}
-              <Button onClick={() => { setShowAcquisitionCreator((current) => !current); setAcquisitionSourceError(null); }}>
-                {showAcquisitionCreator ? 'Cancel adding source' : 'Add acquisition source'}
-              </Button>
-              {showAcquisitionCreator ? <form className="guided-series-acquisition-form" onSubmit={(event) => void createAcquisitionSource(event)}>
-                <div className="guided-series-fields">
-                  <label>Channel<select value={acquisitionChannel} onChange={(event) => setAcquisitionChannel(event.target.value)}>
-                    {['paperless_mail', 'email_manual', 'direct_api', 'portal_manual', 'snail_mail', 'linked_storage', 'unknown'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
-                  </select></label>
-                  <label>Delivery mode<select value={acquisitionDeliveryMode} onChange={(event) => setAcquisitionDeliveryMode(event.target.value)}>
-                    {['push', 'pull', 'physical'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
-                  </select></label>
-                </div>
-                <label>Portal URL (optional)<input type="url" value={acquisitionPortalUrl} onChange={(event) => setAcquisitionPortalUrl(event.target.value)} /></label>
-                <label>Source instructions (optional)<textarea rows={2} maxLength={2000} value={acquisitionInstructions} onChange={(event) => setAcquisitionInstructions(event.target.value)} /></label>
-                {acquisitionSourceError ? <p className="guided-series-error" role="alert">{acquisitionSourceError}</p> : null}
-                <div className="guided-series-actions">
-                  <Button type="submit" variant="primary" disabled={creatingAcquisitionSource}>{creatingAcquisitionSource ? 'Adding…' : 'Save acquisition source'}</Button>
-                </div>
-              </form> : null}
-              <label>Retrieval guidance<textarea rows={3} value={acquisitionNotes} onChange={(event) => setAcquisitionNotes(event.target.value)} /></label>
+              <SeriesAcquisitionFields acquisition={acquisition} notes={acquisitionNotes} onChange={(next, notes) => { if (next !== acquisition) setLegacyAcquisitionId(''); setAcquisition(next); setAcquisitionNotes(notes); }} />
+              {legacyAcquisitionId && !acquisition ? <p role="alert">This recovered draft references an older acquisition source. Choose a method to replace it, or save to retain the reference.</p> : null}
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid availability window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose an expected month to confirm this schedule.</p> : null}

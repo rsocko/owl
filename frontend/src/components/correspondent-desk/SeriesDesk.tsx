@@ -12,9 +12,9 @@ const seriesLink = (id: string) => `/coverage/series/${encodeURIComponent(id)}`;
 
 type Suggestion = SeriesAnalysisResult['suggestions'][number];
 
-function directiveFor(series: DocumentSeries, item: CoverageOccurrence, context: DeskContext) {
+function directiveFor(series: DocumentSeries, item: CoverageOccurrence) {
   if (item.state !== 'due_soon' || item.pending_document_id != null) return null;
-  const source = context.acquisitionSources.find((entry) => entry.id === series.schedule?.acquisition_source_id);
+  const source = series.schedule?.acquisition;
   return source ? statementDirective(source) : null;
 }
 
@@ -46,7 +46,7 @@ function SeriesActions({ series, context, ready, onRead, showExtract = false }: 
     <div className="desk-flags">
       {flagged.slice(0, 2).map((document) => <BillFlag key={document.id} documentId={document.id} context={context} />)}
       {members.map((document) => <PaymentLinks key={document.id} documentId={document.id} context={context} />)}
-      {ready ? <button type="button" className="desk-flag ready" onClick={() => context.onFocusTodo(`coverage:${ready.id}`)}>{directiveFor(series, ready, context)}: {periodLabel(ready)}</button> : null}
+      {ready ? <button type="button" className="desk-flag ready" onClick={() => context.onFocusTodo(`coverage:${ready.id}`)}>{directiveFor(series, ready)}: {periodLabel(ready)}</button> : null}
       {showExtract && latest ? <ExtractAmountButton document={latest} context={context} onRead={onRead} /> : null}
     </div>
     <p className="desk-series-links"><Link to={seriesLink(series.id)}>Coverage periods</Link> · <Link to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></p>
@@ -91,7 +91,7 @@ function LedgerCells({ series, occurrences, context, onRead }: { series: Documen
       const state = periodState(item);
       const documentId = periodDocumentId(item);
       const document = documentId != null ? context.documents.get(documentId) : undefined;
-      const directive = directiveFor(series, item, context);
+      const directive = directiveFor(series, item);
       return <li key={item.id} className={`desk-cell ${state.tone}${state.possible ? ' candidate' : ''}`}>
         <div className="desk-ledge">
           {documentId != null && !state.possible ? <BillFlag documentId={documentId} context={context} /> : null}
@@ -139,7 +139,7 @@ export default function SeriesDesk({ source, series, occurrences, coverageError,
       {series.map((item) => {
         const own = occurrences.filter((occurrence) => occurrence.series_id === item.id);
         const copy = <SeriesCopy source={source} series={item} occurrences={own} coverageError={coverageError} coverageLoading={coverageLoading} context={context} />;
-        const ready = recentPeriods(own, PERIOD_COUNT).reverse().find((occurrence) => directiveFor(item, occurrence, context));
+        const ready = recentPeriods(own, PERIOD_COUNT).reverse().find((occurrence) => directiveFor(item, occurrence));
         return view === 'desk' ? <article className="desk-stack-item" key={item.id}>
           <Stack series={item} context={context} documentsLoading={documentsLoading} documentsError={documentsError} />
           {copy}
