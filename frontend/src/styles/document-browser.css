@@ -279,16 +279,11 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
 .series-document-browser-selection strong { font-variant-numeric: tabular-nums; }
 .series-document-browser-selection > span { color: var(--text-muted); }
 .series-document-browser-selection > :last-child { margin-left: auto; }
-.series-document-browser-list { display: grid; }
-.series-document-browser-row { display: grid; grid-template-columns: 1.5rem 4.5rem minmax(0, 1fr) auto; gap: .75rem; align-items: start; padding: .8rem 1rem; border-bottom: 1px solid var(--border); }
-.series-document-browser-check { display: grid; place-items: center; min-height: 4rem; }
-.series-document-browser-thumb { width: 4.5rem; height: 5.5rem; display: grid; place-items: center; padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--muted-bg); color: var(--text-muted); cursor: pointer; }
-.series-document-browser-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top center; }
-.series-document-browser-thumb.unavailable { cursor: default; }
-.series-document-browser-content { min-width: 0; display: grid; gap: .3rem; overflow-wrap: anywhere; }
-.series-document-browser-content > strong { font-size: .875rem; }
+.series-document-browser-list { padding: .75rem 1rem; }
+.series-document-browser-list .browser-document-body { overflow-wrap: anywhere; }
+.series-document-browser-list .browser-document-body > strong { font-size: .875rem; }
 .series-document-browser-meta, .series-document-browser-status, .series-document-browser-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .7rem; }
-.series-document-browser-meta, .series-document-browser-content small, .series-document-browser-evidence, .series-document-browser-owner { color: var(--text-muted); font-size: .75rem; line-height: 1.45; }
+.series-document-browser-meta, .series-document-browser-list small, .series-document-browser-evidence, .series-document-browser-owner { color: var(--text-muted); font-size: .75rem; line-height: 1.45; }
 .series-document-browser-tags { display: flex; flex-wrap: wrap; }
 .series-document-browser-status { margin-top: .2rem; }
 .series-document-browser-status .coverage-status { font-size: .75rem; }
@@ -300,6 +295,15 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
 .series-document-browser-empty { padding: 2rem 1rem; color: var(--text-muted); text-align: center; }
 .series-document-browser-footer { border-top: 1px solid var(--border); }
 .series-document-browser-footer .browser-pagination { margin: 0; }
+.series-document-browser > .browser-pagination { padding: .65rem 1rem; margin: 0; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.series-document-browser .browser-pagination button[aria-current="page"] { border-color: var(--accent); background: var(--accent-bg); color: var(--text); }
+.series-document-assignment-details { font-size: .875rem; line-height: 1.45; }
+.series-document-assignment-details p { margin: .3rem 0; }
+.series-management-menu { z-index: 100; display: grid; gap: .3rem; padding: .5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); box-shadow: 0 6px 16px color-mix(in srgb, var(--text) 12%, transparent); }
+.series-management-menu .btn { justify-content: flex-start; }
+.series-tab-count { margin-left: .35rem; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.series-editor > .series-selection-form { margin-block: .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); }
+.series-editor > .series-selection-form:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .series-document-browser-note { margin: 0; padding: .75rem 1rem; border-top: 1px solid var(--border); }
 .series-detail-tabs { display: flex; gap: .35rem; margin: 1rem 0; padding: .3rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-hover); }
 .series-detail-tabs [role="tab"] { flex: 0 0 auto; min-height: 2.5rem; padding: .55rem .8rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-weight: 650; cursor: pointer; }
@@ -378,8 +382,8 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
   .series-document-browser-filters, .series-document-browser-toolbar { align-items: stretch; flex-direction: column; }
   .series-document-browser-filters label, .series-document-browser-toolbar > label, .series-document-browser-toolbar .browser-label { width: 100%; }
   .series-document-browser-toolbar .browser-label { flex: 0 1 auto; }
-  .series-document-browser-row { grid-template-columns: 1.25rem 3.5rem minmax(0, 1fr); gap: .55rem; padding: .75rem; }
-  .series-document-browser-thumb { width: 3.5rem; height: 4.5rem; }
+  .series-document-browser-list.list .browser-document { grid-template-columns: 24px 64px minmax(0, 1fr); }
+  .series-document-browser-list.list .browser-thumbnail { height: 80px; }
   .series-document-browser-actions, .series-document-browser-owner-disabled { grid-column: 2 / -1; justify-content: flex-start; }
   .series-document-browser-selection > :last-child { margin-left: 0; }
   .series-document-browser-footer { align-items: flex-start; flex-direction: column; }
