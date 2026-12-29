@@ -2052,7 +2052,7 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
                 ("2026-H2", date(2026, 11, 5)),
             ],
         ),
-        ("annual", 1, [("2026", date(2026, 1, 5)), ("2027", date(2027, 1, 5))]),
+        ("annual", 1, [("2025", date(2026, 1, 5)), ("2026", date(2027, 1, 5))]),
         ("annual", 12, [("2025", date(2025, 12, 5)), ("2026", date(2026, 12, 5))]),
     ],
 )

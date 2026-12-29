@@ -28,6 +28,7 @@ import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { SeriesReviewContext, useSeriesReview } from './document-workspace/seriesReview';
 import SeriesPeriodReview from './document-workspace/SeriesPeriodReview';
+import { anchoredSuggestionFrequency } from '../lib/documentDatePeriod';
 import DocumentComparisonDialog from './document-workspace/DocumentComparisonDialog';
 import { Button, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
@@ -1624,7 +1625,7 @@ export default function DocumentRelationshipsPanel({
                 {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
                   documentDate={document.document_date || document.created} seriesId={currentSeries.id}
                   priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
-                  quarterlyDateSuggestion={currentSeries.schedule?.cadence?.frequency === 'quarterly' && !!currentSeries.schedule.cadence.anchor && !currentSeries.schedule.calendar_rule && !currentSeries.schedule_review_required}
+                  dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
                 {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
                   <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
@@ -1674,7 +1675,7 @@ export default function DocumentRelationshipsPanel({
                 <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
                   documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
                   priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
-                  quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
+                  dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
               </div>;
             }) : null}

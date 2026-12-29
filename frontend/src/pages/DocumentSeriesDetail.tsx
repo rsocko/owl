@@ -17,7 +17,7 @@ import DocumentBrowser from '../components/DocumentBrowser';
 import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { api, ApiError, endpoints } from '../lib/api';
-import { documentDatePeriod } from '../lib/documentDatePeriod';
+import { anchoredSuggestionFrequency, documentDatePeriod } from '../lib/documentDatePeriod';
 import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
@@ -48,10 +48,17 @@ function withLatestMembership(saved: DocumentSeries, current: DocumentSeries | n
     : saved;
 }
 
-function coverageWindow(offset: number) {
+function hasYearlyPeriods(schedule?: SeriesSchedule | null) {
+  const rule = schedule?.calendar_rule?.rule_type;
+  return schedule?.cadence?.frequency === 'annual' || rule === 'annual_month' || rule === 'tax_year';
+}
+
+// Yearly schedules page three calendar years (the API maximum); others page half-years.
+function coverageWindow(offset: number, yearly = false) {
   const now = new Date();
-  const first = new Date(now.getFullYear(), Math.floor(now.getMonth() / 6) * 6 + offset * 6, 1);
-  const last = new Date(first.getFullYear(), first.getMonth() + 6, 0);
+  const first = yearly ? new Date(now.getFullYear() - 2 + offset * 3, 0, 1)
+    : new Date(now.getFullYear(), Math.floor(now.getMonth() / 6) * 6 + offset * 6, 1);
+  const last = new Date(first.getFullYear(), first.getMonth() + (yearly ? 36 : 6), 0);
   const formatLocalDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
   return { today: formatLocalDate(now), start: formatLocalDate(first), end: formatLocalDate(last) };
 }
@@ -74,10 +81,11 @@ async function fetchSeriesCoveredDateStatus(seriesId: string, documentIds: numbe
     .map((item) => [item.document_id, item])) as Record<number, SeriesCoveredDateStatusItem>;
 }
 
-function periodWindowOffset(dueStart: string) {
+function periodWindowOffset(dueStart: string, yearly = false) {
   const year = Number(dueStart.slice(0, 4));
   const month = Number(dueStart.slice(5, 7)) - 1;
   const now = new Date();
+  if (yearly) return Math.ceil((year - now.getFullYear()) / 3) || 0;
   const currentWindowMonth = Math.floor(now.getMonth() / 6) * 6;
   const currentWindowIndex = now.getFullYear() * 12 + currentWindowMonth;
   return Math.floor((year * 12 + month - currentWindowIndex) / 6);
@@ -136,7 +144,7 @@ function periodMonth(periodKey: string) {
 function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries, evidence?: PeriodEvidence | null): { month: string; source: 'covered dates' | 'document date' } | null {
   const cadence = series.schedule?.cadence;
   if (series.migration_review_required || series.schedule_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none'
-      || (cadence?.frequency !== 'monthly' && (cadence?.frequency !== 'quarterly' || !cadence.anchor || series.schedule.calendar_rule))
+      || !cadence || (cadence.frequency !== 'monthly' && !anchoredSuggestionFrequency(series.schedule))
       || assignment.legacy_period || assignment.confirmed.length || assignment.candidates.length || assignment.pending.length) return null;
   const candidate = evidence && evidence.stale === false && evidence.status === 'conclusive' ? evidence.candidates[0] : null;
   const covered = candidate?.start_date && candidate.end_date
@@ -414,14 +422,14 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, quarterlyDateSuggestion, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
   correspondentId: number;
   period?: { id: string; key: string };
   suggestion: { month: string; source: 'covered dates' | 'document date' } | null;
-  quarterlyDateSuggestion: boolean;
+  dateSuggestionFrequency: 'quarterly' | 'annual' | null;
   priorMonthOnFirst: boolean;
   dismissedPeriods: string[];
   onEvidence: (results: Record<number, PeriodEvidence | null>) => void;
@@ -451,7 +459,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, cor
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
         showDateSuggestion={Boolean(initialSuggestion)} suggestedPeriodKey={initialSuggestion?.month ?? null} suggestionSource={initialSuggestion?.source}
-        quarterlyDateSuggestion={quarterlyDateSuggestion} priorMonthOnFirst={priorMonthOnFirst} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+        dateSuggestionFrequency={dateSuggestionFrequency} priorMonthOnFirst={priorMonthOnFirst} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
       {sourceDocument.correspondent_id === undefined || sourceDocument.correspondent_id === correspondentId
         ? <SeriesCoveredDateAnalysis correspondentId={correspondentId}
           selected={[sourceDocument.id]} documents={documents} onEvidence={onEvidence} />
@@ -730,8 +738,8 @@ export default function DocumentSeriesDetail() {
   const suggestionCadence = series?.schedule?.cadence;
   const canSuggestPeriods = !series?.migration_review_required && !series?.schedule_review_required
     && series?.schedule?.status === 'confirmed' && series.schedule.monitoring_mode !== 'none'
-    && (suggestionCadence?.frequency === 'monthly'
-      || suggestionCadence?.frequency === 'quarterly' && suggestionCadence.anchor && !series.schedule.calendar_rule);
+    && (suggestionCadence?.frequency === 'monthly' || anchoredSuggestionFrequency(series.schedule) !== null);
+  const yearlyPeriods = series?.id === seriesId && hasYearlyPeriods(series.schedule);
   const missingSuggestionIdsKey = JSON.stringify((canSuggestPeriods ? assignments ?? [] : [])
     .filter((item) => item.is_member && seriesMemberIdSet.has(item.document_id) && !item.legacy_period
       && !item.confirmed.length && !item.candidates.length && !item.pending.length
@@ -826,7 +834,7 @@ export default function DocumentSeriesDetail() {
   }, [searchParams, series?.id, openDocumentReview]);
   useEffect(() => {
     let active = true;
-    const { today, start, end } = coverageWindow(windowOffset);
+    const { today, start, end } = coverageWindow(windowOffset, yearlyPeriods);
     setPeriods(null);
     setPeriodsWindowOffset(null);
     setPeriodError(null);
@@ -843,7 +851,7 @@ export default function DocumentSeriesDetail() {
       }
     });
     return () => { active = false; };
-  }, [seriesId, periodRevision, windowOffset]);
+  }, [seriesId, periodRevision, windowOffset, yearlyPeriods]);
   useEffect(() => {
     let active = true;
     const { today } = coverageWindow(0);
@@ -869,7 +877,7 @@ export default function DocumentSeriesDetail() {
     setPeriodLinkLoading(true);
     if (series?.id !== seriesId) return () => { active = false; };
     const openPeriod = (dueStart: string) => {
-      const offset = periodWindowOffset(dueStart);
+      const offset = periodWindowOffset(dueStart, yearlyPeriods);
       setPendingPeriodJump({ periodKey: linkedPeriod, windowOffset: offset, initialOffset: offset, attempt: 0 });
       setWindowOffset(offset);
     };
@@ -913,7 +921,7 @@ export default function DocumentSeriesDetail() {
       }
     }
     return () => { active = false; };
-  }, [seriesId, series?.id, linkSchedule, linkedPeriod, linkedPeriodDate, linkedPeriodWindow, periodLinkRevision]);
+  }, [seriesId, series?.id, yearlyPeriods, linkSchedule, linkedPeriod, linkedPeriodDate, linkedPeriodWindow, periodLinkRevision]);
   useEffect(() => {
     if (!pendingPeriodJump || pendingPeriodJump.periodKey !== linkedPeriod || pendingPeriodJump.windowOffset !== windowOffset || periodsWindowOffset !== windowOffset || !periods || !series || activeTab !== 'coverage') return;
     const period = periods.find((item) => item.period_key === pendingPeriodJump.periodKey);
@@ -1105,7 +1113,7 @@ export default function DocumentSeriesDetail() {
       suggestedPeriodMembers.set(match.period_key, ids);
     }
   }
-  const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset);
+  const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset, yearlyPeriods);
   const missingSummary = (missingSummaryPeriods ?? [])
     .filter((period) => !series?.migration_review_required && period.state === 'missing')
     .sort((a, b) => a.due_start.localeCompare(b.due_start));
@@ -1571,7 +1579,7 @@ export default function DocumentSeriesDetail() {
                     <span id="series-missing-summary" className={firstMissingPeriod ? 'sr-only' : undefined}><b>{missingSummary.length}</b> missing {missingSummary.length === 1 ? 'period' : 'periods'} in the last three years</span>
                     {firstMissingPeriod ? <Button size="sm" aria-label={`Jump to oldest missing · ${firstMissingPeriod.period_key}`}
                       aria-describedby="series-missing-summary" title="Show the oldest missing period in the last three years" onClick={() => {
-                      const targetOffset = periodWindowOffset(firstMissingPeriod.due_start);
+                      const targetOffset = periodWindowOffset(firstMissingPeriod.due_start, yearlyPeriods);
                       setActiveTab('coverage');
                       setPeriodFilter('missing');
                       setPendingMissingJump({ periodId: firstMissingPeriod.id, windowOffset: targetOffset });
@@ -1968,7 +1976,7 @@ export default function DocumentSeriesDetail() {
         onChanged={(notice) => { setDetailPeriod(null); setToast(notice); setPeriodRevision((value) => value + 1); }} /> : null}
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={detailDocuments} seriesId={seriesId}
         correspondentId={series.source_correspondent_id} period={reviewDocument.period}
-        quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
+        dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
         priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
         suggestion={dateSuggestions.find((item) => item.document.id === reviewDocument.document.id) ?? null}
         dismissedPeriods={assignments?.find((assignment) => assignment.document_id === reviewDocument.document.id)?.dismissed_period_suggestions ?? []}
