@@ -393,9 +393,12 @@ immediately; other settings remain drafts until saved.
 Correspondent categories remain OWL-owned text, with an optional link to a
 Paperless tag. Configure the available tag choices under **Settings →
 Documents & automation → Correspondent categories**; an empty curated list
-offers all Paperless tags. In correspondent settings, choose a tag explicitly
-or use **Create and link tag** to create one in Paperless. OWL never creates a
-tag silently. During document review, a linked tag is a suggestion only; apply
+offers all Paperless tags. In correspondent settings, select an existing tag
+in the category field to link it, or enter a category without creating a tag.
+For a new category, **Create in Paperless** creates the tag immediately; save
+settings to keep the link. Changing the category removes the previous link
+unless the new category matches another tag. OWL never creates a tag silently.
+During document review, a linked tag is a suggestion only; apply
 it explicitly to add it alongside existing tags. OWL does not automatically
 tag documents, remove tags, or backfill existing documents. Renaming or
 deleting a linked Paperless tag does not erase the OWL category text.
