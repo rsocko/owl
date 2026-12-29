@@ -205,6 +205,127 @@ def test_comparison_auto_analysis_defaults_off(monkeypatch):
     assert asyncio.run(duplicates.get_comparison_settings()) == {"auto_analyze": False}
 
 
+def test_manual_comparison_value_saves_without_analysis_and_checks_revision(monkeypatch):
+    client = SimpleNamespace(
+        get_document=AsyncMock(return_value={"modified": "rev", "created": "2026-01-01"}),
+        update_document=AsyncMock(),
+        get_document_preview=AsyncMock(),
+        aclose=AsyncMock(),
+    )
+    corrections = []
+    monkeypatch.setattr(duplicates, "make_paperless_client", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr(duplicates, "init_triage_db", lambda: None)
+    monkeypatch.setattr(
+        duplicates, "create_extraction_correction", lambda **kwargs: corrections.append(kwargs)
+    )
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(hub_settings=SimpleNamespace(write_to_paperless=True))
+        )
+    )
+    body = duplicates.SaveComparisonValuesRequest(
+        first_id=1,
+        second_id=2,
+        changes=[
+            {
+                "document_id": 1,
+                "field_name": "document_date",
+                "replace": True,
+                "value": "2026-02-02",
+            }
+        ],
+        expected_modified={1: "rev"},
+    )
+    result = asyncio.run(duplicates.save_comparison_values(request, body))
+    assert result["results"][0]["status"] == "saved"
+    client.update_document.assert_awaited_once_with(
+        1, {"created": "2026-02-02"}, expected_modified="rev"
+    )
+    client.get_document_preview.assert_not_awaited()
+    assert corrections[0]["corrected_value"] == "2026-02-02"
+
+    client.get_document.return_value["modified"] = "newer"
+    with pytest.raises(duplicates.HTTPException) as error:
+        asyncio.run(duplicates.save_comparison_values(request, body))
+    assert error.value.status_code == 409
+    assert client.update_document.await_count == 1
+
+
+def test_manual_account_and_amount_save_with_unedited_analysis_value(monkeypatch):
+    schema = SimpleNamespace(field=lambda _key: SimpleNamespace(canonical_id=8))
+    client = SimpleNamespace(
+        get_document=AsyncMock(return_value={"modified": "rev", "custom_fields": []}),
+        update_custom_fields_verified=AsyncMock(return_value={"modified": "rev2"}),
+    )
+    corrections = []
+    monkeypatch.setattr(
+        duplicates,
+        "PaperlessMetadataResolver",
+        lambda _client: SimpleNamespace(resolve=AsyncMock(return_value=schema)),
+    )
+    monkeypatch.setattr(
+        duplicates,
+        "resolve_metadata_value",
+        lambda *_args: SimpleNamespace(value=None),
+    )
+    monkeypatch.setattr(
+        duplicates,
+        "build_account_identifier_update",
+        lambda value, *_args: (
+            {"id": 7, "value": value},
+            SimpleNamespace(display_value="ending 5678"),
+        ),
+    )
+    monkeypatch.setattr(
+        duplicates,
+        "build_metadata_update",
+        lambda key, value, _schema: {
+            "id": 8 if key.value == "document_amount" else 9,
+            "value": str(value),
+        },
+    )
+    monkeypatch.setattr(
+        duplicates, "create_extraction_correction", lambda **kwargs: corrections.append(kwargs)
+    )
+    monkeypatch.setattr(duplicates, "has_correction_for_field", lambda *_args: False)
+    changes = [
+        duplicates.ComparisonValueChange(
+            document_id=1, field_name="account_identifier", value="12345678", replace=True
+        ),
+        duplicates.ComparisonValueChange(
+            document_id=1, field_name="document_amount", value="$15.00", replace=True
+        ),
+        duplicates.ComparisonValueChange(document_id=1, field_name="invoice_number"),
+    ]
+    results = asyncio.run(
+        duplicates._save_document_values(client, 1, {"invoice_number": "INV-1"}, changes, "rev")
+    )
+    assert [item["status"] for item in results] == ["saved", "saved", "saved"]
+    client.update_custom_fields_verified.assert_awaited_once_with(
+        1,
+        [{"id": 7, "value": "12345678"}, {"id": 8, "value": "15.00"}, {"id": 9, "value": "INV-1"}],
+        numeric_field_ids={8},
+        expected_modified="rev",
+    )
+    assert corrections[0]["corrected_value"] == "ending 5678"
+    assert "12345678" not in str(corrections)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("document_amount", "nan"),
+        ("document_amount", "abc"),
+        ("document_date", "2026-02-30"),
+        ("document_due_date", "not a date"),
+        ("invoice_number", "  "),
+    ],
+)
+def test_comparison_manual_values_reject_invalid_input(field, value):
+    with pytest.raises(comparison.ValidationError):
+        duplicates.ComparisonValueChange(document_id=1, field_name=field, value=value)
+
+
 def test_comparison_auto_analysis_setting_can_be_enabled(monkeypatch):
     stored = {}
     monkeypatch.setattr(duplicates, "set_triage_setting", stored.__setitem__)
