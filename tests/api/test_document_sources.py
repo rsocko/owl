@@ -1190,8 +1190,15 @@ def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_pape
     assert [item["id"] for item in client.get("/api/series").json()] == [original["id"]]
 
 
+@pytest.mark.parametrize(
+    ("disposition", "clear_field"),
+    [
+        ("no_series_expected", "clear_no_series_expected"),
+        ("historical_only", "clear_historical_only"),
+    ],
+)
 def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
-    client, app, mock_paperless, tmp_path
+    client, app, mock_paperless, tmp_path, disposition, clear_field
 ) -> None:
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
@@ -1281,24 +1288,22 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
     assert client.post("/api/sources/42/reopen", json={"reason": "manual"}).status_code == 200
     assert eligible() == [True, True]
     assert (
-        client.put(
-            "/api/sources/42/disposition", json={"disposition": "no_series_expected"}
-        ).status_code
+        client.put("/api/sources/42/disposition", json={"disposition": disposition}).status_code
         == 200
     )
     assert eligible() == [False, False]
     assert set(coverage_states().values()) == {"unmonitored"}
     rejected = client.post(
         "/api/sources/42/reopen",
-        json={"reason": "new_document", "clear_no_series_expected": True},
+        json={"reason": "new_document", clear_field: True},
     )
     assert rejected.status_code == 422
-    assert client.get("/api/sources/42").json()["disposition"] == "no_series_expected"
+    assert client.get("/api/sources/42").json()["disposition"] == disposition
     reopened = client.post(
         "/api/sources/42/reopen",
         json={
             "reason": "manual",
-            "clear_no_series_expected": True,
+            clear_field: True,
         },
     )
     assert reopened.json()["disposition"] is None
@@ -1320,6 +1325,35 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
         is False
     )
     assert eligible() == [False, False]
+
+
+def test_historical_only_without_series_can_be_reopened_and_cleared(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Closed account"}]
+    client.post("/api/sources/sync")
+    saved = client.put(
+        "/api/sources/42/disposition",
+        json={"disposition": "historical_only", "notes": "Account closed"},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["notes"] == "Account closed"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    reopened = client.post("/api/sources/42/reopen", json={"reason": "new_document"})
+    assert reopened.json()["review_state"] == "needs_review"
+    assert reopened.json()["disposition"] == "historical_only"
+    rejected = client.post(
+        "/api/sources/42/reopen",
+        json={"reason": "manual", "clear_no_series_expected": True},
+    )
+    assert rejected.status_code == 409
+    cleared = client.post(
+        "/api/sources/42/reopen", json={"reason": "manual", "clear_historical_only": True}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["disposition"] is None
+    assert cleared.json()["notes"] == "Account closed"
 
 
 def test_source_decision_rejects_stale_preview_without_changing_disposition(

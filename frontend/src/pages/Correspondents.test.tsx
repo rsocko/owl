@@ -112,6 +112,15 @@ describe('Correspondents', () => {
     });
   });
 
+  it('offers historical correspondents in their own filter', async () => {
+    mocks.list.mockResolvedValue([...sources, { ...sources[1], correspondent_id: 3, current_name: 'Closed Bank', disposition: 'historical_only' }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+    expect(screen.queryByRole('link', { name: 'Closed Bank' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'historical_only' } });
+    expect(screen.getByRole('link', { name: 'Closed Bank' })).toBeInTheDocument();
+  });
+
   it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
     render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
 

@@ -84,7 +84,7 @@ OWL flags the profile as orphaned and requires an explicit relink or retirement 
 |---|---|
 | `correspondent_id` | Stable Paperless identity within a deployment |
 | `review_state` | Workflow state such as `needs_review` or `resolved`; not the durable source outcome |
-| `disposition` | `expectations_configured`, `no_series_expected`, `waiting_for_history`, or `ignored_retired` |
+| `disposition` | `expectations_configured`, `no_series_expected`, `historical_only`, `waiting_for_history`, or `ignored_retired` |
 | `aliases` | User-confirmed names used for matching external signals |
 | `notes` | User guidance that is not document metadata |
 | `profile_defaults` | Optional title and metadata defaults inherited by expectations |
@@ -98,6 +98,10 @@ fields merely to serialize correspondent configuration.
 date. It is not a durable disposition. Source-level `no_series_expected`
 applies to the Paperless correspondent as a whole and is distinct from an
 expectation-level `not_expected` decision for one specific candidate or signal.
+`historical_only` records that past documents may form a series but no further
+documents are expected from the correspondent. It needs no historical series to
+be created, stops active monitoring without deleting documents or schedules, and
+can be explicitly cleared when circumstances change.
 
 ### Document Expectation
 

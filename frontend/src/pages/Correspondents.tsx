@@ -122,7 +122,9 @@ export default function Correspondents({ attention = false }: { attention?: bool
       if (category === 'uncategorized' && source.category) return false;
       if (category.startsWith('category:') && source.category !== category.slice(9)) return false;
       if (show !== 'not_expected' && source.disposition === 'no_series_expected' && source.review_state !== 'needs_review') return false;
+      if (show !== 'historical_only' && source.disposition === 'historical_only' && source.review_state !== 'needs_review') return false;
       if (show === 'not_expected' && source.disposition !== 'no_series_expected') return false;
+      if (show === 'historical_only' && source.disposition !== 'historical_only') return false;
       if (show === 'review' && source.review_state !== 'needs_review') return false;
       if (show === 'monitored' && !sourceSeries.some((item) => scheduleMonitoringEligible(source, item))) return false;
       const needsSetup = sourceSeries.some(needsScheduleReview);
@@ -233,7 +235,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
         <label>Sort by<select value={sort} onChange={(event) => setFilter('sort', event.target.value)}><option value="activity">Latest evidence recorded</option><option value="name">Name</option></select></label>
         <label>Group by<select value={group} onChange={(event) => setFilter('group', event.target.value)}><option value="none">No grouping</option><option value="category">Category</option><option value="review">Review state</option></select></label>
         <label>Category<select value={category} onChange={(event) => setFilter('category', event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((value) => <option key={value} value={`category:${value}`}>{value === 'Uncategorized' ? 'Uncategorized (category)' : value}</option>)}</select></label>
-        <label>Show correspondents<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
+        <label>Show correspondents<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option><option value="historical_only">Historical only</option></select></label>
         <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setFilter('activityDate', event.target.value)} aria-describedby="directory-evidence-scope" /></label>
       </div>
       <p id="directory-evidence-scope" className="correspondents-hint">Categories are stored in OWL only. Sorting and the date filter use when source evidence was recorded, not the newest document date. Series membership changes, relationship changes and scheduled revisits can also update it; missing counts do not affect the sort. Coverage uses the last 12 months and the current evaluation.</p>
@@ -255,6 +257,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
           <label>Change expectations<select value={bulkExpectation} disabled={bulkBusy} onChange={(event) => setBulkExpectation(event.target.value)}>
             <option value="">Keep expectations unchanged</option>
             <option value="no_series_expected">No series expected</option>
+            <option value="historical_only">Historical only — no future series expected</option>
             <option value="waiting_for_history">Waiting for more history</option>
             <option value="expectations_configured">Expectations configured</option>
           </select></label>

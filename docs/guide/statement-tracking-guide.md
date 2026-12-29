@@ -379,6 +379,14 @@ does not change the correspondent's overall disposition or delete any series or
 schedules. A correspondent-wide **No series expected** decision separately
 suppresses account setup prompts for that correspondent.
 
+For a closed account or another correspondent whose past documents may form a
+series but from which nothing further is expected, choose **Historical only —
+no future series expected** in correspondent settings. You do not need to
+create a historical series. Existing documents and schedules remain intact,
+but monitoring stops. You can add a review note and later clear the decision;
+monitoring stays off until explicitly configured. Find reviewed historical
+correspondents using the **Historical only** directory filter.
+
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change
