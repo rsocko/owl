@@ -448,7 +448,8 @@ export default function DocumentDetailsFields({
   const [addedFields, setAddedFields] = useState<string[]>([]);
   const [check, setCheck] = useState<MetadataCheck>('both');
   useEffect(() => { setAddedFields([]); }, [core.document.id]);
-  const fields = [...(core.document.review_fields || []), ...additionalFields];
+  const fields = [...(core.document.review_fields || []), ...additionalFields]
+    .filter((field) => field.name.trim().toLowerCase() !== 'action status');
   const currencyField = fields.find((field) => ['currency', 'currency code'].includes(field.name.trim().toLowerCase()));
   const currencyValue = currencyField ? metadata.customFields[String(currencyField.field)] : '';
   const documentCurrency = currencyField?.data_type === 'select'
