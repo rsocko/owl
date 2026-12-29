@@ -87,6 +87,7 @@ export interface ComparisonPageValues {
 export interface ComparisonAnalysis {
   result: {
     assessment: 'possibly_same' | 'different' | 'uncertain';
+    duplicate_confidence?: number | null;
     explanation: string;
     first: ComparisonPageValues;
     second: ComparisonPageValues;

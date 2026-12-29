@@ -807,11 +807,6 @@ export default function DocumentActionsPanel({
               </div>
             )}
           />
-          {triageMode && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
-            <Button variant="primary" disabled={busy || dirty} onClick={() => void onStatus(selectedAction, 'completed')}>
-              Mark action done
-            </Button>
-          ) : null}
           {normalizeDocumentActionType(selectedAction.action_type) !== 'PAY' && duplicateEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
             <section className="payment-check-card" aria-label="Possible duplicate evidence">
               <div className="payment-check-heading">

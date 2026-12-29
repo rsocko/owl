@@ -210,6 +210,9 @@ search, sorting, period-review, title-review, and availability filters, then
 select a page or keep a selection while moving between pages and filters.
 Counts describe the full matching set. Adding a member does not assign a
 covered period or confirm a match.
+In **Series documents** and **Add from correspondent**, use **Compare
+selected** with at least two selected IDs to compare them side by side. With
+more than two selected, choose either side in the comparison.
 Document pages load on demand rather than preloading the entire series.
 Paperless lookups are restricted to member IDs in bounded batches, not a scan
 of every document in the deployment. Coverage loads only the metadata needed
@@ -459,11 +462,12 @@ links each created series to the selected account. This account describes the
 documents and is separate from the **Paid From** funding account in series
 settings.
 
-The correspondent workspace shows up to three associated relationships initially;
-use **Show all** to expand the list. **Add accounts** finds Tyrion accounts and
-lets you associate multiple unreviewed accounts without creating a series or
-schedule. Accounts already assigned to another correspondent show its name and
-must be changed through relationship review: a signal has only one correspondent.
+The correspondent workspace shows all associated relationships. **Add account
+relationships** finds Tyrion accounts, showing accounts without a Paperless
+correspondent first, and lets you associate multiple unreviewed accounts without
+creating a series or schedule. Accounts already assigned to another correspondent
+show its name and must be changed through relationship review: a signal has only
+one correspondent.
 
 Timing suggestions are advisory and are applied only when you choose **Use timing
 suggestion**. Suggested extra days include a seven-day minimum buffer, which you

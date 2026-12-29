@@ -9,6 +9,7 @@ import DeleteDocumentConfirmation from './DeleteDocumentConfirmation';
 import type { IntakeCore } from './documentDetailsModel';
 import DocumentPreviewPane from './DocumentPreviewPane';
 import PrimaryChoice, { type ComparisonPeriod } from './PrimaryChoice';
+import '../../styles/document-workspace-inbox.css';
 
 export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onDeleted, onClose }: {
   documentId: number;
@@ -243,7 +244,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
                 setPair(side === 0 ? [next, rightId] : [leftId, next]);
               }}>
               {allIds.map((option) => <option key={option} value={option} disabled={option === pair[1 - side]}>
-                #{option}{option === documentId ? ' (current)' : ''}{option === pair[1 - side] ? ' — shown on other side' : ''}
+                #{option}{option === documentId ? ` (${currentLabel.toLowerCase()})` : ''}{option === pair[1 - side] ? ' — shown on other side' : ''}
               </option>)}
             </select> : <h3>{heading(id)}</h3>}
             {pages?.status === 'ready' ? <span className="text-muted">{pages.count} {pages.count === 1 ? 'page' : 'pages'}</span> : null}

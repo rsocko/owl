@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, Landmark, ReceiptText, Settings2 } from 'lucide-react';
+import { CalendarDays, Landmark, ReceiptText, Settings2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { SourceDocumentInspector, SourceDocumentList } from '../components/SourceDocumentEvidence';
@@ -16,6 +16,7 @@ import type { DeskContext } from '../components/correspondent-desk/DocumentMarks
 import { isOpenBill, isReceipt, money, statementDirective } from '../components/correspondent-desk/model';
 import CorrespondentPayeeSuggestions from '../components/CorrespondentPayeeSuggestions';
 import CorrespondentAccountPicker from '../components/CorrespondentAccountPicker';
+import tyrionMark from '../assets/tyrion-mark.svg';
 import CorrespondentAttentionList, { type AttentionItem } from '../components/CorrespondentAttentionList';
 import AsyncKpiValue from '../components/AsyncKpiValue';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -105,7 +106,6 @@ export default function CorrespondentWorkspace() {
   const [activityState, setActivityState] = useState<{ sourceId: number; activity: Activity | null; error: string | null } | null>(null);
   const [signalsState, setSignalsState] = useState<{ sourceId: number; signals: ExternalSignal[] | null; error: string | null } | null>(null);
   const [signalsRevision, setSignalsRevision] = useState(0);
-  const [showAllRelationships, setShowAllRelationships] = useState(false);
   const [accountPickerOpen, setAccountPickerOpen] = useState(false);
   const [accountPickerVisited, setAccountPickerVisited] = useState(false);
   const [analysisState, setAnalysisState] = useState<{ sourceId: number; result: SeriesAnalysisResult | null; error: string | null } | null>(null);
@@ -133,7 +133,6 @@ export default function CorrespondentWorkspace() {
 
   useEffect(() => {
     setLooseFilter('all');
-    setShowAllRelationships(false);
     setAccountPickerOpen(false);
     setAccountPickerVisited(false);
     setFocus(null);
@@ -551,10 +550,10 @@ export default function CorrespondentWorkspace() {
             </dl>
           </section>
           <section className="correspondent-activity" aria-label="Tyrion relationships" id="correspondent-relationships">
-            <h2>Tyrion relationships</h2>
+            <h2 className="correspondent-tyrion-heading"><img src={tyrionMark} alt="" /> Tyrion relationships</h2>
             <p className="correspondent-relationship-context">Accounts and obligations associated with this correspondent</p>
             {currentSignals?.error ? <p role="alert">Relationships unavailable: {currentSignals.error} <Button onClick={() => setSignalsRevision((value) => value + 1)}>Retry relationships</Button></p> : !currentSignals?.signals ? <LoadingSkeleton label="Loading associated relationships…" rows={2} /> : currentSignals.signals.length ? <ul className="correspondent-relationships" role="list">
-              {(showAllRelationships ? currentSignals.signals : currentSignals.signals.slice(0, 3)).map((signal) => {
+              {currentSignals.signals.map((signal) => {
                 const { status, tone, context, linkedSeries, canStart } = relationshipContext(signal, source, series);
                 const label = relationshipLabel(signal);
                 const Icon = signal.kind === 'accountStatementCandidate' ? Landmark : ReceiptText;
@@ -574,16 +573,12 @@ export default function CorrespondentWorkspace() {
                 </li>;
               })}
             </ul> : <p>No associated Tyrion account or obligation was returned for this correspondent.</p>}
-            {(currentSignals?.signals?.length ?? 0) > 3 ? <Button size="sm" onClick={() => setShowAllRelationships((value) => !value)}>
-              {showAllRelationships ? 'Show fewer' : `Show all ${currentSignals?.signals?.length} relationships`}
-            </Button> : null}
-            {currentSignals?.signals?.length ? <p><Link className="correspondent-relationship-review-link" to={relationshipTarget(sourceId)}>Review relationships <ArrowRight size={14} aria-hidden="true" /></Link></p> : null}
             {currentSignals?.signals || accountPickerVisited ? <details className="correspondent-account-disclosure" open={accountPickerOpen} onToggle={(event) => {
               const open = event.currentTarget.open;
               setAccountPickerOpen(open);
               if (open) setAccountPickerVisited(true);
             }}>
-              <summary>Add accounts</summary>
+              <summary>Add account relationships</summary>
               {accountPickerVisited ? <CorrespondentAccountPicker key={sourceId} sourceId={sourceId} sources={data?.sources ?? []} onAdded={() => setSignalsRevision((value) => value + 1)} /> : null}
             </details> : null}
             <CorrespondentPayeeSuggestions key={sourceId} correspondentId={sourceId} />

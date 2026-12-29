@@ -25,7 +25,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 const analysis = {
-  result: { assessment: 'possibly_same', explanation: 'Similar visible pages.', first: { amount: '10', date: null, description: 'Statement' }, second: { amount: '10', date: null, description: 'Statement' } },
+  result: { assessment: 'possibly_same', duplicate_confidence: 0.83, explanation: 'Similar visible pages.', first: { amount: '10', date: null, description: 'Statement' }, second: { amount: '10', date: null, description: 'Statement' } },
   page_counts: [4, 3], page_limit: 3, analyzed_at: '2026-10-11T12:00:00Z', corrected_fields: { first: [], second: [] },
 };
 
@@ -129,12 +129,26 @@ it('runs manual AI comparison and describes bounded results', async () => {
   expect(analyze).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Analyze with AI' }));
   expect(await screen.findByText('Likely duplicate')).toBeInTheDocument();
+  expect(screen.getByText('AI duplicate confidence: 83%')).toBeInTheDocument();
   expect(screen.getByText(/first 3 pages/)).toBeInTheDocument();
   expect(screen.queryByText('Similar visible pages.')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Why?' }));
   expect(screen.getByText('Similar visible pages.')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Re-run' }));
   expect(analyze).toHaveBeenLastCalledWith(1, 2, expect.any(AbortSignal), true);
+});
+
+it('shows unavailable confidence for a likely duplicate when the model did not provide it', async () => {
+  saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, duplicate_confidence: null } } });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  expect(await screen.findByText('AI duplicate confidence unavailable')).toBeInTheDocument();
+});
+
+it('does not show duplicate confidence for a different-document verdict', async () => {
+  saved.mockResolvedValue({ analysis: { ...analysis, result: { ...analysis.result, assessment: 'different' } } });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  expect(await screen.findByText('Documents appear different')).toBeInTheDocument();
+  expect(screen.queryByText(/AI duplicate confidence/)).not.toBeInTheDocument();
 });
 
 it('automatically analyzes only when enabled, and can stop waiting', async () => {
