@@ -470,9 +470,7 @@ def get_ocr_review_states(
             .filter(
                 TriageQueueItem.item_type == "ocr_quality_review",
                 TriageQueueItem.target_type == "document",
-                TriageQueueItem.target_id.in_(
-                    [str(document_id) for document_id in assessment_ids]
-                ),
+                TriageQueueItem.target_id.in_([str(document_id) for document_id in assessment_ids]),
             )
             .order_by(TriageQueueItem.created_at.desc())
             .all()

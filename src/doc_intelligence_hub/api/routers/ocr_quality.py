@@ -672,9 +672,9 @@ async def get_document(document_id: int) -> dict[str, Any]:
                 "message": f"No OCR quality assessment for document {document_id}",
             },
         )
-    review_state = get_ocr_review_states(
-        {document_id: detail["assessment_id"]}
-    ).get(document_id, {"review_item_id": None, "review_cleared": False})
+    review_state = get_ocr_review_states({document_id: detail["assessment_id"]}).get(
+        document_id, {"review_item_id": None, "review_cleared": False}
+    )
     return {**detail, **review_state}
 
 

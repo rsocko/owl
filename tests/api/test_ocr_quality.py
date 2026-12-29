@@ -161,9 +161,9 @@ def test_indicators_reflect_acknowledged_ocr_review(client, ocr_quality_db):
         metadata={"assessment_id": assessment_id},
     )
 
-    pending = client.post(
-        "/api/ocr-quality/indicators", json={"document_ids": [777]}
-    ).json()["assessments"][0]
+    pending = client.post("/api/ocr-quality/indicators", json={"document_ids": [777]}).json()[
+        "assessments"
+    ][0]
     assert pending["review_item_id"] == item["id"]
     assert pending["review_cleared"] is False
 
@@ -172,9 +172,9 @@ def test_indicators_reflect_acknowledged_ocr_review(client, ocr_quality_db):
     )
     assert resolved.status_code == 200
 
-    reviewed = client.post(
-        "/api/ocr-quality/indicators", json={"document_ids": [777]}
-    ).json()["assessments"][0]
+    reviewed = client.post("/api/ocr-quality/indicators", json={"document_ids": [777]}).json()[
+        "assessments"
+    ][0]
     assert reviewed["review_item_id"] is None
     assert reviewed["review_cleared"] is True
 
