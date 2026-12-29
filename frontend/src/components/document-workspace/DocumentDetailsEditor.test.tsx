@@ -7,7 +7,7 @@ import { CheckExtractionFailure } from '../../lib/checkExtraction';
 
 vi.mock('../../lib/api', () => ({
   endpoints: { intake: {
-    documentCore: vi.fn(), documentSuggestions: vi.fn(), extractCheck: vi.fn(),
+    documentCore: vi.fn(), documentSuggestions: vi.fn(), extractCheck: vi.fn(), savedCheckExtraction: vi.fn(),
     saveDocument: vi.fn(), createTaxonomy: vi.fn(), refresh: vi.fn(),
   } },
 }));
@@ -59,8 +59,30 @@ beforeEach(() => {
     suggestion_sources: {}, cached: false,
   });
   vi.mocked(endpoints.intake.extractCheck).mockResolvedValue(extraction);
+  vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValue({ result: null, stale: false });
   vi.mocked(endpoints.intake.saveDocument).mockResolvedValue({});
   vi.mocked(endpoints.intake.refresh).mockResolvedValue({ core });
+});
+
+it('restores saved batch suggestions and never applies stale results', async () => {
+  vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: extraction, stale: false });
+  const { unmount } = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+  expect(await screen.findByText('Showing saved batch check suggestions.')).toBeInTheDocument();
+  expect(screen.getByText('Example Clinic - Check #1596')).toBeInTheDocument();
+  unmount();
+  vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: null, stale: true });
+  render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+  expect(await screen.findByText(/Saved batch check suggestions are stale/)).toBeInTheDocument();
+  expect(screen.queryByText('Example Clinic - Check #1596')).not.toBeInTheDocument();
+});
+
+it('allows retrying a failed saved-suggestions lookup before extracting', async () => {
+  vi.mocked(endpoints.intake.savedCheckExtraction).mockRejectedValueOnce(new Error('Unavailable'));
+  render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+  expect(await screen.findByText(/Could not load saved batch check suggestions/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Extract check details' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry saved suggestions' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Extract check details' })).toBeEnabled());
 });
 
 describe('metadata re-check feedback', () => {
@@ -362,9 +384,15 @@ describe('taxonomy lookup keyboard support', () => {
   });
 });
 
+async function clickExtract() {
+  const button = await screen.findByRole('button', { name: 'Extract check details' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+}
+
 async function openAndExtract() {
   render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+  await clickExtract();
   expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
   expect(screen.getByText(/including any sensitive information/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Send first page to AI' }));
@@ -427,7 +455,7 @@ describe('check extraction in Details', () => {
 
   it('cancels without sending the image', async () => {
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+    await clickExtract();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
@@ -435,7 +463,7 @@ describe('check extraction in Details', () => {
 
   it('remembers the trusted route only after sending and skips later confirmations', async () => {
     const firstView = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+    await clickExtract();
     fireEvent.click(screen.getByLabelText("Don't show this warning again on this device"));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(window.localStorage.getItem('owl_check_extraction_trusted_route')).toBeNull();
@@ -448,7 +476,7 @@ describe('check extraction in Details', () => {
 
     firstView.unmount();
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+    await clickExtract();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2));
   });
@@ -489,7 +517,7 @@ describe('check extraction in Details', () => {
     const onDirtyChange = vi.fn();
     const onSaved = vi.fn();
     const view = render(<DocumentDetailsEditor documentId={42} onDirtyChange={onDirtyChange} onSaved={onSaved} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Extract check details' }));
+    await clickExtract();
     fireEvent.click(screen.getByRole('button', { name: 'Send first page to AI' }));
     await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalled());
     const signal = vi.mocked(endpoints.intake.extractCheck).mock.calls[0][3];

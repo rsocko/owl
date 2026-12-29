@@ -166,11 +166,38 @@ describe('Correspondent settings', () => {
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ current_name: 'Updated Bank' }));
   });
 
-  it('saves an existing tag link separately from the OWL category text', async () => {
+  it('links an existing Paperless tag selected as the category', async () => {
     renderSettings();
     await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
+    expect(screen.getByText('Linked Paperless tag: Medical.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Medical',
+      category_tag_id: 2,
+    })));
+    expect(mocks.createTag).not.toHaveBeenCalled();
+  });
+
+  it('saves a new category locally and removes its previous tag link by default', async () => {
+    renderSettings({ ...source, category: 'Medical', category_tag_id: 2 });
+    await edit();
     fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Health' } });
-    fireEvent.change(screen.getByLabelText('Linked Paperless tag'), { target: { value: '2' } });
+    expect(screen.getByRole('button', { name: 'Create in Paperless' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Health',
+      category_tag_id: null,
+    })));
+    expect(mocks.createTag).not.toHaveBeenCalled();
+  });
+
+  it('preserves a legacy category and tag link when editing other settings', async () => {
+    renderSettings({ ...source, category: 'Health', category_tag_id: 2 });
+    await edit();
+    expect(screen.getByText('Linked Paperless tag: Medical.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Website'), { target: { value: 'https://example.com' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
       category: 'Health',
@@ -178,11 +205,26 @@ describe('Correspondent settings', () => {
     })));
   });
 
+  it('preserves an unavailable link until the category is changed', async () => {
+    mocks.categoryTags.mockResolvedValue({ tag_ids: [], tags: [], available: false });
+    renderSettings({ ...source, category: 'Health', category_tag_id: 42 });
+    await edit();
+    expect(screen.getByText('Linked Paperless tag: #42 (unavailable).')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Utilities',
+      category_tag_id: null,
+    })));
+  });
+
   it('creates a Paperless tag only after explicit action and links it in the draft', async () => {
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('New Paperless tag name'), { target: { value: 'Utilities' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create and link tag' }));
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    expect(mocks.createTag).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Paperless' }));
     await waitFor(() => expect(mocks.createTag).toHaveBeenCalledWith('tag', 'Utilities'));
     expect(await screen.findByRole('status')).toHaveTextContent('created in Paperless and linked in this draft');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
@@ -190,6 +232,39 @@ describe('Correspondent settings', () => {
       category: 'Utilities',
       category_tag_id: 3,
     })));
+  });
+
+  it('does not silently link or create an ambiguous tag name', async () => {
+    mocks.categoryTags.mockResolvedValue({ tag_ids: [], tags: [{ id: 2, name: 'Medical' }, { id: 3, name: 'medical' }], available: true });
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
+    expect(screen.getByText(/Multiple Paperless tags have this name/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ category: 'Medical', category_tag_id: null })));
+    expect(mocks.createTag).not.toHaveBeenCalled();
+  });
+
+  it('keeps the category draft when Paperless tag creation fails', async () => {
+    mocks.createTag.mockRejectedValue(new Error('Paperless is offline'));
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create in Paperless' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not create Paperless tag: Paperless is offline');
+    expect(screen.getByLabelText('Category')).toHaveValue('Utilities');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ category: 'Utilities', category_tag_id: null })));
+  });
+
+  it('does not offer tag creation when Paperless writes are disabled', async () => {
+    mocks.read.mockResolvedValue({ ...paperless, writes_enabled: false });
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    expect(screen.getByRole('button', { name: 'Create in Paperless' })).toBeDisabled();
+    expect(mocks.createTag).not.toHaveBeenCalled();
   });
 
   it('preserves local success and requires a Paperless reload after an uncertain write', async () => {

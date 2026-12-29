@@ -361,6 +361,21 @@ A written check copy is evidence of issuance, not proof that the payment cleared
 After saving, use the existing payment-evidence workflow to review transaction
 matches.
 
+To analyze several documents, select them on the current Documents grid or list
+page and choose **Check image analysis**. Confirm sending each saved first page
+to the configured AI route. OWL warns about documents not classified as
+Check-Paid, but allows them because checks may be misclassified. At most two
+documents are analyzed at once; progress and errors are shown per document.
+Leaving the page cancels unfinished work.
+
+Completed batch suggestions are stored by OWL for later review in each
+document's Details tab. They are not applied automatically. If the source
+document changes, OWL marks the saved result stale and does not offer its
+suggestions; run extraction again to review the current revision. A later batch
+or a single-document extraction where a batch result exists replaces the saved
+result for that document. Saved results remain in OWL's Action Queue database
+until replaced or that database is removed; protect its backups accordingly.
+
 ##### Layout hints and OCR zones
 
 The vision prompt includes approximate label/layout hints for the date, number,
@@ -986,8 +1001,10 @@ Set `WRITE_TO_PAPERLESS=true` to allow OWL to enrich documents with custom field
 
 Use **Action Queue Operations → Paperless metadata schema** to validate and provision the
 complete active OWL metadata registry. The check covers durable document fields, action
-status, generic relationships, and obligation projections; setup is offered only when the
-missing fields or select options can be added safely.
+status, and generic relationships, including **Date of Service End**. Expand **Review field
+status** to see missing or incompatible fields. With Paperless writeback enabled, choose
+**Set up complete metadata schema** to create missing fields or add required select options.
+Resolve duplicate or incompatible fields in Paperless before setup.
 
 The default document source, lookback, and resolution behavior are durable
 settings under **Settings → Action Queue — Document Source**. Tag mode remains

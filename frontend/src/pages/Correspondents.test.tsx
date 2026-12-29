@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
@@ -142,6 +142,21 @@ describe('Correspondents', () => {
     expect(attentionHeading.querySelector('.correspondent-icon img')).toHaveAttribute(
       'src', '/api/sources/1/custom-icon?revision=rev%2F1',
     );
+  });
+
+  it('shows assigned series icons next to their names in the directory', async () => {
+    mocks.series.mockResolvedValue([
+      { ...series[0], icon: 'upload', updated_at: 'rev/1' },
+      { ...series[0], id: 's2', name: 'Credit card', icon: 'lucide:credit-card@#3b82f6' },
+      { ...series[0], id: 's3', name: 'Savings', icon: null },
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+
+    const checking = (await screen.findByRole('link', { name: 'Checking' })).closest('.correspondents-series')!;
+    expect(checking.querySelector('.correspondent-icon img')).toHaveAttribute('src', '/api/series/s1/custom-icon?revision=rev%2F1');
+    const creditCard = screen.getByRole('link', { name: 'Credit card' }).closest('.correspondents-series')!;
+    await waitFor(() => expect(creditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card'));
+    expect(screen.getByRole('link', { name: 'Savings' }).closest('.correspondents-series')!.querySelector('.correspondent-icon')).not.toBeInTheDocument();
   });
 
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
