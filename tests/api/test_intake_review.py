@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -71,7 +72,10 @@ def test_correspondent_common_tags_cache_and_rank_by_draft_type(client, mock_pap
     mock_paperless.list_documents.assert_awaited_once_with(
         correspondent_id=1, ordering="-added", limit=200
     )
-    client.app.state.correspondent_tag_cache[1] = (0, [])
+    client.app.state.correspondent_tag_cache[1] = (
+        time.monotonic() - intake_review._CORRESPONDENT_TAG_CACHE_SECONDS,
+        [],
+    )
     assert client.get("/api/intake/correspondents/1/common-tags?document_id=42").status_code == 200
     assert mock_paperless.list_documents.await_count == 2
 
