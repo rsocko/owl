@@ -202,6 +202,51 @@ describe('DocumentSeriesDetail', () => {
     ]);
   });
 
+  it('shows the member document date range and series context in the header', async () => {
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'First', created: '2021-05-01', tags: [] },
+      { id: 2, title: 'Last', created: '2026-10-31', tags: [] },
+      { id: 4, title: 'Not a member', created: '1999-01-01', tags: [] },
+    ]);
+    setNamingSchedule({ status: 'confirmed', cadence: { frequency: 'monthly' } });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const header = (await screen.findByRole('heading', { name: 'Checking' })).closest('header')!;
+    await waitFor(() => expect(header).toHaveTextContent('Document dates: May 2021 – Oct 2026'));
+    expect(header).toHaveTextContent('Monthly · 2 members');
+    expect(header).toHaveTextContent('Member dates, not continuous coverage');
+    expect(header).not.toHaveTextContent('1999');
+  });
+
+  it('marks incomplete member dates and reports document loading failures', async () => {
+    mocks.documents.mockResolvedValueOnce([
+      { id: 1, title: 'First', created: '2021-05-01', tags: [] },
+      { id: 2, title: 'Invalid', created: '2021-02-30', tags: [] },
+    ]).mockRejectedValueOnce(new Error('Offline'));
+    const firstRender = render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const header = (await screen.findByRole('heading', { name: 'Checking' })).closest('header')!;
+    await waitFor(() => expect(header).toHaveTextContent('Document dates: May 2021 (incomplete)'));
+    firstRender.unmount();
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const failedHeader = (await screen.findByRole('heading', { name: 'Checking' })).closest('header')!;
+    await waitFor(() => expect(failedHeader).toHaveTextContent('Document dates unavailable'));
+  });
+
+  it('shows an empty state for a series without members', async () => {
+    mocks.series.mockResolvedValue([{ id: 'series-a', source_correspondent_id: 42, name: 'Checking', kind: 'statement', document_ids: [], schedule: null, membership_revision: 3 }]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const header = (await screen.findByRole('heading', { name: 'Checking' })).closest('header')!;
+    expect(header).toHaveTextContent('No cadence · 0 members');
+    expect(header).toHaveTextContent('No documents');
+  });
+
   it('keeps settings drafts when switching main tabs without mounting settings before the first visit', async () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
