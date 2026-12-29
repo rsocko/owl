@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, FileText, Grid2X2, List, X } from 'lucide-react';
@@ -6,7 +6,8 @@ import Select from 'react-select';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
-import type { DocumentSeries } from '../lib/documentSources';
+import type { DocumentSeries, SeriesCoveredDateStatusItem, SeriesDocumentAssignment, SourceDocument } from '../lib/documentSources';
+import type { PeriodEvidence } from './PeriodEvidenceDetails';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
 import LoadingSkeleton from './LoadingSkeleton';
 import { formatDocumentCurrency } from '../lib/currency';
@@ -52,6 +53,346 @@ type BatchCheckItem = { id: number; title: string; status: string; done: boolean
 const EMPTY_DOCUMENTS: Document[] = [];
 const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
 const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
+
+export type ContextualDocumentBrowserMode = 'members' | 'add';
+
+export interface ContextualDocumentBrowserProps {
+  mode: ContextualDocumentBrowserMode;
+  series: DocumentSeries;
+  allSeries: DocumentSeries[];
+  correspondentName?: string;
+  documents: SourceDocument[];
+  memberDetailsState?: 'loading' | 'ready' | 'error';
+  memberUnavailableIds?: ReadonlySet<number>;
+  assignments?: SeriesDocumentAssignment[];
+  titleFindings?: ReadonlySet<number>;
+  titleReviewState?: 'loading' | 'ready' | 'error';
+  coveredEvidence?: Record<number, PeriodEvidence | null>;
+  coveredDateStatus?: Record<number, SeriesCoveredDateStatusItem>;
+  coveredDateStatusError?: string | null;
+  onRescanCoveredDates?: () => void;
+  onRescanDocument?: (documentId: number) => void;
+  onRetryCoveredDateStatus?: () => void;
+  rescanError?: string | null;
+  rescanDisabled?: boolean;
+  selectedIds: number[];
+  onSelectionChange: (ids: number[]) => void;
+  onPreview: (document: SourceDocument) => void;
+  onAssignPeriod?: (document: SourceDocument, assignment?: SeriesDocumentAssignment) => void;
+  onReviewTitle?: (document: SourceDocument) => void;
+  onAddSelected?: () => void;
+  adding?: boolean;
+  selectionActions?: ReactNode;
+}
+
+export interface DocumentBrowserProps {
+  viewMetadata?: SavedViewNavigationMetadataMap;
+  contextual?: ContextualDocumentBrowserProps;
+}
+
+type ContextualRow = {
+  id: number;
+  title: string;
+  document?: SourceDocument;
+  owner?: DocumentSeries;
+  assignment?: SeriesDocumentAssignment;
+};
+
+function needsAssignmentReview(assignment?: SeriesDocumentAssignment) {
+  return Boolean(assignment && (assignment.pending.length || assignment.candidates.length
+    || assignment.confirmed.some((item) => item.review_required)
+    || (!assignment.confirmed.length && assignment.legacy_period)));
+}
+
+function assignmentState(assignment?: SeriesDocumentAssignment) {
+  if (!assignment) return 'unknown';
+  if (needsAssignmentReview(assignment)) return 'review';
+  if (assignment.confirmed.length) return 'confirmed';
+  if (assignment.pending.length || assignment.candidates.length || assignment.legacy_period) return 'review';
+  return 'unassigned';
+}
+
+function coveredDateState(evidence?: PeriodEvidence | null, status?: SeriesCoveredDateStatusItem, statusError?: string | null) {
+  if (status?.state === 'pending') return 'Analysis pending';
+  if (status?.state === 'failed') return status.last_error ? `Analysis failed · ${status.last_error}` : 'Analysis failed';
+  if (statusError) return 'Status unavailable';
+  if (status?.state === 'complete' && !evidence) return 'Evidence unavailable';
+  if (!evidence) return 'Not analyzed';
+  if (evidence.stale) return 'Stale · re-scan';
+  if (evidence.status === 'conclusive' && evidence.candidates.length) return 'Dates found';
+  if (evidence.status === 'error') return 'Analysis failed';
+  return 'Needs review';
+}
+
+export function SeriesDocumentBrowser({
+  mode, series, allSeries, correspondentName, documents, memberDetailsState = 'ready', memberUnavailableIds = new Set(),
+  assignments = [], titleFindings = new Set(), titleReviewState = 'loading',
+  coveredEvidence = {}, coveredDateStatus = {}, coveredDateStatusError, onRescanCoveredDates, onRescanDocument,
+  onRetryCoveredDateStatus, rescanError, rescanDisabled = true,
+  selectedIds, onSelectionChange, onPreview, onAssignPeriod, onReviewTitle, onAddSelected,
+  adding = false, selectionActions,
+}: ContextualDocumentBrowserProps) {
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<'newest' | 'oldest' | 'title' | 'id'>('newest');
+  const [pageSize, setPageSize] = useState(25);
+  const [pageNumber, setPageNumber] = useState(1);
+  const [periodFilter, setPeriodFilter] = useState('all');
+  const [titleFilter, setTitleFilter] = useState('all');
+  const [availabilityFilter, setAvailabilityFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
+  const [accountFilter, setAccountFilter] = useState('');
+  const [createdAfter, setCreatedAfter] = useState('');
+  const [createdBefore, setCreatedBefore] = useState('');
+  const [showAssigned, setShowAssigned] = useState(false);
+  const assignmentById = useMemo(() => new Map(assignments.map((item) => [item.document_id, item])), [assignments]);
+  const documentsById = useMemo(() => new Map(documents.map((item) => [item.id, item])), [documents]);
+  const ownerById = useMemo(() => {
+    const owners = new Map<number, DocumentSeries>();
+    allSeries.forEach((item) => item.document_ids.forEach((id) => owners.set(id, item)));
+    return owners;
+  }, [allSeries]);
+  const accountOptions = useMemo(() => [...new Set(documents.map((item) => item.account_identifier_display?.trim()).filter((item): item is string => Boolean(item)))]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true })), [documents]);
+  const typeOptions = useMemo(() => [...new Set(documents.map((item) => item.document_type?.trim()).filter((item): item is string => Boolean(item)))]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' })), [documents]);
+  const tagOptions = useMemo(() => [...new Set(documents.flatMap((item) => item.tags))]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' })), [documents]);
+  useEffect(() => {
+    if (mode === 'members' && titleReviewState !== 'ready') setTitleFilter('all');
+    if (mode === 'members' && memberDetailsState !== 'ready') setAvailabilityFilter('all');
+  }, [mode, titleReviewState, memberDetailsState]);
+  const memberRows = useMemo<ContextualRow[]>(() => series.document_ids.map((id) => {
+    const document = documentsById.get(id);
+    const availability = memberUnavailableIds.has(id) ? 'unavailable' : memberDetailsState === 'ready' ? 'not found' : 'details unavailable';
+    return { id, title: document?.title ?? `Document #${id} · ${availability}`, document, assignment: assignmentById.get(id) };
+  }), [series.document_ids, documentsById, assignmentById, memberDetailsState, memberUnavailableIds]);
+  const candidateRows = useMemo<ContextualRow[]>(() => documents.flatMap((document) => {
+    const owner = ownerById.get(document.id);
+    if (owner?.id === series.id) return [];
+    return [{ id: document.id, title: document.title, document, owner }];
+  }), [documents, ownerById, series.id]);
+  const dateRangeInvalid = Boolean(createdAfter && createdBefore && createdAfter > createdBefore);
+  const baseRows = mode === 'members' ? memberRows : candidateRows;
+  const matchedRows = useMemo(() => {
+    const search = query.trim().toLocaleLowerCase();
+    return baseRows.filter((row) => {
+      const document = row.document;
+      const ownerIsHidden = mode === 'add' && row.owner && !showAssigned;
+      if (ownerIsHidden || dateRangeInvalid) return false;
+      const periodState = assignmentState(row.assignment);
+      if (mode === 'members') {
+        if (periodFilter !== 'all' && periodState !== periodFilter) return false;
+        if (titleFilter === 'review' && titleReviewState === 'ready' && !titleFindings.has(row.id)) return false;
+        if (titleFilter === 'clear' && titleReviewState === 'ready' && titleFindings.has(row.id)) return false;
+        if (memberDetailsState === 'ready' && availabilityFilter === 'available' && !document) return false;
+        if (memberDetailsState === 'ready' && availabilityFilter === 'unavailable' && !memberUnavailableIds.has(row.id)) return false;
+      } else {
+        if (typeFilter && document?.document_type !== typeFilter) return false;
+        if (tagFilter && !document?.tags.includes(tagFilter)) return false;
+        if (accountFilter === '__unknown__' && document?.account_identifier_display?.trim()) return false;
+        if (accountFilter && accountFilter !== '__unknown__' && document?.account_identifier_display !== accountFilter) return false;
+        const date = document?.created?.slice(0, 10) ?? '';
+        if (createdAfter && (!date || date < createdAfter)) return false;
+        if (createdBefore && (!date || date > createdBefore)) return false;
+      }
+      const text = [
+        row.title, row.id, document?.created, document?.document_type, document?.account_identifier_display,
+        document?.document_amount, document?.document_currency, ...(document?.tags ?? []), row.owner?.name,
+      ].filter(Boolean).join(' ').toLocaleLowerCase();
+      return !search || text.includes(search);
+    }).sort((left, right) => {
+      if (sort === 'title') return left.title.localeCompare(right.title, undefined, { sensitivity: 'base', numeric: true });
+      if (sort === 'id') return left.id - right.id;
+      const leftDate = left.document?.created ?? '';
+      const rightDate = right.document?.created ?? '';
+      return sort === 'oldest' ? leftDate.localeCompare(rightDate) || left.id - right.id
+        : rightDate.localeCompare(leftDate) || right.id - left.id;
+    });
+  }, [baseRows, mode, query, periodFilter, titleFilter, titleReviewState, titleFindings, availabilityFilter,
+    typeFilter, tagFilter, accountFilter, createdAfter, createdBefore, dateRangeInvalid, showAssigned, sort,
+    memberDetailsState, memberUnavailableIds]);
+  const totalPages = Math.ceil(matchedRows.length / pageSize);
+  useEffect(() => { setPageNumber((current) => Math.max(1, Math.min(current, Math.max(1, totalPages)))); }, [totalPages]);
+  const pageRows = matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const visibleSelectable = pageRows.filter((row) => !row.owner || mode === 'members').map((row) => row.id);
+  const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((id) => selectedSet.has(id));
+  const selectedOutsideFilter = selectedIds.filter((id) => !matchedRows.some((row) => row.id === id)).length;
+  const setSelected = (id: number, checked: boolean) => {
+    const next = new Set(selectedIds);
+    if (checked) next.add(id);
+    else next.delete(id);
+    onSelectionChange([...next]);
+  };
+  const selectPage = () => {
+    const next = new Set(selectedIds);
+    visibleSelectable.forEach((id) => allVisibleSelected ? next.delete(id) : next.add(id));
+    onSelectionChange([...next]);
+  };
+  const clearFilters = () => {
+    setQuery('');
+    setPeriodFilter('all');
+    setTitleFilter('all');
+    setAvailabilityFilter('all');
+    setTypeFilter('');
+    setTagFilter('');
+    setAccountFilter('');
+    setCreatedAfter('');
+    setCreatedBefore('');
+    setPageNumber(1);
+  };
+  const pageButtons = Array.from({ length: Math.max(0, Math.min(totalPages, 5)) }, (_, index) => {
+    const start = Math.max(1, Math.min(pageNumber - 2, totalPages - 4));
+    return start + index;
+  });
+  const assignedElsewhereCount = mode === 'add' ? candidateRows.filter((row) => row.owner).length : 0;
+  const showingStart = matchedRows.length ? (pageNumber - 1) * pageSize + 1 : 0;
+  const showingEnd = Math.min(pageNumber * pageSize, matchedRows.length);
+
+  return <section className="series-document-browser" aria-label={mode === 'members' ? 'Series documents' : 'Add documents from correspondent'}>
+    <header className="series-document-browser-heading">
+      <div><h2>{mode === 'members' ? 'Series documents' : `Add from ${correspondentName ?? 'this correspondent'}`}</h2>
+        <p>{mode === 'members'
+          ? 'Complete stored membership, including unavailable IDs. Paperless metadata can change while document pages are loading.'
+          : `Choose documents from this correspondent to add to ${series.name}. Membership does not assign a period.`}</p>
+      </div>
+      {mode === 'add' ? <Button variant="primary" disabled={adding || !selectedIds.some((id) => candidateRows.some((row) => row.id === id && !row.owner))}
+        onClick={onAddSelected}>{adding ? 'Adding selected…' : `Add ${selectedIds.length || ''} selected`}</Button> : null}
+    </header>
+    {mode === 'members' ? <div className="series-document-browser-filters">
+      <label>Period review<select value={periodFilter} onChange={(event) => { setPeriodFilter(event.target.value); setPageNumber(1); }}>
+        <option value="all">All assignments</option><option value="review">Needs review</option><option value="confirmed">Confirmed assignment</option><option value="unassigned">No period assigned</option><option value="unknown">Assignment unavailable</option>
+      </select></label>
+      <label>Title review<select value={titleFilter} disabled={titleReviewState !== 'ready'} onChange={(event) => { setTitleFilter(event.target.value); setPageNumber(1); }}>
+        <option value="all">All title states</option><option value="review">Needs title review</option><option value="clear">No title finding</option>
+      </select></label>
+      <label>Availability<select value={availabilityFilter} disabled={memberDetailsState !== 'ready'} onChange={(event) => { setAvailabilityFilter(event.target.value); setPageNumber(1); }}>
+        <option value="all">All documents</option><option value="available">Available</option><option value="unavailable">Unavailable</option>
+      </select></label>
+    </div> : <div className="series-document-browser-filters series-document-browser-filters--add">
+      <label className="series-document-browser-assigned"><input type="checkbox" checked={!showAssigned} onChange={(event) => setShowAssigned(!event.target.checked)} />
+        Hide documents assigned to other series{showAssigned && assignedElsewhereCount ? ` (${assignedElsewhereCount} visible, disabled)` : ''}
+      </label>
+      <label>Document type<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPageNumber(1); }}>
+        <option value="">All types</option>{typeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
+      </select></label>
+      <label>Tag<select value={tagFilter} onChange={(event) => { setTagFilter(event.target.value); setPageNumber(1); }}>
+        <option value="">All tags</option>{tagOptions.map((tag) => <option key={tag} value={tag}>{tag}</option>)}
+      </select></label>
+      <label>Account evidence<select value={accountFilter} onChange={(event) => { setAccountFilter(event.target.value); setPageNumber(1); }}>
+        <option value="">All account evidence</option><option value="__unknown__">No account evidence</option>
+        {accountOptions.map((account) => <option key={account} value={account}>{account}</option>)}
+      </select></label>
+      <label>Date from<input type="date" value={createdAfter} onChange={(event) => { setCreatedAfter(event.target.value); setPageNumber(1); }} /></label>
+      <label>Date through<input type="date" value={createdBefore} onChange={(event) => { setCreatedBefore(event.target.value); setPageNumber(1); }} /></label>
+    </div>}
+    <div className="series-document-browser-toolbar">
+      <label className="browser-label">{mode === 'members' ? 'Search series documents' : 'Search correspondent documents'}
+        <input type="search" value={query} onChange={(event) => { setQuery(event.target.value); setPageNumber(1); }}
+          placeholder="Title, document ID, date, type, tag, account or amount" />
+      </label>
+      <label>Sort<select value={sort} onChange={(event) => { setSort(event.target.value as typeof sort); setPageNumber(1); }}>
+        <option value="newest">Date: newest</option><option value="oldest">Date: oldest</option><option value="title">Title: A–Z</option><option value="id">Document ID</option>
+      </select></label>
+      <label>Rows per page<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPageNumber(1); }}>
+        <option value={25}>25</option><option value={50}>50</option><option value={100}>100</option>
+      </select></label>
+      <Button size="sm" onClick={clearFilters}>Clear filters</Button>
+    </div>
+    {dateRangeInvalid ? <p role="alert" className="series-document-browser-error">Start date must not be after the end date.</p> : null}
+    <div className="series-document-browser-selection" aria-live="polite">
+      <strong>{matchedRows.length.toLocaleString('en-US')} matching · {baseRows.length.toLocaleString('en-US')} total</strong>
+      <span>{selectedIds.length.toLocaleString('en-US')} selected{selectedOutsideFilter ? ` · ${selectedOutsideFilter} outside filters` : ''}</span>
+      <Button size="sm" disabled={!visibleSelectable.length} onClick={selectPage}>{allVisibleSelected ? 'Clear this page' : 'Select this page'}</Button>
+      {mode === 'members' && series.kind === 'statement' && onRescanCoveredDates
+        ? <Button size="sm" disabled={rescanDisabled} onClick={onRescanCoveredDates}>Re-scan selected covered dates</Button> : null}
+      {mode === 'members' ? selectionActions : <>
+        <Button size="sm" disabled={!selectedIds.length} onClick={() => onSelectionChange([])}>Clear selection</Button>
+      </>}
+    </div>
+    {mode === 'members' && titleReviewState === 'error' ? <p className="series-document-browser-error" role="alert">Title review status is unavailable. Retry title review to verify these documents.</p> : null}
+    {mode === 'members' && selectedIds.length > 50 ? <p className="series-document-browser-error" role="alert">Manual covered-date analysis and re-scan are limited to 50 selected members at a time.</p> : null}
+    {mode === 'members' && memberDetailsState === 'loading' ? <p role="status">Loading complete series membership and document availability…</p> : null}
+    {mode === 'members' && memberDetailsState === 'error' ? <p className="series-document-browser-error" role="alert">Complete document availability could not be verified. Retry the series document list; unknown records are not marked unavailable.</p> : null}
+    {mode === 'members' && coveredDateStatusError ? <p className="series-document-browser-error" role="alert">Covered-date status is unavailable. <Button size="sm" onClick={onRetryCoveredDateStatus}>Retry status</Button></p> : null}
+    {mode === 'members' && rescanError ? <p className="series-document-browser-error" role="alert">{rescanError}</p> : null}
+    <div className="series-document-browser-list" aria-live="polite">
+      {pageRows.map((row) => {
+        const document = row.document;
+        const disabled = mode === 'add' && Boolean(row.owner);
+        const assignment = row.assignment;
+        const state = assignmentState(assignment);
+        const titleState = titleReviewState === 'error' ? 'Review unavailable'
+          : titleReviewState === 'loading' ? 'Checking title review'
+            : titleFindings.has(row.id) ? 'Title review' : 'Title clear';
+        const evidence = coveredEvidence[row.id];
+        const coveredStatus = coveredDateStatus[row.id];
+        return <article className="series-document-browser-row" key={row.id}>
+          <label className="series-document-browser-check">
+            <input type="checkbox" aria-label={`Select ${row.title}`} checked={selectedSet.has(row.id)} disabled={disabled}
+              onChange={(event) => setSelected(row.id, event.target.checked)} />
+          </label>
+          {document ? <button type="button" className="series-document-browser-thumb" aria-label={`Preview ${document.title}`}
+            onClick={() => onPreview(document)}><img src={endpoints.statements.documentThumb(String(row.id))} alt="" loading="lazy" />
+          </button> : <span className="series-document-browser-thumb unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}
+          <div className="series-document-browser-content">
+            <strong>{document?.title ?? `Document #${row.id} · unavailable`}</strong>
+            <div className="series-document-browser-meta">
+              <span>#{row.id}</span><span>{document?.created ? new Date(document.created).toLocaleDateString() : 'Date unavailable'}</span>
+              {document?.document_type ? <span>{document.document_type}</span> : null}
+              {document?.document_amount ? <span>{document.document_amount} {document.document_currency ?? ''}</span> : null}
+              {document?.account_identifier_display ? <span>Account evidence: {document.account_identifier_display} · advisory only</span> : null}
+            </div>
+            {document?.tags.length ? <div className="series-document-browser-tags">{document.tags.map((tag) => <span className="browser-tag" key={tag}>{tag}</span>)}</div> : null}
+            {mode === 'members' ? <div className="series-document-browser-status">
+              <span className={`coverage-status ${state}`}>{state === 'unknown' ? 'Assignment unknown' : state === 'confirmed' ? 'Period assigned' : state === 'review' ? 'Period review' : 'No period assigned'}</span>
+              <span className={`coverage-status ${titleFindings.has(row.id) ? 'due_soon' : 'neutral'}`}>{titleState}</span>
+              <span className={`coverage-status ${document ? 'fulfilled' : memberUnavailableIds.has(row.id) ? 'unmonitored' : 'neutral'}`}>
+                {document ? 'Available' : memberUnavailableIds.has(row.id) ? 'Unavailable' : 'Availability unknown'}
+              </span>
+              {series.kind === 'statement' ? <span className="series-document-browser-evidence" title={coveredStatus?.last_error ?? undefined}>
+                Covered dates: {coveredDateState(evidence, coveredStatus, coveredDateStatusError)}
+              </span> : null}
+            </div> : row.owner ? <div className="series-document-browser-owner">
+              Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · unavailable for Add
+            </div> : <small>Account evidence is advisory and does not establish identity.</small>}
+          </div>
+          {mode === 'members' && document ? <div className="series-document-browser-actions">
+            {assignment && onAssignPeriod && !assignment.confirmed.length ? <Button size="sm" disabled={!onAssignPeriod}
+              onClick={() => onAssignPeriod(document, assignment)}>{assignment.pending.length || assignment.candidates.length ? 'Review period' : 'Assign period'}</Button> : null}
+            {titleFindings.has(row.id) && onReviewTitle ? <Button size="sm" onClick={() => onReviewTitle(document)}>Review title</Button> : null}
+            {series.kind === 'statement' && onRescanDocument ? <Button size="sm" onClick={() => onRescanDocument(row.id)}>Re-scan covered dates</Button> : null}
+            <Link to={`/inbox/${row.id}?tab=actions`}>Actions</Link>
+            <Link to={`/ocr-quality/documents/${row.id}`}>OCR</Link>
+          </div> : null}
+          {mode === 'add' && disabled ? <span className="series-document-browser-owner-disabled">Assigned elsewhere</span> : null}
+        </article>;
+      })}
+      {!pageRows.length ? <div className="series-document-browser-empty" role="status">
+        {mode === 'members' ? 'No series documents match these filters.' : 'No addable documents match these filters.'}
+      </div> : null}
+    </div>
+    <div className="series-document-browser-footer">
+      <span>Showing {showingStart.toLocaleString('en-US')}–{showingEnd.toLocaleString('en-US')} of {matchedRows.length.toLocaleString('en-US')}</span>
+      <nav className="browser-pagination" aria-label={mode === 'members' ? 'Series document pages' : 'Add document pages'}>
+        <Button size="sm" disabled={pageNumber <= 1} onClick={() => setPageNumber((current) => current - 1)}>Previous</Button>
+        {pageButtons.map((number) => <Button key={number} size="sm" aria-current={pageNumber === number ? 'page' : undefined}
+          disabled={pageNumber === number} onClick={() => setPageNumber(number)}>{number}</Button>)}
+        <Button size="sm" disabled={pageNumber >= totalPages} onClick={() => setPageNumber((current) => current + 1)}>Next</Button>
+      </nav>
+    </div>
+    {mode === 'add' ? <p className="series-document-browser-note">
+      Filters only help find documents; they do not become membership rules. Documents assigned elsewhere stay disabled here. Use Move in their owning series. Adding does not confirm a period.
+    </p> : null}
+  </section>;
+}
+
+export default function DocumentBrowser({ contextual, viewMetadata }: DocumentBrowserProps) {
+  return contextual
+    ? <SeriesDocumentBrowser {...contextual} />
+    : <StandaloneDocumentBrowser viewMetadata={viewMetadata} />;
+}
 
 function parseBulkCustomValue(field: BulkCustomField, raw: string): string | number | boolean | null {
   const value = raw.trim();
@@ -215,7 +556,7 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
   </button>;
 }
 
-export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: SavedViewNavigationMetadataMap }) {
+function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: SavedViewNavigationMetadataMap }) {
   const { defaultCurrency } = useCurrencySettings();
   const [params, setParams] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../lib/api';
 import DocumentSeriesDetail from './DocumentSeriesDetail';
 
 const mocks = vi.hoisted(() => ({
@@ -21,12 +22,18 @@ const mocks = vi.hoisted(() => ({
   reopenTitleException: vi.fn(),
   periods: vi.fn(),
   seriesAssignments: vi.fn(),
+  seriesCoveredDateStatus: vi.fn(),
+  rescanSeriesCoveredDates: vi.fn(),
+  completeSeriesMigrationReview: vi.fn(),
+  seriesDeletionPreview: vi.fn(),
+  deleteSeries: vi.fn(),
   dismissPeriodSuggestion: vi.fn(),
   detail: vi.fn(),
   recognition: vi.fn(),
   confirmPeriod: vi.fn(),
   skip: vi.fn(),
   browseCatalog: vi.fn(),
+  browseSeriesDocuments: vi.fn(),
   browseIndicators: vi.fn(),
   ocrIndicators: vi.fn(),
   core: vi.fn(),
@@ -35,6 +42,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/api', () => ({
+  ApiError: class MockApiError extends Error {
+    status: number;
+    constructor(message: string, status: number) { super(message); this.status = status; }
+  },
   api: { get: mocks.get, post: mocks.post },
   endpoints: {
     documents: {
@@ -43,7 +54,7 @@ vi.mock('../lib/api', () => ({
       metadata: () => Promise.resolve({ paperless_url: null }),
     },
     documentSources: mocks,
-    documentViews: { browseCatalog: mocks.browseCatalog, browseIndicators: mocks.browseIndicators },
+    documentViews: { browseCatalog: mocks.browseCatalog, browseSeriesDocuments: mocks.browseSeriesDocuments, browseIndicators: mocks.browseIndicators },
     ocrQuality: { indicators: mocks.ocrIndicators },
     coverage: { seriesPeriods: mocks.periods, detail: mocks.detail, recognitionWithDocumentDate: mocks.recognition, confirmPeriod: mocks.confirmPeriod, skip: mocks.skip },
     intake: { documentCore: mocks.core },
@@ -80,6 +91,15 @@ describe('DocumentSeriesDetail', () => {
       { id: 'series-a', source_correspondent_id: 42, name: 'Checking', kind: 'statement', document_ids: [1, 2], schedule: { status: 'confirmed' }, membership_revision: 3, created_at: '2026-01-01', updated_at: '2026-01-01' },
       { id: 'series-b', source_correspondent_id: 42, name: 'Savings', kind: 'statement', document_ids: [3], schedule: null, membership_revision: 1, created_at: '2026-01-01', updated_at: '2026-01-01' },
     ]);
+    mocks.browseSeriesDocuments.mockReset().mockImplementation(async (_seriesId: string, page: number) => ({
+      results: page === 1 ? [
+        { id: 1, title: 'January checking statement', created: '2026-01-31', document_type: 1, tags: [] },
+        { id: 2, title: 'February checking statement', created: '2026-02-28', document_type: 1, tags: [] },
+      ] : [],
+      count: 2,
+      next_page: null,
+      series_membership: { total: 2, matching: 2, unavailable: 0, revision: 3 },
+    }));
     mocks.acquisitionSources.mockReset().mockResolvedValue([]);
     mocks.expectations.mockReset().mockResolvedValue([
       { id: 'policy', series_id: 'series-a', source_correspondent_id: 42, name: 'Monthly checking', kind: 'statement', expectation_mode: 'recurring', status: 'confirmed', importance: 'important', monitoring_mode: 'presence', grace_period_days: 3, evidence: { source: 'user', reason_codes: [], sample_size: 1 } },
@@ -112,6 +132,15 @@ describe('DocumentSeriesDetail', () => {
     mocks.applyTitleReview.mockReset();
     mocks.reopenTitleException.mockReset();
     mocks.periods.mockReset().mockResolvedValue([]);
+    mocks.seriesAssignments.mockReset().mockResolvedValue([]);
+    mocks.seriesCoveredDateStatus.mockReset().mockResolvedValue({ items: [] });
+    mocks.rescanSeriesCoveredDates.mockReset().mockImplementation(async (_id: string, documentIds: number[]) => ({ queued_document_ids: documentIds }));
+    mocks.completeSeriesMigrationReview.mockReset().mockResolvedValue({ migration_review_required: false });
+    mocks.seriesDeletionPreview.mockReset().mockResolvedValue({
+      series_id: 'series-a', member_document_ids: [1, 2], revision: 'rev-1',
+      impact: { members: 2, occurrences: 0, recognition_pending: 0, recognition_events: 0, matches: 0, match_documents: 0, match_events: 0, signal_links: 0, aliases: 0 },
+    });
+    mocks.deleteSeries.mockReset().mockResolvedValue(undefined);
     mocks.browseCatalog.mockReset().mockResolvedValue({ tags: [{ name: 'Finance', colour: '#228855' }] });
     mocks.browseIndicators.mockReset().mockResolvedValue({ needs_attention: [] });
     mocks.ocrIndicators.mockReset().mockResolvedValue({ assessments: [] });
@@ -146,7 +175,8 @@ describe('DocumentSeriesDetail', () => {
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     if (migrationRequired) {
-      expect(await screen.findByText('Complete the series migration review before reviewing titles.')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Review the migrated series' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Mark migration review complete' })).toBeInTheDocument();
       expect(mocks.previewTitleReview).not.toHaveBeenCalled();
     } else {
       await waitFor(() => expect(mocks.previewTitleReview).toHaveBeenCalledWith('series-a'));
@@ -370,16 +400,16 @@ describe('DocumentSeriesDetail', () => {
         <Routes><Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} /></Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByText('Add documents from this correspondent'));
-    fireEvent.change(screen.getByLabelText('Find documents'), { target: { value: '1234' } });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Add from correspondent' }));
+    fireEvent.change(screen.getByLabelText('Search correspondent documents'), { target: { value: '1234' } });
     expect(screen.getByText('March checking statement')).toBeInTheDocument();
     expect(screen.queryByText('Savings statement')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'View document: March checking statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Preview March checking statement' }));
     expect(screen.getByTitle('Preview of March checking statement')).toHaveAttribute('src', '/preview/4');
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.queryByTitle('Preview of March checking statement')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select March checking statement' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected documents' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('series-a', [4]));
     const reviewTitles = await screen.findByRole('button', { name: 'Review titles in this series' });
     fireEvent.click(reviewTitles);
@@ -402,7 +432,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByText('Other period actions and evidence'));
     expect(await screen.findByRole('button', { name: /Inspect near matches/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open full period review in Coverage' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'View all documents in this series' })).toHaveAttribute('href', '/document-views?correspondent=42&series=series-a');
+    expect(screen.getByRole('link', { name: 'Open this series in Documents' })).toHaveAttribute('href', '/document-views?series=series-a');
   });
 
   it('counts missing periods across history and jumps to the oldest one', async () => {
@@ -511,12 +541,12 @@ describe('DocumentSeriesDetail', () => {
     const review = await screen.findByRole('region', { name: 'Members needing period review' });
     expect(await within(review).findByText(/Period matching is paused until migration review is complete/)).toBeInTheDocument();
     expect(within(review).getByRole('link', { name: 'Review migrated series' }))
-      .toHaveAttribute('href', '/coverage/series/series-a/settings#series-migration-review');
+      .toHaveAttribute('href', '#series-migration-review');
     expect(within(review).queryByRole('button', { name: /Assign period/ })).not.toBeInTheDocument();
     expect(await screen.findByText(/No evaluated periods in this window. Complete the series migration review/)).toBeInTheDocument();
   });
 
-  it('shows loading placeholders for current and potential documents until the shared lookup completes', async () => {
+  it('uses complete series browse metadata while correspondent document details load', async () => {
     let resolveDocuments!: (documents: object[]) => void;
     mocks.documents.mockReturnValue(new Promise((resolve) => { resolveDocuments = resolve; }));
     mocks.periods.mockResolvedValue([
@@ -526,16 +556,15 @@ describe('DocumentSeriesDetail', () => {
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
     const periodRows = await screen.findByRole('list', { name: 'Period details' });
-    expect(within(periodRows).getByRole('status', { name: 'Loading document #1' })).toBeInTheDocument();
     expect(within(periodRows).getByRole('status', { name: 'Loading document #4' })).toBeInTheDocument();
-    expect(periodRows.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(2);
-    expect(within(periodRows).getByRole('status', { name: 'Loading document #1' }).querySelectorAll('.skeleton-line')).toHaveLength(2);
+    expect(within(periodRows).getByText('January checking statement')).toBeInTheDocument();
+    expect(periodRows.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(1);
     expect(within(periodRows).queryByText(/unavailable|not found/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Inspect period 2026-01' }));
     const dialog = screen.getByRole('dialog', { name: /Period 2026-01/ });
-    expect(within(dialog).getByRole('status', { name: 'Loading document #1' })).toBeInTheDocument();
     expect(within(dialog).getByRole('status', { name: 'Loading document #4' })).toBeInTheDocument();
-    expect(dialog.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(2);
+    expect(within(dialog).getByText('January checking statement')).toBeInTheDocument();
+    expect(dialog.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(1);
     expect(mocks.documents).toHaveBeenCalledTimes(1);
     expect(mocks.documents).toHaveBeenCalledWith(42);
     await act(async () => resolveDocuments([
@@ -556,9 +585,11 @@ describe('DocumentSeriesDetail', () => {
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
-    expect(await screen.findByText(/Document details could not be loaded: Paperless offline/)).toBeInTheDocument();
-    expect(screen.getByText('Document #1 unavailable')).toBeInTheDocument();
+    expect(within(await screen.findByRole('list', { name: 'Period details' })).getByText('January checking statement')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Add from correspondent' }));
+    expect(await screen.findByText(/Correspondent documents could not be loaded: Paperless offline/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry document details' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
     expect(await within(screen.getByRole('list', { name: 'Period details' })).findByText('January checking statement')).toBeInTheDocument();
     expect(screen.queryByText(/Document details could not be loaded/)).not.toBeInTheDocument();
     expect(mocks.documents).toHaveBeenCalledTimes(2);
@@ -945,7 +976,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select February checking statement, document 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Earlier periods' }));
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select January checking statement, document 1' }));
-    expect(screen.getByText('2 documents selected')).toBeInTheDocument();
+    expect(screen.getByText('2 members selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
     expect(await screen.findByRole('checkbox', { name: 'Select February checking statement, document 2' })).toBeChecked();
     expect(screen.queryByRole('heading', { name: 'Documents in series' })).not.toBeInTheDocument();
@@ -1077,13 +1108,88 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     expect(await screen.findByText('No schedule configured; schedules are optional.')).toBeInTheDocument();
     expect(await screen.findByText('No members currently need period review.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'series settings' }))
-      .toHaveAttribute('href', '/coverage/series/series-a/settings#series-schedules');
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select January checking statement' }));
-    await screen.findByText('January checking statement (#1) · No saved evidence');
+    fireEvent.click(screen.getByRole('button', { name: 'Schedule & settings' }));
+    expect(screen.getByRole('tabpanel', { name: 'Schedule & settings' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select January checking statement' }));
+    expect(await screen.findAllByText(/Covered dates: Not analyzed/)).not.toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Split selected' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
     const link = screen.getByRole('link', { name: 'Review 0 members' });
     expect(fireEvent.click(link)).toBe(false);
     expect(screen.getByRole('region', { name: 'Members needing period review' })).toHaveFocus();
+  });
+
+  it('filters complete membership before pagination and preserves selection across filters and tabs', async () => {
+    const original = await mocks.series();
+    const memberIds = Array.from({ length: 26 }, (_, index) => index + 1);
+    mocks.series.mockResolvedValue([{ ...original[0], document_ids: memberIds }, original[1]]);
+    const documents = memberIds.slice(0, 25).map((id) => ({
+      id, title: `Checking statement ${id}`, created: '2026-01-31', document_type: 'Statement', tags: [],
+    }));
+    mocks.documents.mockResolvedValue(documents);
+    mocks.browseSeriesDocuments.mockImplementation(async (_seriesId: string, page: number) => ({
+      results: page === 1 ? [...documents, { id: 26, series_member_unavailable: true }] : [],
+      count: 26,
+      next_page: null,
+      series_membership: { total: 26, matching: 26, unavailable: 1, revision: 9 },
+    }));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
+    expect(await screen.findByText('26 matching · 26 total')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select this page' }));
+    expect(screen.getByText('25 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Document #26 · unavailable')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Availability' }), { target: { value: 'unavailable' } });
+    expect(await screen.findByText('1 matching · 26 total')).toBeInTheDocument();
+    expect(screen.getByText('25 selected · 25 outside filters')).toBeInTheDocument();
+    expect(screen.getByText('Unavailable', { selector: '.coverage-status' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
+    expect(await screen.findByText('25 selected')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Re-scan selected covered dates' }));
+    await waitFor(() => expect(mocks.rescanSeriesCoveredDates).toHaveBeenCalledWith('series-a', expect.arrayContaining(memberIds.slice(0, 25))));
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
+  });
+
+  it('requires a fresh preview after a stale deletion revision and never repeats the delete automatically', async () => {
+    mocks.deleteSeries.mockRejectedValueOnce(new ApiError('Stale deletion preview', 409));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+      <Route path="/series" element={<div>Series list</div>} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Schedule & settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review deletion' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Checking?' });
+    expect(await within(dialog).findByText(/All 2 stored member IDs are included/)).toBeInTheDocument();
+    const deleteButton = within(dialog).getByRole('button', { name: 'Delete series' });
+    expect(deleteButton).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /I reviewed all member IDs/ }));
+    fireEvent.click(deleteButton);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Load a fresh preview');
+    expect(mocks.deleteSeries).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteSeries).toHaveBeenCalledWith('series-a', 'rev-1');
+    expect(screen.queryByText('Series list')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Load fresh preview' }));
+    expect(await within(dialog).findByText(/All 2 stored member IDs are included/)).toBeInTheDocument();
+    expect(mocks.seriesDeletionPreview).toHaveBeenCalledTimes(2);
+    expect(mocks.deleteSeries).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the migration hold without changing membership or confirming periods', async () => {
+    setNamingSchedule({ status: 'confirmed' }, true);
+    const [series] = await mocks.series();
+    mocks.completeSeriesMigrationReview.mockResolvedValue({ ...series, migration_review_required: false });
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark migration review complete' }));
+    expect(await screen.findByText(/The hold was removed; membership and period assignments were not changed/)).toBeInTheDocument();
+    expect(mocks.completeSeriesMigrationReview).toHaveBeenCalledWith('series-a');
+    expect(mocks.addSeriesMembers).not.toHaveBeenCalled();
+    expect(mocks.confirmPeriod).not.toHaveBeenCalled();
   });
 });

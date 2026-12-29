@@ -83,6 +83,7 @@ export interface DocumentSeries {
   schedule_review_required?: boolean;
   migration_review_required?: boolean;
   document_ids: number[];
+  overlapping_document_ids?: number[];
   membership_revision: number;
   created_at: string;
   updated_at: string;
@@ -184,12 +185,42 @@ export interface SourceDocument {
   id: number;
   title: string;
   created: string;
+  correspondent_id?: number | null;
   document_type?: string | null;
   tags: string[];
   account_identifier_display?: string | null;
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
   document_amount?: string | null;
   document_currency?: string | null;
+}
+
+export interface SeriesBrowseDocument {
+  id: number;
+  title?: string;
+  created?: string;
+  correspondent?: number | null;
+  document_type?: number | string | null;
+  tags?: Array<number | string>;
+  series_member_unavailable?: true;
+  account_identifier_display?: string | null;
+  account_identifier_source?: SourceDocument['account_identifier_source'];
+  document_amount?: string | null;
+  document_currency?: string | null;
+  display_fields?: Array<{ label: string; value: string | number | boolean }>;
+}
+
+export interface SeriesBrowsePage {
+  results: SeriesBrowseDocument[];
+  count: number;
+  next_page: number | null;
+  series_metadata_unavailable?: boolean;
+  series_metadata_error?: { code: string; message: string; retryable: boolean };
+  series_membership: {
+    total: number;
+    matching: number;
+    unavailable: number | null;
+    revision: number;
+  };
 }
 
 export const CALENDAR_MONTHS = [
@@ -287,6 +318,39 @@ export interface DocumentExpectation {
 
 export type SeriesSchedule = Omit<DocumentExpectation,
   'id' | 'series_id' | 'source_correspondent_id' | 'name' | 'kind' | 'updated_at' | 'schedule_review_required'>;
+
+export type DocumentExpectationUpdate = Partial<SeriesSchedule>;
+
+export interface SeriesDeletionImpact {
+  members: number;
+  occurrences: number;
+  recognition_pending: number;
+  recognition_events: number;
+  matches: number;
+  match_documents: number;
+  match_events: number;
+  signal_links: number;
+  aliases: number;
+  [key: string]: number;
+}
+
+export interface SeriesDeletionPreview {
+  series_id: string;
+  member_document_ids: number[];
+  impact: SeriesDeletionImpact;
+  revision: string;
+}
+
+export interface SeriesCoveredDateStatusItem {
+  document_id: number;
+  state: 'pending' | 'complete' | 'failed';
+  last_error: string | null;
+  background_retry: Record<string, unknown> | null;
+}
+
+export interface SeriesCoveredDateStatus {
+  items: SeriesCoveredDateStatusItem[];
+}
 
 export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectation[] {
   return series.flatMap((item) => item.schedule ? [{

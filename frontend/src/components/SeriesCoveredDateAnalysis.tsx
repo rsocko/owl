@@ -6,11 +6,12 @@ import { Button } from './ui';
 
 const base = '/api/covered-date-evidence';
 
-export default function SeriesCoveredDateAnalysis({ correspondentId, selected, documents, onEvidence }: {
+export default function SeriesCoveredDateAnalysis({ correspondentId, selected, documents, onEvidence, showWorkspace = true }: {
   correspondentId: number;
   selected: number[];
   documents: SourceDocument[];
   onEvidence: (results: Record<number, PeriodEvidence | null>) => void;
+  showWorkspace?: boolean;
 }) {
   const [results, setResults] = useState<Record<number, PeriodEvidence | null>>({});
   const [loadingIds, setLoadingIds] = useState<number[]>([]);
@@ -91,6 +92,8 @@ export default function SeriesCoveredDateAnalysis({ correspondentId, selected, d
     if (!latestEnd || end > latestEnd) latest = item;
   }
   const label = (id: number) => `${documents.find((document) => document.id === id)?.title ?? 'Document'} (#${id})`;
+
+  if (!showWorkspace) return null;
 
   async function preview() {
     const requestedKey = selectedKey;
