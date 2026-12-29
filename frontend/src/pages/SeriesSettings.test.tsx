@@ -413,16 +413,16 @@ describe('Series settings', () => {
     });
   });
 
-  it('requires a due window to confirm an incomplete one-off suggestion', async () => {
+  it('requires an availability window to confirm an incomplete one-off suggestion', async () => {
     const schedule = { ...first, expectation_mode: 'one_off' as const, status: 'suggested' as const, cadence: null, calendar_rule: null, monitoring_mode: 'none' as const };
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule }]);
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule });
     renderPage();
     fireEvent.change(await screen.findByLabelText('Schedule status'), { target: { value: 'confirmed' } });
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Add due window' }));
-    fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2026-03-01' } });
-    fireEvent.change(screen.getByLabelText('Due window ends'), { target: { value: '2026-03-31' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add availability window' }));
+    fireEvent.change(screen.getByLabelText('Availability window starts'), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText('Availability window ends'), { target: { value: '2026-03-31' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       status: 'confirmed',
@@ -590,13 +590,13 @@ describe('Series settings', () => {
     })));
   });
 
-  it('creates a one-time schedule with an explicit due window', async () => {
+  it('creates a one-time schedule with an explicit availability window', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
     vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
     renderPage();
     fireEvent.change(await screen.findByLabelText('Schedule type'), { target: { value: 'one_off' } });
-    fireEvent.change(screen.getByLabelText('Due window starts'), { target: { value: '2026-03-01' } });
-    fireEvent.change(screen.getByLabelText('Due window ends'), { target: { value: '2026-03-31' } });
+    fireEvent.change(screen.getByLabelText('Availability window starts'), { target: { value: '2026-03-01' } });
+    fireEvent.change(screen.getByLabelText('Availability window ends'), { target: { value: '2026-03-31' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
     await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith(
       'series-1', expect.objectContaining({
@@ -638,7 +638,7 @@ describe('Series settings', () => {
     vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({ ...series, schedule: { ...tax, calendar_rule: { ...tax.calendar_rule, expected_month: 3 } } });
     renderPage();
     const month = await screen.findByLabelText('Expected month');
-    expect(screen.getByText(/calendar rule sets the due window instead of using cadence grace/i)).toBeInTheDocument();
+    expect(screen.getByText(/calendar rule sets the availability window instead of using cadence grace/i)).toBeInTheDocument();
     fireEvent.change(month, { target: { value: '3' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
