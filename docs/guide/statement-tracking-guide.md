@@ -477,10 +477,14 @@ migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**To do** shows five cards at a time, with due or missing items before
-other reviews. Sort by due date or type within each group, and expand **Preview
-evidence** on an item to inspect its documents. On-demand payee suggestions are
-under **Tyrion relationships**, separate from the attention count.
+**To do** shows five cards at a time. By default, actions and payment reviews
+come first in due-date order, with undated items last; coverage and other
+reviews follow. Urgent actions come first when dates match. Missing or due
+coverage comes before other coverage. Coverage dates describe expected periods,
+not payment deadlines.
+Sort by due date or type within each group, and expand **Preview evidence** on
+an item to inspect its documents. On-demand payee suggestions are under
+**Tyrion relationships**, separate from the attention count.
 
 Open **Documents → Tyrion relationships** to review all signals, including
 unassociated accounts and obligations. Choose an existing Paperless correspondent

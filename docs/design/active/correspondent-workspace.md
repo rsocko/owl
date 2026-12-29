@@ -28,6 +28,10 @@ outside a series, such as receipts that no bill claims.
 Loose documents and the series replace the earlier "Recent documents" list.
 The cards retain sorting and paging for large real-world queues. Their count is
 limited to loaded sources and is not a claim that no other work exists.
+Priority places actions and payment reviews first by due date (undated last),
+with urgent actions first when dates match, followed by coverage and other
+reviews. Missing and due coverage comes before other coverage. Coverage dates
+describe expected periods rather than payment deadlines.
 
 ## Views
 
