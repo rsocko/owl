@@ -440,18 +440,24 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
     return () => { active = false; };
   }, [attempt]);
 
-  const dirty = paidFrom !== (series.paid_from_account_id ?? '') || mode !== (series.expected_payment_mode ?? '');
+  const paymentNotApplicable = mode === 'not_applicable';
+  const effectivePaidFrom = paymentNotApplicable ? '' : paidFrom;
+  const savedPaidFrom = series.paid_from_account_id ?? '';
+  const savedEffectivePaidFrom = series.expected_payment_mode === 'not_applicable' ? '' : savedPaidFrom;
+  const dirty = effectivePaidFrom !== savedEffectivePaidFrom || mode !== (series.expected_payment_mode ?? '');
+  const needsPaidFromClear = paymentNotApplicable && !!savedPaidFrom;
   useEffect(() => { onDraftChange?.(dirty); }, [dirty, onDraftChange]);
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!dirty || saving) return;
+    if ((!dirty && !needsPaidFromClear) || saving) return;
     const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null } = {};
-    if (paidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = paidFrom || null;
+    if (effectivePaidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = effectivePaidFrom || null;
     if (mode !== (series.expected_payment_mode ?? '')) patch.expected_payment_mode = mode || null;
     setSaving(true);
     setError('');
     try {
       const result = await endpoints.documentSources.updateSeries(series.id, patch) as DocumentSeries;
+      setPaidFrom(result.paid_from_account_id ?? '');
       onSaved(result);
       setSaved(true);
     } catch (failure) {
@@ -467,13 +473,6 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
       <p>Paid From is the payment-source account; it is not necessarily the account described by this series.</p>
       <fieldset disabled={saving}>
         <div className="series-settings-fields">
-          <label>Paid From
-            <select value={paidFrom} disabled={!accounts && !accountError} onChange={(event) => { setPaidFrom(event.target.value); setSaved(false); }}>
-              <option value="">Not set</option>
-              {paidFrom && !accounts?.some((account) => account.id === paidFrom) ? <option value={paidFrom}>Unavailable account ({paidFrom})</option> : null}
-              {accounts?.map((account) => <option key={account.id} value={account.id}>{account.account_name || account.display_hint}{account.account_last_four ? ` · ending ${account.account_last_four}` : ''}{account.institution_name ? ` · ${account.institution_name}` : ''}</option>)}
-            </select>
-          </label>
           <label>Expected payment mode
             <select value={mode} onChange={(event) => { setMode(event.target.value as typeof mode); setSaved(false); }}>
               <option value="">Not set</option>
@@ -482,15 +481,23 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
               <option value="not_applicable">Not applicable</option>
             </select>
           </label>
+          <label>Paid From
+            <select value={effectivePaidFrom} disabled={paymentNotApplicable || (!accounts && !accountError)} aria-describedby={paymentNotApplicable ? 'paid-from-not-applicable' : undefined} onChange={(event) => { setPaidFrom(event.target.value); setSaved(false); }}>
+              <option value="">{paymentNotApplicable ? 'No payment required' : 'Not set'}</option>
+              {paidFrom && !accounts?.some((account) => account.id === paidFrom) ? <option value={paidFrom}>Unavailable account ({paidFrom})</option> : null}
+              {accounts?.map((account) => <option key={account.id} value={account.id}>{account.account_name || account.display_hint}{account.account_last_four ? ` · ending ${account.account_last_four}` : ''}{account.institution_name ? ` · ${account.institution_name}` : ''}</option>)}
+            </select>
+          </label>
         </div>
-        <PaidFromLookup seriesId={series.id} documents={documents} selectedAccountId={paidFrom} selectableAccountIds={accounts?.map((account) => account.id) ?? []} onUse={(accountId) => { setPaidFrom(accountId); setSaved(false); }} />
+        {paymentNotApplicable ? <p id="paid-from-not-applicable">No payment required. Saving clears the Paid From account for this series.</p> : null}
+        <PaidFromLookup seriesId={series.id} documents={documents} selectedAccountId={effectivePaidFrom} selectableAccountIds={accounts?.map((account) => account.id) ?? []} disabled={paymentNotApplicable} onUse={(accountId) => { setPaidFrom(accountId); setSaved(false); }} />
         <p>Not set means the payment mode is unknown or unrecorded; Not applicable means this series does not require payment.</p>
         <p>Paid From prioritizes matching transactions when account details can be compared; it does not exclude other accounts or confirm a payment.</p>
         {accountError ? <p role="alert">Tyrion accounts could not be loaded: {accountError} <Button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry accounts</Button></p> : accounts && !accounts.length ? <p>No active Tyrion account signals are available.</p> : null}
         {error ? <p className="series-settings-error" role="alert">Could not save payment settings: {error} Your edits are still here.</p> : null}
         {saved ? <p role="status">Payment settings saved.</p> : null}
         <div className="series-settings-actions">
-          <Button type="submit" variant="primary" disabled={!dirty}>Save payment settings</Button>
+          <Button type="submit" variant="primary" disabled={!dirty && !needsPaidFromClear}>Save payment settings</Button>
           <Button type="button" disabled={!dirty} onClick={() => { setPaidFrom(series.paid_from_account_id ?? ''); setMode(series.expected_payment_mode ?? ''); setError(''); setSaved(false); }}>Discard payment changes</Button>
         </div>
       </fieldset>

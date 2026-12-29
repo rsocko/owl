@@ -249,6 +249,72 @@ describe('Series settings', () => {
     expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
   });
 
+  it('disables the payment source for not applicable and restores it before saving', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, paid_from_account_id: 'account-1', expected_payment_mode: 'manual' }]);
+    vi.mocked(endpoints.documentSources.paidFromSuggestion).mockResolvedValue({
+      accounts: [{ account_id: 'account-1', account_display_name: 'Checking', account_last_four: '1234', transactions: [] }],
+      unidentified_count: 0,
+    });
+    renderPage();
+    await openSettingsSection('Payment');
+    const mode = await screen.findByLabelText('Expected payment mode');
+    const paidFrom = screen.getByLabelText('Paid From');
+    await screen.findByRole('option', { name: /checking.*1234/i });
+    expect(mode.compareDocumentPosition(paidFrom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Find from recorded payments' }));
+    await screen.findByText('Selected in Paid From');
+
+    fireEvent.change(mode, { target: { value: 'not_applicable' } });
+    expect(paidFrom).toBeDisabled();
+    expect(paidFrom).toHaveValue('');
+    expect(paidFrom).toHaveAccessibleDescription(/No payment required/);
+    expect(screen.getByRole('button', { name: 'Find from recorded payments' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Use Checking · ending 1234' })).toBeDisabled();
+    fireEvent.change(mode, { target: { value: 'manual' } });
+    expect(paidFrom).toBeEnabled();
+    expect(paidFrom).toHaveValue('account-1');
+    expect(screen.getByRole('button', { name: 'Save payment settings' })).toBeDisabled();
+    expect(endpoints.documentSources.updateSeries).not.toHaveBeenCalled();
+  });
+
+  it('clears the saved payment source only when not applicable is saved', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, paid_from_account_id: 'account-1', expected_payment_mode: 'manual' }]);
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({
+      ...series, paid_from_account_id: null, expected_payment_mode: 'not_applicable',
+    });
+    renderPage();
+    await openSettingsSection('Payment');
+    const mode = await screen.findByLabelText('Expected payment mode');
+    await screen.findByRole('option', { name: /checking.*1234/i });
+    fireEvent.change(mode, { target: { value: 'not_applicable' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard payment changes' }));
+    expect(mode).toHaveValue('manual');
+    expect(screen.getByLabelText('Paid From')).toHaveValue('account-1');
+
+    fireEvent.change(mode, { target: { value: 'not_applicable' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
+      expected_payment_mode: 'not_applicable', paid_from_account_id: null,
+    }));
+    expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
+    fireEvent.change(mode, { target: { value: 'manual' } });
+    expect(screen.getByLabelText('Paid From')).toHaveValue('');
+  });
+
+  it('allows clearing a previously saved account when the mode is already not applicable', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, paid_from_account_id: 'account-1', expected_payment_mode: 'not_applicable' }]);
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({
+      ...series, paid_from_account_id: null, expected_payment_mode: 'not_applicable',
+    });
+    renderPage();
+    await openSettingsSection('Payment');
+    expect(await screen.findByLabelText('Paid From')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Discard payment changes' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save payment settings' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', { paid_from_account_id: null }));
+  });
+
   it('preserves a stale account and allows clearing it when discovery fails', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, paid_from_account_id: 'stale' }]);
     vi.mocked(endpoints.documentSources.externalSignals).mockRejectedValue(new Error('Offline'));
