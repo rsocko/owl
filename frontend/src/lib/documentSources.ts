@@ -2,6 +2,7 @@ import { parseApiDate } from './dateTime';
 export type SourceDisposition =
   | 'expectations_configured'
   | 'no_series_expected'
+  | 'historical_only'
   | 'waiting_for_history'
   | 'ignored_retired';
 export type ReopenReason =

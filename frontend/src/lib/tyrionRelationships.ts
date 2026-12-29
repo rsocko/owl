@@ -38,7 +38,7 @@ export function relationshipContext(
   const linkedSeries = series.filter((item) => item.source_correspondent_id === source.correspondent_id && targetIds.has(item.id));
   const missingLinks = [...targetIds].some((id) => !linkedSeries.some((item) => item.id === id));
   const canStart = signal.active && signal.kind === 'accountStatementCandidate' && relationship?.resolution === 'linked'
-    && source.lifecycle === 'active' && source.disposition !== 'no_series_expected' && source.disposition !== 'ignored_retired'
+    && source.lifecycle === 'active' && source.disposition !== 'no_series_expected' && source.disposition !== 'historical_only' && source.disposition !== 'ignored_retired'
     && !linkedSeries.length && !missingLinks;
   const status = !signal.active ? 'Inactive' : relationship?.resolution === 'not_expected' ? 'No documents expected'
     : relationship?.resolution === 'linked' ? 'Linked'
@@ -48,6 +48,7 @@ export function relationshipContext(
       : missingLinks ? 'Some saved links are unavailable'
         : linkedSeries.length ? (linkedSeries.length === 1 ? 'Linked to a reviewed series' : `Linked to ${linkedSeries.length} reviewed series`)
           : canStart ? 'No reviewed series linked yet'
+                : relationship?.resolution === 'linked' && source.disposition === 'historical_only' ? 'Correspondent marked historical only'
                 : relationship?.resolution === 'linked' && source.disposition === 'no_series_expected' ? 'Correspondent marked no series expected'
                   : relationship?.resolution === 'deferred' ? 'Relationship review deferred'
                     : relationship?.resolution === 'linked' ? 'Correspondent link only'

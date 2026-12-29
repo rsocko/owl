@@ -37,6 +37,7 @@ describe('relationshipContext', () => {
     expect(relationshipContext({ ...signal, active: false }, source, series).canStart).toBe(false);
     expect(relationshipContext({ ...signal, kind: 'recurringDocumentCandidate' }, source, series).canStart).toBe(false);
     expect(relationshipContext(signal, { ...source, disposition: 'no_series_expected' }, series).canStart).toBe(false);
+    expect(relationshipContext(signal, { ...source, disposition: 'historical_only' }, series).canStart).toBe(false);
     expect(relationshipContext({ ...signal, relationship: { ...signal.relationship!, signal_id: 'other' } }, source, series).canStart).toBe(false);
   });
 });

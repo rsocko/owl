@@ -47,6 +47,7 @@ DocumentKind = Literal[
 SourceDisposition = Literal[
     "expectations_configured",
     "no_series_expected",
+    "historical_only",
     "waiting_for_history",
     "ignored_retired",
 ]
@@ -337,11 +338,16 @@ class SourceReopenRequest(ContractModel):
     evidence_at: datetime | None = None
     detail: str | None = Field(default=None, max_length=500)
     clear_no_series_expected: bool = False
+    clear_historical_only: bool = False
 
     @model_validator(mode="after")
     def validate_clear_decision(self) -> SourceReopenRequest:
-        if self.clear_no_series_expected and self.reason != "manual":
-            raise ValueError("clearing no_series_expected requires a manual review decision")
+        if self.clear_no_series_expected and self.clear_historical_only:
+            raise ValueError("only one correspondent decision can be cleared")
+        if (
+            self.clear_no_series_expected or self.clear_historical_only
+        ) and self.reason != "manual":
+            raise ValueError("clearing a correspondent decision requires a manual review decision")
         return self
 
 

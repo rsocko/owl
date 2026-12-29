@@ -118,6 +118,38 @@ def _sync_bank(database: SourceDatabase) -> None:
     database.sync_sources([{"id": 42, "name": "Example Bank"}])
 
 
+def test_historical_disposition_migrates_existing_sources_and_references(tmp_path, monkeypatch):
+    schema = source_database_module._SCHEMA
+    monkeypatch.setattr(
+        source_database_module, "_SCHEMA", schema.replace(", 'historical_only'", "")
+    )
+    database = _database(tmp_path)
+    _sync_bank(database)
+    database.update_source(42, DocumentSourceUpdate(disposition="no_series_expected", notes="Old"))
+    series = _series(database)
+    database.close()
+    monkeypatch.setattr(source_database_module, "_SCHEMA", schema)
+
+    database = _database(tmp_path)
+    try:
+        conn = database.connect()
+        assert database.get_source(42).notes == "Old"
+        assert database.get_series(series.id).source_correspondent_id == 42
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_document_sources_queue'"
+        ).fetchone()
+        assert (
+            database.update_source(
+                42, DocumentSourceUpdate(disposition="historical_only", notes="Closed")
+            ).disposition
+            == "historical_only"
+        )
+    finally:
+        database.close()
+
+
 def _use_legacy_expectation_table(conn: sqlite3.Connection) -> dict[str, str]:
     conn.execute("CREATE TABLE source_expectations_legacy AS SELECT * FROM source_expectations")
     conn.execute("DROP VIEW source_expectations")
