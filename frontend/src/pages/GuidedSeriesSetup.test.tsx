@@ -5,11 +5,14 @@ import { ApiError } from '../lib/api';
 import GuidedSeriesSetup from './GuidedSeriesSetup';
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), createAcquisitionSource: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(),
+  get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), createAcquisitionSource: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(), checkSeriesSetup: vi.fn(),
   externalSignals: vi.fn(), expectations: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({
-  ApiError: class ApiError extends Error { status: number; constructor(message: string, status: number) { super(message); this.status = status; } },
+  ApiError: class ApiError extends Error {
+    status: number; details?: unknown;
+    constructor(message: string, status: number, details?: unknown) { super(message); this.status = status; this.details = details; }
+  },
   endpoints: {
     documents: {
       previewUrl: (id: number) => `/preview/${id}`,
@@ -49,8 +52,100 @@ const reviewedAccount = {
   account_last_four: '4821',
   relationship: { signal_id: 'account/1', source_correspondent_id: 41, resolution: 'linked', series_ids: [] },
 };
+const rejectedSetup = () => new ApiError('Membership changed', 409, { error: { code: 'series_setup_rejected' } });
 
 describe('Guided series setup', () => {
+  it('returns to editable choices after a proven no-write rejection and uses a new request ID', async () => {
+    mocks.setupSeries.mockRejectedValueOnce(rejectedSetup()).mockResolvedValueOnce({ series: { id: 'new-series' } });
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking statement' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    fireEvent.change(screen.getByLabelText('Expected near day of the month'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No series was created');
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(15);
+    expect(sessionStorage.getItem('guided-series-request:41')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await screen.findByText('Series saved');
+    expect(mocks.setupSeries.mock.calls[0][0].request_id).not.toBe(mocks.setupSeries.mock.calls[1][0].request_id);
+    expect(mocks.setupSeries.mock.calls[1][0].series.document_ids).toEqual([]);
+  });
+
+  it('restores a saved draft when a lost rejection is discovered after reload', async () => {
+    mocks.setupSeries.mockRejectedValueOnce(new Error('Connection lost'));
+    mocks.checkSeriesSetup.mockRejectedValueOnce(rejectedSetup());
+    const { unmount } = renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking statement' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
+    fireEvent.change(screen.getByLabelText('Expected near day of the month'), { target: { value: '19' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    expect(await screen.findByRole('button', { name: 'Check saved result' })).toBeInTheDocument();
+    unmount();
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No series was created');
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(19);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).toBeChecked();
+    expect(sessionStorage.getItem('guided-series-request:41')).toBeNull();
+  });
+
+  it.each([
+    new ApiError('Request ID reused', 409, { error: { code: 'policy_conflict' } }),
+    new ApiError('Unclassified rejection', 400),
+  ])('retains the same request for unproven rejections', async (failure) => {
+    mocks.setupSeries.mockRejectedValueOnce(failure).mockResolvedValueOnce({ series: { id: 'new-series' } });
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('save result is unknown');
+    expect(sessionStorage.getItem('guided-series-request:41')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry the same request' }));
+    await screen.findByText('Series saved');
+    expect(mocks.setupSeries.mock.calls[0][0]).toEqual(mocks.setupSeries.mock.calls[1][0]);
+  });
+
+  it('keeps recovery open when checking a reused request ID fails payload verification', async () => {
+    const body = { request_id: 'reused', series: { source_correspondent_id: 41, name: 'Other', kind: 'statement', document_ids: [] } };
+    sessionStorage.setItem('guided-series-request:41', JSON.stringify({ requestId: 'reused', body }));
+    mocks.checkSeriesSetup.mockRejectedValueOnce(new ApiError('Request ID reused', 409, { error: { code: 'policy_conflict' } }));
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not check the saved result');
+    expect(mocks.checkSeriesSetup).toHaveBeenCalledWith('reused', body);
+    expect(sessionStorage.getItem('guided-series-request:41')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Retry the same request' })).toBeInTheDocument();
+  });
+
+  it('restores saved request fields from an older verified rejection', async () => {
+    const body = {
+      request_id: 'older', series: { source_correspondent_id: 41, name: 'Statements', kind: 'statement', document_ids: [1] },
+      schedule: { expectation_mode: 'recurring', cadence: { frequency: 'monthly', expected_day: 17 }, monitoring_mode: 'none', grace_period_days: 4 },
+    };
+    sessionStorage.setItem('guided-series-request:41', JSON.stringify({ requestId: 'older', body }));
+    mocks.checkSeriesSetup.mockRejectedValueOnce(new ApiError('Source no longer exists', 404, { error: { code: 'series_setup_rejected' } }));
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('did not include a complete draft');
+    expect(screen.getByLabelText('Expected near day of the month')).toHaveValue(17);
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
+    expect(sessionStorage.getItem('guided-series-request:41')).toBeNull();
+  });
+
   it('preserves cross-page and filtered selections, and only selection changes invalidate review', async () => {
     mocks.documents.mockResolvedValue(Array.from({ length: 56 }, (_, index) => ({
       id: index + 1, title: `Document ${String(index + 1).padStart(2, '0')}`,
@@ -250,17 +345,17 @@ describe('Guided series setup', () => {
   it('recovers an account setup after the saved series makes the account ineligible for a new setup', async () => {
     sessionStorage.setItem('guided-series-request:41', JSON.stringify({
       requestId: 'account-request',
-      body: { request_id: 'account-request', signal_id: 'account/1' },
+      body: { request_id: 'account-request', signal_id: 'account/1', series: { source_correspondent_id: 41, name: 'Checking', kind: 'statement', document_ids: [] } },
     }));
     mocks.externalSignals.mockResolvedValue([{
       ...reviewedAccount, relationship: { ...reviewedAccount.relationship, series_ids: ['new-series'] },
     }]);
     mocks.series.mockResolvedValue([{ id: 'new-series', source_correspondent_id: 41, name: 'Checking', document_ids: [] }]);
-    mocks.getSeriesSetup.mockResolvedValue({ series: { id: 'new-series' } });
+    mocks.checkSeriesSetup.mockResolvedValue({ series: { id: 'new-series' } });
     renderSetup('?signal=account%2F1');
     fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
     expect(await screen.findByText('Series saved')).toBeInTheDocument();
-    expect(mocks.getSeriesSetup).toHaveBeenCalledWith('account-request');
+    expect(mocks.checkSeriesSetup).toHaveBeenCalledWith('account-request', expect.objectContaining({ signal_id: 'account/1' }));
   });
 
   it.each([
@@ -473,14 +568,26 @@ describe('Guided series setup', () => {
     })));
   });
 
-  it('recovers a previous uncertain save after reload without creating a duplicate', async () => {
+  it('does not claim an unverifiable legacy request belongs to a saved series', async () => {
     sessionStorage.setItem('guided-series-request:41', 'request-1');
     mocks.getSeriesSetup.mockResolvedValue({ series: { id: 'existing-result' } });
     renderSetup();
     fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
-    expect(await screen.findByText('Series saved')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Inspect the saved series' })).toHaveAttribute('href', '/coverage/series/existing-result');
+    expect(screen.getByRole('alert')).toHaveTextContent('no request to compare');
+    expect(sessionStorage.getItem('guided-series-request:41')).toBe('request-1');
     expect(mocks.getSeriesSetup).toHaveBeenCalledWith('request-1');
     expect(mocks.setupSeries).not.toHaveBeenCalled();
+  });
+
+  it('does not release an unverifiable legacy request after another payload was rejected', async () => {
+    sessionStorage.setItem('guided-series-request:41', 'request-1');
+    mocks.getSeriesSetup.mockRejectedValueOnce(rejectedSetup());
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('no request to compare');
+    expect(sessionStorage.getItem('guided-series-request:41')).toBe('request-1');
+    expect(screen.getByRole('button', { name: 'Check saved result' })).toBeInTheDocument();
   });
 
   it('proposes groups, leaves uncertain evidence unassigned, and saves each series separately', async () => {
@@ -533,13 +640,13 @@ describe('Guided series setup', () => {
 
   it('recovers an uncertain proposal save with remaining groups intact', async () => {
     sessionStorage.setItem('guided-series-request:41', JSON.stringify({
-      requestId: 'request-1', body: { request_id: 'request-1' },
+      requestId: 'request-1', body: { request_id: 'request-1', series: { source_correspondent_id: 41, name: 'One', kind: 'statement', document_ids: [1] } },
       proposal: { groupId: 'one', selected: [1], sourceActivated: false, groups: [
         { id: 'one', name: 'One', kind: 'statement', documentIds: [1], reviewed: true },
         { id: 'two', name: 'Two', kind: 'statement', documentIds: [], reviewed: false },
       ] },
     }));
-    mocks.getSeriesSetup.mockResolvedValue({ series: { id: 'saved-one' } });
+    mocks.checkSeriesSetup.mockResolvedValue({ series: { id: 'saved-one' } });
     renderSetup();
     fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
     expect(await screen.findByRole('link', { name: 'View series' })).toHaveAttribute('href', '/coverage/series/saved-one');
@@ -552,7 +659,7 @@ describe('Guided series setup', () => {
       { id: 1, title: 'Checking', created: '2026-10-31', document_type: 'Statement', tags: [], account_identifier_display: '4821' },
       { id: 3, title: 'Savings', created: '2026-10-30', document_type: 'Statement', tags: [], account_identifier_display: '1394' },
     ]);
-    mocks.setupSeries.mockResolvedValueOnce({ series: { id: 'checking' } }).mockRejectedValueOnce(new ApiError('Membership changed', 400));
+    mocks.setupSeries.mockResolvedValueOnce({ series: { id: 'checking' } }).mockRejectedValueOnce(rejectedSetup());
     renderSetup();
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
     fireEvent.change(screen.getByLabelText('What should happen?'), { target: { value: 'none' } });

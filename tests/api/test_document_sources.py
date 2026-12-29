@@ -939,7 +939,16 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     mock_paperless.list_documents.side_effect = RuntimeError("offline")
     assert client.post("/api/series/setup", json=body).json() == result
     assert client.get("/api/series/setup-requests/setup-1").json() == result
-    assert client.post("/api/series/setup", json={**body, "disposition": None}).status_code == 409
+    reused = client.post("/api/series/setup", json={**body, "disposition": None})
+    assert reused.status_code == 409
+    assert reused.json()["error"]["code"] == "policy_conflict"
+    assert client.get("/api/series/setup-requests/setup-1").json() == result
+    assert client.post("/api/series/setup-requests/setup-1/check", json=body).json() == result
+    wrong_check = client.post(
+        "/api/series/setup-requests/setup-1/check", json={**body, "disposition": None}
+    )
+    assert wrong_check.status_code == 409
+    assert wrong_check.json()["error"]["code"] == "policy_conflict"
     assert len(client.get("/api/series?correspondent_id=42").json()) == 1
     assert client.get("/api/series?correspondent_id=42").json()[0]["schedule"] is not None
     mock_paperless.list_documents.side_effect = None
@@ -957,7 +966,10 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
         },
     )
     assert failed.status_code == 404
-    assert client.get("/api/series/setup-requests/failed").status_code == 404
+    assert failed.json()["error"]["code"] == "series_setup_rejected"
+    failed_recovery = client.get("/api/series/setup-requests/failed")
+    assert failed_recovery.status_code == 404
+    assert failed_recovery.json()["error"]["code"] == "series_setup_rejected"
     assert len(client.get("/api/series?correspondent_id=42").json()) == 1
     empty = client.post(
         "/api/series/setup",
@@ -1029,7 +1041,10 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
     assert failed_schedule.status_code == 404
     assert len(client.get("/api/series?correspondent_id=42").json()) == 2
     assert len(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == 2
-    assert client.get("/api/series/setup-requests/failed-account-setup").status_code == 404
+    assert (
+        client.get("/api/series/setup-requests/failed-account-setup").json()["error"]["code"]
+        == "series_setup_rejected"
+    )
 
     database = Database(database_path)
     with database.connect() as connection:
@@ -1054,8 +1069,77 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
     )
     failed = client.post("/api/series/setup", json={**body, "request_id": "stale"})
     assert failed.status_code == 409
+    assert failed.json()["error"]["code"] == "series_setup_rejected"
     assert len(client.get("/api/series?correspondent_id=42").json()) == 2
-    assert client.get("/api/series/setup-requests/stale").status_code == 404
+    recovery = client.get("/api/series/setup-requests/stale")
+    assert recovery.status_code == 409
+    assert recovery.json()["error"]["code"] == "series_setup_rejected"
+
+
+def test_guided_setup_rejection_is_durable_and_blocks_delayed_requests(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    mock_paperless.list_documents.return_value = []
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "rejected-setup",
+        "series": {
+            "source_correspondent_id": 42,
+            "name": "Statements",
+            "kind": "statement",
+            "document_ids": [1],
+        },
+    }
+    rejected = client.post("/api/series/setup", json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "series_setup_rejected"
+    checked = client.post("/api/series/setup-requests/rejected-setup/check", json=body)
+    assert checked.status_code == 409
+    assert checked.json()["error"]["code"] == "series_setup_rejected"
+    wrong_check = client.post(
+        "/api/series/setup-requests/rejected-setup/check",
+        json={**body, "series": {**body["series"], "name": "Other"}},
+    )
+    assert wrong_check.status_code == 409
+    assert wrong_check.json()["error"]["code"] == "policy_conflict"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    mock_paperless.list_documents.return_value = [{"id": 1}]
+    delayed = client.post("/api/series/setup", json=body)
+    assert delayed.status_code == 409
+    assert delayed.json()["error"]["code"] == "series_setup_rejected"
+    reused = client.post(
+        "/api/series/setup", json={**body, "series": {**body["series"], "name": "Other"}}
+    )
+    assert reused.status_code == 409
+    assert reused.json()["error"]["code"] == "policy_conflict"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    assert (
+        client.post("/api/series/setup", json={**body, "request_id": "corrected-setup"}).status_code
+        == 201
+    )
+
+
+def test_guided_setup_accepts_legacy_null_expectation_retries(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "legacy-analysis",
+        "series": {"source_correspondent_id": 42, "name": "Records", "kind": "record"},
+        "expectation": None,
+    }
+    created = client.post("/api/series/setup", json=body)
+    assert created.status_code == 201
+    assert client.post("/api/series/setup", json=body).json() == created.json()
+    assert (
+        client.post("/api/series/setup-requests/legacy-analysis/check", json=body).json()
+        == created.json()
+    )
+    assert client.post("/api/series/setup", json={**body, "expectation": {}}).status_code == 422
 
 
 def test_guided_setup_rolls_back_when_disposition_is_invalid(

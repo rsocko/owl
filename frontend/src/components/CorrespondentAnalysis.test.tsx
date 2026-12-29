@@ -2,10 +2,15 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../lib/api';
 import CorrespondentAnalysis from './CorrespondentAnalysis';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), add: vi.fn() }));
 vi.mock('../lib/api', () => ({
+  ApiError: class ApiError extends Error {
+    status: number; details?: unknown;
+    constructor(message: string, status: number, details?: unknown) { super(message); this.status = status; this.details = details; }
+  },
   api: { get: mocks.get, post: mocks.post, delete: mocks.delete },
   endpoints: {
     documentSources: { addSeriesMembers: mocks.add },
@@ -39,6 +44,47 @@ beforeEach(() => {
 });
 
 describe('Correspondent analysis integration', () => {
+  it('restores a rejected setup after reload for an editable new request', async () => {
+    const request = {
+      request_id: 'rejected-request',
+      series: { source_correspondent_id: 7, name: 'New checking', kind: 'statement', document_ids: [2] },
+      schedule: null,
+    };
+    sessionStorage.setItem('owl-series-proposal-setup:7', JSON.stringify(request));
+    mocks.post.mockRejectedValueOnce(new ApiError('Membership changed', 409, { error: { code: 'series_setup_rejected' } }))
+      .mockResolvedValueOnce({ series: { id: 'new' } });
+    const saved = vi.fn();
+    renderAnalysis(saved);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry same setup' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No series was created');
+    expect(sessionStorage.getItem('owl-series-proposal-setup:7')).toBeNull();
+    const review = screen.getByRole('region', { name: 'Review selected proposal' });
+    expect(within(review).getByRole('checkbox', { name: 'Select Unassigned statement' })).toBeChecked();
+    expect(within(review).getByLabelText('New series name')).toHaveValue('New checking');
+    fireEvent.change(within(review).getByLabelText('New series name'), { target: { value: 'Corrected checking' } });
+    fireEvent.click(within(review).getByRole('button', { name: 'Confirm 1 selected' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    const retry = mocks.post.mock.calls.at(-1)?.[1];
+    expect(retry.request_id).not.toBe(request.request_id);
+    expect(retry.series.name).toBe('Corrected checking');
+  });
+
+  it('does not rewrite an older uncertain setup request during retry', async () => {
+    const request = {
+      request_id: 'older-request',
+      series: { source_correspondent_id: 7, name: 'Old checking', kind: 'statement', document_ids: [2] },
+      expectation: null,
+    };
+    sessionStorage.setItem('owl-series-proposal-setup:7', JSON.stringify(request));
+    mocks.post.mockResolvedValueOnce({ series: { id: 'existing' } });
+    const saved = vi.fn();
+    renderAnalysis(saved);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry same setup' }));
+    await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(mocks.post).toHaveBeenCalledWith('/api/series/setup', request);
+    expect(sessionStorage.getItem('owl-series-proposal-setup:7')).toBeNull();
+  });
+
   it('passes the historical selection into series review without starting analysis or changing membership', async () => {
     mocks.post.mockImplementation((path: string) => {
       if (path.endsWith('/preview')) return Promise.resolve({ documents, truncated: false });
@@ -270,7 +316,7 @@ describe('Correspondent analysis integration', () => {
     fireEvent.click(within(review).getByRole('button', { name: 'Confirm 1 selected' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     const original = mocks.post.mock.calls[1][1];
-    expect(original).toMatchObject({ series: { source_correspondent_id: 7, name: 'New checking', kind: 'statement', document_ids: [2] }, expectation: null });
+    expect(original).toMatchObject({ series: { source_correspondent_id: 7, name: 'New checking', kind: 'statement', document_ids: [2] }, schedule: null });
     expect(original.request_id).toMatch(/^[a-f0-9]{32}$/);
     first.unmount();
     renderAnalysis(saved);

@@ -829,6 +829,8 @@ class SeriesSetupRequest(ContractModel):
     request_id: str = Field(min_length=1, max_length=128)
     series: DocumentSeriesCreate
     schedule: DocumentExpectationPolicy | None = None
+    # Older correspondent-analysis recovery records sent this null-only field.
+    expectation: None = None
     disposition: Literal["expectations_configured"] | None = None
     signal_id: str | None = Field(default=None, min_length=1)
 
