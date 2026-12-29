@@ -1718,7 +1718,7 @@
   text-align: left;
 }
 
-.workspace-popover button:hover {
+.workspace-popover button:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--accent);
 }

@@ -288,6 +288,26 @@ describe('metadata re-check feedback', () => {
 });
 
 describe('saved Paperless suggestions', () => {
+  it.each([false, true])('shows a disabled saving state with split button %s', async (split) => {
+    let finish!: (value: object) => void;
+    vi.mocked(endpoints.intake.saveDocument).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
+      onSaveAndNext={split ? vi.fn() : undefined} canSaveAndNext />);
+
+    expect(await screen.findByRole('button', { name: 'Save changes' })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    const saving = screen.getByRole('button', { name: 'Saving…' });
+    expect(saving).toBeDisabled();
+    expect(saving).toHaveAttribute('aria-busy', 'true');
+    if (split) expect(screen.getByRole('button', { name: 'Choose save action' })).toBeDisabled();
+    expect(endpoints.intake.saveDocument).toHaveBeenCalledOnce();
+
+    await act(async () => finish({}));
+    expect(await screen.findByRole('button', { name: 'Save changes' })).toBeDisabled();
+    expect(screen.getByText('Changes saved.')).toBeInTheDocument();
+  });
+
   it('advances only after a successful save and retains the session choice', async () => {
     const advance = vi.fn();
     const view = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}

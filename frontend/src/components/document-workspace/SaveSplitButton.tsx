@@ -6,11 +6,12 @@ import { Button } from '../ui';
 type SaveChoice = 'save' | 'next';
 const STORAGE_KEY = 'owl_document_save_choice';
 
-export default function SaveSplitButton({ disabled, canNext, onSave, variant }: {
+export default function SaveSplitButton({ disabled, canNext, onSave, variant, saving = false }: {
   disabled: boolean;
   canNext: boolean;
   onSave: (choice: SaveChoice) => void;
   variant?: 'primary';
+  saving?: boolean;
 }) {
   const [choice, setChoice] = useState<SaveChoice>(() =>
     window.sessionStorage.getItem(STORAGE_KEY) === 'next' ? 'next' : 'save');
@@ -24,12 +25,12 @@ export default function SaveSplitButton({ disabled, canNext, onSave, variant }: 
   };
 
   return <div className="save-split-button">
-    <Button variant={variant} disabled={disabled} onClick={() => onSave(activeChoice)}>
-      <Save size={16} aria-hidden="true" /> {activeChoice === 'next' ? 'Save & next' : 'Save changes'}
+    <Button variant={variant} disabled={disabled || saving} aria-busy={saving} onClick={() => onSave(activeChoice)}>
+      <Save size={16} aria-hidden="true" /> {saving ? 'Saving…' : activeChoice === 'next' ? 'Save & next' : 'Save changes'}
     </Button>
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
-        <Button variant={variant} disabled={disabled} aria-label="Choose save action" aria-expanded={open}>
+        <Button variant={variant} disabled={disabled || saving} aria-label="Choose save action" aria-expanded={open}>
           <ChevronDown size={16} aria-hidden="true" />
         </Button>
       </Popover.Trigger>

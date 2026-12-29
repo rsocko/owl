@@ -32,7 +32,7 @@
 .document-field-settings-order .btn { min-width: 32px; padding: 4px 7px; }
 .document-field-settings-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .document-field-settings-actions .btn.primary { background: var(--action-fill); border-color: var(--action-fill); color: #fff; }
-.document-field-settings-actions .btn.primary:hover { background: var(--action-fill-hover); }
+.document-field-settings-actions .btn.primary:hover:not(:disabled) { background: var(--action-fill-hover); }
 .document-field-settings-groups > li { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
 .document-field-settings-group { display: grid; gap: 12px; }
 .document-field-settings-group-heading { display: grid; grid-template-columns: minmax(140px, 1fr) auto auto auto; align-items: end; gap: 8px; }

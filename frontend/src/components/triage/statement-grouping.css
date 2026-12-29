@@ -39,7 +39,7 @@
   cursor: pointer; font-weight: 700; display: inline-flex; align-items: center;
   gap: 6px; transition: opacity 0.15s;
 }
-.sg-btn:hover { opacity: 0.85; }
+.sg-btn:hover:not(:disabled) { opacity: 0.85; }
 .sg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .sg-btn-split { background: #8b5cf6; color: #fff; }
 .sg-btn-merge { background: var(--action-fill); color: #fff; }
@@ -178,7 +178,7 @@
   padding: 8px 10px; border: none; background: none; cursor: pointer;
   border-radius: 6px; transition: background 0.1s;
 }
-.sg-reassign-option:hover { background: #f3f4f6; }
+.sg-reassign-option:hover:not(:disabled) { background: #f3f4f6; }
 .sg-reassign-option:disabled { opacity: 0.5; cursor: not-allowed; }
 .sg-reassign-option-name { font-size: 13px; font-weight: 600; }
 .sg-reassign-option-meta { font-size: 11px; color: var(--muted, #6b7280); margin-top: 1px; }
