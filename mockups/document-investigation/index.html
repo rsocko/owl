@@ -68,20 +68,21 @@
 <body>
   <div class="bar"><a href="../index.html">← All OWL mockups</a><span>Design study · synthetic data · no services or writes</span></div>
   <header>
-    <span class="badge">Proposed · decision needed</span>
+    <span class="badge">Concept · MVP design</span>
     <h1>Investigate from a document</h1>
     <p class="intro">Start with the evidence in front of you, ask a question, and return to a cited report. This prototype explores the experience and the trade-offs; it does not connect to an AI model or execute actions.</p>
   </header>
   <main>
-    <div class="banner"><strong>Suggested direction:</strong> a document-scoped, read-only investigation that can finish in the background. Add approved Owl actions and scheduled checks only after trust and usefulness are established.</div>
+    <div class="banner"><strong>Agreed direction:</strong> read-only, report-first investigations with free-form questions and follow-ups, operator-selected evidence, and visible activity. Action proposals and scheduled checks remain later concepts. <a href="../../docs/design/active/agentic-document-investigations.md">Read the design</a>.</div>
     <h2 id="mockups">Walk through the mockups</h2>
     <p class="muted">Choose a stage to compare states. Controls are illustrative; switching stages does not start a run.</p>
     <nav class="stage-nav" aria-label="Investigation mockup stages">
       <button type="button" data-stage="start" aria-pressed="true">1 · Start</button>
-      <button type="button" data-stage="running" aria-pressed="false">2 · Running</button>
-      <button type="button" data-stage="report" aria-pressed="false">3 · Report</button>
-      <button type="button" data-stage="approval" aria-pressed="false">4 · Proposed action</button>
-      <button type="button" data-stage="schedule" aria-pressed="false">5 · Periodic check</button>
+      <button type="button" data-stage="discovery" aria-pressed="false">2 · Choose evidence</button>
+      <button type="button" data-stage="running" aria-pressed="false">3 · Running</button>
+      <button type="button" data-stage="report" aria-pressed="false">4 · Report &amp; follow-up</button>
+      <button type="button" data-stage="approval" aria-pressed="false">Later · Proposed action</button>
+      <button type="button" data-stage="schedule" aria-pressed="false">Later · Periodic check</button>
     </nav>
     <div class="workspace">
       <section class="panel" aria-labelledby="document-title">
@@ -108,9 +109,18 @@
           </div>
           <label for="question"><strong>Your question</strong></label>
           <textarea id="question">Explain month-over-month changes and highlight exceptions.</textarea>
-          <div class="scope"><strong>Proposed read scope</strong> This document and related statements in Paperless. Other sources require explicit selection and authorization. No changes will be made.</div>
-          <button type="button" class="primary" data-go="running">Preview running state →</button>
-          <p class="muted">In a real run, confirm scope and data shared with the selected provider before starting.</p>
+          <div class="scope"><strong>Before discovery</strong> In a real run, confirm the provider and sharing of your question and candidate metadata. OWL may search across your document library; it won't send candidate OCR until you select and authorize it.</div>
+          <button type="button" class="primary" data-go="discovery">Preview evidence selection →</button>
+          <p class="muted">You can write any question. Suggestions are optional; this preview sends nothing.</p>
+        </div>
+        <div class="state" id="discovery" hidden>
+          <h3>Choose evidence to investigate</h3>
+          <p class="muted">Synthetic candidates informed by your question. Select evidence before authorizing its OCR to be sent.</p>
+          <div class="scope"><label><input type="checkbox" checked> <strong>January statement · current document</strong></label><p class="muted">The document where this investigation began.</p></div>
+          <div class="scope"><label><input type="checkbox"> <strong>December statement · suggested</strong></label><p class="muted">Same reviewed series; a previous period may help compare charges.</p><details><summary>Preview example document</summary><p>Synthetic preview: December statement, $120 due, 700 kWh.</p></details></div>
+          <div class="scope"><label><input type="checkbox"> <strong>Rate notice · suggested</strong></label><p class="muted">A possible rate change may be relevant; the notice has not been consulted.</p></div>
+          <div class="notice"><strong>Before a real run</strong> Review the selected documents, provider and OCR-sharing consent. Selection is for this investigation only and creates no permanent relationship.</div>
+          <div class="row"><button type="button" class="primary" data-go="running">Preview running state →</button><button type="button" data-go="start">Back to question</button></div>
         </div>
         <div class="state" id="running" hidden>
           <h3>Investigating in the background</h3>
@@ -126,7 +136,12 @@
           <p>Charges rose from $120 to $148 (+23%). Usage rose from 700 to 820 kWh; the increase may help explain the change, but this comparison does not establish a cause.</p>
           <div class="evidence" id="evidence-jan"><strong>[1] January statement · p. 1</strong><br>$148 due · 820 kWh · current document</div>
           <div class="evidence" id="evidence-dec"><strong>[2] December statement · p. 1</strong><br>$120 due · 700 kWh · related statement</div>
-          <div class="notice"><strong>Coverage and limits</strong> Only two statements were available in this example. Tariff changes were not verified. A real report links each claim to accessible source evidence and records unavailable sources.</div>
+          <div class="notice"><strong>Coverage and limits</strong> Only two statements were selected and consulted in this example. Tariff changes were not verified. A real report links each claim to accessible source evidence and records unavailable sources.</div>
+          <details class="scope"><summary><strong>Investigation activity</strong></summary><p>Example: searched document metadata, then read the two selected statements. The rate notice was not selected or read.</p></details>
+          <label for="followup"><strong>Ask a follow-up</strong></label>
+          <textarea id="followup" placeholder="Ask your own follow-up question"></textarea>
+          <p class="muted">A real follow-up may resend prior context and approved evidence. Additional documents require your selection and authorization.</p>
+          <div class="scope"><strong>Save this report</strong><label><input type="checkbox"> Include follow-up questions when saving</label><p class="muted">Illustrative only. Unsaved investigations expire after 24 hours; a saved snapshot changes only when you update it.</p></div>
           <div class="row"><button type="button" class="primary" data-go="approval">Preview suggested action →</button><button type="button" data-go="schedule">Preview recurring check</button></div>
         </div>
         <div class="state" id="approval" hidden>
@@ -172,19 +187,19 @@
           <tr><td>MCP + skills for an external harness</td><td>Reuse a harness such as OpenClaw, Open WebUI or GitHub Copilot; expose reusable Owl context and tools.</td><td>Capability, access controls, approval semantics and user experience vary by client; a document-to-report loop is not guaranteed.</td></tr>
           <tr><td>Hybrid</td><td>Define scoped domain operations separately from the UI; evaluate exposing them through MCP while prototyping the Owl entry point.</td><td>Two surfaces to support; MCP is a candidate interface, not a security or approval boundary by itself.</td></tr>
         </tbody></table></div>
-        <p><strong>Recommendation:</strong> validate the workflow with read-only, scoped operations first; compare an external harness spike against a thin Owl experience before committing to a full native agent. Reuse existing domain APIs and permissions rather than duplicating business logic. This is a proposal, not a claim that these interfaces already exist.</p>
+        <p><strong>Agreed direction:</strong> build the native Owl investigation on shared, scoped domain operations; add a read-only Owl MCP entry point for external clients in phase 2. External harnesses may use that interface later; the MCP interface is not an authorization boundary.</p>
         <p class="muted">Existing foundations to evaluate: <a href="../../docs/architecture/index.md">Owl architecture</a>, <a href="../../docs/guide/document-browsing-api.md">Paperless document access</a>, <a href="../../docs/guide/mission-control-integration.md">Mission Control integration</a>, and the <a href="../../src/doc_intelligence_hub/core/scheduler.py">scheduler</a>. Existing in-process background tasks do not by themselves guarantee durable investigations; job persistence and recovery need a separate design. Gateway MCP tool filtering is not an Owl MCP server.</p>
       </section>
       <section class="card">
         <h2>Phasing &amp; success criteria</h2>
-        <ol><li><strong>Validate:</strong> test the scenarios and harness alternative with synthetic examples; decide provider and data boundaries.</li><li><strong>Read-only pilot:</strong> source-scoped runs, progress/history, citations, failure handling and return to document. Success: users can verify claims and identify missing coverage.</li><li><strong>Proposals:</strong> review and explicitly approve an Owl action; audit the result. Success: nothing is created on report generation or dismissal.</li><li><strong>Automation:</strong> opt-in periodic checks with scope, delivery, pause/delete, run history and failure visibility. Consider external writes only as a separate decision.</li></ol>
+        <ol><li><strong>MVP:</strong> native document and series investigations, selected evidence, follow-ups, reports, activity and explicit saving.</li><li><strong>Phase 2:</strong> read-only Owl MCP, correspondent and document-list entry points.</li><li><strong>Later concepts:</strong> action proposals and periodic checks, subject to separate decisions.</li></ol>
       </section>
       <section class="card">
-        <h2>Decisions for review</h2>
-        <ol><li>Should the first experiment be Owl-native, a harness using MCP/skills, or a head-to-head hybrid spike? Which harnesses matter most?</li><li>Should a run default to this document only, or include related documents after scope confirmation? Which provider may receive document contents?</li><li>Where should completed reports and failures surface, and should users be notified when they leave the page?</li><li>Which sources are highest priority: Paperless, Tyrion, Mission Control, or others? What permissions and read scopes should each have?</li><li>Should approved Owl action creation be in the first release? Are external writes ever in scope, and what approval is required?</li><li>Are recurring checks wanted initially? What triggers, delivery, retention and cost limits should apply?</li></ol>
+        <h2>Open implementation decisions</h2>
+        <ol><li>How should jobs resume or recover when the server restarts?</li><li>How should saved snapshots handle source changes or revoked access?</li><li>Which follow-up answers or excerpts should an operator be able to save?</li><li>What exact provider-sharing disclosures and operational limits are appropriate?</li></ol>
       </section>
     </div>
-    <footer>Design exploration for issue #536 · All amounts, documents, reports and statuses are illustrative.</footer>
+    <footer>Design exploration for issues #536 and #535 · All amounts, documents, reports and statuses are illustrative.</footer>
   </main>
   <script>
     const stages = [...document.querySelectorAll("[data-stage]")];
