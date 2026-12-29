@@ -32,7 +32,7 @@ def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
                 SimpleNamespace(
                     finish_reason="stop",
                     message=SimpleNamespace(
-                        content='{"assessment":"possibly_same","explanation":"Similar",'
+                        content='{"assessment":"possibly_same","duplicate_confidence":0.83,"explanation":"Similar",'
                         '"first":{"amount":null,"date":null,"description":"First"},'
                         '"second":{"amount":"10","date":null,"description":"Second"}}'
                     ),
@@ -56,8 +56,21 @@ def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
     assert counts == [4, 1]
     assert rendered_pages == [1, 2, 3, 1]
     assert result.assessment == "possibly_same"
+    assert result.duplicate_confidence == 0.83
     assert create.await_args.kwargs["model"] == "vision"
     assert create.await_args.kwargs["extra_headers"]["x-bf-mcp-include-tools"] == ""
+
+
+@pytest.mark.parametrize("confidence", [-0.01, 1.01])
+def test_visual_comparison_rejects_out_of_range_confidence(confidence):
+    with pytest.raises(comparison.ValidationError):
+        comparison.VisualComparison(
+            assessment="possibly_same",
+            duplicate_confidence=confidence,
+            explanation="Similar",
+            first={"amount": None, "date": None, "description": "First"},
+            second={"amount": None, "date": None, "description": "Second"},
+        )
 
 
 def test_visual_comparison_rejects_bad_pdf():
@@ -125,6 +138,7 @@ def test_saved_analysis_is_reused_masked_and_saved_without_overwriting(monkeypat
         return_value=(
             comparison.VisualComparison(
                 assessment="possibly_same",
+                duplicate_confidence=0.83,
                 explanation="Both show 000000004321.",
                 first={**page, "account_number": "000000004321"},
                 second={**page, "description": "Second"},
@@ -148,12 +162,14 @@ def test_saved_analysis_is_reused_masked_and_saved_without_overwriting(monkeypat
         )
         assert created["page_counts"] == [2, 1]
         assert created["result"]["first"]["amount"] == "12.50"
+        assert created["result"]["duplicate_confidence"] == 0.83
         assert created["result"]["first"]["account_number"] == "Ending 4321"
         assert "000000004321" not in str(created)
         assert "0000-0000-4321" not in str(created)
 
         saved = asyncio.run(duplicates.get_saved_comparison(request, 1, 2))["analysis"]
         assert saved["result"]["second"]["account_number"] == "Ending 4321"
+        assert saved["result"]["duplicate_confidence"] == 0.83
         assert saved["page_counts"] == [1, 2]
         asyncio.run(
             duplicates.analyze_comparison(

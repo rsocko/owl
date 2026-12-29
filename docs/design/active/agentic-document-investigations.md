@@ -21,6 +21,11 @@ Follow-ups cannot yet be saved. This is not yet an agent: model-assisted
 discovery and the saved-report lifecycle below remain planned. Original pilot
 reports still use the existing 30-day, lazy-expiration behavior.
 
+The follow-up thread uses assistant-ui primitives with an OWL-owned runtime
+adapter and the existing follow-up API. Consent, source scope, polling and
+temporary state remain OWL responsibilities; assistant-ui does not provide
+hosted storage or receive document data through a separate service.
+
 ## Outcome
 
 An operator starts a read-only investigation from a document or a reviewed
@@ -133,9 +138,10 @@ CopilotKit's [runtime](https://docs.copilotkit.ai/langgraph-fastapi/backend/copi
 and [AG-UI protocol](https://docs.copilotkit.ai/langgraph-fastapi/backend/ag-ui)
 are plausible alternatives, but a working CopilotKit adapter was not tested.
 The installed preview UI package emitted a deprecation warning. The current
-decision is to begin incorporating assistant-ui; streaming, real tool activity,
-accessibility, OWL-owned persistence and the production integration remain
-unproven. No chat framework has been added to OWL yet.
+decision is to incorporate assistant-ui incrementally. The follow-up thread
+now uses its external-store runtime in OWL; streaming, real tool activity,
+durable follow-up persistence and the broader investigation integration remain
+unimplemented. Accessibility requires further validation in the integrated UI.
 
 #### Assistant-ui experience opportunities
 

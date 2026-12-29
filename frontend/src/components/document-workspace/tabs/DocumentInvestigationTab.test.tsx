@@ -104,7 +104,7 @@ describe('DocumentInvestigationTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
     await screen.findByText('First answer');
 
-    fireEvent.change(screen.getByRole('textbox', { name: 'Ask a follow-up' }), {
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Ask a follow-up' }, { timeout: 10_000 }), {
       target: { value: 'What changed?' },
     });
     expect(screen.getByRole('button', { name: 'Send follow-up' })).toBeDisabled();
@@ -118,8 +118,47 @@ describe('DocumentInvestigationTab', () => {
       question: 'What changed?', history: [{ question: 'Original question', answer: 'First answer' }],
       provider_consent: true,
     });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Ask a follow-up' }), {
+      target: { value: 'What else?' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/api/investigations/original/follow-ups', {
+      question: 'What else?',
+      history: [
+        { question: 'Original question', answer: 'First answer' },
+        { question: 'What changed?', answer: 'Follow-up answer' },
+      ],
+      provider_consent: true,
+    }));
+    expect(await screen.findByText('What else?', { selector: 'p' })).toBeInTheDocument();
     expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBe('original');
     expect(screen.getByText(/cannot yet be saved with the report/)).toBeInTheDocument();
+  });
+
+  it('keeps a failed follow-up draft for retry without showing a fabricated answer', async () => {
+    mocks.post.mockImplementation((path: string) => path === '/api/investigations'
+      ? Promise.resolve({
+        id: 'original', status: 'completed', answer: 'First answer',
+        sources: [{ id: 1, title: 'Main bill' }], error: null,
+      })
+      : Promise.reject(new Error('Provider unavailable')));
+    renderInvestigation();
+    await screen.findByLabelText('Linked 2 #2');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Question' }), { target: { value: 'Original' } });
+    fireEvent.click(screen.getByLabelText(/I understand and agree/));
+    fireEvent.click(screen.getByRole('button', { name: 'Start investigation' }));
+    await screen.findByText('First answer');
+
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Ask a follow-up' }, { timeout: 10_000 }), {
+      target: { value: 'What next?' },
+    });
+    fireEvent.click(screen.getByLabelText(/I agree to send follow-up questions/));
+    fireEvent.click(screen.getByRole('button', { name: 'Send follow-up' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Provider unavailable');
+    expect(screen.getByRole('textbox', { name: 'Ask a follow-up' })).toHaveValue('What next?');
+    expect(screen.queryByText('What next?', { selector: 'p' })).not.toBeInTheDocument();
+    expect(screen.getByText('First answer')).toBeInTheDocument();
   });
 
   it('limits related selections to four and disables sending when the question exceeds the limit', async () => {

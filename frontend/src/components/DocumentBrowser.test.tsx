@@ -15,6 +15,13 @@ vi.mock('../pages/BrowseDocumentDetail', () => ({
     <button disabled={!navigation?.next} onClick={navigation?.onNext}>Next document</button></div>,
 }));
 
+vi.mock('./document-workspace/DocumentComparisonDialog', () => ({
+  default: ({ documentId, otherId, candidates, onClose }: {
+    documentId: number; otherId: number; candidates: number[]; onClose: () => void;
+  }) => <div role="dialog">Comparing {documentId} with {otherId}; choices {candidates.join(', ')}
+    <button onClick={onClose}>Close comparison</button></div>,
+}));
+
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error {
     status: number;
@@ -157,6 +164,30 @@ describe('DocumentBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: 'List view' }));
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
+  });
+
+  it('compares selected documents and retains the selection after closing', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],
+      count: 3, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const compare = await screen.findByRole('button', { name: 'Compare selected' });
+    expect(compare).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
+    expect(compare).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }));
+    expect(compare).toBeEnabled();
+    fireEvent.click(compare);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 42 with 43; choices 42, 43');
+    fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Letter' }));
+    fireEvent.click(compare);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 42 with 43; choices 42, 43, 44');
+    fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).toBeChecked();
   });
 
   it.each(['Grid', 'List'])('toggles thumbnail selection in %s view and restores open behavior', async (layout) => {
