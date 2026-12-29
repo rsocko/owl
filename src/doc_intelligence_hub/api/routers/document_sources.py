@@ -113,6 +113,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     WebsiteLookupApply,
     WebsiteLookupSettingUpdate,
 )
+from doc_intelligence_hub.modules.document_sources.paid_from import suggest_paid_from
 from doc_intelligence_hub.modules.document_sources.payee_suggestions import payee_suggestions
 from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.document_sources.website_lookup import (
@@ -2554,6 +2555,26 @@ async def update_series_schedule(
             _domain_error(exc)
     finally:
         database.close()
+
+
+@router.get("/series/{series_id}/paid-from-suggestion")
+async def series_paid_from_suggestion(request: Request, series_id: str) -> dict:
+    from doc_intelligence_hub.modules.action_queue.database import get_session
+
+    database = _database(request)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+    finally:
+        database.close()
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        signals = legacy_database.list_external_candidates(deployment_id)
+    finally:
+        legacy_database.close()
+    with get_session() as session:
+        return suggest_paid_from(session, series.document_ids, signals)
 
 
 @router.patch("/series/{series_id}", response_model=DocumentSeries)
