@@ -725,9 +725,7 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
     assert activity["bills"][0]["receipt_document_ids"] == []
 
 
-def test_source_activity_bills_list_only_included_receipts(
-    client, app, mock_paperless, tmp_path
-):
+def test_source_activity_bills_list_only_included_receipts(client, app, mock_paperless, tmp_path):
     from doc_intelligence_hub.modules.action_queue.database import (
         Action,
         Obligation,
@@ -778,9 +776,7 @@ def test_source_activity_bills_list_only_included_receipts(
     assert bill["receipt_document_ids"] == [102]
 
 
-def test_desk_state_persists_standalone_documents_per_source(
-    client, app, mock_paperless, tmp_path
-):
+def test_desk_state_persists_standalone_documents_per_source(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     assert client.post("/api/sources/sync").status_code == 200
