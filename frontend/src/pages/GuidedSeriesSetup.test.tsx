@@ -51,6 +51,51 @@ const reviewedAccount = {
 };
 
 describe('Guided series setup', () => {
+  it('preserves cross-page and filtered selections, and only selection changes invalidate review', async () => {
+    mocks.documents.mockResolvedValue(Array.from({ length: 56 }, (_, index) => ({
+      id: index + 1, title: `Document ${String(index + 1).padStart(2, '0')}`,
+      created: '2026-01-01', document_type: 'Statement', tags: [],
+    })));
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Statements' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
+    expect(screen.queryByRole('checkbox', { name: 'Select Document 02' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Showing 1–25/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Select this page' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Wizard document pages' })).getByRole('button', { name: 'Next' }));
+    expect(screen.getByText(/25 selected · 55 matching documents/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Select this page' }));
+    expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ }));
+    fireEvent.change(screen.getByLabelText('Find documents'), { target: { value: 'Document 01' } });
+    expect(screen.getByText(/50 selected · 1 matching documents/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Deselect this page' }));
+    expect(screen.getByText(/49 selected · 1 matching documents/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Review selected' }));
+    expect(screen.getByText(/49 selected · 49 matching documents/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Find documents')).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: '50' } });
+    expect(screen.getByText(/Showing 1–49/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show matching documents' }));
+    expect(screen.getByText(/49 selected · 1 matching documents/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(screen.getByText(/0 selected · 1 matching documents/)).toBeInTheDocument();
+  });
+
+  it.each(['documents', 'series'] as const)('does not expose selection while %s loading fails', async (endpoint) => {
+    let rejectDocuments!: (error: Error) => void;
+    mocks[endpoint].mockReturnValue(new Promise((_resolve, reject) => { rejectDocuments = reject; }));
+    renderSetup();
+    expect(screen.queryByRole('button', { name: 'Select this page' })).not.toBeInTheDocument();
+    rejectDocuments(new Error('Documents unavailable'));
+    expect(await screen.findByText('Documents unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Select this page' })).not.toBeInTheDocument();
+  });
+
   it('offers a reviewed-date timing suggestion without changing settings until applied', async () => {
     mocks.series.mockResolvedValue([]);
     mocks.documents.mockResolvedValue([

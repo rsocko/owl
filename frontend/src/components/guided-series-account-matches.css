@@ -5,3 +5,7 @@
 .guided-series-panel .guided-account-options label.guided-account-option { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: .9rem; font-weight: 500; overflow-wrap: anywhere; }
 .guided-account-group { margin: 1.25rem 0; min-width: 0; }
 .guided-account-group h3 { margin: 0 0 .5rem; font-size: .95rem; overflow-wrap: anywhere; }
+.guided-account-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; }
+.guided-series-panel .guided-account-toolbar label { min-width: 7rem; }
+.guided-account-toolbar button { max-width: 100%; }
+.guided-series-panel .browser-pagination { flex-wrap: wrap; }

@@ -478,6 +478,14 @@ links each created series to the selected account. This account describes the
 documents and is separate from the **Paid From** funding account in series
 settings.
 
+The setup wizard displays loaded, unassigned candidates in pages of 25, 50, or
+100. **Select this page** and **Deselect this page** affect only that page;
+selections on other pages or hidden by filters remain selected. Use **Review
+selected** to inspect selected eligible documents across filters, or **Clear
+all** to start over. A series accepts at most 5,000 documents; an operation
+that would exceed the limit leaves the selection unchanged. Changing pages or
+filters does not replace the required review acknowledgement.
+
 The correspondent workspace shows all associated relationships. **Add account
 relationships** finds Tyrion accounts, showing accounts without a Paperless
 correspondent first, and lets you associate multiple unreviewed accounts without
