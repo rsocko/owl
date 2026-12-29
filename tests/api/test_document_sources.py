@@ -41,7 +41,9 @@ async def test_coverage_evaluation_does_not_block_the_event_loop(monkeypatch, en
 
     database = SimpleNamespace(evaluate_coverage=evaluate, close=lambda: None)
     monkeypatch.setattr(document_sources, "_database", lambda request: database)
-    monkeypatch.setattr(document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=False)
+    )
 
     async def release_from_event_loop():
         await asyncio.sleep(0)
