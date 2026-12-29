@@ -6,7 +6,8 @@ import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
-import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
+import { stateLabel } from '../lib/coverageReview';
+import { formatDate, humanize, type CoverageOccurrence, type CoverageState, type DocumentSeries } from '../lib/documentSources';
 import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
 
@@ -209,7 +210,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} variant={attention ? 'list' : 'directory'} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
-        <label>Show<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
+        <label>Show<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{(['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'] as CoverageState[]).map((state) => <option key={state} value={state}>{stateLabel(state)}</option>)}</select></label>
         <label>Correspondent<select value={sourceId} onChange={(event) => setFilter('source', event.target.value)}><option value="">All correspondents</option>{data.sources.map((source) => <option key={source.correspondent_id} value={source.correspondent_id}>{source.current_name}</option>)}</select></label>
         <label>Document kind<select value={kind} onChange={(event) => setFilter('kind', event.target.value)}><option value="">All kinds</option>{kinds.map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
         <label>Importance<select value={importance} onChange={(event) => setFilter('importance', event.target.value)}><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label>

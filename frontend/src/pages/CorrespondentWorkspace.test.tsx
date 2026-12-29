@@ -422,6 +422,7 @@ describe('Correspondent workspace', () => {
   });
 
   it('places the period legend before the stacks and their actions after the timeline', async () => {
+    mocks.coverage.mockResolvedValue([{ ...occurrences[0], state: 'due_soon' }]);
     mocks.activity.mockResolvedValue({
       pending_actions: [{ action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', urgency: 'HIGH' }],
       bills: [{ action_id: 7, document_id: 101, title: 'Pay bill', status: 'pending', amount: 40, currency: 'USD', receipt_document_ids: [] }],
@@ -431,6 +432,8 @@ describe('Correspondent workspace', () => {
     const timeline = await within(panel).findByRole('list', { name: 'Recent periods for Checking' });
     const legend = within(panel).getByRole('list', { name: 'Period colors' });
     const action = within(panel).getByRole('button', { name: /Pay \$40\.00: Pay bill/ });
+    expect(within(legend).getByText('Available now')).toBeInTheDocument();
+    expect(within(timeline).getByRole('link', { name: 'Checking, Oct: Available now' })).toBeInTheDocument();
     expect(legend.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(timeline.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(panel).getByText('Amount not extracted')).toBeInTheDocument();
