@@ -115,11 +115,12 @@ describe('DocumentBrowser', () => {
 
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42?browse_context=1');
     expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/correspondents-home/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
+    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42?saved_view=7&browse_context=1');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search within Invoices' }), { target: { value: 'electric' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric'));
@@ -163,10 +164,10 @@ describe('DocumentBrowser', () => {
       results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
     });
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Open Bill in document review' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByRole('link', { name: 'Open Bill in document review' })).toHaveAttribute('href', '/document-views/42?browse_context=1');
     if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
-    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42?browse_context=1');
     const statement = screen.getByRole('button', { name: 'Select Statement using thumbnail' });
     expect(statement).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(statement);
