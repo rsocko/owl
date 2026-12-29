@@ -36,24 +36,6 @@ type ProjectionRepairResult = {
   errors: Array<{ relationship_id: string; code: string; message: string }>;
 };
 
-type MetadataSchemaReadiness = {
-  status: 'ready' | 'missing' | 'incompatible' | 'write_disabled'
-    | 'not_configured' | 'permission_denied' | 'endpoint_unavailable';
-  category: string | null;
-  write_enabled: boolean;
-  can_setup: boolean;
-  ready_count: number;
-  total_count: number;
-  fields: Array<{
-    key: string;
-    name: string;
-    type: string;
-    options: string[];
-    status: 'ready' | 'missing' | 'incompatible';
-    diagnostics: string[];
-  }>;
-};
-
 export default function ActionQueueOperations() {
   const [health, setHealth] = useState<Health | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -66,9 +48,6 @@ export default function ActionQueueOperations() {
   const [syncRunsError, setSyncRunsError] = useState<string | null>(null);
   const selectedSyncId = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('sync');
   const [rescanScope, setRescanScope] = useState<RescanScope>('configured');
-  const [metadataReadiness, setMetadataReadiness] = useState<MetadataSchemaReadiness | null>(
-    null,
-  );
   const [filters, setFilters] = useState({
     document_id: '',
     tag_override: '',
@@ -114,27 +93,8 @@ export default function ActionQueueOperations() {
     }
   };
 
-  const loadMetadataReadiness = async () => {
-    try {
-      setMetadataReadiness(
-        await endpoints.actionQueue.checkMetadataSchema() as MetadataSchemaReadiness,
-      );
-    } catch {
-      setMetadataReadiness({
-        status: 'endpoint_unavailable',
-        category: 'paperless_custom_fields_unavailable',
-        write_enabled: false,
-        can_setup: false,
-        ready_count: 0,
-        total_count: 0,
-        fields: [],
-      });
-    }
-  };
-
   useEffect(() => {
     void loadProjectionHealth();
-    void loadMetadataReadiness();
     void loadSyncRuns();
   }, []);
 
@@ -274,106 +234,8 @@ export default function ActionQueueOperations() {
         </Card>
 
         <Card title="Paperless metadata schema">
-          <p className="text-muted">
-            Validate every active OWL field, including durable document metadata, action status,
-            and relationship projections. Setup creates missing fields, renames approved aliases,
-            and adds required select choices.
-          </p>
-          <div className="aq-meta-list" aria-live="polite">
-            <div className="aq-meta-row">
-              <span>Schema</span>
-              <Badge
-                tone={
-                  metadataReadiness?.status === 'ready'
-                    ? 'success'
-                    : metadataReadiness?.status === 'incompatible'
-                      ? 'danger'
-                      : 'warning'
-                }
-              >
-                {metadataReadiness?.status.replaceAll('_', ' ') ?? 'Checking…'}
-              </Badge>
-            </div>
-            <div className="aq-meta-row">
-              <span>Ready fields</span>
-              <span>
-                {metadataReadiness
-                  ? `${metadataReadiness.ready_count} of ${metadataReadiness.total_count}`
-                  : '—'}
-              </span>
-            </div>
-          </div>
-          {metadataReadiness?.fields.length ? (
-            <details>
-              <summary>Review field status</summary>
-              <div className="aq-meta-list">
-                {metadataReadiness.fields.map((field) => (
-                  <div className="aq-meta-row" key={field.key}>
-                    <span>
-                      {field.name}
-                      <span className="text-muted">
-                        {' · '}{field.type}
-                        {field.options.length ? ` · ${field.options.join(', ')}` : ''}
-                      </span>
-                    </span>
-                    <Badge
-                      tone={
-                        field.status === 'ready'
-                          ? 'success'
-                          : field.status === 'incompatible'
-                            ? 'danger'
-                            : 'warning'
-                      }
-                    >
-                      {field.status}
-                    </Badge>
-                  </div>
-                ))}
-              </div>
-            </details>
-          ) : null}
-          {metadataReadiness?.status === 'incompatible' && (
-            <p className="relationship-maintenance__warning" role="alert">
-              Resolve duplicate or incorrectly typed fields in Paperless before setup. OWL did not
-              change the schema.
-            </p>
-          )}
-          {metadataReadiness?.status === 'write_disabled' && (
-            <p className="text-muted">
-              Enable Paperless writeback before setting up metadata fields.
-            </p>
-          )}
-          <div className="btn-group">
-            <Button
-              onClick={() => void execute(
-                'metadata-schema-check',
-                loadMetadataReadiness,
-                'Paperless metadata schema checked.',
-              )}
-              disabled={busy !== null}
-            >
-              {busy === 'metadata-schema-check' ? 'Checking schema…' : 'Check metadata schema'}
-            </Button>
-            {metadataReadiness?.can_setup && (
-              <Button
-                variant="primary"
-                onClick={() => void execute(
-                  'metadata-schema-setup',
-                  async () => {
-                    const readiness = await endpoints.actionQueue.setupMetadataSchema();
-                    setMetadataReadiness(readiness as MetadataSchemaReadiness);
-                    await loadProjectionHealth();
-                  },
-                  'Complete Paperless metadata schema is ready.',
-                )}
-                disabled={busy !== null}
-              >
-                {busy === 'metadata-schema-setup'
-                  ? 'Setting up schema…'
-                  : 'Set up complete metadata schema'}
-              </Button>
-            )}
-          </div>
+          <p className="text-muted">Validate and set up OWL's Paperless fields in Settings.</p>
+          <a href="#/settings#paperless-schema">Open Paperless metadata settings</a>
         </Card>
 
         <Card title="Scoped run and rescan">

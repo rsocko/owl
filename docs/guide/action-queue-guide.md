@@ -999,7 +999,7 @@ curl -X PUT http://service-005.example.invalid/api/admin/schedules/action_queue 
 
 Set `WRITE_TO_PAPERLESS=true` to allow OWL to enrich documents with custom fields. When `false`, OWL operates read-only and actions exist only in OWL's database.
 
-Use **Action Queue Operations → Paperless metadata schema** to validate and provision the
+Use **Settings → Paperless → Metadata schema** to validate and provision the
 complete active OWL metadata registry. The check covers durable document fields, action
 status, and generic relationships, including **Date of Service End**. Expand **Review field
 status** to see missing or incompatible fields. With Paperless writeback enabled, choose
