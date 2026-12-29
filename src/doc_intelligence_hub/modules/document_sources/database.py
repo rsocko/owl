@@ -740,6 +740,12 @@ class SourceDatabase:
                 ).fetchone()["sql"]
                 if "'historical_only'" in sql:
                     return
+                compatibility_view = conn.execute(
+                    "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
+                ).fetchone()
+                if compatibility_view is not None and compatibility_view["type"] == "view":
+                    # Its insert trigger references document_sources during the table rebuild.
+                    conn.execute("DROP VIEW document_expectations")
                 updated = sql.replace(
                     "CREATE TABLE document_sources", "CREATE TABLE document_sources_migrated", 1
                 ).replace("'no_series_expected'", "'no_series_expected', 'historical_only'", 1)
