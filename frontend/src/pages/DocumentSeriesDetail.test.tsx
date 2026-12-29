@@ -1210,6 +1210,24 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByRole('region', { name: 'Members needing period review' })).toHaveFocus();
   });
 
+  it('compares selected series documents without changing membership or selection', async () => {
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
+    const compare = await screen.findByRole('button', { name: 'Compare selected' });
+    expect(compare).toBeDisabled();
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select January checking statement' }));
+    expect(compare).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select February checking statement' }));
+    fireEvent.click(compare);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 1 with 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
+    expect(screen.getByRole('checkbox', { name: 'Select January checking statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select February checking statement' })).toBeChecked();
+    expect(mocks.addSeriesMembers).not.toHaveBeenCalled();
+  });
+
   it('filters complete membership before pagination and preserves selection across filters and tabs', async () => {
     const original = await mocks.series();
     const memberIds = Array.from({ length: 26 }, (_, index) => index + 1);
