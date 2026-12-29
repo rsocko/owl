@@ -21,6 +21,7 @@ from doc_intelligence_hub.core.paperless import (
     build_account_identifier_update,
     build_metadata_update,
     get_metadata_field_spec,
+    mask_account_identifier,
     provisioned_metadata_field_keys,
     resolve_metadata_schema,
     resolve_metadata_value,
@@ -441,6 +442,61 @@ def test_governed_account_update_allows_exact_archive_identifier() -> None:
 
     assert update == {"field": 94, "value": "MEMBER123456"}
     assert projection.display_value == "member ending 3456"
+
+
+@pytest.mark.parametrize(
+    ("value", "display"),
+    [
+        ("12345-678901-2", "ending 9012"),
+        ("AB-12345.", "ending 2345"),
+        ("AB-12.", None),
+        ("7", None),
+        ("---", None),
+    ],
+)
+def test_governed_account_update_does_not_depend_on_maskability(value, display) -> None:
+    schema = resolve_metadata_schema(
+        [_definition(94, MetadataFieldKey.ACCOUNT_IDENTIFIER)],
+        (MetadataFieldKey.ACCOUNT_IDENTIFIER,),
+    )
+
+    update, projection = build_account_identifier_update(
+        value, AccountIdentifierClass.SERVICE_ACCOUNT, 1.0, schema
+    )
+
+    assert update == {"field": 94, "value": value}
+    assert projection.display_value == display
+    assert mask_account_identifier(value) == display
+    assert not projection.requires_review
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_governed_account_update_rejects_blank_values(value) -> None:
+    schema = resolve_metadata_schema(
+        [_definition(94, MetadataFieldKey.ACCOUNT_IDENTIFIER)],
+        (MetadataFieldKey.ACCOUNT_IDENTIFIER,),
+    )
+    with pytest.raises(MetadataValueError, match="cannot be blank"):
+        build_account_identifier_update(value, AccountIdentifierClass.SERVICE_ACCOUNT, 1.0, schema)
+
+
+@pytest.mark.parametrize(
+    ("identifier_class", "confidence"),
+    [
+        (AccountIdentifierClass.SERVICE_ACCOUNT, 0.94),
+        (AccountIdentifierClass.AMBIGUOUS, 1.0),
+        (AccountIdentifierClass.INVOICE, 1.0),
+    ],
+)
+def test_unmaskable_identifier_does_not_bypass_classification_or_confidence(
+    identifier_class, confidence
+) -> None:
+    schema = resolve_metadata_schema(
+        [_definition(94, MetadataFieldKey.ACCOUNT_IDENTIFIER)],
+        (MetadataFieldKey.ACCOUNT_IDENTIFIER,),
+    )
+    with pytest.raises(MetadataValueError):
+        build_account_identifier_update("7", identifier_class, confidence, schema)
 
 
 @pytest.mark.asyncio

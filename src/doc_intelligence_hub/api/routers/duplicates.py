@@ -606,7 +606,7 @@ async def _save_document_values(
         create_extraction_correction(
             document_id=document_id,
             field_name=field_name,
-            corrected_value=str(value),
+            corrected_value=None if value is None else str(value),
             original_value=None if previous in (None, "") else str(previous),
             correction_type="added" if previous in (None, "") else "corrected",
             notes="Chosen from a reviewed document comparison",

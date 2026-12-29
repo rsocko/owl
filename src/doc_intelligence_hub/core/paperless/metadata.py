@@ -1030,8 +1030,13 @@ def mask_account_identifier(
     if not normalized:
         return None
     suffix_match = re.search(r"([A-Za-z0-9]{2,4})$", normalized)
-    if suffix_match is None:
-        return None
+    if suffix_match is not None:
+        suffix = suffix_match.group(1)
+    else:
+        characters = re.sub(r"[^A-Za-z0-9]", "", normalized)
+        if len(characters) <= 4:
+            return None
+        suffix = characters[-4:]
     try:
         classification = AccountIdentifierClass(identifier_class) if identifier_class else None
     except ValueError:
@@ -1042,7 +1047,7 @@ def mask_account_identifier(
         AccountIdentifierClass.BANK_ACCOUNT: "bank account ",
         AccountIdentifierClass.PAYMENT_CARD: "card ",
     }.get(classification, "")
-    return f"{prefix}ending {suffix_match.group(1).upper()}"
+    return f"{prefix}ending {suffix.upper()}"
 
 
 def govern_account_identifier(
@@ -1071,14 +1076,14 @@ def govern_account_identifier(
             True,
             "Ambiguous identifier label",
         )
-    if display_value is None:
+    if value is None or not str(value).strip():
         return AccountIdentifierProjection(
             classification,
             None,
             None,
             confidence,
             True,
-            "Identifier cannot be safely masked",
+            "Account Identifier cannot be blank",
         )
     if confidence < 0.95:
         return AccountIdentifierProjection(

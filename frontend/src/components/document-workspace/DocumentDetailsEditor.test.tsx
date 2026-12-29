@@ -207,10 +207,16 @@ describe('saved Paperless suggestions', () => {
     vi.mocked(endpoints.intake.saveDocument).mockRejectedValueOnce(new Error('Save failed'));
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
-    expect(await screen.findByText(/Could not save changes: Save failed/)).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not save changes: Save failed Your edits remain in the form;',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notification' }));
+    expect(screen.getByText(/Could not save changes: Save failed/)).toHaveClass('intake-inline-error');
+    expect(screen.getByRole('button', { name: 'Save & next' })).toBeEnabled();
     expect(advance).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     await waitFor(() => expect(advance).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/Could not save changes: Save failed/)).not.toBeInTheDocument();
     view.unmount();
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()}
       onSaveAndNext={advance} canSaveAndNext />);
@@ -226,7 +232,16 @@ describe('saved Paperless suggestions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     expect(await screen.findByText(/Review the warnings before moving/)).toBeInTheDocument();
+    expect(screen.getByText('Changes saved with warnings. Review the details below.').closest('.toast'))
+      .toHaveClass('warning');
     expect(advance).not.toHaveBeenCalled();
+  });
+
+  it('shows a success toast after saving', async () => {
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Paperless title' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await screen.findByText('Changes saved.')).closest('.toast')).toHaveClass('success');
   });
 
   it('saves in place at the end without losing the remembered next choice', async () => {
@@ -381,6 +396,22 @@ describe('taxonomy lookup keyboard support', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
 
     await waitFor(() => expect(endpoints.intake.createTaxonomy).toHaveBeenCalledWith('correspondent', 'New provider'));
+    expect((await screen.findByText('New provider created.')).closest('.toast')).toHaveClass('success');
+  });
+
+  it('shows a persistent error toast when creating a correspondent fails', async () => {
+    vi.mocked(endpoints.intake.createTaxonomy).mockRejectedValueOnce(new Error('Paperless unavailable'));
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Correspondent: Bank' }));
+    const input = screen.getByRole('combobox', { name: 'Correspondent' });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'New provider' } });
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not create value: Paperless unavailable');
+    expect(screen.getByRole('button', { name: 'Dismiss notification' })).toBeInTheDocument();
+    expect(input).toHaveValue('Bank');
   });
 });
 
