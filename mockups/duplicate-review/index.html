@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Duplicate review and document links - OWL mockup</title>
+<style>
+  body { font: 13px/1.4 system-ui, "Segoe UI", sans-serif; margin: 0; padding: 1rem; background: #e5e7eb; color: #111827; }
+  h1 { font-size: 1.15rem; margin: 0; }
+  p { margin: .25rem 0 .6rem; color: #4b5563; }
+  .frame { background: #f9fafb; border: 1px solid #9ca3af; border-radius: 8px; overflow: hidden; max-width: 1100px; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem .9rem; background: #fff; border-bottom: 1px solid #d1d5db; }
+  .right { margin-left: auto; }
+  .muted { color: #6b7280; }
+  button, select { font: inherit; padding: .2rem .6rem; border: 1px solid #d1d5db; border-radius: 5px; background: #fff; }
+  button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+  button.on { background: #dbeafe; border-color: #2563eb; color: #1e40af; font-weight: 600; }
+  button.danger { color: #b91c1c; border-color: #fca5a5; }
+  .pill { padding: .1rem .6rem; border-radius: 5px; background: #fef3c7; color: #92400e; font-weight: 600; }
+  table { width: calc(100% - 1.8rem); margin: .6rem .9rem; border-collapse: collapse; background: #fff; border: 1px solid #d1d5db; table-layout: fixed; }
+  th, td { padding: .2rem .6rem; border-top: 1px solid #e5e7eb; text-align: left; }
+  th:first-child, td:first-child { width: 22%; }
+  tr.diff td { background: #fef3c7; }
+  tr.rel td { background: #eff6ff; border-top: 2px solid #2563eb; }
+  tr.note td, tr#period td { background: #eff6ff; color: #4b5563; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; padding: 0 .9rem .75rem; }
+  .pane { background: #fff; border: 1px solid #d1d5db; border-radius: 5px; overflow: hidden; }
+  .pdf { height: 130px; margin: .6rem auto; width: 60%; background: repeating-linear-gradient(#fff 0 9px, #d1d5db 9px 11px); }
+  .modes { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-bottom: .5rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Relationship inside the comparison table</h1>
+<p>Made-up data. The "Opened from" buttons, relationship list and Swap work. Compare opens from <a href="needs-review.html">the Needs Review item</a>.</p>
+<div class="modes"><strong>Opened from:</strong>
+  <button data-mode="review">Duplicate review</button>
+  <button data-mode="series">Series period</button>
+  <button data-mode="linked">Pair already linked</button>
+</div>
+<div class="frame">
+  <div class="bar"><strong>Compare documents</strong><span class="pill" id="score">92% match</span><span class="right"></span><button id="later">Review later</button><button id="dismiss">Dismiss</button><button>Close</button></div>
+  <div class="bar"><span>Not analyzed</span><span>5 match · 1 differ</span><span class="muted">Checksums differ</span><button>Analyze with AI</button></div>
+  <table>
+    <tr><th>Field</th><th>#201</th><th>#202</th><th>Result</th></tr>
+    <tr class="rel">
+      <td><select id="type" aria-label="Relationship">
+        <option value="dup">Duplicate</option><option value="newer">Newer version</option><option value="follow">Follow-up notice</option>
+        <option value="support">Supporting document</option><option value="related">Related</option><option value="none">Not related</option>
+      </select></td>
+      <td><strong id="r201"></strong></td>
+      <td><strong id="r202"></strong></td>
+      <td><button id="swap">⇄ Swap</button> <button class="primary" id="save">Save link</button></td>
+    </tr>
+    <tr class="note"><td></td><td colspan="3" id="what"></td></tr>
+    <tr id="period"><td>Primary for 2026-01</td><td><label><input type="radio" name="period" checked> Primary</label></td><td><label><input type="radio" name="period"> Primary</label></td><td><button>Save primary</button></td></tr>
+    <tr><td>Document date</td><td>Jan 5</td><td>Jan 19</td><td>≠ Differs</td></tr>
+    <tr><td>Amount</td><td>$125.00</td><td>$125.00</td><td>✓ Match</td></tr>
+    <tr><td>Invoice #</td><td>INV-4471</td><td>INV-4471</td><td>✓ Match</td></tr>
+    <tr class="diff"><td>Pages</td><td>2</td><td>1</td><td>≠ Differs</td></tr>
+  </table>
+  <div class="panes">
+    <div class="pane"><div class="bar"><strong>#201</strong><button class="right">Open in Paperless</button><button class="danger">Delete</button></div><div class="pdf"></div></div>
+    <div class="pane"><div class="bar"><strong>#202</strong><button class="right">Open in Paperless</button><button class="danger">Delete</button></div><div class="pdf"></div></div>
+  </div>
+</div>
+
+<script>
+  // role of the later/acting document, role of the other one, what saving does
+  const types = {
+    dup: ['Duplicate', 'Primary', 'Suggested: the earlier document is primary. The other is tagged duplicate-of, EOB matches move to the primary and the extra bill action folds into it. Nothing is deleted or marked paid.'],
+    newer: ['Newer: replaces #{o}', 'Older: replaced', 'Suggested from document dates. Open bill actions combine under the newer one.'],
+    follow: ['Follow-up to #{o}', 'Original', 'Suggested from document dates. Open bill actions combine under the follow-up.'],
+    support: ['Supports #{o}', 'Supported', 'Suggested when type or tags mark a receipt or proof of payment. Action items are unchanged.'],
+    related: ['Related', 'Related', 'No direction. Action items are unchanged.'],
+    none: ['Not related', 'Not related', 'Closes the review item. No link is created.']
+  };
+  const $ = (id) => document.getElementById(id);
+  let mode = 'review', source = 202;
+
+  function draw() {
+    const [acting, other, what] = types[$('type').value];
+    const target = source === 201 ? 202 : 201;
+    $(`r${source}`).textContent = acting.replace('{o}', target);
+    $(`r${target}`).textContent = other;
+    const type = $('type').value;
+    $('swap').hidden = ['related', 'none'].includes(type);
+    // No button unless there is something to save.
+    const unchanged = mode === 'linked' && type === 'follow' && source === 202;
+    let label = { dup: 'Mark duplicate' }[type] || 'Save link';
+    if (type === 'none') label = { review: 'Close as not related', linked: 'Remove link', series: '' }[mode];
+    $('save').textContent = label;
+    $('save').hidden = unchanged || !label;
+    $('save').className = type === 'none' && mode === 'linked' ? 'danger' : 'primary';
+    let note = what;
+    if (unchanged) note = 'Saved link. Change the type or swap to edit it.';
+    else if (type === 'none') note = {
+      review: 'Records that they are not related and closes the review item, so the match is not flagged again.',
+      linked: 'Removes the saved link.',
+      series: 'These documents are not linked.'
+    }[mode];
+    $('what').textContent = note;
+  }
+  function setMode(next) {
+    mode = next;
+    document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
+    for (const id of ['score', 'later', 'dismiss']) $(id).hidden = mode !== 'review';
+    $('period').hidden = mode !== 'series';
+    $('type').value = { review: 'dup', series: 'none', linked: 'follow' }[mode];
+    source = 202;
+    draw();
+  }
+  $('type').onchange = () => { source = 202; draw(); };
+  $('swap').onclick = () => { source = source === 201 ? 202 : 201; draw(); };
+  document.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => setMode(b.dataset.mode));
+  setMode('review');
+</script>
+<script src="../mockup-nav.js"></script>
+</body>
+</html>
