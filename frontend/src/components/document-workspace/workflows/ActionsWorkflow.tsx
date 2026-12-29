@@ -1232,6 +1232,12 @@ export default function ActionsWorkflow() {
             }}
             activeTab={tab}
             showCounts
+            deleteBlocked={actionPanelDirty || detailsDirty}
+            onDeleted={async () => {
+              setSelectedTodoId(null);
+              setToast({ message: 'Document moved to the Paperless trash.', tone: 'success' });
+              await loadData();
+            }}
             countActions={actions.filter((action) => action.document_id === selectedTodo.id)}
             onTabChange={(value) => {
               if ((actionPanelDirty || detailsDirty) && value !== tab) {
@@ -1336,6 +1342,11 @@ export default function ActionsWorkflow() {
               }}
               activeTab={tab}
               showCounts
+              deleteBlocked={actionPanelDirty || detailsDirty}
+              onDeleted={async () => {
+                setToast({ message: 'Document moved to the Paperless trash.', tone: 'success' });
+                await loadData();
+              }}
               countActions={selectedGroup.actions}
               relatedEvidence={relatedDocuments}
               onTabChange={(value) => {

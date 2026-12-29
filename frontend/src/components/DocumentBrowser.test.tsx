@@ -16,9 +16,11 @@ vi.mock('../pages/BrowseDocumentDetail', () => ({
 }));
 
 vi.mock('./document-workspace/DocumentComparisonDialog', () => ({
-  default: ({ documentId, otherId, candidates, onClose }: {
-    documentId: number; otherId: number; candidates: number[]; onClose: () => void;
+  default: ({ documentId, otherId, candidates, onDeleted, onClose }: {
+    documentId: number; otherId: number; candidates: number[];
+    onDeleted?: (id: number) => void; onClose: () => void;
   }) => <div role="dialog">Comparing {documentId} with {otherId}; choices {candidates.join(', ')}
+    <button onClick={() => onDeleted?.(otherId)}>Delete compared document</button>
     <button onClick={onClose}>Close comparison</button></div>,
 }));
 
@@ -188,6 +190,23 @@ describe('DocumentBrowser', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: 'Select Letter' })).toBeChecked();
+  });
+
+  it('reloads the list and drops the selection when a compared document is deleted', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare selected' }));
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }], count: 1, next_page: null,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete compared document' }));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Select Statement' })).not.toBeInTheDocument());
+    expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
   it.each(['Grid', 'List'])('toggles thumbnail selection in %s view and restores open behavior', async (layout) => {

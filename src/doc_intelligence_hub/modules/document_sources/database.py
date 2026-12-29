@@ -3168,6 +3168,119 @@ class SourceDatabase:
             "can_apply": True,
         }
 
+    def _unmatch_schedule_document_locked(self, match: dict | sqlite3.Row, now: str) -> None:
+        conn = self.connect()
+        key = (match["expectation_id"], match["period_key"], match["document_id"])
+        for table in ("coverage_schedule_documents", "coverage_schedule_matches"):
+            conn.execute(
+                f"""DELETE FROM {table}
+                    WHERE expectation_id = ? AND period_key = ? AND document_id = ?""",
+                key,
+            )
+        conn.execute(
+            """INSERT INTO coverage_schedule_match_events
+               (id, expectation_id, period_key, document_id, document_date,
+                event_type, created_at) VALUES (?, ?, ?, ?, ?, 'unmatched', ?)""",
+            (uuid.uuid4().hex, *key, match["document_date"], now),
+        )
+        occurrence = conn.execute(
+            """SELECT id FROM coverage_occurrences
+               WHERE deployment_id = ? AND expectation_id = ? AND period_key = ?""",
+            (self.deployment_id, match["expectation_id"], match["period_key"]),
+        ).fetchone()
+        if occurrence:
+            self._recalculate_occurrence_locked(occurrence["id"], date.today())
+
+    def document_deletion_impact(self, document_id: int) -> dict:
+        """Describe the series and periods that deleting a document would change."""
+        conn = self.connect()
+        series = conn.execute(
+            """SELECT s.id, s.name FROM document_series_members_v2 m
+               JOIN document_series_v2 s ON s.id = m.series_id
+               WHERE s.deployment_id = ? AND m.document_id = ? ORDER BY s.name""",
+            (self.deployment_id, document_id),
+        ).fetchall()
+        scheduled = conn.execute(
+            """SELECT s.name AS series_name, d.period_key,
+                   EXISTS (SELECT 1 FROM coverage_schedule_matches m
+                           WHERE m.expectation_id = d.expectation_id
+                             AND m.period_key = d.period_key
+                             AND m.document_id = d.document_id) AS is_primary,
+                   (SELECT COUNT(*) FROM coverage_schedule_documents other
+                    WHERE other.expectation_id = d.expectation_id
+                      AND other.period_key = d.period_key) = 1 AS is_only
+               FROM coverage_schedule_documents d
+               JOIN source_expectations e ON e.id = d.expectation_id
+               JOIN document_series_v2 s ON s.id = e.series_id
+               WHERE e.deployment_id = ? AND d.document_id = ?
+               ORDER BY s.name, d.period_key""",
+            (self.deployment_id, document_id),
+        ).fetchall()
+        return {
+            "series": [row["name"] for row in series],
+            "periods": [
+                {
+                    "series_name": row["series_name"],
+                    "period_key": row["period_key"],
+                    "is_primary": bool(row["is_primary"]),
+                    "is_only": bool(row["is_only"]),
+                }
+                for row in scheduled
+            ],
+        }
+
+    def remove_deleted_document(self, document_id: int) -> dict:
+        """Remove a deleted document from every series and period. Safe to repeat."""
+        conn = self.connect()
+        for row in conn.execute(
+            """SELECT p.occurrence_id FROM coverage_recognition_pending p
+               JOIN coverage_occurrences o ON o.id = p.occurrence_id
+               WHERE o.deployment_id = ? AND p.document_id = ?""",
+            (self.deployment_id, document_id),
+        ).fetchall():
+            self.discard_pending_recognition(row["occurrence_id"])
+        impact = self.document_deletion_impact(document_id)
+        series_ids = [
+            row["series_id"]
+            for row in conn.execute(
+                """SELECT m.series_id FROM document_series_members_v2 m
+                   JOIN document_series_v2 s ON s.id = m.series_id
+                   WHERE s.deployment_id = ? AND m.document_id = ?""",
+                (self.deployment_id, document_id),
+            ).fetchall()
+        ]
+        for series_id in series_ids:
+            correction = SeriesCorrection(operation="remove", document_ids=[document_id])
+            preview = self.preview_series_correction(series_id, correction)
+            resolutions = [
+                SeriesMatchResolution(document_id=document_id, action="unmatch")
+                for _ in preview["affected_matches"]
+            ] + [
+                SeriesMatchResolution(
+                    document_id=document_id,
+                    action="unmatch",
+                    expectation_id=match["expectation_id"],
+                    period_key=match["period_key"],
+                )
+                for match in preview["affected_schedule_matches"]
+            ]
+            self.apply_series_correction(series_id, correction, preview, resolutions)
+        # Period evidence can exist without series membership.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for match in conn.execute(
+                """SELECT d.* FROM coverage_schedule_documents d
+                   JOIN source_expectations e ON e.id = d.expectation_id
+                   WHERE e.deployment_id = ? AND d.document_id = ?""",
+                (self.deployment_id, document_id),
+            ).fetchall():
+                self._unmatch_schedule_document_locked(match, _now())
+            conn.execute(
+                "DELETE FROM coverage_period_primaries WHERE deployment_id = ? AND document_id = ?",
+                (self.deployment_id, document_id),
+            )
+        return impact
+
     def apply_series_correction(
         self,
         series_id: str,
@@ -3240,36 +3353,7 @@ class SourceDatabase:
                     ),
                 )
             for match in affected_schedule.values():
-                conn.execute(
-                    """DELETE FROM coverage_schedule_documents
-                       WHERE expectation_id = ? AND period_key = ? AND document_id = ?""",
-                    (match["expectation_id"], match["period_key"], match["document_id"]),
-                )
-                conn.execute(
-                    """DELETE FROM coverage_schedule_matches
-                       WHERE expectation_id = ? AND period_key = ? AND document_id = ?""",
-                    (match["expectation_id"], match["period_key"], match["document_id"]),
-                )
-                conn.execute(
-                    """INSERT INTO coverage_schedule_match_events
-                       (id, expectation_id, period_key, document_id, document_date,
-                        event_type, created_at) VALUES (?, ?, ?, ?, ?, 'unmatched', ?)""",
-                    (
-                        uuid.uuid4().hex,
-                        match["expectation_id"],
-                        match["period_key"],
-                        match["document_id"],
-                        match["document_date"],
-                        now,
-                    ),
-                )
-                occurrence = conn.execute(
-                    """SELECT id FROM coverage_occurrences
-                       WHERE deployment_id = ? AND expectation_id = ? AND period_key = ?""",
-                    (self.deployment_id, match["expectation_id"], match["period_key"]),
-                ).fetchone()
-                if occurrence:
-                    self._recalculate_occurrence_locked(occurrence["id"], date.today())
+                self._unmatch_schedule_document_locked(match, now)
             for document_id in correction.document_ids:
                 if target_id:
                     conn.execute(

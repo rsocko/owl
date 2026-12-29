@@ -609,6 +609,16 @@ export default function ReviewWorkflow() {
     setSearchParams(nextParams, { replace: true });
   }, [actionCorrectionIsDirty, detailsDirty, selectedId, searchParams, setSearchParams]);
 
+  // Deleting dismisses every review item for the document, so skip past all of them.
+  const leaveDeletedDocument = async (deletedId: number, itemId: string) => {
+    setToast({ message: 'Document moved to the Paperless trash.', tone: 'success' });
+    const index = items.findIndex((item) => item.id === itemId);
+    const next = [...items.slice(index + 1), ...items.slice(0, Math.max(index, 0)).reverse()]
+      .find((item) => itemDocumentId(item) !== deletedId);
+    selectItem(next?.id ?? null);
+    await loadData();
+  };
+
   const changeDocumentTab = (key: string) => {
     if (detailsDirty && key !== documentTab) {
       setToast({ message: 'Save or discard details edits before switching tabs.', tone: 'error' });
@@ -1450,6 +1460,10 @@ export default function ReviewWorkflow() {
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
                   showCounts={itemDocumentId(selectedItem) !== null}
+                  deleteBlocked={detailsDirty || actionCorrectionIsDirty}
+                  onDeleted={itemDocumentId(selectedItem)
+                    ? () => leaveDeletedDocument(itemDocumentId(selectedItem) as number, selectedItem.id)
+                    : undefined}
                   previewUrl={itemDocumentId(selectedItem)
                     ? `${endpoints.documents.previewUrl(itemDocumentId(selectedItem) as number)}#page=1&view=FitH`
                     : undefined}
@@ -1682,6 +1696,10 @@ export default function ReviewWorkflow() {
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
                   showCounts={itemDocumentId(selectedItem) !== null}
+                  deleteBlocked={detailsDirty}
+                  onDeleted={itemDocumentId(selectedItem)
+                    ? () => leaveDeletedDocument(itemDocumentId(selectedItem) as number, selectedItem.id)
+                    : undefined}
                   tabs={[
                     ocrTab(ocrSummary.assessment),
                     { key: 'metadata', label: 'Details' },

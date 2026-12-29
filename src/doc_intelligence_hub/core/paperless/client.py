@@ -1906,6 +1906,15 @@ class PaperlessClient:
             ]
         return list(versions)
 
+    async def delete_document(self, document_id: int) -> None:
+        """Move a document to the Paperless trash. Already-deleted documents are accepted."""
+        try:
+            resp = await self._request("DELETE", f"/api/documents/{document_id}/")
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+
     async def delete_document_version(self, root_document_id: int, version_id: int) -> dict:
         """Delete one version of ``root_document_id``.
 

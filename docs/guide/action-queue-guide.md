@@ -212,9 +212,21 @@ different scan of the same document.
   shown on one side cannot be picked on the other.
 - From a series period, the footer sets the primary document and keeps both (or all) of
   them assigned to the period. It does not decide whether they are duplicates.
-- Open a document in Paperless to manage or delete it. When you return, OWL rechecks
-  both. If one is gone (for example, moved to the Paperless trash), OWL offers to remove
-  it from the period and series. Nothing is removed until you choose to.
+- **Delete** under either document asks you to confirm, naming the document and any
+  period it is the primary or only document for. It then deletes the document from
+  Paperless (you can restore it from the Paperless trash, which OWL never empties) and
+  removes it from its series and periods, Action Queue items, pending duplicate pairs
+  and saved comparisons. The deletion is recorded in OWL history. Linked-document
+  relationships are kept. Delete requires Paperless writes to be enabled.
+- Restoring the document in Paperless does not restore what OWL removed; assign it to
+  its series and period again if needed.
+- If a document was deleted directly in Paperless, OWL notices when it rechecks both
+  and offers **Remove from series and periods**, which performs the same OWL cleanup.
+  Nothing is removed until you choose to.
+- The same **Delete** is in the header of the document workspace (Browse, Inbox, Actions
+  and the Needs Review action and OCR views). It is unavailable while you have unsaved
+  edits, and takes you on to another document or back to the list. The quick preview
+  window does not offer it.
 - Dismissing a period suggestion keeps the document in the series.
 
 **Analyze with AI** sends images of up to the first three pages of each document to the
