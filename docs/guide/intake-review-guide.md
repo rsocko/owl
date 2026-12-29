@@ -151,6 +151,15 @@ coverage period, reviewing possible duplicates, and comparing documents remain
 separate decisions. See [Document relationships and series](action-queue-guide.md)
 for details.
 
+In a series' Coverage timeline, use **Find periods with multiple documents** to
+jump to possible overlaps across available assignment and date-suggestion
+history. The **Multiple documents** filter narrows the current timeline window.
+Multiple documents in a period are not necessarily duplicates; compare and
+review them before making changes.
+Selecting or inspecting a period updates the URL, so it can be bookmarked or
+shared and restored on refresh. The period links in the overlap list also open
+the corresponding coverage window.
+
 In **Related**, a confirmed or suggested series shows its monitored coverage
 periods and their states. A possible match to the document-date month is only
 a hint: check the document's covered dates and the schedule before choosing

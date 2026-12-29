@@ -11,6 +11,7 @@ import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
+import type { SeriesSchedule } from '../lib/documentSources';
 import DocumentBrowser from '../components/DocumentBrowser';
 import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -74,8 +75,29 @@ function periodWindowOffset(dueStart: string) {
   return Math.floor((year * 12 + month - currentWindowIndex) / 6);
 }
 
+function validPeriodDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function scheduledPeriodDate(periodKey: string, schedule?: SeriesSchedule | null) {
+  const rule = schedule?.calendar_rule;
+  if (rule?.rule_type === 'one_off' && rule.occurrence_id === periodKey) return rule.due_start ?? null;
+  if ((rule?.rule_type === 'annual_month' || rule?.rule_type === 'tax_year') && /^\d{4}$/.test(periodKey) && rule.expected_month) {
+    const year = Number(periodKey) - (rule.rule_type === 'tax_year' ? rule.tax_year_offset ?? 0 : 0);
+    if (year >= 1 && year <= 9999) return `${String(year).padStart(4, '0')}-${String(rule.expected_month).padStart(2, '0')}-01`;
+  }
+  return null;
+}
+
 function periodDocumentIds(period: CoveragePeriodReview) {
   return Array.from(new Set([...period.period_document_ids, ...(period.fulfilled_document_id ? [period.fulfilled_document_id] : [])]));
+}
+
+function periodReviewDocumentIds(period: CoveragePeriodReview, suggestions: { month: string; document: SourceDocument }[]) {
+  return new Set([...periodDocumentIds(period), ...(period.pending_document_id == null ? [] : [period.pending_document_id]),
+    ...suggestions.filter((item) => item.month === period.period_key).map((item) => item.document.id)]);
 }
 
 function periodNeedsReview(period: CoveragePeriodReview) {
@@ -458,7 +480,10 @@ type CorrectionPreview = {
 export default function DocumentSeriesDetail() {
   const { seriesId = '' } = useParams();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedPeriod = searchParams.get('period');
+  const linkedPeriodDate = searchParams.get('period_due');
+  const linkedPeriodWindow = searchParams.get('period_window');
   const titleReview = searchParams.get('titleReview') === '1';
   const [series, setSeries] = useState<DocumentSeries | null>(null);
   const [allSeries, setAllSeries] = useState<DocumentSeries[]>([]);
@@ -467,6 +492,11 @@ export default function DocumentSeriesDetail() {
   const [targetId, setTargetId] = useState('');
   const [documents, setDocuments] = useState<SourceDocument[]>([]);
   const [seriesBrowseRows, setSeriesBrowseRows] = useState<SeriesBrowseDocument[]>([]);
+  const [comparisonRows, setComparisonRows] = useState<SeriesBrowseDocument[]>([]);
+  const [comparisonIndexOpen, setComparisonIndexOpen] = useState(false);
+  const [comparisonIndexLoading, setComparisonIndexLoading] = useState(false);
+  const [comparisonIndexError, setComparisonIndexError] = useState<string | null>(null);
+  const [comparisonIndexRevision, setComparisonIndexRevision] = useState(0);
   const [seriesBrowseMembership, setSeriesBrowseMembership] = useState<SeriesBrowsePage['series_membership'] | null>(null);
   const [seriesMetadataUnavailable, setSeriesMetadataUnavailable] = useState(false);
   const [seriesMetadataError, setSeriesMetadataError] = useState<string | null>(null);
@@ -507,12 +537,18 @@ export default function DocumentSeriesDetail() {
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
+  const [periodsWindowOffset, setPeriodsWindowOffset] = useState<number | null>(null);
   const [periodError, setPeriodError] = useState<string | null>(null);
+  const [periodErrorWindowOffset, setPeriodErrorWindowOffset] = useState<number | null>(null);
   const [periodRevision, setPeriodRevision] = useState(0);
   const [missingSummaryPeriods, setMissingSummaryPeriods] = useState<CoveragePeriodReview[] | null>(null);
   const [missingSummaryError, setMissingSummaryError] = useState<string | null>(null);
   const [missingSummaryRevision, setMissingSummaryRevision] = useState(0);
   const [pendingMissingJump, setPendingMissingJump] = useState<{ periodId: string; windowOffset: number } | null>(null);
+  const [pendingPeriodJump, setPendingPeriodJump] = useState<{ periodKey: string; windowOffset: number; initialOffset: number; attempt: number } | null>(null);
+  const [periodLinkLoading, setPeriodLinkLoading] = useState(false);
+  const [periodLinkError, setPeriodLinkError] = useState<string | null>(null);
+  const [periodLinkRevision, setPeriodLinkRevision] = useState(0);
   const [acquisitionSource, setAcquisitionSource] = useState<AcquisitionSource | null>(null);
   const [acquisitionSourceError, setAcquisitionSourceError] = useState<string | null>(null);
   const [acquisitionSourceRevision, setAcquisitionSourceRevision] = useState(0);
@@ -550,6 +586,7 @@ export default function DocumentSeriesDetail() {
   const [windowOffset, setWindowOffset] = useState(0);
   const loadRevision = useRef(0);
   const seriesMembershipRevision = series?.id === seriesId ? series.membership_revision : undefined;
+  const linkSchedule = series?.id === seriesId ? series.schedule : undefined;
   const seriesMembershipIds = useMemo(() => series?.id === seriesId ? series.document_ids : [], [series?.id, series?.document_ids, seriesId]);
 
   const load = useCallback(async () => {
@@ -669,6 +706,61 @@ export default function DocumentSeriesDetail() {
     };
   }, [seriesId, seriesBrowseRevision, seriesMembershipRevision, seriesMembershipIdsKey, seriesBrowseQuery, seriesBrowseFilterIds, activeTab, coverageRequestIdsKey, load]);
   useEffect(() => { setSeriesBrowseQuery(DEFAULT_SERIES_DOCUMENT_QUERY); }, [seriesId]);
+  const suggestionCadence = series?.schedule?.cadence;
+  const canSuggestPeriods = !series?.migration_review_required && !series?.schedule_review_required
+    && series?.schedule?.status === 'confirmed' && series.schedule.monitoring_mode !== 'none'
+    && (suggestionCadence?.frequency === 'monthly'
+      || suggestionCadence?.frequency === 'quarterly' && suggestionCadence.anchor && !series.schedule.calendar_rule);
+  const missingSuggestionIdsKey = JSON.stringify((canSuggestPeriods ? assignments ?? [] : [])
+    .filter((item) => item.is_member && seriesMemberIdSet.has(item.document_id) && !item.legacy_period
+      && !item.confirmed.length && !item.candidates.length && !item.pending.length
+      && !documents.some((document) => document.id === item.document_id && document.created)
+      && !seriesBrowseRows.some((row) => row.id === item.document_id && !row.series_member_unavailable && row.title && row.created)
+      && !comparisonRows.some((row) => row.id === item.document_id && !row.series_member_unavailable && row.title && row.created))
+    .map((item) => item.document_id));
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const ids = JSON.parse(missingSuggestionIdsKey) as number[];
+    if ((!comparisonIndexOpen && !linkedPeriod) || activeTab !== 'coverage' || documentsLoading || documentsError
+      || assignments === null || seriesMembershipRevision === undefined || !ids.length) {
+      setComparisonIndexLoading(false);
+      setComparisonIndexError(null);
+      return () => { active = false; controller.abort(); };
+    }
+    setComparisonIndexLoading(true);
+    setComparisonIndexError(null);
+    const loadMissing = async () => {
+      const rows: SeriesBrowseDocument[] = [];
+      for (let index = 0; index < ids.length; index += 100) {
+        const batch = ids.slice(index, index + 100);
+        const page = await endpoints.documentViews.browseSeriesDocuments(seriesId, 1, {
+          pageSize: 100, ordering: 'id', search: '', membershipRevision: seriesMembershipRevision,
+          signal: controller.signal, documentIds: batch,
+        });
+        if (!active) return;
+        if (!page.series_membership || page.series_membership.revision !== seriesMembershipRevision
+          || page.series_membership.total !== seriesMemberIdSet.size || page.results.length !== batch.length
+          || page.results.some((row) => !batch.includes(row.id))
+          || new Set(page.results.map((row) => row.id)).size !== page.results.length) {
+          throw new Error('Series membership changed while loading comparison evidence. Refresh and retry.');
+        }
+        if (page.series_metadata_unavailable || page.results.some((row) => row.series_member_unavailable || !row.title || !row.created)) {
+          throw new Error('Some member details are unavailable, so possible overlaps may be missing.');
+        }
+        rows.push(...page.results);
+      }
+      if (active) setComparisonRows((current) => [...current.filter((row) => !ids.includes(row.id)), ...rows]);
+    };
+    void loadMissing().catch((reason: unknown) => {
+      if (active) setComparisonIndexError(message(reason));
+    }).finally(() => {
+      if (active) setComparisonIndexLoading(false);
+    });
+    return () => { active = false; controller.abort(); };
+  }, [comparisonIndexOpen, linkedPeriod, activeTab, documentsLoading, documentsError, assignments, missingSuggestionIdsKey,
+    seriesId, seriesMembershipRevision, seriesMemberIdSet, comparisonIndexRevision]);
+  useEffect(() => { setComparisonRows([]); }, [seriesId, seriesMembershipRevision]);
   useEffect(() => {
     setSeries(null);
     setDocuments([]);
@@ -690,6 +782,7 @@ export default function DocumentSeriesDetail() {
     setComparison(null);
     setWindowOffset(0);
     setPendingMissingJump(null);
+    setPendingPeriodJump(null);
     setCorrectionPreview(null);
     setTitleDialogOpen(false);
     setMembershipAction(null);
@@ -716,11 +809,19 @@ export default function DocumentSeriesDetail() {
     let active = true;
     const { today, start, end } = coverageWindow(windowOffset);
     setPeriods(null);
+    setPeriodsWindowOffset(null);
     setPeriodError(null);
+    setPeriodErrorWindowOffset(null);
     void endpoints.coverage.seriesPeriods(seriesId, end, start, today).then((result) => {
-      if (active) setPeriods(result);
+      if (active) {
+        setPeriods(result);
+        setPeriodsWindowOffset(windowOffset);
+      }
     }).catch((reason: unknown) => {
-      if (active) setPeriodError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
+      if (active) {
+        setPeriodError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
+        setPeriodErrorWindowOffset(windowOffset);
+      }
     });
     return () => { active = false; };
   }, [seriesId, periodRevision, windowOffset]);
@@ -737,15 +838,110 @@ export default function DocumentSeriesDetail() {
     return () => { active = false; };
   }, [seriesId, periodRevision, missingSummaryRevision]);
   useEffect(() => {
-    if (!pendingMissingJump || pendingMissingJump.windowOffset !== windowOffset || !periods) return;
-    const period = periods.find((item) => item.id === pendingMissingJump.periodId);
-    if (!period) return;
-    setSelectedPeriodId(period.id);
-    const row = document.getElementById(`series-period-${encodeURIComponent(period.id)}`);
-    row?.focus();
-    row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+    let active = true;
+    setPendingPeriodJump(null);
+    setPeriodLinkError(null);
+    setPeriodLinkLoading(false);
+    if (!linkedPeriod) {
+      setSelectedPeriodId(null);
+      return () => { active = false; };
+    }
+    setActiveTab('coverage');
+    setPeriodLinkLoading(true);
+    if (series?.id !== seriesId) return () => { active = false; };
+    const openPeriod = (dueStart: string) => {
+      const offset = periodWindowOffset(dueStart);
+      setPendingPeriodJump({ periodKey: linkedPeriod, windowOffset: offset, initialOffset: offset, attempt: 0 });
+      setWindowOffset(offset);
+    };
+    if (linkedPeriodWindow) {
+      if (validPeriodDate(linkedPeriodWindow) && ['01-01', '07-01'].includes(linkedPeriodWindow.slice(5))) openPeriod(linkedPeriodWindow);
+      else {
+        setPeriodLinkError('The linked period has an invalid coverage window.');
+        setPeriodLinkLoading(false);
+      }
+    } else if (linkedPeriodDate) {
+      if (validPeriodDate(linkedPeriodDate)) openPeriod(linkedPeriodDate);
+      else {
+        setPeriodLinkError('The linked period has an invalid due date.');
+        setPeriodLinkLoading(false);
+      }
+    } else if (scheduledPeriodDate(linkedPeriod, linkSchedule)) {
+      const date = scheduledPeriodDate(linkedPeriod, linkSchedule);
+      if (date && validPeriodDate(date)) openPeriod(date);
+      else {
+        setPeriodLinkError('The linked period has an invalid scheduled due date.');
+        setPeriodLinkLoading(false);
+      }
+    } else {
+      const year = Number(/^\d{4}/.exec(linkedPeriod)?.[0]);
+      if (!year || year < 1000 || year > 9998) {
+        setPeriodLinkError(`Cannot locate ${linkedPeriod} without a valid period due date.`);
+        setPeriodLinkLoading(false);
+      } else {
+        const { today } = coverageWindow(0);
+        void endpoints.coverage.seriesPeriods(seriesId, `${year + 1}-12-31`, `${year - 1}-01-01`, today)
+          .then((results) => {
+            if (!active) return;
+            const period = results.find((item) => item.period_key === linkedPeriod);
+            if (!period) throw new Error(`Period ${linkedPeriod} is not available in the active coverage schedule.`);
+            openPeriod(period.due_start);
+          }).catch((reason: unknown) => {
+            if (!active) return;
+            setPeriodLinkError(reason instanceof Error ? reason.message : 'The linked period could not be located.');
+            setPeriodLinkLoading(false);
+          });
+      }
+    }
+    return () => { active = false; };
+  }, [seriesId, series?.id, linkSchedule, linkedPeriod, linkedPeriodDate, linkedPeriodWindow, periodLinkRevision]);
+  useEffect(() => {
+    if (!pendingPeriodJump || pendingPeriodJump.periodKey !== linkedPeriod || pendingPeriodJump.windowOffset !== windowOffset || periodsWindowOffset !== windowOffset || !periods || !series || activeTab !== 'coverage') return;
+    const period = periods.find((item) => item.period_key === pendingPeriodJump.periodKey);
+    if (!period) {
+      if (pendingPeriodJump.attempt < 3) {
+        const offset = pendingPeriodJump.initialOffset + [-1, -2, 1][pendingPeriodJump.attempt];
+        setPendingPeriodJump({ ...pendingPeriodJump, windowOffset: offset, attempt: pendingPeriodJump.attempt + 1 });
+        setWindowOffset(offset);
+        return;
+      }
+      setPeriodLinkError(`Period ${pendingPeriodJump.periodKey} is not available in this coverage window.`);
+    } else {
+      const row = document.getElementById(`series-period-${encodeURIComponent(period.id)}`);
+      if (!row) {
+        setPeriodFilter('all');
+        return;
+      }
+      setSelectedPeriodId(period.id);
+      if (!detailPeriod && !comparison && !reviewDocument) {
+        row.focus();
+        row.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+      }
+    }
+    setPeriodLinkLoading(false);
+    setPendingPeriodJump(null);
+  }, [pendingPeriodJump, linkedPeriod, periods, periodsWindowOffset, windowOffset, series, activeTab, periodFilter, detailPeriod, comparison, reviewDocument]);
+  useEffect(() => {
+    if (pendingPeriodJump?.periodKey === linkedPeriod && pendingPeriodJump?.windowOffset === windowOffset && periodError && periodErrorWindowOffset === windowOffset) {
+      setPendingPeriodJump(null);
+      setPeriodLinkLoading(false);
+    }
+  }, [pendingPeriodJump, linkedPeriod, windowOffset, periodError, periodErrorWindowOffset]);
+  useEffect(() => {
+    if (!pendingMissingJump || !missingSummaryPeriods) return;
+    const period = missingSummaryPeriods.find((item) => item.id === pendingMissingJump.periodId);
     setPendingMissingJump(null);
-  }, [pendingMissingJump, periods, windowOffset]);
+    if (!period) return;
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('period', period.period_key);
+      next.set('period_due', period.due_start);
+      next.delete('period_window');
+      next.delete('section');
+      return next;
+    });
+    setPeriodLinkRevision((value) => value + 1);
+  }, [pendingMissingJump, missingSummaryPeriods, setSearchParams]);
   useEffect(() => {
     if (seriesMembershipRevision === undefined) return;
     let active = true;
@@ -847,7 +1043,7 @@ export default function DocumentSeriesDetail() {
   const otherSeries = useMemo(() => allSeries.filter((item) => item.id !== seriesId && item.source_correspondent_id === series?.source_correspondent_id), [allSeries, series, seriesId]);
   const detailDocuments = useMemo(() => {
     const correspondentById = new Map(documents.map((document) => [document.id, document]));
-    const browserDocuments = seriesBrowseRows.flatMap((row) => {
+    const browserDocuments = [...seriesBrowseRows, ...comparisonRows].flatMap((row) => {
       if (row.series_member_unavailable || !row.title) return [];
       const existing = correspondentById.get(row.id);
       const accountField = row.display_fields?.find((field) => /account/i.test(field.label));
@@ -863,7 +1059,7 @@ export default function DocumentSeriesDetail() {
         ...existing,
         id: row.id,
         title: existing?.title ?? row.title ?? `Document #${row.id}`,
-        created: existing?.created ?? row.created ?? '',
+        created: existing?.created || row.created || '',
         correspondent_id: row.correspondent ?? existing?.correspondent_id,
         document_type: existing?.document_type ?? typeName ?? null,
         tags: existing?.tags.length ? existing.tags : tags,
@@ -876,7 +1072,7 @@ export default function DocumentSeriesDetail() {
     const merged = new Map(documents.map((document) => [document.id, document]));
     browserDocuments.forEach((document) => merged.set(document.id, document));
     return [...merged.values()];
-  }, [documents, seriesBrowseRows, catalogTags, catalogDocumentTypes]);
+  }, [documents, seriesBrowseRows, comparisonRows, catalogTags, catalogDocumentTypes]);
   const memberDocuments = detailDocuments.filter((document) => series?.document_ids.includes(document.id));
   const hasActivePolicy = series?.schedule?.status === 'confirmed';
   const canReviewPeriod = hasActivePolicy && series?.schedule?.monitoring_mode !== 'none'
@@ -914,6 +1110,22 @@ export default function DocumentSeriesDetail() {
     .filter((period) => !series?.migration_review_required && period.state === 'missing')
     .sort((a, b) => a.due_start.localeCompare(b.due_start));
   const firstMissingPeriod = missingSummary[0] ?? null;
+  const comparisonPeriods = new Map<string, Set<number>>();
+  const addComparisonDocument = (key: string, id: number) => {
+    const ids = comparisonPeriods.get(key) ?? new Set<number>();
+    ids.add(id);
+    comparisonPeriods.set(key, ids);
+  };
+  (assignments ?? []).forEach((assignment) => {
+    [...assignment.confirmed, ...assignment.candidates, ...assignment.pending]
+      .filter((match) => match.schedule_status === 'confirmed')
+      .forEach((match) => addComparisonDocument(match.period_key, assignment.document_id));
+  });
+  dateSuggestions.forEach(({ month, document }) => addComparisonDocument(month, document.id));
+  const comparisonPeriodList = [...comparisonPeriods]
+    .filter(([, ids]) => ids.size > 1)
+    .sort(([a], [b]) => b.localeCompare(a));
+  const missingComparisonDetails = (JSON.parse(missingSuggestionIdsKey) as number[]).length > 0;
   const hasActiveSchedule = series?.schedule?.status === 'confirmed'
     && series?.schedule?.expectation_mode !== 'not_expected'
     && series?.schedule?.monitoring_mode !== 'none';
@@ -932,7 +1144,34 @@ export default function DocumentSeriesDetail() {
     || (periodFilter === 'attention' && (period.state === 'missing' || period.state === 'due_soon' || needsReview))
     || (periodFilter === 'review' && needsReview)
     || (periodFilter === 'review_or_missing' && (period.state === 'missing' || needsReview))
+    || (periodFilter === 'multiple' && periodReviewDocumentIds(period, dateSuggestions).size > 1)
     || period.state === periodFilter;
+  };
+  const periodLinkSearch = (periodKey: string, dueStart?: string, periodWindow?: string) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('period', periodKey);
+    if (dueStart) next.set('period_due', dueStart);
+    else next.delete('period_due');
+    if (periodWindow) next.set('period_window', periodWindow);
+    else next.delete('period_window');
+    next.delete('section');
+    return next;
+  };
+  const openPeriodLink = (periodKey: string, dueStart?: string, periodWindow?: string) => {
+    setSearchParams(periodLinkSearch(periodKey, dueStart, periodWindow));
+    setPeriodLinkRevision((value) => value + 1);
+  };
+  const movePeriodWindow = (direction: number) => {
+    if (linkedPeriod || linkedPeriodDate || linkedPeriodWindow) {
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current);
+        next.delete('period');
+        next.delete('period_due');
+        next.delete('period_window');
+        return next;
+      });
+    }
+    setWindowOffset((value) => value + direction);
   };
   const timelineGroups = groupPeriods(sortedPeriods, matchesPeriodFilter);
   const titleSchedules = seriesScheduleViews([series].filter((item): item is DocumentSeries => item !== null))
@@ -1331,22 +1570,44 @@ export default function DocumentSeriesDetail() {
           <label className="series-timeline-filter">Show periods
             <select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
               <option value="all">All periods</option><option value="missing">Missing</option><option value="review">Needs review</option>
+              <option value="multiple">Multiple documents</option>
               <option value="review_or_missing">Missing or needs review</option><option value="attention">Needs attention</option>
               <option value="received">Received</option><option value="upcoming">Upcoming</option><option value="skipped">Skipped</option>
             </select>
           </label>
         </div>
+        <details className="series-comparison-index" onToggle={(event) => setComparisonIndexOpen(event.currentTarget.open)}>
+          <summary>Find periods with multiple documents{assignments && !assignmentError && !documentsLoading && !documentsError && !comparisonIndexLoading && !comparisonIndexError && !missingComparisonDetails ? ` (${comparisonPeriodList.length})` : ''}</summary>
+          <p>These are possible overlaps, not confirmed duplicates. Includes assigned documents, potential matches and date-based suggestions across available history.</p>
+          {unknownAssignmentIds.length ? <p role="alert">Some members have unknown assignment history, so this list may be incomplete.</p> : null}
+          {comparisonIndexError ? <p role="alert">{comparisonIndexError} <Button size="sm" onClick={() => setComparisonIndexRevision((value) => value + 1)}>Retry comparison evidence</Button></p> : null}
+          {assignmentError || documentsError ? <p>The period list may be incomplete because assignment history or document details could not be loaded.</p>
+            : assignments === null || documentsLoading || comparisonIndexLoading ? <p role="status">Loading period evidence…</p>
+              : comparisonPeriodList.length === 0 ? comparisonIndexError ? null : <p>No periods with multiple documents found in the available evidence.</p>
+                : <ul>{comparisonPeriodList.map(([key, ids]) => {
+                  const dueStart = scheduledPeriodDate(key, series.schedule) ?? undefined;
+                  return <li key={key}>
+                    <Link className="coverage-text-link" to={{ search: `?${periodLinkSearch(key, dueStart)}` }} onClick={() => {
+                      setPeriodFilter('multiple');
+                      if (linkedPeriod === key && linkedPeriodDate === (dueStart ?? null) && !linkedPeriodWindow) setPeriodLinkRevision((value) => value + 1);
+                    }}>{key} · {ids.size} documents</Link>
+                  </li>;
+                })}</ul>}
+        </details>
+        {!comparisonIndexOpen && linkedPeriod && comparisonIndexError ? <p role="alert">{comparisonIndexError} <Button size="sm" onClick={() => setComparisonIndexRevision((value) => value + 1)}>Retry comparison evidence</Button></p> : null}
+        {periodLinkLoading ? <p role="status">Opening period {linkedPeriod}…</p> : null}
+        {periodLinkError ? <p role="alert">{periodLinkError} <Button size="sm" onClick={() => setPeriodLinkRevision((value) => value + 1)}>Retry period</Button></p> : null}
         <div className="series-timeline-shell">
           <header className="series-timeline-header">
             <div className="series-timeline-window series-timeline-window--earlier">
-              <Button size="sm" onClick={() => setWindowOffset((value) => value - 1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
+              <Button size="sm" onClick={() => movePeriodWindow(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
             </div>
             <div className="series-timeline-period">
               <strong>{formatPeriodWindow(windowStart, windowEnd)}</strong>
               <span>Evaluated {formatDate(evaluationDate)}</span>
             </div>
             <div className="series-timeline-window series-timeline-window--later">
-              <Button size="sm" disabled={windowOffset === 0} onClick={() => setWindowOffset((value) => value + 1)}>Later periods <ChevronRight size={16} aria-hidden="true" /></Button>
+              <Button size="sm" disabled={windowOffset >= 0} onClick={() => movePeriodWindow(1)}>Later periods <ChevronRight size={16} aria-hidden="true" /></Button>
             </div>
           </header>
           {periodError || !periods?.length ? selectionControls : null}
@@ -1356,7 +1617,12 @@ export default function DocumentSeriesDetail() {
           {titleIndicatorError ? <p role="alert">Title indicators unavailable: {titleIndicatorError} <Button size="sm" onClick={() => setIndicatorRevision((value) => value + 1)}>Retry</Button></p> : null}
           {ocrIndicators.error ? <p role="alert">OCR indicators unavailable. <Button size="sm" onClick={ocrIndicators.retry}>Retry</Button></p> : null}
           {acquisitionSourceError ? <p role="alert">{acquisitionSourceError} <Button onClick={() => setAcquisitionSourceRevision((value) => value + 1)}>Retry acquisition method</Button></p> : null}
-          {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => setPeriodRevision((value) => value + 1)}>Retry coverage</Button></p>
+          {periodError ? <p role="alert">Coverage unavailable: {periodError} <Button onClick={() => {
+            setPeriodError(null);
+            setPeriodErrorWindowOffset(null);
+            setPeriodRevision((value) => value + 1);
+            if (linkedPeriod) setPeriodLinkRevision((value) => value + 1);
+          }}>Retry coverage</Button></p>
             : periods === null ? <LoadingSkeleton label="Loading coverage periods…" rows={3} />
               : periods.length === 0 ? <p>No evaluated periods in this window. {series.migration_review_required
                 ? 'Complete the series migration review to resume monitoring.'
@@ -1375,9 +1641,8 @@ export default function DocumentSeriesDetail() {
                       </li>;
                     }
                     const { period } = group;
-                    const ids = periodDocumentIds(period);
                     const suggestedIds = dateSuggestions.filter((item) => item.month === period.period_key).map((item) => item.document.id);
-                    const candidateCount = new Set([...ids, ...(period.pending_document_id == null ? [] : [period.pending_document_id]), ...suggestedIds]).size;
+                    const candidateCount = periodReviewDocumentIds(period, dateSuggestions).size;
                     const reviewSummary = candidateCount > 1 ? `${candidateCount} documents · review`
                       : period.pending_document_id != null ? `${period.fulfilled_document_id != null ? '1 current · ' : ''}1 potential`
                         : periodNeedsReview(period) ? 'Needs review' : suggestedIds.length ? 'Possible match · review' : null;
@@ -1388,9 +1653,10 @@ export default function DocumentSeriesDetail() {
                         aria-pressed={selectedPeriodId === period.id}
                         onClick={() => {
                           setSelectedPeriodId(period.id);
+                          openPeriodLink(period.period_key, period.due_start, windowStart);
                           const row = document.getElementById(`series-period-${encodeURIComponent(period.id)}`);
                           row?.focus();
-                          row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                          row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                         }}>
                         <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
                         {reviewSummary ? <span className={`series-timeline-marker-review${candidateCount > 1 ? ' series-timeline-marker-review--multiple' : ''}`}>{reviewSummary}</span> : null}
@@ -1476,9 +1742,15 @@ export default function DocumentSeriesDetail() {
                             <DocumentTags document={document} tags={catalogTags} />
                           </div>
                           <div className="series-document-actions">{documentActions(document.id, document.title)}
-                            {baselineId != null && baselineId !== document.id ? <Button size="sm" onClick={() => setComparison({ current: baselineId, other: document.id, currentLabel: 'Period document', periodId: period.id, periodKey: period.period_key, suggestionIds: suggestedMembers.map((item) => item.document.id) })}>Compare with #{baselineId}</Button> : null}
+                            {baselineId != null && baselineId !== document.id ? <Button size="sm" onClick={() => {
+                              openPeriodLink(period.period_key, period.due_start, windowStart);
+                              setComparison({ current: baselineId, other: document.id, currentLabel: 'Period document', periodId: period.id, periodKey: period.period_key, suggestionIds: suggestedMembers.map((item) => item.document.id) });
+                            }}>Compare with #{baselineId}</Button> : null}
                             <Button variant="primary" size="sm" aria-label={`Review suggestion for ${document.title}, document ${document.id}`}
-                            onClick={() => setReviewDocument({ document, period: { id: period.id, key: period.period_key } })}>Review match</Button></div>
+                            onClick={() => {
+                              openPeriodLink(period.period_key, period.due_start, windowStart);
+                              setReviewDocument({ document, period: { id: period.id, key: period.period_key } });
+                            }}>Review match</Button></div>
                         </article>)}
                         {suggestedMembers.length && baselineId != null && (ids.length + suggestedMembers.length + (potentialId == null ? 0 : 1)) > 1
                           ? <p className="series-period-evidence-note">Compare details and covered dates; similarities do not establish duplicates.</p> : null}
@@ -1491,12 +1763,19 @@ export default function DocumentSeriesDetail() {
                         </p> : null}
                       </div>
                       <div className="series-period-actions">
-                        {comparisonBase != null && comparisonOther != null ? <Button size="sm" onClick={() => setComparison({
-                          current: comparisonBase, other: comparisonOther, currentLabel: period.fulfilled_document_id == null ? 'Associated' : undefined, periodId: period.id, periodKey: period.period_key,
-                        })}>Compare documents</Button> : null}
+                        {comparisonBase != null && comparisonOther != null ? <Button size="sm" onClick={() => {
+                          openPeriodLink(period.period_key, period.due_start, windowStart);
+                          setComparison({ current: comparisonBase, other: comparisonOther, currentLabel: period.fulfilled_document_id == null ? 'Associated' : undefined, periodId: period.id, periodKey: period.period_key });
+                        }}>Compare documents</Button> : null}
                         {comparisonBase != null && potentialId != null && potentialId !== comparisonBase
-                          ? <Button size="sm" aria-label="Compare potential with current" onClick={() => setComparison({ current: comparisonBase, other: potentialId, periodId: period.id, periodKey: period.period_key })}>Compare with potential</Button> : null}
-                        <Button size="sm" aria-label={`Inspect period ${period.period_key}`} onClick={() => setDetailPeriod(period)}>Inspect period</Button>
+                          ? <Button size="sm" aria-label="Compare potential with current" onClick={() => {
+                            openPeriodLink(period.period_key, period.due_start, windowStart);
+                            setComparison({ current: comparisonBase, other: potentialId, periodId: period.id, periodKey: period.period_key });
+                          }}>Compare with potential</Button> : null}
+                        <Button size="sm" aria-label={`Inspect period ${period.period_key}`} onClick={() => {
+                          openPeriodLink(period.period_key, period.due_start, windowStart);
+                          setDetailPeriod(period);
+                        }}>Inspect period</Button>
                       </div>
                     </li>;
                   })}
