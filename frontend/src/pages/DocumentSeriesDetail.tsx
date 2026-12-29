@@ -1603,6 +1603,11 @@ export default function DocumentSeriesDetail() {
             setReviewDocument({ document, period: proposed?.occurrence_id ? { id: proposed.occurrence_id, key: proposed.period_key } : undefined });
           },
           onReviewTitle: () => setTitleDialogOpen(true), selectionActions: memberSelectionActions,
+          onDocumentDeleted: async (id) => {
+            selectMemberIds(selectedMembers.filter((item) => item !== id));
+            await load();
+            setPeriodRevision((value) => value + 1);
+          },
         }} />
       </section> : activeTab === 'add' ? <section id="series-panel-add" role="tabpanel" aria-labelledby="series-tab-add">
         {documentsError ? <p role="alert">Correspondent documents could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
@@ -1610,6 +1615,10 @@ export default function DocumentSeriesDetail() {
           mode: 'add', series, allSeries, correspondentName, documents,
           selectedIds: adding, onSelectionChange: setAdding, onPreview: setPreview,
           onAddSelected: () => void addDocuments(), adding: busy,
+          onDocumentDeleted: async (id) => {
+            setAdding((current) => current.filter((item) => item !== id));
+            await load();
+          },
         }} />
         {offerTitleReview && titleSchedules.length ? <p role="status">
           <button type="button" className="coverage-text-link" onClick={() => { setActiveTab('coverage'); setTitleDialogOpen(true); }}>Review titles in this series</button>
