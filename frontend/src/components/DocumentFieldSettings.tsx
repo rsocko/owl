@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react';
 import { endpoints } from '../lib/api';
+import type { DetailGroup } from './document-workspace/documentDetailsModel';
 import './DocumentFieldSettings.css';
 
 type Named = { id: number; name: string };
 type Field = Named & { data_type?: string | null };
 type Rule = { subject_id: number; field_ids: number[] };
-type DetailGroup = { id: string; name: string; field_ids: number[]; visible: boolean };
 type DetailRule = { subject_id: number; groups: DetailGroup[] };
 type Settings = {
   document_types: Rule[];
@@ -191,7 +191,7 @@ export default function DocumentFieldSettings() {
 
   return <section className="document-field-settings" aria-label="Document display fields">
     <p className="document-field-settings-intro">
-      Configure the fields shown while browsing, then arrange the detail summary separately. These settings affect display only;
+      Configure the fields shown while browsing, then arrange the editable detail form separately. These settings affect layout only;
       they never change Paperless field definitions or values.
     </p>
     <div className="document-field-settings-tabs" role="tablist" aria-label="Display field settings">
@@ -270,7 +270,7 @@ export default function DocumentFieldSettings() {
     <div role="tabpanel" id="detail-layout-panel" aria-labelledby="detail-layout-tab" tabIndex={0}
       hidden={tab !== 'detail'} className="document-field-settings-panel">
       <h3>Document detail groups</h3>
-      <p>Arrange fields by document type. Unassigned fields stay visible in “Other fields,” including fields added to Paperless later.</p>
+      <p>Arrange editable fields by document type. Populated fields outside visible groups appear in “Other fields.”</p>
       <label>Detail document type
         <select value={detailSubject} disabled={busy} onChange={(event) => { setDetailSubject(event.target.value); setMessage(''); }}>
           <option value="default">All document types (default)</option>
@@ -340,7 +340,7 @@ export default function DocumentFieldSettings() {
         </ol>
         <div className="document-field-settings-other">
           <strong>Other fields · {availableFields.length} unassigned</strong>
-          <p>These fields stay visible in the detail summary. New Paperless fields appear here automatically.</p>
+          <p>Populated fields appear here automatically, including fields added to Paperless later. Empty fields can be added when needed.</p>
         </div>
         <button type="button" className="btn" disabled={busy} onClick={() => {
           setDetailGroups((current) => [...current, { id: groupId(), name: 'New group', field_ids: [], visible: true }]);
@@ -349,7 +349,7 @@ export default function DocumentFieldSettings() {
       <p className="document-field-settings-hint">
         {detailSubject === 'default'
           ? 'This default applies to all document types without a specific layout.'
-          : `Fields in groups hidden for ${catalog.document_types.find((type) => String(type.id) === detailSubject)?.name || 'this type'} are omitted from its summary. Other fields remain available.`}
+          : `Hidden groups for ${catalog.document_types.find((type) => String(type.id) === detailSubject)?.name || 'this type'} do not show empty fields. Populated fields remain visible in Other fields.`}
       </p>
       <div className="document-field-settings-actions">
         <button type="button" className="btn primary" disabled={busy} onClick={saveDetail}>Save detail layout</button>

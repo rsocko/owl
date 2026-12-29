@@ -83,7 +83,7 @@ describe('BrowseDocumentDetail', () => {
     expect(screen.getByText('Edit action')).toBeInTheDocument();
   });
 
-  it('renders configured detail fields in groups', async () => {
+  it('does not duplicate the editable fields as a read-only summary', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{
         id: 42,
@@ -99,10 +99,9 @@ describe('BrowseDocumentDetail', () => {
 
     openDocument();
 
-    expect(await screen.findByRole('heading', { name: 'Account' })).toBeInTheDocument();
-    expect(screen.getByText('Account number')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Other fields' })).toBeInTheDocument();
-    expect(screen.getByText('New field')).toBeInTheDocument();
+    expect(await screen.findByText('Edit details')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Configured Paperless fields' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Account number')).not.toBeInTheDocument();
   });
 
   it('opens the related tab when following a period-review link', async () => {
@@ -124,20 +123,20 @@ describe('BrowseDocumentDetail', () => {
     }], { initialEntries: [path] });
     render(<RouterProvider router={router} />);
     await screen.findByText('Bill');
-    await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenCalled());
+    expect(endpoints.documentViews.browseDocuments).not.toHaveBeenCalled();
     expect(screen.queryByRole('navigation', { name: 'Document navigation' })).not.toBeInTheDocument();
     expect(screen.queryByText(/no longer on this results page/)).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
-  it('does not show a navigation error for a direct link when the browse lookup fails', async () => {
+  it('does not require a browse lookup for a direct link', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockRejectedValue(new Error('Paperless unavailable'));
     const router = createMemoryRouter([{
       path: '/document-views/:documentId', element: <WorkspaceNavigationProvider><BrowseDocumentDetail /></WorkspaceNavigationProvider>,
     }], { initialEntries: ['/document-views/42'] });
     render(<RouterProvider router={router} />);
     await screen.findByText('Bill');
-    expect(await screen.findByText(/Document fields unavailable: Paperless unavailable/)).toBeInTheDocument();
+    expect(endpoints.documentViews.browseDocuments).not.toHaveBeenCalled();
     expect(screen.queryByRole('navigation', { name: 'Document navigation' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Navigation unavailable/)).not.toBeInTheDocument();
   });

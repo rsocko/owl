@@ -96,12 +96,16 @@ const {
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn().mockResolvedValue({ events: [], completion_notes: [] }), post: vi.fn() },
   endpoints: {
+    documentViews: { fieldSettings: vi.fn().mockResolvedValue({
+      detail_default: [], detail_default_configured: false, detail_document_types: [],
+    }) },
     documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, dismissSeriesSuggestion: vi.fn() },
     coverage: { seriesPeriods: seriesPeriodsMock },
     intake: {
       documents: documentsMock,
       documentCore: documentCoreMock,
       documentSuggestions: documentSuggestionsMock,
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
       documentActions: documentActionsMock,
       documentOcr: documentOcrMock,
       documentRelationships: documentRelationshipsMock,
