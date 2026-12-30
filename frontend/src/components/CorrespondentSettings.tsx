@@ -11,12 +11,14 @@ import { Button } from './ui';
 import CorrespondentWebsiteLookup from './CorrespondentWebsiteLookup';
 import CorrespondentLifecycle from './CorrespondentLifecycle';
 import { TagPill } from './tags/TagPill';
+import TagSelect from './tags/TagSelect';
+import type { PaperlessTag } from '../lib/tags';
 import { useCorrespondentDecision } from './useCorrespondentDecision';
 
 type LocalDraft = { category: string; categoryTagId: number | null; website: string; icon: string | null };
 type CategoryTagSettings = {
   tag_ids: number[];
-  tags: Array<{ id: number; name: string }>;
+  tags: PaperlessTag[];
   available: boolean;
   error?: string;
 };
@@ -72,6 +74,11 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     (tag) => tag.name.trim().toLocaleLowerCase() === local.category.trim().toLocaleLowerCase(),
   );
   const linkedTag = categoryTagSettings?.tags.find((tag) => tag.id === local.categoryTagId);
+  const categoryTagChoices = (categoryTagSettings?.tags ?? [])
+    .filter((tag) => tag.name.length <= 80 && ((categoryTagSettings?.tag_ids.length ?? 0) === 0
+      || categoryTagSettings?.tag_ids.includes(tag.id)
+      || tag.id === local.categoryTagId))
+    .map((tag) => String(tag.id));
 
   useEffect(() => { onBusyChange?.(busy || lookupBusy || reopening); }, [busy, lookupBusy, reopening, onBusyChange]);
 
@@ -284,21 +291,29 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     {notice ? <p role="status">{notice}</p> : null}
     {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <fieldset disabled={busy || reopening || localLocked}>
-      <label>Category<input list={`category-tags-${source.correspondent_id}`} value={local.category} maxLength={80} onChange={(event) => {
+      <label htmlFor={`category-tag-${source.correspondent_id}`}>Paperless category tag</label>
+      <TagSelect
+        inputId={`category-tag-${source.correspondent_id}`}
+        catalog={categoryTagSettings?.tags}
+        only={categoryTagChoices}
+        value={local.categoryTagId == null ? '' : String(local.categoryTagId)}
+        emptyLabel="No linked tag"
+        loading={!categoryTagSettings}
+        disabled={!categoryTagSettings?.available || busy || reopening || localLocked}
+        onChange={(value) => {
+          const tag = categoryTagSettings?.tags.find((item) => String(item.id) === value);
+          setLocal((current) => ({ ...current, category: tag?.name ?? current.category, categoryTagId: tag?.id ?? null }));
+        }}
+      />
+      <label>Category<input value={local.category} maxLength={80} onChange={(event) => {
         const category = event.target.value;
         const matches = (categoryTagSettings?.tags ?? []).filter(
           (tag) => tag.name.trim().toLocaleLowerCase() === category.trim().toLocaleLowerCase(),
         );
         setLocal({ ...local, category, categoryTagId: category.trim() && matches.length === 1 ? matches[0].id : null });
       }} /></label>
-      <datalist id={`category-tags-${source.correspondent_id}`}>
-        {(categoryTagSettings?.tags ?? [])
-          .filter((tag) => tag.name.length <= 80 && ((categoryTagSettings?.tag_ids.length ?? 0) === 0
-            || categoryTagSettings?.tag_ids.includes(tag.id)
-            || tag.id === local.categoryTagId))
-          .map((tag) => <option key={tag.id} value={tag.name} />)}
-      </datalist>
-      {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag ? <TagPill tag={linkedTag} /> : `#${local.categoryTagId} (unavailable)`}</p> : null}
+      <p>Choose a Paperless tag above, or enter an OWL-only category.</p>
+      {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag ? <TagPill tag={linkedTag} catalog={categoryTagSettings?.tags} size="md" focusable /> : `#${local.categoryTagId} (unavailable)`}</p> : null}
       {local.category.trim() && local.categoryTagId == null && categoryMatches.length > 1
         ? <p>Multiple Paperless tags have this name. This category will not be linked to a tag.</p>
         : null}
