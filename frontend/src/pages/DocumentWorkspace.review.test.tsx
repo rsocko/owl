@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
@@ -140,6 +140,69 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('renders the workspace immediately and displays reviews without waiting for counts', async () => {
+    let finishStats!: (value: unknown) => void;
+    statsMock.mockReturnValue(new Promise((resolve) => { finishStats = resolve; }));
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+
+    expect(screen.getByText('Needs Review')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search review items')).toBeInTheDocument();
+    expect(await screen.findAllByText('Uncertain system decision')).not.toHaveLength(0);
+    expect(screen.getByText(/Loading review counts/)).toBeInTheDocument();
+
+    await act(async () => finishStats({
+      total: 1, by_type: { other: 1 }, by_status: { pending: 1 },
+      by_type_status: { other: { pending: 1 } }, pending: 1,
+    }));
+    expect(await screen.findByText('1 pending · 1 shown')).toBeInTheDocument();
+  });
+
+  it('keeps context reviews usable while document reviews are loading', async () => {
+    queueMock.mockReturnValue(new Promise(() => {}));
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+
+    expect(await screen.findByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    expect(screen.queryByText('Queue is empty')).not.toBeInTheDocument();
+  });
+
+  it('keeps reviews available and offers retry when counts fail', async () => {
+    statsMock.mockRejectedValue(new Error('Counts are offline'));
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+
+    expect(await screen.findAllByText('Uncertain system decision')).not.toHaveLength(0);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Counts are offline');
+    statsMock.mockResolvedValue({
+      total: 1, by_type: { other: 1 }, by_status: { pending: 1 },
+      by_type_status: { other: { pending: 1 } }, pending: 1,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry review counts' }));
+    expect(await screen.findByText('1 pending · 1 shown')).toBeInTheDocument();
+  });
+
+  it('does not reload global counts when changing filters', async () => {
+    let finishStats!: (value: unknown) => void;
+    statsMock.mockReturnValue(new Promise((resolve) => { finishStats = resolve; }));
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findAllByText('Uncertain system decision');
+    fireEvent.change(screen.getByLabelText('Search review items'), { target: { value: 'uncertain' } });
+    await waitFor(() => expect(queueMock).toHaveBeenCalledTimes(2));
+    expect(statsMock).toHaveBeenCalledTimes(1);
+    await act(async () => finishStats({
+      total: 7, by_type: { other: 7 }, by_status: { pending: 7 },
+      by_type_status: { other: { pending: 7 } }, pending: 7,
+    }));
+    expect(await screen.findByText('7 pending · 1 shown')).toBeInTheDocument();
+  });
+
   it('opens a grouped series title review without generic decision actions', async () => {
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
     queueMock.mockResolvedValue({
@@ -242,7 +305,7 @@ describe('Needs Review actions', () => {
     queueMock.mockRejectedValueOnce(new Error('Triage is offline'));
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Triage is offline');
-    expect(await screen.findByText('At least 1 pending · 1 shown')).toBeInTheDocument();
+    expect(await screen.findByText('At least 2 pending · 1 shown')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
     queueMock.mockResolvedValue({ items: [], count: 0, offset: 0, limit: 200 });
     fireEvent.click(screen.getByRole('button', { name: 'Retry document reviews' }));
