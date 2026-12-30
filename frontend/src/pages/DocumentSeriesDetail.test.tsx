@@ -1998,10 +1998,35 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByText('1 selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('checkbox', { name: 'Select Candidate 26' })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: 'Select Candidate 28' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Select Candidate 28' })).toBeEnabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /Hide documents assigned to other series/ }));
     expect(screen.getByText('Showing 1–25 of 27')).toBeInTheDocument();
     expect(screen.getByText('1 selected')).toBeInTheDocument();
+  });
+
+  it('adds unassigned documents and moves assigned ones after reviewing the move', async () => {
+    mocks.previewSeriesCorrection.mockImplementation(async (_id, correction) => ({
+      correction, source: { id: 'series-b', name: 'Savings' }, target: { id: 'series-a', name: 'Checking' },
+      source_members: [{ document_id: 3, period_key: null }], target_members: [], schedules: [],
+      affected_matches: [], affected_schedule_matches: [], can_apply: true,
+    }));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Add from correspondent' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Hide documents assigned to other series/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Savings statement' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select March checking statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 and move 1 selected' }));
+
+    await waitFor(() => expect(mocks.previewSeriesCorrection).toHaveBeenCalledWith('series-b',
+      { operation: 'move', document_ids: [3], target_series_id: 'series-a' }));
+    expect(mocks.addSeriesMembers).toHaveBeenCalledWith('series-a', [4]);
+    expect(mocks.applySeriesCorrection).not.toHaveBeenCalled();
+    const apply = await screen.findByRole('button', { name: 'Apply reviewed change' });
+    await waitFor(() => expect(apply).toBeEnabled());
+    fireEvent.click(apply);
+    await waitFor(() => expect(mocks.applySeriesCorrection).toHaveBeenCalledWith('series-b', expect.anything()));
   });
 
   it('reconciles membership that advances between the Series and browse requests', async () => {

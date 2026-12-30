@@ -265,10 +265,12 @@ of every document in the deployment. Coverage loads only the metadata needed
 for its visible periods. Cross-period member review belongs in Series documents.
 
 **Add from correspondent** searches documents from the series' correspondent.
-Hide documents already assigned to another series by default; they can be
-shown for context, but remain disabled for Add. To move one, open its current
-series and use **Move selected**. Account evidence is advisory, and search or
-filter criteria never become automatic membership rules.
+Documents already assigned to another series are hidden by default. Show them
+and select any to move them into this series; a correction preview lets you
+review and apply the change (one preview per owning series). Series with a
+different document kind cannot be moved from. Moving does not apply automatic
+title changes. Account evidence is advisory, and search or filter criteria
+never become automatic membership rules.
 
 From Coverage or Series documents, use **Manage selected** for **Move selected**,
 **Split selected**, or **Preview removal**. Move and Split display their forms
