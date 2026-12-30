@@ -5,11 +5,13 @@ import {
   Link2, List, Repeat2, ScanText, SearchCheck, SquareCheckBig, Type, type LucideIcon,
 } from 'lucide-react';
 import DocumentActionsPanel, { type PaymentDismissalUndo } from '../components/DocumentActionsPanel';
+import { PriorityReason } from '../components/document-workspace/workflows/ActionPriorityPanel';
 import DocumentViewerModal from '../components/DocumentViewerModal';
 import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { endpoints } from '../lib/api';
-import { documentActionMutation, type DocumentAction, type DocumentActionDraft, type DocumentActionStatus } from '../lib/documentActions';
+import { actionPriority, comparePriority, hasPastDueNotice, paymentStateOf, PRIORITY_TIERS, type ActionPriority, type PaymentEvidence, type PriorityTier } from '../lib/actionPriority';
+import { documentActionMutation, normalizeDocumentActionType, type DocumentAction, type DocumentActionDraft, type DocumentActionStatus } from '../lib/documentActions';
 import { seriesScheduleViews, type DocumentSeries } from '../lib/documentSources';
 import { triageItems, type InboxTriageDocument, type MobileTriageResponse, type RelationshipSuggestion, type TriageItem, type TriageReviewCandidate } from '../lib/mobileTriage';
 import { RELATIONSHIP_OPTIONS, type RelationshipChoice } from '../lib/relationshipChoices';
@@ -19,14 +21,14 @@ import '../styles/mobile-triage.css';
 
 type Filter = 'related' | 'payment' | 'inbox' | 'action' | 'review';
 type ReviewType = 'all' | 'action_classification' | 'eob_match_review' | 'ocr_quality_review' | 'naming_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'source_coverage';
-type Sort = 'due' | 'newest';
+type Sort = 'priority' | 'due' | 'newest';
 type CompletionOffer = { action_id: number; action_title: string; action_version: number; reason: string };
 type Preview = { id: number; title: string };
 type ReviewStats = { pending: number; by_type_status: Record<string, Record<string, number>> };
 
 type Tone = 'blue' | 'teal' | 'violet' | 'slate' | 'rose';
 type Look = { label: string; Icon: LucideIcon; tone: Tone };
-type Decision = { key: string; kind: TriageItem['kind']; actionType?: string; reviewType?: string; paymentActionId?: number };
+type Decision = { key: string; kind: TriageItem['kind']; actionType?: string; reviewType?: string; tier?: PriorityTier; paymentActionId?: number };
 
 const CATEGORIES: Record<Filter, Look> = {
   action: { label: 'Actions', Icon: SquareCheckBig, tone: 'blue' },
@@ -63,10 +65,20 @@ function Count({ value }: { value: number }) {
   return <span key={value} className="mobile-triage-number">{value.toLocaleString()}</span>;
 }
 
-function decisionFor(item: TriageItem): Decision {
+function priorityOf(action: DocumentAction, evidence: PaymentEvidence, today: Date) {
+  return actionPriority({
+    dueDate: action.due_date,
+    amount: action.amount ?? action.document_amount,
+    notice: hasPastDueNotice(action),
+    payment: paymentStateOf(action, evidence),
+  }, today, formatAmount);
+}
+
+function decisionFor(item: TriageItem, priorities: Map<number, ActionPriority>): Decision {
   return {
     key: item.key,
     kind: item.kind,
+    tier: item.kind === 'action' || item.kind === 'payment' ? priorities.get(item.action.id)?.tier : undefined,
     actionType: item.kind === 'action' || item.kind === 'payment' ? item.action.action_type?.toUpperCase() : undefined,
     reviewType: item.kind === 'review' ? item.review.item_type : undefined,
   };
@@ -100,7 +112,9 @@ export default function MobileTriage() {
   const [inboxTotal, setInboxTotal] = useState<number | null>(null);
   const [inboxCountError, setInboxCountError] = useState('');
   const [actionType, setActionType] = useState('all');
-  const [sort, setSort] = useState<Sort>('due');
+  const [sort, setSort] = useState<Sort>('priority');
+  const [tierFilter, setTierFilter] = useState<PriorityTier | 'all'>('all');
+  const [paymentEvidence, setPaymentEvidence] = useState<PaymentEvidence>({});
   const [inbox, setInbox] = useState<InboxTriageDocument[]>([]);
   const [inboxLoaded, setInboxLoaded] = useState(false);
   const [inboxLoading, setInboxLoading] = useState(false);
@@ -168,7 +182,24 @@ export default function MobileTriage() {
       if (!Array.isArray(result.related) || !Array.isArray(result.payments) || !Array.isArray(result.actions)) {
         throw new Error('The server returned an invalid triage response.');
       }
-      if (request.current === generation) setData(result);
+      // Loaded before showing cards so late evidence never reorders one being edited.
+      const payIds = [...new Set([...result.payments, ...result.actions]
+        .filter((action) => normalizeDocumentActionType(action.action_type) === 'PAY')
+        .map((action) => action.id))];
+      let evidence: PaymentEvidence = {};
+      try {
+        for (let offset = 0; offset < payIds.length; offset += 200) {
+          const page = await endpoints.actionQueue.paymentPriority(payIds.slice(offset, offset + 200));
+          evidence = { ...evidence, ...page?.states };
+        }
+      } catch {
+        // Without evidence, payments rank as unconfirmed, so nothing is demoted.
+        evidence = {};
+      }
+      if (request.current === generation) {
+        setPaymentEvidence(evidence);
+        setData(result);
+      }
     } catch (reason) {
       if (request.current === generation) setError(`Could not load the review queue: ${message(reason)}`);
     } finally {
@@ -238,20 +269,33 @@ export default function MobileTriage() {
     return () => { reviewRequest.current++; };
   }, [filter, loadReviews]);
 
+  const priorities = useMemo(() => {
+    const today = new Date();
+    return new Map<number, ActionPriority>(data
+      ? [...data.payments, ...data.actions].map((action) => [action.id, priorityOf(action, paymentEvidence, today)])
+      : []);
+  }, [data, paymentEvidence]);
+  const actionQueueView = filter === 'action' || filter === 'payment';
+
   const inScope = useCallback((entry: Decision) => {
+    if (actionQueueView && tierFilter !== 'all' && entry.tier !== tierFilter) return false;
     if (filter === 'action') return (entry.kind === 'action' || entry.kind === 'payment') && (actionType === 'all' || entry.actionType === actionType);
     if (filter === 'review') return entry.kind === 'review' && (reviewType === 'all' || entry.reviewType === reviewType);
     return entry.kind === filter;
-  }, [filter, actionType, reviewType]);
+  }, [filter, actionType, reviewType, tierFilter, actionQueueView]);
 
   const scopedItems = useMemo(() => data
-    ? triageItems(data, inbox, true, reviews).filter((item) => inScope(decisionFor(item)))
-    : [], [data, inbox, reviews, inScope]);
+    ? triageItems(data, inbox, true, reviews).filter((item) => inScope(decisionFor(item, priorities)))
+    : [], [data, inbox, reviews, inScope, priorities]);
 
   const available = useMemo(() => scopedItems
     .filter((item) => !skipped.has(item.key) && !decided.has(item.key))
     .sort((left, right) => {
-      if (sort === 'due') {
+      if (sort === 'priority' && (left.kind === 'action' || left.kind === 'payment')
+        && (right.kind === 'action' || right.kind === 'payment')) {
+        return comparePriority(priorities.get(left.action.id)!, priorities.get(right.action.id)!);
+      }
+      if (sort !== 'newest') {
         return left.kind === 'review' && right.kind === 'review' ? right.review.priority - left.review.priority : 0;
       }
       const date = (item: TriageItem) => item.kind === 'related' ? item.suggestion.fetched_at
@@ -259,7 +303,7 @@ export default function MobileTriage() {
           : item.kind === 'inbox' ? item.document.created
             : item.action.document_date;
       return (date(right) ?? '').localeCompare(date(left) ?? '');
-    }), [scopedItems, sort, skipped, decided]);
+    }), [scopedItems, sort, skipped, decided, priorities]);
   const item = available[0];
   const skippedInScope = scopedItems.filter((entry) => skipped.has(entry.key)).length;
   const decisionCount = filter ? decisions.filter(inScope).length : decisions.length;
@@ -285,7 +329,7 @@ export default function MobileTriage() {
     ? failed ? 'Count unavailable' : 'Loading count…'
     : `${count.toLocaleString()} ${suffix}`;
   const handled = (target: TriageItem, text: string, dismissal?: { documentId: number; otherId: number }, seriesId?: string) => {
-    setDecisions((current) => [...current, decisionFor(target)]);
+    setDecisions((current) => [...current, decisionFor(target, priorities)]);
     setUndoDismissal(dismissal ? { key: target.key, ...dismissal } : null);
     setNotice(text);
     setTitleReviewSeriesId(seriesId ?? null);
@@ -424,9 +468,19 @@ export default function MobileTriage() {
             </select>
           </label>
         ) : null}
+        {actionQueueView ? (
+          <label className="mobile-triage-subtype"><span>Priority level</span>
+            <select disabled={locked || dirty} value={tierFilter} onChange={(event) => setTierFilter(event.target.value as PriorityTier | 'all')}>
+              <option value="all">All levels</option>
+              {PRIORITY_TIERS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+        ) : null}
         <label className="mobile-triage-subtype"><span>Sort loaded cards</span>
-          <select disabled={locked || dirty} value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-            <option value="due">{filter === 'review' ? 'Priority' : 'Due date'}</option><option value="newest">Most recent</option>
+          <select disabled={locked || dirty} value={!actionQueueView && sort === 'due' ? 'priority' : sort} onChange={(event) => setSort(event.target.value as Sort)}>
+            <option value="priority">{actionQueueView || filter === 'review' ? 'Priority' : 'Due date'}</option>
+            {actionQueueView ? <option value="due">Due date</option> : null}
+            <option value="newest">Most recent</option>
           </select>
         </label>
             </div>
@@ -448,7 +502,7 @@ export default function MobileTriage() {
         {item?.kind === 'related' ? (
           <RelatedCard key={item.key} suggestion={item.suggestion} busy={busy} setBusy={setBusy} skip={skip} onPreview={setPreview} onHandled={(text, dismissal, seriesId) => handled(item, text, dismissal, seriesId)} />
         ) : item?.kind === 'payment' || item?.kind === 'action' ? (
-          <ActionCard key={item.key} item={item} busy={locked} dirty={dirty} skip={skip} allowChecks={filter === 'action'} onBusyChange={setChildBusy} onPaymentDecision={() => setDecisions((current) => [...current, { ...decisionFor(item), paymentActionId: item.action.id }])}  onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
+          <ActionCard key={item.key} item={item} priority={priorities.get(item.action.id)!} busy={locked} dirty={dirty} skip={skip} allowChecks={filter === 'action'} onBusyChange={setChildBusy} onPaymentDecision={() => setDecisions((current) => [...current, { ...decisionFor(item, priorities), paymentActionId: item.action.id }])}  onPaymentDismissal={setPaymentUndo} onDirtyChange={setDirty} onPreview={setPreview} onSave={saveAction} onStatus={setActionStatus} onRefresh={loadQueue} />
         ) : item?.kind === 'inbox' ? (
           <section className="mobile-triage-card">
             <div className="mobile-triage-card-heading"><CardLabel look={CATEGORIES.inbox}>Inbox review</CardLabel><h2>{item.document.correspondent_name || 'Unknown correspondent'}</h2><p>{item.document.title}</p></div>
@@ -723,8 +777,9 @@ function RelatedCard({ suggestion, busy, setBusy, skip, onPreview, onHandled }: 
   );
 }
 
-function ActionCard({ item, busy, dirty, skip, allowChecks, onBusyChange, onPaymentDecision, onPaymentDismissal, onDirtyChange, onPreview, onSave, onStatus, onRefresh }: {
+function ActionCard({ item, priority, busy, dirty, skip, allowChecks, onBusyChange, onPaymentDecision, onPaymentDismissal, onDirtyChange, onPreview, onSave, onStatus, onRefresh }: {
   item: Extract<TriageItem, { kind: 'payment' | 'action' }>;
+  priority: ActionPriority;
   busy: boolean;
   dirty: boolean;
   skip: ReactNode;
@@ -743,6 +798,10 @@ function ActionCard({ item, busy, dirty, skip, allowChecks, onBusyChange, onPaym
     <section className="mobile-triage-card">
       <div className="mobile-triage-card-heading"><CardLabel look={item.kind === 'payment' ? CATEGORIES.payment : CATEGORIES.action}>{item.kind === 'payment' ? 'Payment review' : 'Action review'}</CardLabel><h2>{action.correspondent || action.payee_or_owner || 'Unknown correspondent'}</h2><p>{action.title || action.document_title}</p></div>
       <div className="mobile-triage-card-content">
+              <div className="mobile-triage-priority">
+                <strong>{PRIORITY_TIERS.find(({ key }) => key === priority.tier)?.label}</strong>
+                <PriorityReason reason={priority.reason} />
+              </div>
         {action.document_id ? <DocumentButton document={{ id: action.document_id, title: action.document_title || `Document #${action.document_id}` }} onPreview={onPreview} /> : <p>Source document unavailable.</p>}
         {action.linked_documents?.filter((document) => document.document_id !== action.document_id).map((document) => (
           <DocumentButton key={document.document_id} document={{ id: document.document_id, title: document.title || `Document #${document.document_id}` }} onPreview={onPreview} />

@@ -98,9 +98,11 @@ Open **Triage** from navigation and choose a category for card-by-card review.
 **Actions** includes ready payment and other ready actions; **Payment review** is a
 shortcut to payments with existing evidence or indicators. **Related documents**
 shows stored relationship and duplicate suggestions. Opening these categories
-does not start a relationship scan or a Tyrion payment check. Dated items come
-first by default, with evidence cards ahead of manual work when dates match;
-Needs Review uses priority instead.
+does not start a relationship scan or a Tyrion payment check. Action and payment
+cards are ordered by the same [priority](action-queue-guide.md#priority-sorting-and-views)
+as Actions by default, showing the level and reason on each card. Filter them with
+**Priority level**, or sort by due date or most recent instead. Related and Inbox
+cards default to due date; Needs Review uses its own priority.
 Suggestions can be stale or limited, and neither a receipt nor a PAID tag
 alone proves settlement. View the original documents before deciding.
 Relationship choices match the Related workspace, including adding both

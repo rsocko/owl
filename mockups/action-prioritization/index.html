@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OWL · Action prioritization concept</title>
+<script src="../mockup-nav.js" defer></script>
+<style>
+:root{color-scheme:light;--bg:#f3f5f9;--card:#fff;--border:#cbd2de;--text:#18263c;--muted:#526179;--accent:#1f5fa9;--fill:#1f5fa9;--selected:#eaf2fe;--danger:#b32f2b;--warn:#8a4b00;--warn-bg:#fdf0dc}
+[data-theme=dark]{color-scheme:dark;--bg:#111827;--card:#1c2738;--border:#46546a;--text:#eef3fb;--muted:#b2c0d3;--accent:#a4c7ff;--fill:#2866a8;--selected:#263b58;--danger:#ff8d89;--warn:#f8b84a;--warn-bg:#3a2e1b}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+::selection{background:var(--fill);color:#fff}
+button,input,select{font:inherit;color:inherit}
+button,select{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+svg.i{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+h1{font-size:20px;margin:0}
+h2{font-size:18px;margin:0;line-height:1.3}
+h3{font-size:14px;margin:0}
+p{margin:0}
+.muted{color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:5px 11px;border:1px solid var(--border);border-radius:6px;background:var(--card);white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--fill);border-color:var(--fill);color:#fff}
+.btn[aria-pressed=true],.btn[aria-expanded=true]{background:var(--selected);border-color:var(--accent);color:var(--accent)}
+.link{border:0;background:none;color:var(--accent);padding:0;text-decoration:underline;text-underline-offset:3px}
+.appbar{display:flex;align-items:center;gap:6px;height:52px;flex:none;padding:0 16px;background:var(--card);border-bottom:1px solid var(--border)}
+.appbar strong{color:var(--accent);font-size:18px;margin-right:14px}
+.appbar span{padding:6px 10px;border-radius:6px;color:var(--muted);white-space:nowrap}
+.appbar span.on{background:var(--selected);color:var(--accent);font-weight:600}
+.appbar .sp{margin-left:auto;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+.shell{flex:1;min-height:0;display:flex}
+.queue{width:420px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--border);position:relative}
+.list-mode .queue{width:100%;border:0}
+.list-mode .detail{display:none}
+.head{padding:14px 14px 10px;border-bottom:1px solid var(--border);display:grid;gap:9px}
+.list-mode .head{grid-template-columns:auto 1fr;column-gap:24px}
+.list-mode .head>:first-child{grid-column:1/-1}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.row.between{justify-content:space-between}
+.search{width:100%;min-height:36px;padding:6px 11px;border:1px solid var(--border);border-radius:6px;background:var(--card)}
+.list-mode .search{width:340px}
+.search::placeholder{color:var(--muted)}
+select{min-height:34px;border:1px solid var(--border);border-radius:6px;background:var(--card);padding:4px 8px}
+.chip{padding:3px 10px;border:1px solid var(--border);border-radius:999px;background:var(--card);font-size:12px}
+.chip[aria-pressed=true]{background:var(--selected);border-color:var(--accent);color:var(--accent);font-weight:600}
+.pop{position:absolute;z-index:5;top:190px;left:14px;width:390px;max-width:calc(100% - 28px);max-height:calc(100% - 200px);overflow:auto;padding:14px;background:var(--card);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 30px #0004;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.pop[hidden],.bulk[hidden],.toast[hidden]{display:none}
+.pop label{display:grid;gap:3px;font-size:12px;color:var(--muted)}
+.pop select,.pop input{width:100%;color:var(--text);font-size:14px}
+.pop input{min-height:34px;border:1px solid var(--border);border-radius:6px;background:var(--card);padding:4px 8px}
+.pop .wide{grid-column:1/-1}
+.scroll{flex:1;overflow:auto;min-height:0}
+.review{margin:10px 12px 2px;padding:9px 11px;border:1px solid var(--border);border-radius:10px;background:var(--card);font-size:13px}
+.review .row{flex-wrap:nowrap;justify-content:space-between}
+.group>header{display:flex;align-items:center;gap:8px;position:sticky;top:0;background:var(--bg);padding:11px 14px 5px;z-index:1}
+.t{display:flex;align-items:center;gap:6px;border:0;background:none;padding:0;font-weight:700}
+.hint{font-size:12px;color:var(--muted);margin-left:auto}
+.t svg{transition:transform .15s}
+.t[aria-expanded=false] svg{transform:rotate(-90deg)}
+.item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 10px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--border);background:none;padding:10px 14px}
+.item:hover{background:var(--card)}
+.item[aria-current=true]{background:var(--selected)}
+.item b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.item .amt{text-align:right;font-weight:600}
+.item .sub,.item .due{font-size:12px;color:var(--muted)}
+.item .due{text-align:right}
+.reason{grid-column:1/-1;display:flex;align-items:center;gap:6px;margin-top:5px;font-size:12px;color:var(--muted)}
+.reason.hot{color:var(--danger)}
+.reason.check{color:var(--warn)}
+.tag{display:inline-block;font-size:11px;font-weight:700;border:1px solid var(--border);border-radius:4px;padding:0 5px;margin-right:5px;color:var(--text)}
+table{width:100%;border-collapse:collapse;background:var(--card)}
+th{font-size:12px;text-align:left;color:var(--muted);font-weight:600;padding:7px 10px;border-bottom:1px solid var(--border)}
+td{padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:middle}
+th.n,td.n{text-align:right;white-space:nowrap}
+tr.gh td{background:var(--bg);padding-top:14px}
+tr.gh .row{gap:18px}
+td .reason{margin:0;font-size:13px}
+.open{border:0;background:none;padding:0;text-align:left;font-weight:600}
+.open:hover{color:var(--accent);text-decoration:underline}
+.bulk{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:9px 14px;background:var(--selected);border-bottom:1px solid var(--border)}
+.detail{flex:1;min-width:0;display:grid;grid-template-columns:minmax(0,1fr) 340px;grid-template-rows:minmax(0,1fr);min-height:0}
+.paper{overflow:auto;padding:24px}
+.sheet{max-width:560px;margin:auto;background:#fff;color:#1b2430;border-radius:4px;box-shadow:0 4px 18px #0002;padding:36px;min-height:520px}
+.sheet table{background:#fff;margin:32px 0}
+.sheet th,.sheet td{border-color:#d8dee8;color:#1b2430;padding-inline:0}
+.side{overflow:auto;background:var(--card);border-left:1px solid var(--border);padding:18px;display:flex;flex-direction:column;gap:16px}
+.tabs{display:flex;flex:none;gap:2px;overflow-x:auto;border-bottom:1px solid var(--border)}
+.tabs span{padding:6px 7px;color:var(--muted);font-size:12px;border-bottom:2px solid transparent}
+.tabs .on{color:var(--accent);border-color:var(--accent);font-weight:600}
+.why{border:1px solid var(--border);border-radius:12px;padding:12px}
+.why ul{list-style:none;margin:10px 0;padding:0;display:grid;gap:6px}
+.why li{display:flex;justify-content:space-between;gap:10px}
+.why li span:last-child{color:var(--muted);white-space:nowrap}
+.note{border-radius:10px;padding:10px 12px;background:var(--warn-bg);color:var(--warn)}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts .primary{grid-column:1/-1}
+.empty{padding:40px 20px;text-align:center;color:var(--muted)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);border-radius:8px;padding:9px 14px;display:flex;gap:14px;z-index:20;white-space:nowrap}
+.toast button{border:0;background:none;color:inherit;text-decoration:underline;font-weight:700}
+dialog{border:1px solid var(--border);border-radius:14px;background:var(--card);color:var(--text);padding:20px;width:min(600px,calc(100% - 24px))}
+dialog::backdrop{background:#0007}
+dialog table{margin:12px 0}
+.back{display:none}
+@media(max-width:1100px){.detail{display:block;overflow:auto}.side{border:0;border-bottom:1px solid var(--border)}.paper,.side{overflow:visible}.detail{display:flex;flex-direction:column}.side{order:-1;flex:none}.paper{flex:none}}
+@media(max-width:800px){
+.appbar span:not(.on):not(.sp),.appbar .sp{display:none}
+.appbar #theme{margin-left:auto}
+.queue{width:100%;border:0}.detail{display:none}
+.show-detail:not(.list-mode) .queue{display:none}.show-detail:not(.list-mode) .detail{display:flex}
+.back{display:inline-flex;align-self:flex-start}
+.list-mode .head{grid-template-columns:1fr}.list-mode .search{width:100%}
+.list-mode table,.list-mode tbody{display:block}
+.list-mode thead{display:none}
+.list-mode tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;border-bottom:1px solid var(--border);padding:8px}
+.list-mode td{border:0;padding:2px 6px}
+.list-mode td:nth-child(3),.list-mode td:nth-child(4){grid-column:2/-1}
+.list-mode tr.gh{display:block;padding:0}.list-mode tr.gh td{display:block}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="appbar">
+  <strong>OWL</strong><span>Overview</span><span>Inbox</span><span>Triage</span><span class="on">Actions</span><span>Needs Review</span>
+  <span class="sp">Concept · made-up data · today is Jun 12, 2026</span>
+  <button class="btn" id="theme">Dark</button>
+</div>
+<main class="shell" id="shell">
+  <section class="queue" aria-label="Action queue">
+    <div class="head">
+      <div class="row between">
+        <div><h1>Actions</h1><p class="muted" id="count"></p><button class="link" id="how">How priority works</button></div>
+        <div class="row" role="group" aria-label="View">
+          <button class="btn" data-view="split" aria-pressed="true"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></svg>Split</button>
+          <button class="btn" data-view="list" aria-pressed="false"><svg class="i" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>List</button>
+        </div>
+      </div>
+      <input class="search" id="q" type="search" placeholder="Find document, action, or correspondent" aria-label="Search actions">
+      <div class="row">
+        <select id="life" aria-label="Status"><option value="pending">Pending</option><option value="later">Remind later</option><option value="resolved">Resolved</option></select>
+        <button class="btn" id="filterBtn" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span id="filterLabel">Filters</span></button>
+        <select id="sort" aria-label="Sort"><option value="priority">Sort: Priority</option><option value="due">Sort: Due soonest</option><option value="amount">Sort: Highest amount</option><option value="added">Sort: Recently added</option></select>
+        <select id="group" aria-label="Group by"><option value="tier">Group: Priority</option><option value="due">Group: Due period</option><option value="from">Group: Correspondent</option><option value="type">Group: Type</option><option value="none">Group: None</option></select>
+      </div>
+      <div class="row" role="group" aria-label="Quick filters">
+        <button class="chip" data-chip="overdue">Overdue</button>
+        <button class="chip" data-chip="week">Due this week</button>
+        <button class="chip" data-chip="nopay">No payment found</button>
+      </div>
+    </div>
+    <div class="pop" id="pop" hidden>
+      <label>Priority group<select data-f="tier"><option value="">Any</option><option>Act now</option><option>Do soon</option><option>No rush</option><option>Backlog to clear</option></select></label>
+      <label>Action type<select data-f="type"><option value="">Any</option><option>Pay</option><option>Respond</option><option>Sign</option><option>Schedule</option><option>To-do</option></select></label>
+      <label>Payment evidence<select data-f="evidence"><option value="">Any</option><option value="possible">Possible payment found</option><option value="none">No payment found</option><option value="unchecked">Not checked yet</option></select></label>
+      <label>How overdue<select data-f="age"><option value="">Any</option><option value="30">1–30 days</option><option value="90">31–90 days</option><option value="old">Over 90 days</option></select></label>
+      <label>Due date<select data-f="when"><option value="">Any</option><option value="today">Today</option><option value="7">Next 7 days</option><option value="later">After 7 days</option><option value="nodate">No date</option></select></label>
+      <label>Correspondent<select data-f="from" id="fromSel"><option value="">Any</option></select></label>
+      <label>Amount at least<input data-f="min" type="number" min="0" placeholder="No minimum"></label>
+      <label>Amount at most<input data-f="max" type="number" min="0" placeholder="No maximum"></label>
+      <div class="wide row between"><button class="link" id="clear">Clear filters</button><button class="btn primary" id="closePop">Done</button></div>
+    </div>
+    <div class="bulk" id="bulk" hidden></div>
+    <div class="scroll" id="results"></div>
+  </section>
+  <section class="detail" id="detail" aria-label="Selected action"></section>
+</main>
+<div class="toast" id="toast" role="status" hidden><span></span><button>Undo</button></div>
+<dialog id="help" aria-labelledby="helpTitle">
+  <h2 id="helpTitle">How priority works</h2>
+  <p class="muted">Points are recalculated each day. These are starting values to tune against real documents.</p>
+  <table>
+    <tr><th>Factor</th><th class="n">Points</th></tr>
+    <tr><td>Due today or 1–7 days overdue</td><td class="n">35</td></tr>
+    <tr><td>Due in 1–3 / 4–7 / 8–14 / 15–30 days / later</td><td class="n">30 / 24 / 16 / 12 / 3</td></tr>
+    <tr><td>Overdue 8–30 / 31–90 days</td><td class="n">32 / 18</td></tr>
+    <tr><td>No due date</td><td class="n">8</td></tr>
+    <tr><td>Amount (grows slowly with size)</td><td class="n">up to 10</td></tr>
+    <tr><td>Past-due or final notice received</td><td class="n">+12</td></tr>
+    <tr><td>Possible payment found</td><td class="n">−25</td></tr>
+  </table>
+  <p><b>Act now</b> is 40 or more, or due within 3 days with no possible payment; <b>Do soon</b> 20–39, or overdue with an unconfirmed payment; <b>No rush</b> under 20. <b>Backlog to clear</b> holds items over 90 days overdue with no new notice. Priority never completes an action.</p>
+  <form method="dialog" class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary">Close</button></form>
+</dialog>
+<script>
+const TODAY = new Date(2026,5,12);
+const TIERS = ['Act now','Do soon','No rush','Backlog to clear'];
+const HINTS = {'Act now':'Urgent','Do soon':'Handle after those','No rush':'Can wait','Backlog to clear':'Over 90 days overdue'};
+// id, title, correspondent, type, due, amount, payment evidence, extras
+const data = [
+ [1,'June card statement','Harbor Card Services','Pay','2026-06-15',2184.17,'none'],
+ [2,'Final notice: water service','Lakeside Water District','Pay','2026-06-05',186.40,'none',{notice:true,added:'2026-06-09'}],
+ [3,'Property tax, second installment','Ashford County Treasurer','Pay','2026-06-30',3412.00,'none'],
+ [4,'Auto policy renewal','Northfield Mutual','Pay','2026-06-18',642.00,'unchecked'],
+ [5,'Return signed permission form','Cedar Ridge School','Sign','2026-06-13',null,'unchecked'],
+ [6,'Electric bill','Valley Power Co-op','Pay','2026-06-22',143.09,'possible'],
+ [7,'Imaging services statement','Summit Imaging Partners','Pay','2026-06-02',501.02,'none'],
+ [8,'Answer benefits questionnaire','Keystone Health Plan','Respond','2026-06-19',null,'unchecked'],
+ [9,'Lab work invoice','Bayview Labs','Pay','2026-04-20',48.00,'unchecked'],
+ [10,'Schedule furnace service','Hearth Heating','Schedule',null,null,'unchecked'],
+ [11,'Review remaining balance','Family Dental Group','To-do',null,75.00,'unchecked'],
+ [12,'Magazine subscription','Field Notes Quarterly','Pay','2026-07-28',29.00,'unchecked'],
+ [13,'May card statement','Harbor Card Services','Pay','2026-05-15',1906.55,'possible'],
+ [14,'Specialist visit','Summit Imaging Partners','Pay','2015-09-04',501.02,'unchecked'],
+ [15,'Office visit balance','Family Dental Group','Pay','2023-03-18',92.00,'unchecked'],
+ [16,'Parking permit renewal','City of Ashford','To-do','2025-11-01',35.00,'unchecked']
+].map(([id,title,from,type,due,amount,evidence,extra={}]) => ({id,title,from,type,due,amount,evidence,state:'pending',added:`2026-05-${String(id).padStart(2,'0')}`,...extra}));
+
+const parse = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y,m-1,d); };
+const days = a => a.due ? Math.round((parse(a.due)-TODAY)/864e5) : null;
+const money = n => n==null ? '' : n.toLocaleString('en-US',{style:'currency',currency:'USD'});
+const date = s => s ? parse(s).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : 'No date';
+
+function factors(a) {
+  const d = days(a), f = [];
+  let time, text;
+  if (d===null) [time,text] = [8,'No due date'];
+  else if (d<0) {
+    const o = -d;
+    time = o<=7?35 : o<=30?32 : o<=90?18 : 0;
+    text = o>730 ? `${Math.floor(o/365)} years overdue` : `${o} day${o>1?'s':''} overdue`;
+  } else {
+    time = d===0?35 : d<=3?30 : d<=7?24 : d<=14?16 : d<=30?12 : 3;
+    text = d===0 ? 'Due today' : d===1 ? 'Due tomorrow' : `Due in ${d} days`;
+  }
+  f.push([text,time]);
+  if (a.amount) f.push([money(a.amount), Math.min(10,Math.round(Math.log10(a.amount+1)*3))]);
+  if (a.notice) f.push(['Past-due notice received',12]);
+  if (a.evidence==='possible') f.push(['Possible payment found',-25]);
+  return f;
+}
+const score = a => Math.max(0, factors(a).reduce((n,f)=>n+f[1],0));
+function tier(a) {
+  if (!a.notice && days(a)!==null && days(a)<-90) return 'Backlog to clear';
+  const d = days(a), imminent = d!==null && d>=0 && d<=3 && a.evidence!=='possible';
+  return imminent || score(a)>=40 ? 'Act now' : score(a)>=20 || (d!==null && d<0 && a.evidence==='possible') ? 'Do soon' : 'No rush';
+}
+function reason(a) {
+  const f = factors(a)[0][0], hot = tier(a)==='Act now' ? 'hot' : '';
+  if (a.evidence==='possible') return ['check',`Possible payment found, confirm · ${f.toLowerCase()}`];
+  if (a.notice) return ['hot',`Final notice · ${f.toLowerCase()}`];
+  return [hot, f];
+}
+const ICONS = {
+  check:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7M12 17h.01"/>',
+  hot:'<path d="M12 3 2 20h20L12 3zM12 10v4M12 17h.01"/>',
+  '':'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'
+};
+const icon = k => `<svg class="i" viewBox="0 0 24 24">${ICONS[k]}</svg>`;
+const reasonHtml = a => { const [k,t] = reason(a); return `<span class="reason ${k}">${icon(k)}${t}</span>`; };
+
+const state = {view:'split',sel:2,q:'',life:'pending',sort:'priority',group:'tier',chips:new Set(),f:{},closed:new Set(['Backlog to clear']),picked:new Set(),score:false,review:false};
+const $ = id => document.getElementById(id);
+
+function visible() {
+  const q = state.q.toLowerCase(), f = state.f;
+  return data.filter(a => {
+    const d = days(a), over = d!==null && d<0;
+    return a.state===state.life
+      && (!q || `${a.title} ${a.from} ${a.type}`.toLowerCase().includes(q))
+      && (!state.chips.has('overdue') || over)
+      && (!state.chips.has('week') || (d!==null && d>=0 && d<=7))
+      && (!state.chips.has('nopay') || (a.type==='Pay' && a.evidence==='none'))
+      && (!f.tier || tier(a)===f.tier)
+      && (!f.type || a.type===f.type)
+      && (!f.from || a.from===f.from)
+      && (!f.evidence || (a.type==='Pay' && a.evidence===f.evidence))
+      && (!f.age || (over && (f.age==='30' ? -d<=30 : f.age==='90' ? -d>30 && -d<=90 : -d>90)))
+      && (!f.when || (f.when==='today' ? d===0 : f.when==='7' ? d>0 && d<=7 : f.when==='later' ? d>7 : d===null))
+      && (!f.min || (a.amount??0)>=+f.min)
+      && (!f.max || (a.amount!=null && a.amount<=+f.max));
+  }).sort((a,b) => state.sort==='due' ? (a.due||'9').localeCompare(b.due||'9')
+    : state.sort==='amount' ? (b.amount??-1)-(a.amount??-1)
+    : state.sort==='added' ? b.added.localeCompare(a.added)
+    : score(b)-score(a) || (a.due||'9').localeCompare(b.due||'9'));
+}
+function groups(list) {
+  const g = state.group, map = new Map();
+  const period = a => { const d = days(a); return d===null?'No date':d<0?'Overdue':d===0?'Today':d<=7?'Next 7 days':'Later'; };
+  const order = g==='tier' ? TIERS : g==='due' ? ['Overdue','Today','Next 7 days','Later','No date'] : [];
+  order.forEach(k=>map.set(k,[]));
+  list.forEach(a => {
+    const k = g==='tier'?tier(a) : g==='due'?period(a) : g==='from'?a.from : g==='type'?a.type : 'All actions';
+    if (!map.has(k)) map.set(k,[]);
+    map.get(k).push(a);
+  });
+  return [...map].filter(([,v])=>v.length);
+}
+const caret = '<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>';
+const groupButton = (k,n,open) => state.group==='none' ? '' : `<button class="t" data-group="${k}" aria-expanded="${open}">${caret}${k} <span class="muted">${n}</span></button>`;
+
+function reviewStrip() {
+  if (state.life!=='pending') return '';
+  return `<div class="review"><div class="row"><span><b>4 proposed actions</b> are waiting in Needs Review. 1 looks urgent.</span><button class="link" id="reviewToggle" aria-expanded="${state.review}">${state.review?'Hide':'Show'}</button></div>${state.review?'<p class="muted" style="margin:6px 0"><b>Pay estimated tax, $1,250.00</b> · due in 3 days · OWL is unsure of the due date.</p><button class="link" id="toReview">Review in Needs Review</button>':''}</div>`;
+}
+function toast(text, canUndo) {
+  $('toast').firstElementChild.textContent = text;
+  $('toast').lastElementChild.hidden = !canUndo;
+  $('toast').hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(()=>$('toast').hidden=true,6000);
+}
+
+function render() {
+  const list = visible(), gs = groups(list), split = state.view==='split';
+  const pending = data.filter(a=>a.state==='pending');
+  $('count').textContent = `${pending.filter(a=>tier(a)==='Act now').length} to act on now · ${pending.length} pending`;
+  $('shell').classList.toggle('list-mode',!split);
+  const n = Object.values(state.f).filter(Boolean).length;
+  $('filterLabel').textContent = n ? `Filters (${n})` : 'Filters';
+  document.querySelectorAll('[data-chip]').forEach(b=>b.setAttribute('aria-pressed',state.chips.has(b.dataset.chip)));
+  document.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===state.view));
+  const searching = state.q || n || state.chips.size;
+  const isOpen = k => searching || state.group!=='tier' || !state.closed.has(k);
+
+  state.picked.forEach(id => { if (!list.some(a=>a.id===id)) state.picked.delete(id); });
+  const shown = gs.filter(([k])=>isOpen(k)).flatMap(g=>g[1]);
+  const sel = list.find(a=>a.id===state.sel) || shown[0] || list[0];
+  state.sel = sel?.id;
+
+  let html = reviewStrip();
+  if (!list.length) html += `<div class="empty"><p>No ${state.life==='later'?'snoozed':state.life} actions${searching?' match these filters':' yet'}.</p>${searching?'<button class="link" data-clear>Clear search and filters</button>':''}</div>`;
+  else if (split) html += gs.map(([k,v]) => `<div class="group"><header>${groupButton(k,v.length,isOpen(k))}<span class="hint">${state.group==='tier'?HINTS[k]:''}</span></header>${isOpen(k)?v.map(a=>`<button class="item" data-id="${a.id}" aria-current="${a.id===state.sel}"><b>${a.title}</b><span class="amt">${money(a.amount)}</span><span class="sub"><span class="tag">${a.type}</span>${a.from}</span><span class="due">${date(a.due)}</span>${reasonHtml(a)}</button>`).join(''):''}</div>`).join('');
+  else html += `<table><thead><tr><th style="width:44px">Pick</th><th>Action</th><th>Why it's here</th><th>Due</th><th class="n">Amount</th></tr></thead><tbody>${gs.map(([k,v]) => `${state.group==='none'?'':`<tr class="gh"><td colspan="5"><div class="row">${groupButton(k,v.length,isOpen(k))}<button class="link" data-all="${k}">Select all ${v.length}</button></div></td></tr>`}${isOpen(k)?v.map(a=>`<tr><td><input type="checkbox" data-pick="${a.id}" ${state.picked.has(a.id)?'checked':''} aria-label="Select ${a.title}"></td><td><button class="open" data-open="${a.id}">${a.title}</button><div class="muted"><span class="tag">${a.type}</span>${a.from}</div></td><td>${reasonHtml(a)}</td><td>${date(a.due)}</td><td class="n">${money(a.amount)}</td></tr>`).join(''):''}`).join('')}</tbody></table>`;
+  $('results').innerHTML = html;
+
+  $('bulk').hidden = split || !state.picked.size;
+  const pays = [...state.picked].filter(id => data.some(a=>a.id===id && a.type==='Pay' && a.state!=='resolved'));
+  $('bulk').innerHTML = `<b>${state.picked.size} selected</b><button class="btn" data-check="picked" ${pays.length?'':'disabled'}>Check for payment (${pays.length})</button><button class="btn" data-bulk="resolved">Mark done</button><button class="btn" data-bulk="resolved">Won't do</button><button class="btn" data-bulk="later">Remind later</button><button class="link" data-bulk="">Clear selection</button>`;
+
+  $('detail').innerHTML = !sel ? '<div class="empty">Choose an action to see its document.</div>' : `
+    <div class="paper"><article class="sheet"><h2>${sel.from}</h2><p>${sel.title}</p><table><tr><th>Due date</th><td class="n">${date(sel.due)}</td></tr><tr><th>Amount</th><td class="n">${money(sel.amount)||'None listed'}</td></tr></table>    <p>Existing document preview, unchanged.</p></article></div>
+    <aside class="side">
+      <button class="btn back" id="back">Back to queue</button>
+      <div><h2>${sel.type}: ${sel.title}</h2><p class="muted">${sel.from} · ${date(sel.due)}${sel.amount?' · '+money(sel.amount):''}</p></div>
+          <div class="tabs" aria-label="Existing document tabs"><span>Details</span><span class="on" aria-current="true">Actions</span><span>Related</span><span>Notes</span><span>History</span><span>OCR</span></div>
+      ${sel.evidence==='possible'?'<p class="note">OWL found a possible payment. It will not complete this action for you.</p>':''}
+      ${sel.type==='Pay'&&sel.state!=='resolved'?`<div class="row between"><span class="muted">${{possible:'Possible payment found',none:'No payment found',unchecked:'Payment not checked'}[sel.evidence]}</span><button class="btn" data-check="one">Check for payment</button></div>`:''}
+      <div class="why"><h3>${tier(sel)}${state.score?` · ${score(sel)} points`:''}</h3>
+        <ul>${factors(sel).map(([t,p])=>`<li><span>${t}</span><span>${state.score?(p<0?'−':'+')+Math.abs(p):p<0?'lowers':p>=22?'raises a lot':p?'raises':'no effect'}</span></li>`).join('')}</ul>
+        <button class="link" id="scoreToggle">${state.score?'Hide score':'Show score'}</button></div>
+      <p class="muted">The existing action fields and payment evidence continue here.</p>
+      <div class="acts">${sel.state==='pending'?`<button class="btn" data-do="resolved">Not an action</button><button class="btn" data-do="resolved">Won't do</button><button class="btn" data-do="later">Remind me later</button><button class="btn" id="next">Next doc</button><button class="btn primary" data-do="resolved"><svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5L19 7"/></svg>Done</button>`:`<button class="btn primary" data-do="pending">Move back to Pending</button>`}</div>
+    </aside>`;
+}
+
+let undo;
+function move(ids, to) {
+  const before = ids.map(id => { const a = data.find(x=>x.id===id); return [a,a.state]; });
+  before.forEach(([a])=>a.state=to);
+  undo = () => before.forEach(([a,s])=>a.state=s);
+  state.picked.clear();
+  $('shell').classList.remove('show-detail');
+  toast(`${ids.length} moved to ${to==='later'?'Remind later':to==='pending'?'Pending':'Resolved'}`, true);
+}
+function clearFilters() {
+  state.f = {}; state.q = ''; state.chips.clear();
+  $('q').value = ''; document.querySelectorAll('[data-f]').forEach(e=>e.value='');
+}
+function setPop(open) { $('pop').hidden = !open; $('filterBtn').setAttribute('aria-expanded',open); }
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('#pop,#filterBtn')) setPop(false);
+  const t = e.target.closest('button');
+  if (!t) return;
+  const d = t.dataset;
+  if (t.id==='theme') { const dark = document.documentElement.dataset.theme!=='dark'; document.documentElement.dataset.theme = dark?'dark':'light'; t.textContent = dark?'Light':'Dark'; return; }
+  if (t.id==='how') return $('help').showModal();
+  if (t.id==='filterBtn') return setPop($('pop').hidden);
+  if (t.id==='closePop') return setPop(false);
+  if (t.id==='clear' || 'clear' in d) clearFilters();
+  else if (d.view) state.view = d.view;
+  else if (d.chip) state.chips.has(d.chip) ? state.chips.delete(d.chip) : state.chips.add(d.chip);
+  else if (d.group) state.closed.has(d.group) ? state.closed.delete(d.group) : state.closed.add(d.group);
+  else if (d.all) { state.closed.delete(d.all); groups(visible()).find(g=>g[0]===d.all)[1].forEach(a=>state.picked.add(a.id)); }
+  else if (d.id) { state.sel = +d.id; $('shell').classList.add('show-detail'); }
+  else if (d.open) { state.sel = +d.open; state.view = 'split'; state.closed.delete(tier(data.find(a=>a.id===+d.open))); $('shell').classList.add('show-detail'); }
+  else if (t.id==='back') $('shell').classList.remove('show-detail');
+  else if (t.id==='next') { const ids = [...document.querySelectorAll('.item[data-id]')].map(el=>+el.dataset.id); if (ids.length) state.sel = ids[(ids.indexOf(state.sel)+1)%ids.length]; }
+  else if (t.id==='scoreToggle') state.score = !state.score;
+  else if (t.id==='reviewToggle') state.review = !state.review;
+  else if (t.id==='toReview') return toast('In OWL this opens the item in Needs Review', false);
+  else if (d.check) {
+    const ids = d.check==='one' ? [state.sel] : [...state.picked];
+    const checked = data.filter(a=>ids.includes(a.id) && a.type==='Pay' && a.state!=='resolved');
+    // Canned results: only the auto policy turns up a match.
+    checked.forEach(a=>{ if (a.id===4) a.evidence='possible'; else if (a.evidence!=='possible') a.evidence='none'; });
+    const found = checked.filter(a=>a.evidence==='possible').length;
+    toast(`Checked ${checked.length} payment${checked.length===1?'':'s'}: ${found} with a possible match`, false);
+  }
+  else if (d.do) move([state.sel], d.do);
+  else if (d.bulk!==undefined) d.bulk ? move([...state.picked], d.bulk) : state.picked.clear();
+  else if (t.closest('#toast')) { undo?.(); $('toast').hidden = true; }
+  else return;
+  render();
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.pick) t.checked ? state.picked.add(+t.dataset.pick) : state.picked.delete(+t.dataset.pick);
+  else if (t.dataset.f) state.f[t.dataset.f] = t.value;
+  else if (['life','sort','group'].includes(t.id)) state[t.id] = t.value;
+  else return;
+  render();
+});
+$('q').addEventListener('input', e => { state.q = e.target.value; render(); });
+document.addEventListener('keydown', e => { if (e.key==='Escape') setPop(false); });
+[...new Set(data.map(a=>a.from))].sort().forEach(n => $('fromSel').add(new Option(n,n)));
+render();
+</script>
+</body>
+</html>
