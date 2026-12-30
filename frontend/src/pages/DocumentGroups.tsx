@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/ui';
+import TagSelect from '../components/tags/TagSelect';
 import { ApiError, endpoints } from '../lib/api';
 import type { GroupCatalog } from '../lib/documentGroups';
-import { indexTags, tagTree } from '../lib/tags';
 import '../styles/document-groups.css';
 
 export default function DocumentGroups() {
@@ -63,7 +63,6 @@ export default function DocumentGroups() {
       setError(reason instanceof Error ? reason.message : 'Group creation could not be confirmed.');
     } finally { setBusy(false); }
   }
-  const tags = catalog ? tagTree(indexTags(catalog.tags)) : [];
   const groups = catalog?.groups.filter((group) => showClosed || group.status === 'open') ?? [];
   return <main className="document-groups-page">
     <Link to="/correspondents-home">Back to correspondents</Link>
@@ -85,18 +84,16 @@ export default function DocumentGroups() {
         <h2>Group tag organization</h2>
         <p>Choose an optional parent for organizing groups. Register each group explicitly; other tags remain categories.</p>
         <label htmlFor="groups-root">Groups parent</label>
-        <div className="document-groups-controls"><select id="groups-root" value={root} onChange={(event) => setRoot(event.target.value)}>
-          <option value="">No parent selected</option>{tags.map(({ tag, depth }) => <option value={tag.id} key={tag.id}>{'— '.repeat(depth)}{tag.name}</option>)}
-        </select><Button disabled={busy} onClick={() => void run(() => endpoints.documentGroups.settings(root ? Number(root) : null), 'Groups parent saved.')}>Save parent</Button></div>
+        <div className="document-groups-controls"><TagSelect inputId="groups-root" catalog={catalog.tags} value={root} onChange={setRoot} emptyLabel="No parent selected" />
+          <Button disabled={busy} onClick={() => void run(() => endpoints.documentGroups.settings(root ? Number(root) : null), 'Groups parent saved.')}>Save parent</Button></div>
         {catalog.root_tag_id != null && !catalog.tags.some((tag) => tag.id === catalog.root_tag_id) ? <p role="alert">The configured parent tag is unavailable in Paperless.</p> : null}
       </section>
       <section className="document-groups-panel">
         <h2>Use an existing tag</h2>
         <p>Register any Paperless tag without moving it or changing its assignments. Child-tag documents appear in the group; children do not become groups automatically.</p>
         <label htmlFor="groups-existing">Paperless tag</label>
-        <div className="document-groups-controls"><select id="groups-existing" value={selected} onChange={(event) => setSelected(event.target.value)}>
-          <option value="">Choose a tag</option>{tags.map(({ tag, depth }) => <option value={tag.id} key={tag.id}>{'— '.repeat(depth)}{tag.name}</option>)}
-        </select><Button disabled={busy || !selected} onClick={() => void run(() => endpoints.documentGroups.register(Number(selected)), 'Tag registered as a group. Paperless assignments were not changed.')}>Mark as group</Button></div>
+        <div className="document-groups-controls"><TagSelect inputId="groups-existing" catalog={catalog.tags} value={selected} onChange={setSelected} emptyLabel="Choose a tag" />
+          <Button disabled={busy || !selected} onClick={() => void run(() => endpoints.documentGroups.register(Number(selected)), 'Tag registered as a group. Paperless assignments were not changed.')}>Mark as group</Button></div>
       </section>
       <section className="document-groups-panel">
         <h2>Create a group</h2>
@@ -104,9 +101,7 @@ export default function DocumentGroups() {
         {creationUnconfirmed ? <div role="alert"><p>Creation may have reached Paperless. Check its tags and register the existing tag if needed before trying again.</p>
           <Button onClick={() => { sessionStorage.removeItem('owl:group-creation-unconfirmed'); setCreationUnconfirmed(false); setRevision((value) => value + 1); }}>I checked Paperless tags</Button></div> : null}
         <label htmlFor="groups-name">Group name</label><input id="groups-name" value={name} onChange={(event) => setName(event.target.value)} />
-        <label htmlFor="groups-parent">Parent tag</label><select id="groups-parent" value={parent} onChange={(event) => setParent(event.target.value)}>
-          <option value="">No parent</option>{tags.map(({ tag, depth }) => <option value={tag.id} key={tag.id}>{'— '.repeat(depth)}{tag.name}</option>)}
-        </select>
+        <label htmlFor="groups-parent">Parent tag</label><TagSelect inputId="groups-parent" catalog={catalog.tags} value={parent} onChange={setParent} emptyLabel="No parent" />
         <Button variant="primary" disabled={busy || creationUnconfirmed || !name.trim()} onClick={() => void createGroup()}>Create group</Button>
       </section>
     </> : null}
