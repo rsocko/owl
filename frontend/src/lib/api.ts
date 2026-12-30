@@ -888,7 +888,18 @@ export const endpoints = {
     downloadUrl: (id: string | number) => `/api/documents/${id}/download`,
     deletionImpact: (id: number) => api.get<DocumentDeletionImpact>(`/api/documents/${id}/deletion-impact`),
     /** Moves the document to the Paperless trash and cleans up OWL. */
-    delete: (id: number) => api.delete(`/api/documents/${id}`),
+    delete: async (id: number, origin: 'comparison_left' | 'comparison_right' | 'document_workspace' = 'document_workspace') => {
+      const result = await api.delete<{ document_id: number; deletion_event_id: string; status: string }>(`/api/documents/${id}?origin=${origin}`);
+      if (result.status === 'completed' && result.deletion_event_id) {
+        window.dispatchEvent(new CustomEvent('owl-document-deleted', { detail: result }));
+      }
+      return result;
+    },
+    restoreDeletion: async (eventId: string) => {
+      const result = await api.post<{ document_id: number }>(`/api/documents/deletion-history/${encodeURIComponent(eventId)}/restore`);
+      window.dispatchEvent(new CustomEvent('owl-document-restored', { detail: { ...result, deletion_event_id: eventId } }));
+      return result;
+    },
     /** Cleans up OWL only, for a document Paperless no longer has. */
     cleanUpDeleted: (id: number) => api.post(`/api/documents/${id}/deleted-cleanup`),
     monarchDelivery: {

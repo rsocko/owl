@@ -1118,8 +1118,103 @@ def resolve_duplicate_pair(
         session.close()
 
 
+def start_document_deletion(
+    document_id: int, deployment_id: str, impact: dict[str, Any], origin: str
+) -> str:
+    """Persist an attempt before making the destructive Paperless request."""
+    session = get_session()
+    try:
+        event = CorrectionEvent(
+            event_type="document_deleted",
+            target_type="paperless_document",
+            target_id=str(document_id),
+            payload_json=json.dumps(
+                {
+                    "source": "owl",
+                    "deployment_id": deployment_id,
+                    "status": "started",
+                    "origin": origin,
+                    **impact,
+                }
+            ),
+        )
+        session.add(event)
+        session.commit()
+        return event.id
+    finally:
+        session.close()
+
+
+def update_document_deletion(event_id: str, **changes: Any) -> None:
+    session = get_session()
+    try:
+        event = session.query(CorrectionEvent).filter_by(id=event_id).one()
+        payload = json.loads(event.payload_json)
+        payload.update(changes)
+        now = datetime.now(UTC).isoformat()
+        payload["updated_at"] = now
+        if "status" in changes:
+            payload[f"{changes['status']}_at"] = now
+        event.payload_json = json.dumps(payload, sort_keys=True)
+        session.commit()
+    finally:
+        session.close()
+
+
+def claim_document_restore(event_id: str, deployment_id: str) -> int:
+    """Claim the current completed deletion, once, for its original deployment."""
+    session = get_session()
+    try:
+        event = (
+            session.query(CorrectionEvent)
+            .filter_by(id=event_id, event_type="document_deleted", target_type="paperless_document")
+            .first()
+        )
+        if not event:
+            raise ValueError("Deletion history entry not found.")
+        payload = json.loads(event.payload_json)
+        restorable = payload.get("status") == "completed" or (
+            payload.get("status") == "cleanup_failed" and "paperless_deleted_at" in payload
+        )
+        if payload.get("deployment_id") != deployment_id or not restorable:
+            raise ValueError("This deletion is not available for automatic restoration.")
+        newer = (
+            session.query(CorrectionEvent)
+            .filter(
+                CorrectionEvent.event_type == "document_deleted",
+                CorrectionEvent.target_type == "paperless_document",
+                CorrectionEvent.target_id == event.target_id,
+                CorrectionEvent.created_at > event.created_at,
+            )
+            .all()
+        )
+        if any(
+            (data := json.loads(item.payload_json)).get("deployment_id") in (None, deployment_id)
+            and data.get("status") not in {"already_missing", "blocked"}
+            for item in newer
+        ):
+            raise ValueError("A newer deletion exists. Review the most recent history entry.")
+        old_payload = event.payload_json
+        now = datetime.now(UTC).isoformat()
+        payload.update(status="restoring", restoring_at=now, updated_at=now)
+        changed = (
+            session.query(CorrectionEvent)
+            .filter(CorrectionEvent.id == event_id, CorrectionEvent.payload_json == old_payload)
+            .update({CorrectionEvent.payload_json: json.dumps(payload, sort_keys=True)})
+        )
+        if changed != 1:
+            raise ValueError("This deletion is already being restored. Refresh history.")
+        session.commit()
+        return int(event.target_id)
+    finally:
+        session.close()
+
+
 def record_document_deletion(
-    document_id: int, payload: dict[str, Any], action_ids: list[int]
+    document_id: int,
+    payload: dict[str, Any],
+    action_ids: list[int],
+    event_id: str | None = None,
 ) -> None:
     """Drop open review work for a deleted document and record the deletion.
 
@@ -1169,16 +1264,26 @@ def record_document_deletion(
             session.query(model).filter(model.document_id == document_id).delete(
                 synchronize_session=False
             )
-        session.add(
-            CorrectionEvent(
-                event_type="document_deleted",
-                target_type="paperless_document",
-                target_id=str(document_id),
-                payload_json=json.dumps(payload, sort_keys=True),
-                paperless_synced=1,
-                paperless_synced_at=datetime.now(UTC),
+        if event_id:
+            event = session.query(CorrectionEvent).filter_by(id=event_id).one()
+            data = json.loads(event.payload_json)
+            now = datetime.now(UTC).isoformat()
+            data.update(payload, updated_at=now)
+            data[f"{payload['status']}_at"] = now
+            event.payload_json = json.dumps(data, sort_keys=True)
+            event.paperless_synced = 1
+            event.paperless_synced_at = datetime.now(UTC)
+        else:
+            session.add(
+                CorrectionEvent(
+                    event_type="document_deleted",
+                    target_type="paperless_document",
+                    target_id=str(document_id),
+                    payload_json=json.dumps(payload, sort_keys=True),
+                    paperless_synced=1,
+                    paperless_synced_at=datetime.now(UTC),
+                )
             )
-        )
         session.commit()
     finally:
         session.close()
@@ -1759,6 +1864,10 @@ def undo_correction_event(event_id: str) -> dict[str, Any] | None:
         event = session.query(CorrectionEvent).filter(CorrectionEvent.id == event_id).first()
         if not event:
             return None
+        if event.event_type == "document_deleted":
+            raise ValueError(
+                "A document deletion must be restored in Paperless, not marked undone."
+            )
 
         # Guard: already undone
         if event.undone:

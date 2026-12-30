@@ -45,11 +45,13 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   const [missing, setMissing] = useState<number[]>([]);
   const [keptMissing, setKeptMissing] = useState<number[]>([]);
   const [deleted, setDeleted] = useState<number[]>([]);
+  const deletionGeneration = useRef(new Map<number, number>());
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [dismissed, setDismissed] = useState<number[]>([]);
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
+  const [lastDeletion, setLastDeletion] = useState<{ id: number; eventId: string } | null>(null);
   const [autoAnalyze, setAutoAnalyze] = useState<boolean | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState('');
@@ -99,9 +101,10 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       });
     };
     for (const id of [leftId, rightId]) {
+      const generation = deletionGeneration.current.get(id) ?? 0;
       void endpoints.intake.documentCore(id)
         .then((result) => {
-          if (!active) return;
+          if (!active || generation !== (deletionGeneration.current.get(id) ?? 0)) return;
           const core = result as IntakeCore;
           setMetadata((current) => ({ ...current, [id]: { status: 'ready', core } }));
           setMissing((current) => current.filter((item) => item !== id));
@@ -110,7 +113,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
           loadPageCount(id, core.document.page_count);
         })
         .catch((reason: unknown) => {
-          if (!active) return;
+          if (!active || generation !== (deletionGeneration.current.get(id) ?? 0)) return;
           setMetadata((current) => ({
             ...current, [id]: { status: 'unavailable', message: reason instanceof Error ? reason.message : 'Try again.' },
           }));
@@ -151,6 +154,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   };
 
   const finishDeletion = async (id: number, done: string) => {
+    deletionGeneration.current.set(id, (deletionGeneration.current.get(id) ?? 0) + 1);
     setDeleted((current) => [...current, id]);
     setActionError('');
     setActionMessage(done);
@@ -215,7 +219,27 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       </div>
     </header>
     <div className="document-comparison-body">
-    {actionMessage ? <p role="status">{actionMessage}</p> : null}
+    {actionMessage ? <p role="status">{actionMessage} {lastDeletion ? <Button size="sm" disabled={busyId !== null}
+      onClick={() => void (async () => {
+        setBusyId(lastDeletion.id);
+        setActionError('');
+        try {
+          await endpoints.documents.restoreDeletion(lastDeletion.eventId);
+          setDeleted((current) => current.filter((id) => id !== lastDeletion.id));
+          setLastDeletion(null);
+          setActionMessage(`Restored #${lastDeletion.id} in Paperless. OWL series, period assignments and review work must be reviewed separately.`);
+          setRevision((value) => value + 1);
+          try {
+            await onDeleted?.(lastDeletion.id);
+          } catch {
+            setActionError('Restored in Paperless, but this page could not refresh. Reload it to see the current state.');
+          }
+        } catch (reason) {
+          setActionError(reason instanceof Error ? reason.message : 'Restore could not be confirmed. Check Paperless.');
+        } finally {
+          setBusyId(null);
+        }
+      })()}>Restore in Paperless</Button> : null}</p> : null}
     {actionError ? <p role="alert">{actionError}</p> : null}
     {pair.filter((id) => missing.includes(id) && !keptMissing.includes(id) && !deleted.includes(id)).map((id) =>
       <div key={id} className="document-comparison-notice" role="alert">
@@ -295,9 +319,13 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       onCancel={() => setConfirmingDelete(null)}
       onDelete={async () => {
         const id = confirmingDelete;
-        await endpoints.documents.delete(id);
+        const result = await endpoints.documents.delete(id, id === leftId ? 'comparison_left' : 'comparison_right');
         setConfirmingDelete(null);
-        await finishDeletion(id, `Deleted #${id}. You can restore it from the Paperless trash.`);
+        setLastDeletion(result?.status === 'completed' && result.deletion_event_id
+          ? { id, eventId: result.deletion_event_id } : null);
+        await finishDeletion(id, result?.status === 'already_missing'
+          ? `#${id} was already unavailable in Paperless. OWL cleanup is complete.`
+          : `Deleted #${id}. You can restore it from the Paperless trash.`);
       }} /> : null}
   </dialog>, document.body);
 }

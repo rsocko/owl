@@ -199,7 +199,7 @@ describe('BrowseDocumentDetail', () => {
     await waitFor(() => expect(confirm).toBeEnabled());
     fireEvent.click(confirm);
     await waitFor(() => expect(router.state.location.pathname).toBe('/document-views'));
-    expect(endpoints.documents.delete).toHaveBeenCalledWith(42);
+    expect(endpoints.documents.delete).toHaveBeenCalledWith(42, 'document_workspace');
   });
 
   it('provides separate notes and history tabs and protects note drafts', async () => {

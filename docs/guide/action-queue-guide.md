@@ -276,10 +276,19 @@ different scan of the same document.
   period it is the primary or only document for. It then deletes the document from
   Paperless (you can restore it from the Paperless trash, which OWL never empties) and
   removes it from its series and periods, Action Queue items, pending duplicate pairs
-  and saved comparisons. The deletion is recorded in OWL history. Linked-document
-  relationships are kept. Delete requires Paperless writes to be enabled.
-- Restoring the document in Paperless does not restore what OWL removed; assign it to
-  its series and period again if needed.
+  and saved comparisons. Linked-document relationships are kept. Delete requires
+  Paperless writes to be enabled.
+- OWL records each deletion attempt before contacting Paperless, then records whether
+  deletion and cleanup completed. Open **Corrections → Document deletions** for the
+  document ID, any available title and affected periods, timestamps, status, and a
+  link to Paperless trash. An interrupted or unconfirmed attempt requires checking
+  Paperless before retrying. Older entries lack enough deployment information for
+  automatic restoration; use Paperless trash for those.
+- After a confirmed deletion, **Restore in Paperless** is available in the comparison,
+  the page notice, and deletion history while the item remains in Paperless trash.
+  Restoring does not restore what OWL removed; review its series, period assignments,
+  and review work separately. A failure to confirm restoration requires checking
+  Paperless before trying again. Paperless permissions and trash retention apply.
 - If a document was deleted directly in Paperless, OWL notices when it rechecks both
   and offers **Remove from series and periods**, which performs the same OWL cleanup.
   Nothing is removed until you choose to.

@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -92,6 +93,7 @@ async def dashboard(request: Request) -> dict[str, Any]:
 
 @router.get("/corrections")
 async def corrections(
+    request: Request,
     event_type: str | None = Query(default=None, description="Filter by event type"),
     target_type: str | None = Query(default=None, description="Filter by target type"),
     include_undone: bool = Query(default=False, description="Include undone corrections"),
@@ -106,13 +108,38 @@ async def corrections(
         target_type=target_type,
         include_undone=include_undone,
     )
-    return {"items": items, "count": len(items), "offset": offset, "limit": limit}
+    settings = request.app.state.hub_settings
+    base = settings.paperless_browser_url or settings.paperless_url
+    parsed = urlsplit(base or "")
+    trash_url = (
+        f"{base.rstrip('/')}/trash"
+        if (
+            base
+            and parsed.scheme in {"http", "https"}
+            and parsed.netloc
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.query
+            and not parsed.fragment
+        )
+        else None
+    )
+    return {
+        "items": items,
+        "count": len(items),
+        "offset": offset,
+        "limit": limit,
+        "paperless_trash_url": trash_url,
+    }
 
 
 @router.post("/corrections/{event_id}/undo")
 async def undo_correction(event_id: str) -> dict[str, Any]:
     """Undo a correction event — marks it as undone in the audit trail."""
-    result = undo_correction_event(event_id)
+    try:
+        result = undo_correction_event(event_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not result:
         raise HTTPException(status_code=404, detail=f"Correction event {event_id} not found")
     return result
