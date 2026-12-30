@@ -91,6 +91,7 @@ IMPORTANT:
 - Filing, retaining, or archiving a document is metadata/intake work, not an action. Statements, receipts, tax records, confirmations, reference documents, and "for your records" notices return no action unless the text explicitly requires a separate real-world task.
 - PAY requires clear evidence of an unresolved obligation: an amount currently due, a payment request, or an unpaid balance.
 - On a statement, assess payment information independently of other sections. If an unresolved payment is required, create a PAY action and use the explicitly stated payment due date as its deadline. A due date alone does not establish that payment is still owed.
+- A check payable to the recipient is not a request to pay its issuer. A received check may need depositing, but do not assume it is still undeposited. If direction or a separate payment obligation is unclear, use REVIEW rather than PAY.
 - For a credit card PAY action, use the statement balance (also called new balance) as the amount, not the minimum payment, current balance, or credit limit. If the statement balance is not clear, use null.
 - DISPUTE requires document-specific evidence of an actual problem and a clear reason to challenge it. Generic billing-error rights, conditional instructions about what to do if a mistake is found, and contact details for disputes are not evidence of a dispute and must not create an action.
 - If an actual discrepancy is uncertain or merely suspected, prefer REVIEW over DISPUTE. An unusual amount alone does not establish an error. Do not let dispute instructions obscure a separate payment obligation.
@@ -159,6 +160,74 @@ _PAYMENT_CONTEXT = re.compile(
     r"statement\s+balance|new\s+balance)\b",
     re.IGNORECASE,
 )
+_CHECK_IDENTIFIER = re.compile(
+    r"\b(?:check|cheque)\s*(?:number|no\.?|#|date|amount)\b|"
+    r"\bpay\s+to\s+the\s+order\s+of\b",
+    re.IGNORECASE,
+)
+_RECEIVED_CHECK_INSTRUCTION = re.compile(
+    r"\bplease\s+detach\s+(?:this\s+check\s+)?before\s+depositing\b|"
+    r"\bdetach\s+this\s+(?:check|cheque)\s+before\s+depositing\b|"
+    r"\b(?:please\s+)?deposit\s+this\s+(?:check|cheque)\b",
+    re.IGNORECASE,
+)
+
+
+def received_check_classification_result(document: dict) -> dict | None:
+    """Avoid treating identified incoming checks as payment requests."""
+    document_type = document.get("document_type_name") or document.get("document_type")
+    document_type = str(document_type or "").strip().casefold()
+    text = f"{document.get('title', '')}\n{document.get('content', '')[:20000]}"
+    explicit_type = document_type == "check - received"
+    instruction = (
+        document_type != "check - paid"
+        and bool(_CHECK_IDENTIFIER.search(text))
+        and bool(_RECEIVED_CHECK_INSTRUCTION.search(text))
+        and not re.search(r"\b(?:do not|don't|never)\s+deposit\b", text, re.IGNORECASE)
+    )
+    if not (explicit_type or instruction):
+        return None
+
+    conflict = bool(_OUTSTANDING_PAYMENT_REQUEST.search(text))
+    reasoning = (
+        "A received check appears alongside outstanding-payment language; review the document."
+        if conflict
+        else "A received check is not a payment request; its deposit status is unknown."
+    )
+    actions = (
+        [
+            {
+                "action_type": "REVIEW",
+                "title": "Review received check and payment request",
+                "summary": reasoning,
+                "due_date": None,
+                "amount": None,
+                "urgency": "MEDIUM",
+                "confidence": 50,
+                "recommended_cta": {
+                    "id": "review-document",
+                    "label": "Review document",
+                    "url": None,
+                    "phone": None,
+                    "metadata": {},
+                },
+            }
+        ]
+        if conflict
+        else []
+    )
+    return {
+        "actions": actions,
+        "document_assessment": {
+            "primary_action_index": 0,
+            "correspondent": document.get("correspondent_name", document.get("correspondent")),
+            "overall_confidence": 50 if conflict else 90,
+            "requires_action": conflict,
+            "reasoning": reasoning,
+            "text_quality": "fair",
+            "extracted_data": {},
+        },
+    }
 
 
 def _receipt_signals(document: dict) -> tuple[bool, bool, bool]:
@@ -181,6 +250,8 @@ def _receipt_signals(document: dict) -> tuple[bool, bool, bool]:
 
 def is_non_actionable_receipt(document: dict) -> bool:
     """Return whether metadata/content identifies an unambiguous completed-payment receipt."""
+    if received_check_classification_result(document):
+        return False
     receipt_metadata, payment_confirmation, outstanding_payment = _receipt_signals(document)
     return (receipt_metadata or payment_confirmation) and not outstanding_payment
 
@@ -410,7 +481,9 @@ class OllamaAnalyzer:
             Parsed extraction dict, or None if analysis failed.
         """
         doc_id = document.get("id")
-        receipt_result = receipt_classification_result(document)
+        receipt_result = received_check_classification_result(
+            document
+        ) or receipt_classification_result(document)
         if receipt_result:
             return receipt_result
 

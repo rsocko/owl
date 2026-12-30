@@ -157,6 +157,15 @@ transaction is wrong. The AI considers a payment obligation separately from thos
 instructions and prefers review when a possible discrepancy is uncertain. The
 rule-based fallback does not infer a dispute from keywords.
 
+OWL does not create a `PAY` action for a document typed **Check - Received** or for
+a check identified by OCR with recognizable detach-before-depositing or deposit-this-check
+instructions. Deposit status is
+unknown, so OWL does not assume a deposit is still needed. If the same document
+also contains outstanding-payment language, OWL routes it for review. Re-analysis
+updates unreviewed inferred actions; human-corrected classifications are preserved.
+The optional **Extract check details** feature can suggest an existing directional
+check type when it identifies the direction; suggestions require user review.
+
 ### Find related documents
 
 The **Related** tab in Action Review and Inbox Review shows suggested and linked

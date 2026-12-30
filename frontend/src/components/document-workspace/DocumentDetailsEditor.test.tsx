@@ -7,7 +7,7 @@ import { CheckExtractionFailure } from '../../lib/checkExtraction';
 
 vi.mock('../../lib/api', () => ({
   endpoints: { documentViews: { fieldSettings: vi.fn() }, intake: {
-    documentCore: vi.fn(), documentSuggestions: vi.fn(), extractCheck: vi.fn(), savedCheckExtraction: vi.fn(),
+    documentCore: vi.fn(), documentSuggestions: vi.fn(), changeSuggestionDismissals: vi.fn(), extractCheck: vi.fn(), savedCheckExtraction: vi.fn(),
     saveDocument: vi.fn(), createTaxonomy: vi.fn(), refresh: vi.fn(), correspondentCommonTags: vi.fn(),
   } },
 }));
@@ -59,8 +59,9 @@ beforeEach(() => {
   });
   vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
     suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' }],
-    suggestion_sources: {}, cached: false,
+    suggestion_sources: {}, dismissed_suggestions: [], cached: false,
   });
+  vi.mocked(endpoints.intake.changeSuggestionDismissals).mockResolvedValue({ dismissed_suggestions: [], added_suggestions: [] });
   vi.mocked(endpoints.intake.extractCheck).mockResolvedValue(extraction);
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValue({ result: null, stale: false });
   vi.mocked(endpoints.intake.correspondentCommonTags).mockResolvedValue({ tags: [] });
@@ -158,7 +159,7 @@ it('restores saved batch suggestions and never applies stale results', async () 
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: extraction, stale: false });
   const { unmount } = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
   expect(await screen.findByRole('button', { name: 'About check details' })).toBeInTheDocument();
-  expect(screen.getByText('Example Clinic - Check #1596')).toBeInTheDocument();
+  expect(await screen.findByText('Example Clinic - Check #1596')).toBeInTheDocument();
   unmount();
   vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: null, stale: true });
   render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
@@ -268,7 +269,7 @@ describe('metadata re-check feedback', () => {
     expect(screen.getByRole('button', { name: 'Checking metadata…' })).toBeDisabled();
     expect(endpoints.intake.refresh).not.toHaveBeenCalled();
     await act(async () => finish({
-      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: true, stale: false,
+      suggestions: [], suggestion_sources: {}, dismissed_suggestions: [], cached: false, has_snapshot: true, stale: false,
     }));
     expect(await screen.findByText(/Paperless metadata checked\. Review suggestions below/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit Title: Paperless title' })).toBeInTheDocument();
@@ -289,6 +290,149 @@ describe('metadata re-check feedback', () => {
 });
 
 describe('saved Paperless suggestions', () => {
+  it('dismisses suggestions without changing metadata, persists them, and supports undo', async () => {
+    let dismissed: string[] = [];
+    vi.mocked(endpoints.intake.documentSuggestions).mockImplementation(async () => ({
+      suggestions: [
+        { field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' },
+        { field: 'title', source: 'check_extraction', name: 'OWL title', value: 'OWL title' },
+      ],
+      dismissed_suggestions: dismissed, suggestion_sources: {}, cached: true, has_snapshot: true, stale: false,
+    }));
+    vi.mocked(endpoints.intake.changeSuggestionDismissals).mockImplementation(async (_id, change) => {
+      const added = (change.add || []).filter((key) => !dismissed.includes(key));
+      dismissed = change.clear ? [] : [...new Set([...dismissed, ...(change.add || [])])]
+        .filter((key) => !change.remove?.includes(key));
+      return { dismissed_suggestions: dismissed, added_suggestions: added };
+    });
+    const view = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss Paperless title suggestion for title' });
+    await waitFor(() => expect(dismiss).toBeEnabled());
+    fireEvent.click(dismiss);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'OWL title' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Edit Title: Old title' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+    view.unmount();
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'OWL title' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument();
+    const dismissAll = screen.getByRole('button', { name: 'Dismiss all suggestions' });
+    await waitFor(() => expect(dismissAll).toBeEnabled());
+    fireEvent.click(dismissAll);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'OWL title' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByRole('button', { name: 'OWL title' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument();
+    expect(endpoints.intake.saveDocument).not.toHaveBeenCalled();
+  });
+
+  it('reports dismissal failures without hiding suggestions', async () => {
+    vi.mocked(endpoints.intake.changeSuggestionDismissals).mockRejectedValueOnce(new Error('Unavailable'));
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss Paperless title suggestion for title' });
+    await waitFor(() => expect(dismiss).toBeEnabled());
+    fireEvent.click(dismiss);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not dismiss suggestions: Unavailable');
+    expect(screen.getByRole('button', { name: 'Paperless title' })).toBeVisible();
+  });
+
+  it('dismisses all common tags, including suggestions beyond the visible five', async () => {
+    const tags = Array.from({ length: 7 }, (_, index) => ({ id: index + 10, name: `Tag ${index + 1}` }));
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValueOnce({
+      ...core, taxonomies: { ...core.taxonomies, tags },
+    });
+    vi.mocked(endpoints.intake.correspondentCommonTags).mockResolvedValueOnce({
+      tags: tags.map((tag) => ({ id: tag.id, same_type_count: 1, count: 1 })),
+    });
+    vi.mocked(endpoints.intake.changeSuggestionDismissals).mockImplementation(async (_id, change) => ({
+      dismissed_suggestions: change.add || [], added_suggestions: change.add || [],
+    }));
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Correspondent: Bank' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: 'Example Clinic' } });
+    fireEvent.click(screen.getByRole('option', { name: 'Example Clinic' }));
+    expect(await screen.findByRole('button', { name: 'Tag 1 (1)' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Tag 6 (1)' })).not.toBeInTheDocument();
+    const dismissAll = screen.getByRole('button', { name: 'Dismiss all suggestions' });
+    await waitFor(() => expect(dismissAll).toBeEnabled());
+    fireEvent.click(dismissAll);
+    await waitFor(() => expect(screen.queryByLabelText('Common tag suggestions')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Tag 6 (1)' })).not.toBeInTheDocument();
+  });
+
+  it('restores dismissed suggestions after a successful metadata re-check', async () => {
+    const key = JSON.stringify(['title', 'Paperless title']);
+    vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
+      suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' }],
+      dismissed_suggestions: [key], suggestion_sources: { paperless_ai: { available: true } },
+      cached: true, has_snapshot: true, stale: false,
+    });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const recheck = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(recheck).toBeEnabled());
+    expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
+    fireEvent.click(recheck);
+    expect(await screen.findByRole('button', { name: 'Paperless title' })).toBeVisible();
+    expect(endpoints.intake.changeSuggestionDismissals).toHaveBeenCalledWith(42, { clear: true });
+  });
+
+  it('keeps dismissals when all Paperless suggestion services fail', async () => {
+    const key = JSON.stringify(['title', 'Paperless title']);
+    vi.mocked(endpoints.intake.documentSuggestions)
+      .mockResolvedValueOnce({
+        suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' }],
+        dismissed_suggestions: [key], suggestion_sources: {}, cached: true, has_snapshot: true, stale: false,
+      })
+      .mockResolvedValueOnce({
+        suggestions: [], dismissed_suggestions: [key],
+        suggestion_sources: { paperless_ml: { available: false }, paperless_ai: { available: false } },
+        cached: false, has_snapshot: true, stale: false,
+      });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+    const recheck = await screen.findByRole('button', { name: 'Re-check metadata' });
+    await waitFor(() => expect(recheck).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
+    fireEvent.click(recheck);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Existing dismissals were kept');
+    expect(endpoints.intake.changeSuggestionDismissals).not.toHaveBeenCalled();
+  });
+
+  it('hides suggestions matching the draft and restores them when changes are discarded', async () => {
+    vi.mocked(endpoints.intake.documentCore).mockResolvedValueOnce({
+      ...core, taxonomies: { ...core.taxonomies, tags: [{ id: 8, name: 'Claims' }] },
+    });
+    vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
+      suggestions: [
+        { field: 'title', source: 'paperless_ai', name: 'New title', value: 'New title' },
+        { field: 'title', source: 'paperless_ml', name: 'New title', value: 'New title' },
+        { field: 'correspondent', source: 'paperless_ml', name: 'Example Clinic', id: 4 },
+        { field: 'tags', source: 'paperless_ml', name: 'Claims', id: 8 },
+      ],
+      suggestion_sources: {}, dismissed_suggestions: [], cached: true, has_snapshot: true, stale: false,
+    });
+    vi.mocked(endpoints.intake.savedCheckExtraction).mockResolvedValueOnce({ result: extraction, stale: false });
+    render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
+
+    fireEvent.click((await screen.findAllByRole('button', { name: 'New title' }))[0]);
+    expect(screen.queryByRole('button', { name: 'New title' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Example Clinic - Check #1596' })).toBeVisible();
+    fireEvent.click(within(screen.getByLabelText('Suggestions for correspondent')).getAllByRole('button', { name: 'Example Clinic' })[0]);
+    expect(screen.queryByLabelText('Suggestions for correspondent')).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByLabelText('Suggestions for tags')).getByRole('button', { name: 'Claims' }));
+    expect(screen.queryByLabelText('Suggestions for tags')).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByLabelText('Suggestions for Document Amount')).getByRole('button', { name: '175.00' }));
+    expect(screen.queryByLabelText('Suggestions for Document Amount')).not.toBeInTheDocument();
+    expect(endpoints.intake.saveDocument).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getAllByRole('button', { name: 'New title' })).toHaveLength(2);
+    expect(screen.getByLabelText('Suggestions for correspondent')).toBeInTheDocument();
+    expect(screen.getByLabelText('Suggestions for tags')).toBeInTheDocument();
+    expect(screen.getByLabelText('Suggestions for Document Amount')).toBeInTheDocument();
+  });
+
   it.each([false, true])('shows a disabled saving state with split button %s', async (split) => {
     let finish!: (value: object) => void;
     vi.mocked(endpoints.intake.saveDocument).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -372,14 +516,14 @@ describe('saved Paperless suggestions', () => {
   });
   it('explains how to request suggestions when none are saved', async () => {
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
-      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: false, stale: false,
+      suggestions: [], suggestion_sources: {}, dismissed_suggestions: [], cached: false, has_snapshot: false, stale: false,
     });
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
     expect(await screen.findByText(/No saved Paperless suggestions/)).toBeInTheDocument();
     expect(endpoints.intake.documentSuggestions).toHaveBeenCalledWith(42, false);
 
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
-      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: true, stale: false,
+      suggestions: [], suggestion_sources: {}, dismissed_suggestions: [], cached: false, has_snapshot: true, stale: false,
     });
     fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
     fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
@@ -390,7 +534,7 @@ describe('saved Paperless suggestions', () => {
   it('shows stale saved suggestions with a warning', async () => {
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValueOnce({
       suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
-      suggestion_sources: {}, cached: true, has_snapshot: true, stale: true,
+      suggestion_sources: {}, dismissed_suggestions: [], cached: true, has_snapshot: true, stale: true,
     });
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
     expect(await screen.findByText(/Saved Paperless suggestions may be out of date/)).toBeInTheDocument();
@@ -401,10 +545,10 @@ describe('saved Paperless suggestions', () => {
     vi.mocked(endpoints.intake.documentSuggestions)
       .mockResolvedValueOnce({
         suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
-        suggestion_sources: {}, cached: true, has_snapshot: true, stale: false,
+        suggestion_sources: {}, dismissed_suggestions: [], cached: true, has_snapshot: true, stale: false,
       })
       .mockResolvedValueOnce({
-        suggestions: [], suggestion_sources: {}, cached: true, has_snapshot: true, stale: true,
+        suggestions: [], suggestion_sources: {}, dismissed_suggestions: [], cached: true, has_snapshot: true, stale: true,
       });
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Saved title' }));
@@ -601,7 +745,7 @@ describe('check extraction in Details', () => {
       fireEvent.click(within(screen.getByLabelText('Suggestions for correspondent')).getByRole('button', { name: 'Example Clinic' }));
       const tag = await screen.findByRole('button', { name: 'Medical (2)' });
       const commonTags = screen.getByLabelText('Common tag suggestions');
-      expect(within(commonTags).getAllByRole('button').map((button) => button.textContent))
+      expect(within(commonTags).getAllByRole('button').filter((button) => button.textContent).map((button) => button.textContent))
         .toEqual(['Insurance (5)', 'Claims (3)', 'Medical (2)']);
       expect(tag).toHaveAttribute('title', 'Used on 2 documents of this type');
       expect(within(commonTags).getByRole('button', { name: 'Claims (3)' }))

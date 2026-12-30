@@ -14,6 +14,32 @@ def analyzer():
 
 
 class TestPayDetection:
+    def test_received_check_is_not_inferred_as_pay(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Insurance statement",
+                "content": "Check number 123. Please detach before depositing.",
+                "tag_names": ["bill"],
+            }
+        )
+        assert result["actions"] == []
+
+    def test_direction_is_not_inferred_from_payee_or_page_language(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Invoice",
+                "document_type": "Check - Paid",
+                "content": "Check number 123. Please detach before depositing. Amount due $42.00",
+            }
+        )
+        assert result["actions"][0]["action_type"] == "PAY"
+
+    def test_deposit_instructions_with_balance_due_require_review(self, analyzer):
+        result = analyzer.analyze_document(
+            {"content": "Check number 123. Please detach before depositing. Balance due $42.00"}
+        )
+        assert result["actions"][0]["action_type"] == "REVIEW"
+
     @pytest.mark.parametrize(
         ("content", "expected"),
         [

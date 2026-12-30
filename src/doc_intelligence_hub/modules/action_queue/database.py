@@ -204,6 +204,15 @@ class IntakeSuggestionSnapshot(Base):
     fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
 
+class IntakeSuggestionDismissal(Base):
+    """Dismissed suggestion identities, separate from document metadata."""
+
+    __tablename__ = "intake_suggestion_dismissals"
+
+    document_id = Column(Integer, primary_key=True)
+    suggestion_key = Column(Text, primary_key=True)
+
+
 class CheckExtractionSnapshot(Base):
     """Review-only check suggestions for one source document revision."""
 
