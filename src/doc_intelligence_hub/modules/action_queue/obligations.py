@@ -1532,23 +1532,38 @@ def sync_obligation_status(db: Session, action: Action) -> None:
         obligation.suggestion_reason = None
 
 
-def linked_documents(db: Session, action: Action) -> list[dict[str, Any]]:
+def timeline_documents(
+    db: Session, obligation_ids: set[str]
+) -> dict[str, list[ObligationDocument]]:
+    """Included obligation documents in timeline order, keyed by obligation ID."""
+    grouped: dict[str, list[ObligationDocument]] = {key: [] for key in obligation_ids}
+    if obligation_ids:
+        for row in (
+            db.query(ObligationDocument)
+            .filter(
+                ObligationDocument.obligation_id.in_(obligation_ids),
+                ObligationDocument.excluded.is_(False),
+            )
+            .order_by(ObligationDocument.document_date.asc(), ObligationDocument.created_at.asc())
+        ):
+            grouped[row.obligation_id].append(row)
+    return grouped
+
+
+def linked_documents(
+    db: Session,
+    action: Action,
+    documents_by_obligation: dict[str, list[ObligationDocument]] | None = None,
+) -> list[dict[str, Any]]:
     """Return timeline documents for serialization, including legacy actions."""
     from .database import ObligationPaymentEdge, PaymentEvidence, PaymentReconciliationCase
 
-    obligation = (
-        db.query(Obligation).filter_by(id=action.obligation_id).first()
-        if action.obligation_id
-        else None
-    )
-    rows = (
-        db.query(ObligationDocument)
-        .filter_by(obligation_id=action.obligation_id, excluded=False)
-        .order_by(ObligationDocument.document_date.asc(), ObligationDocument.created_at.asc())
-        .all()
-        if action.obligation_id
-        else []
-    )
+    obligation = db.get(Obligation, action.obligation_id) if action.obligation_id else None
+    rows: list[ObligationDocument] = []
+    if action.obligation_id:
+        if documents_by_obligation is None:
+            documents_by_obligation = timeline_documents(db, {action.obligation_id})
+        rows = documents_by_obligation.get(action.obligation_id, [])
     receipt_document_ids = [row.document_id for row in rows if row.role == "receipt"]
     evidence_by_document: dict[int, PaymentEvidence] = {}
     edge_by_evidence: dict[str, ObligationPaymentEdge] = {}
@@ -1640,7 +1655,7 @@ def completion_suggestion(db: Session, action: Action) -> dict[str, Any] | None:
     """Return an actionable receipt suggestion for an open obligation."""
     if not action.obligation_id:
         return None
-    obligation = db.query(Obligation).filter_by(id=action.obligation_id).first()
+    obligation = db.get(Obligation, action.obligation_id)
     if not obligation or not obligation.completion_suggested:
         return None
     from .database import ObligationPaymentEdge, PaymentEvidence

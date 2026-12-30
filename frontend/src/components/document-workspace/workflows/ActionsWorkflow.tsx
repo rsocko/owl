@@ -415,11 +415,17 @@ export default function ActionsWorkflow() {
         setTodoLoading(false);
       },
     );
+    // Status only drives the read-only flag, so it never holds up the queue.
+    void (endpoints.actionQueue.status() as Promise<QueueStatus>).then(
+      (result) => {
+        if (requestId === loadRequest.current) setQueueStatus(result);
+      },
+      () => undefined,
+    );
     try {
-      const [statusResponse, firstPage] = await Promise.all([
-        endpoints.actionQueue.status() as Promise<QueueStatus>,
-        endpoints.actionQueue.actions('limit=200&offset=0&include_resolved_no_action=true') as Promise<ActionListResponse>,
-      ]);
+      const firstPage = await endpoints.actionQueue.actions(
+        'limit=200&offset=0&include_resolved_no_action=true',
+      ) as ActionListResponse;
       if (requestId !== loadRequest.current) return;
       const loaded = firstPage.actions ?? [];
       const total = firstPage.total ?? loaded.length;
@@ -439,7 +445,6 @@ export default function ActionsWorkflow() {
         else setUnavailableActionId(initialLinkedActionId.current);
         initialLinkedActionId.current = null;
       }
-      setQueueStatus(statusResponse);
       setActions(supported);
       setSelectedActionId((current) => {
         if (current && supported.some((action) => action.id === current)) return current;
@@ -854,9 +859,7 @@ export default function ActionsWorkflow() {
     resolved: actions.filter((action) => statusMatches(action, 'resolved')).length,
   }), [actions, todoWithoutActiveActions]);
 
-  if (loading && !actions.length) {
-    return <div className="document-workspace-loading"><SkeletonLoader variant="table" /></div>;
-  }
+  const initialLoading = loading && !actions.length;
   if (error) return <ErrorState message={error} onRetry={() => void loadData()} />;
   if (unavailableActionId !== null) {
     return <div role="alert">Action #{unavailableActionId} is unavailable in the Action Queue. <a href="#/actions" onClick={() => setUnavailableActionId(null)}>Open Action Queue</a></div>;
@@ -944,7 +947,7 @@ export default function ActionsWorkflow() {
   if (lifecycleFilter === 'pending') {
     todoWithoutActiveActions.forEach((document) => addCorrespondent(todoCorrespondent(document), document.id));
   }
-  const showTodos = lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length;
+  const showTodos = !initialLoading && lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length;
   type QueueRow = { kind: 'todo'; document: TodoDocument; correspondent: string }
     | { kind: 'action'; group: DocumentGroup; correspondent: string };
   const todoRows: QueueRow[] = showTodos ? matchingTodoDocuments.map((document): QueueRow => ({
@@ -984,7 +987,9 @@ export default function ActionsWorkflow() {
         <header className="document-workspace-rail-header">
           <div>
             <h1>Actions</h1>
-            <p>{visibleDocumentCount} {visibleDocumentCount === 1 ? 'document' : 'documents'} · {matchingActions.length} {lifecycleFilter === 'snoozed' ? 'reminder' : lifecycleFilter} actions</p>
+            {initialLoading
+              ? <p role="status">Loading actions...</p>
+              : <p>{visibleDocumentCount} {visibleDocumentCount === 1 ? 'document' : 'documents'} · {matchingActions.length} {lifecycleFilter === 'snoozed' ? 'reminder' : lifecycleFilter} actions</p>}
           </div>
           <button
             type="button"
@@ -1009,9 +1014,9 @@ export default function ActionsWorkflow() {
                   value: lifecycleFilter,
                   ariaLabel: 'Action status',
                   options: [
-                    { value: 'pending', label: 'Pending', count: counts.pending },
-                    { value: 'snoozed', label: 'Remind later', count: counts.snoozed },
-                    { value: 'resolved', label: 'Resolved', count: counts.resolved },
+                    { value: 'pending', label: 'Pending', count: initialLoading ? undefined : counts.pending },
+                    { value: 'snoozed', label: 'Remind later', count: initialLoading ? undefined : counts.snoozed },
+                    { value: 'resolved', label: 'Resolved', count: initialLoading ? undefined : counts.resolved },
                   ],
                   onChange: (value) => setLifecycleFilter(value as LifecycleFilter),
                 }}
@@ -1111,6 +1116,7 @@ export default function ActionsWorkflow() {
               />
             </div>
             <div className={`document-workspace-queue${groupByCorrespondent ? ' action-queue-grouped' : ''}`}>
+              {initialLoading ? <div className="document-workspace-loading"><SkeletonLoader rows={8} /></div> : null}
               {showTodos && todoLoading ? <p role="status">Loading TODO documents...</p> : null}
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
               {queueRows.map((row, index) => {
@@ -1234,7 +1240,7 @@ export default function ActionsWorkflow() {
                   </Fragment>
                 );
               })}
-              {!queueRows.length && !(showTodos && todoLoading) ? (
+              {!queueRows.length && !initialLoading && !(showTodos && todoLoading) ? (
                 <EmptyState title="No matching documents" desc="Try another status, due-window, type, correspondent, or search filter." />
               ) : null}
             </div>
@@ -1350,6 +1356,8 @@ export default function ActionsWorkflow() {
           />
         ) : ocrFocus && selectedGroup ? (
           <OcrFocusInspector documentId={selectedGroup.documentId} contextLabel="Action review" onReturn={closeOcrFocus} />
+        ) : initialLoading ? (
+          <div className="document-workspace-loading"><SkeletonLoader variant="detail-panel" /></div>
         ) : !selectedAction || !selectedGroup ? (
           <EmptyState title="Select a document" desc="Choose a document to review its actions and source evidence." />
         ) : (
