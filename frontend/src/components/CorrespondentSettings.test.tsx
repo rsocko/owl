@@ -36,6 +36,16 @@ function renderSettings(item = source) {
   const rendered = render(<MemoryRouter><CorrespondentSettings key={item.correspondent_id} source={item} onSaved={onSaved} onReload={onReload} /></MemoryRouter>);
   return { ...rendered, onSaved, onReload };
 }
+const categoryInput = () => screen.getByRole('combobox', { name: 'Category' });
+const shownCategory = () => document.querySelector('.tag-select__single-value');
+function typeCategory(name: string) {
+  fireEvent.change(categoryInput(), { target: { value: name } });
+  fireEvent.click(screen.getByRole('option', { name: `Use “${name}” as category` }));
+}
+function pickTag(search: string, option: RegExp) {
+  fireEvent.change(categoryInput(), { target: { value: search } });
+  fireEvent.click(screen.getByRole('option', { name: option }));
+}
 async function edit() {
   await screen.findByText(/Matching: Automatic/);
   fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
@@ -167,13 +177,13 @@ describe('Correspondent settings', () => {
   it('saves an uploaded icon separately while retaining other draft changes', async () => {
     const { onSaved, container } = renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     const file = new File(['image'], 'icon.png', { type: 'image/png' });
     fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(7, source.updated_at, file));
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ icon: 'upload' }));
-    expect(screen.getByLabelText('Category')).toHaveValue('Utilities');
+    expect(shownCategory()).toHaveTextContent('Utilities');
     expect(screen.getByRole('status')).toHaveTextContent('Other changes still need to be saved');
     expect(container.querySelector('img')).toHaveAttribute('src', expect.stringContaining('/api/sources/7/custom-icon'));
   });
@@ -210,7 +220,7 @@ describe('Correspondent settings', () => {
   it('links an existing Paperless tag selected as the category', async () => {
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
+    pickTag('Med', /^Medical$/);
     expect(screen.getByText('Linked Paperless tag:')).toHaveTextContent('Linked Paperless tag: Medical');
     expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
@@ -235,7 +245,7 @@ describe('Correspondent settings', () => {
     expect(pill?.querySelector('.tag-pill-parent')).toHaveStyle({ backgroundColor: '#336699' });
     expect(container.querySelector('datalist')).toBeNull();
 
-    fireEvent.change(screen.getByRole('combobox', { name: 'Paperless category tag' }), { target: { value: 'Financial' } });
+    fireEvent.change(categoryInput(), { target: { value: 'Financial' } });
     const child = screen.getByRole('option', { name: /Credit Card\s*Financial/ });
     expect(screen.queryByRole('option', { name: /^Financial$/ })).not.toBeInTheDocument();
     fireEvent.click(child);
@@ -254,32 +264,39 @@ describe('Correspondent settings', () => {
     });
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Paperless category tag' }), { target: { value: 'Financial' } });
-    fireEvent.click(screen.getByRole('option', { name: /Medical\s*Financial/ }));
-    expect(screen.getByLabelText('Category')).toHaveValue('Medical');
+    pickTag('Financial', /Medical\s*Financial/);
+    expect(shownCategory()).toHaveTextContent('Medical');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
       category: 'Medical', category_tag_id: 2,
     })));
   });
 
-  it('clears the linked tag without removing the local category', async () => {
+  it('clears the category and its linked tag together', async () => {
     renderSettings({ ...source, category: 'Medical', category_tag_id: 2 });
     await edit();
-    fireEvent.focus(screen.getByRole('combobox', { name: 'Paperless category tag' }));
-    fireEvent.click(screen.getByRole('option', { name: 'No linked tag' }));
-    expect(screen.getByLabelText('Category')).toHaveValue('Medical');
+    fireEvent.focus(categoryInput());
+    fireEvent.click(screen.getByRole('option', { name: 'No category' }));
     expect(screen.queryByText('Linked Paperless tag:')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
-      category: 'Medical', category_tag_id: null,
+      category: null, category_tag_id: null,
     })));
+  });
+
+  it('keeps the tag menu inside a modal dialog, where Escape closes only the menu', async () => {
+    render(<MemoryRouter><dialog open><CorrespondentSettings source={source} onSaved={vi.fn()} onReload={vi.fn()} initialEditing /></dialog></MemoryRouter>);
+    await screen.findByText(/Matching: Automatic/);
+    fireEvent.focus(categoryInput());
+    expect(screen.getByRole('option', { name: 'Medical' }).closest('dialog')).not.toBeNull();
+    expect(fireEvent.keyDown(categoryInput(), { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('option', { name: 'Medical' })).not.toBeInTheDocument();
   });
 
   it('saves a new category locally and removes its previous tag link by default', async () => {
     renderSettings({ ...source, category: 'Medical', category_tag_id: 2 });
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Health' } });
+    typeCategory('Health');
     expect(screen.getByRole('button', { name: 'Create in Paperless' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
@@ -306,7 +323,7 @@ describe('Correspondent settings', () => {
     renderSettings({ ...source, category: 'Health', category_tag_id: 42 });
     await edit();
     expect(screen.getByText('Linked Paperless tag:', { exact: false })).toHaveTextContent('Linked Paperless tag: #42 (unavailable)');
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
@@ -318,7 +335,7 @@ describe('Correspondent settings', () => {
   it('creates a Paperless tag only after explicit action and links it in the draft', async () => {
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     expect(mocks.createTag).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Create in Paperless' }));
     await waitFor(() => expect(mocks.createTag).toHaveBeenCalledWith('tag', 'Utilities'));
@@ -331,10 +348,11 @@ describe('Correspondent settings', () => {
   });
 
   it('does not silently link or create an ambiguous tag name', async () => {
-    mocks.categoryTags.mockResolvedValue({ tag_ids: [], tags: [{ id: 2, name: 'Medical' }, { id: 3, name: 'medical' }], available: true });
+    // Neither duplicate is in the curated choices, so the name can only be typed.
+    mocks.categoryTags.mockResolvedValue({ tag_ids: [9], tags: [{ id: 2, name: 'Medical' }, { id: 3, name: 'medical' }], available: true });
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Medical' } });
+    typeCategory('Medical');
     expect(screen.getByText(/Multiple Paperless tags have this name/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create in Paperless' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
@@ -346,10 +364,10 @@ describe('Correspondent settings', () => {
     mocks.createTag.mockRejectedValue(new Error('Paperless is offline'));
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     fireEvent.click(screen.getByRole('button', { name: 'Create in Paperless' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not create Paperless tag: Paperless is offline');
-    expect(screen.getByLabelText('Category')).toHaveValue('Utilities');
+    expect(shownCategory()).toHaveTextContent('Utilities');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ category: 'Utilities', category_tag_id: null })));
   });
@@ -358,7 +376,7 @@ describe('Correspondent settings', () => {
     mocks.read.mockResolvedValue({ ...paperless, writes_enabled: false });
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     expect(screen.getByRole('button', { name: 'Create in Paperless' })).toBeDisabled();
     expect(mocks.createTag).not.toHaveBeenCalled();
   });
@@ -367,7 +385,7 @@ describe('Correspondent settings', () => {
     mocks.update.mockRejectedValue(new Error('Connection lost'));
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Updated Bank' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('OWL settings were saved. Paperless settings could not be confirmed');
@@ -404,7 +422,7 @@ describe('Correspondent settings', () => {
     renderSettings();
     await edit();
     expect(screen.getByLabelText('Name')).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledOnce());
     expect(mocks.update).not.toHaveBeenCalled();
@@ -415,10 +433,10 @@ describe('Correspondent settings', () => {
     mocks.metadata.mockRejectedValueOnce(new ApiError('Invalid icon', 422));
     renderSettings();
     await edit();
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory('Utilities');
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('OWL rejected these settings');
-    expect(screen.getByLabelText('Category')).toHaveValue('Utilities');
+    expect(shownCategory()).toHaveTextContent('Utilities');
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeEnabled();
   });
 
