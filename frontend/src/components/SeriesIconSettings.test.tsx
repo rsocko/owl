@@ -36,6 +36,23 @@ describe('Series icons', () => {
     expect(container.querySelector('img')).toHaveAttribute('src', expect.stringContaining('/api/series/one/custom-icon'));
   });
 
+  it('renders saved brand icons in their official color unless overridden', () => {
+    const { container, rerender } = render(<SeriesIcon series={{ ...series, icon: 'si:discover' }} />);
+    expect(container.querySelector('.correspondent-brand-icon')).toHaveStyle({ color: '#ff6000' });
+    rerender(<SeriesIcon series={{ ...series, icon: 'si:discover@#3b82f6' }} />);
+    expect(container.querySelector('.correspondent-brand-icon')).toHaveStyle({ color: '#3b82f6' });
+  });
+
+  it('tries the original brand service for icons not in the local catalog', () => {
+    const { container } = render(<SeriesIcon series={{ ...series, icon: 'si:unknownbrand123' }} />);
+    const image = container.querySelector('img')!;
+    expect(image).toHaveAttribute('src', 'https://cdn.simpleicons.org/unknownbrand123');
+    fireEvent.error(image);
+    expect(image).toHaveAttribute('src', 'https://cdn.jsdelivr.net/npm/simple-icons@v16/icons/unknownbrand123.svg');
+    fireEvent.error(image);
+    expect(container.querySelector('img')).not.toBeInTheDocument();
+  });
+
   it('selects a colored icon and saves it only for this series', async () => {
     const onSaved = vi.fn();
     render(<SeriesIconSettings series={series} saving={false} setSaving={vi.fn()} onSaved={onSaved} onReload={vi.fn()} />);
