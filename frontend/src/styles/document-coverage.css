@@ -159,6 +159,7 @@
 .series-timeline-gap button span { font-size: .62rem; }
 .series-period-list { list-style: none; margin: 0; padding: 0 1.1rem; }
 .series-period-list > li { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) auto; gap: 1rem; align-items: start; padding: 1rem 0; border-top: 1px solid var(--border); scroll-margin-top: 1rem; }
+.series-period-list > li.series-assumed-month { grid-template-columns: 9.5rem minmax(0, 1fr); }
 .series-period-list > li:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 .series-period-title { display: grid; justify-items: start; gap: .3rem; }
 .series-period-title > strong { font-size: .8rem; }
@@ -294,6 +295,7 @@ dialog.series-assignment-dialog[open] { width: min(94vw, 48rem); }
   .series-timeline-window--earlier { grid-column: 1; }
   .series-timeline-window--later { grid-column: 2; }
   .series-period-list > li { grid-template-columns: 1fr; gap: .65rem; }
+  .series-period-list > li.series-assumed-month { grid-template-columns: 1fr; }
   .series-period-title { grid-column: auto; grid-template-columns: auto auto; }
   .series-period-title small { grid-column: 1 / -1; }
   .series-period-actions { justify-content: flex-start; }
