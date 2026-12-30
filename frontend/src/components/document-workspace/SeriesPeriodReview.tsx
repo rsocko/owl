@@ -317,7 +317,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
 
   const confirm = async () => {
     if (!selected || loading || metadataBusy || !assignment || primaryId === null || !currentReviews
-      || (moving && (assignedIsPrimary || !moveAcknowledged)) || reviewIds.some((id) =>
+      || (moving && !moveAcknowledged) || reviewIds.some((id) =>
       !currentReviews[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id])
     )) return;
     setSaving(true);
@@ -337,7 +337,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             : period) ?? null);
         setAssignment(null);
         setDismissalRevision((value) => value + 1);
-        setMessage('Period confirmed. All documents are retained when a period is shared.');
+        setMessage(moving
+          ? `Moved from ${assignedKey} to ${selected.period_key}.${assignedIsPrimary ? ` ${assignedKey} no longer has a confirmed document.` : ` The confirmed document for ${assignedKey} remains.`}`
+          : 'Period confirmed. All documents are retained when a period is shared.');
         setSelectedId('');
         setPrimaryId(null);
         onConfirmed?.();
@@ -488,7 +490,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       </p> : null}
       {assignedKey ? <p>
         This document is assigned to {assignedKey} for this schedule.
-        {moving && assignedIsPrimary ? ' It is the primary document there and cannot be moved here.' : null}
+        {moving && assignedIsPrimary ? ' Moving it will clear its confirmed match for that period.' : null}
       </p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
@@ -606,12 +608,14 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         })}
       </section> : null}
       {error && showActions ? <p role="alert">{error}</p> : null}
-      {moving && !assignedIsPrimary && selected ? <label className="intake-primary-choice">
+      {moving && selected ? <label className="intake-primary-choice">
         <input type="checkbox" checked={moveAcknowledged} onChange={(event) => setMoveAcknowledged(event.target.checked)} />
-        Move this document from {assignedKey} to {selected.period_key}; remove its previous period assignment.
+        Move this document from {assignedKey} to {selected.period_key}.{assignedIsPrimary
+          ? ` ${assignedKey} will no longer have a confirmed document.`
+          : ` The confirmed document for ${assignedKey} will remain.`}
       </label> : null}
       {showActions ? <div className="period-review-actions">
-        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || !assignment || (moving && (assignedIsPrimary || !moveAcknowledged)) || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || !assignment || (moving && !moveAcknowledged) || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
           {saving ? 'Confirming…' : 'Confirm period match'}
         </Button> : null}
         {isMember && suggestedPeriod ? <Button disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>

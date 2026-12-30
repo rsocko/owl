@@ -1755,7 +1755,14 @@ export default function DocumentSeriesDetail() {
                                 {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}
                                 <DocumentComparisonSignals document={sourceDocument} baseline={baseline} />
                                 <DocumentTags document={sourceDocument} tags={catalogTags} /></> : null}</div>
-                            <div className="series-document-actions">{documentActions(id, title)}</div>
+                            <div className="series-document-actions">
+                              {canReviewPeriod && sourceDocument && series.document_ids.includes(id) ? <Button size="sm"
+                                aria-label={`Move ${title} to another period`}
+                                onClick={() => setReviewDocument({ document: sourceDocument, period: { id: period.id, key: period.period_key } })}>
+                                Move period
+                              </Button> : null}
+                              {documentActions(id, title)}
+                            </div>
                           </article>;
                         })}
                         {period.pending_document_id != null ? <article className="series-period-evidence">
