@@ -1,0 +1,271 @@
+---
+title: "PDF Viewer"
+---
+
+# PDF Viewer
+
+*Status: Proposed. Nothing here is implemented.*
+
+Relates to [#714](https://github.com/rsocko/owl/issues/714) (synchronized
+scrolling), [#637](https://github.com/rsocko/owl/issues/637) (richer preview),
+[#535](https://github.com/rsocko/owl/issues/535) (document investigations),
+[#397](https://github.com/rsocko/owl/issues/397) (payment evidence) and
+[#853](https://github.com/rsocko/owl/issues/853) (page editing handoff).
+
+## Recommendation
+
+**Support both viewers behind one component.**
+
+- **Browser viewer stays the default** for plain reading. It is mature and adds
+  no JavaScript.
+- **OWL viewer (PDF.js) is opt-in**, and is offered wherever a feature needs
+  control of the page: synchronized comparison, search hits and AI evidence
+  highlights.
+- **Never override the user's choice silently.** If a browser-viewer user turns
+  on a feature that needs the OWL viewer, say so and switch that view only.
+- **Stream previews regardless of viewer.** This is independent work.
+- **Do not edit PDFs in OWL.** Hand off to Paperless.
+
+| Option | Assessment |
+|---|---|
+| Browser only (today) | No work, but OWL cannot read scroll position, draw highlights or drive search. Blocks #714. |
+| PDF.js only | One code path, but OWL would have to rebuild search, print, download and accessibility behavior that browsers provide. |
+| **Both** | Keeps today's experience and adds control where it matters. Costs a second path to test. |
+
+To keep that cost low, the two viewers share loading, error and source-recovery
+states, and the OWL viewer starts with a small toolbar.
+
+## Analysis of Paperless-ngx
+
+Reviewed at v3.6.3.
+
+Paperless does not have its own rendering engine. It has its own Angular viewer
+component around Mozilla's [PDF.js](https://github.com/mozilla/pdf.js)
+(`pdfjs-dist`). It replaced the `ng2-pdf-viewer` wrapper in
+[paperless-ngx#12043](https://github.com/paperless-ngx/paperless-ngx/pull/12043).
+A user setting switches the document page back to the browser viewer (an
+`<object>` element). PDF.js is the default there.
+
+### Browser viewer and PDF.js compared
+
+| Area | Browser viewer | PDF.js viewer |
+|---|---|---|
+| Control (page, zoom, search, overlays, scroll events) | Very limited; a few URL fragments such as `#page=` | Full |
+| Consistency | Varies (Chromium uses PDFium, Firefox uses PDF.js) | Same renderer everywhere it is supported |
+| Built-in features | Mature search, print, download, accessibility | Only what the app builds |
+| Mobile | Inline PDFs in an iframe are unreliable (Android Chrome does not render them; iOS Safari is limited) | Renders inline |
+| Maintenance | Updated with the browser | Ship and update the library, worker, CMaps, fonts and WASM decoders |
+| Security | Browser's responsibility | OWL must keep PDF.js current |
+| Performance | No extra bundle | Extra JavaScript; can render visible pages only |
+
+Neither is faster in every case. Canvas rendering costs memory per page
+(see the [PDF.js FAQ](https://github.com/mozilla/pdf.js/wiki/Frequently-Asked-Questions)),
+so large scanned documents need measurement. Paperless has had to fix missing
+CMaps, missing WASM assets, form value display and page/zoom loops, which is a
+fair sample of the maintenance cost.
+
+## PDF.js feature inventory
+
+"Possible" features are provided by the PDF.js library or demo viewer. Several
+still need OWL to build the controls.
+
+### Used by Paperless
+
+| Feature | How Paperless uses it | OWL |
+|---|---|---|
+| Rendering in a web worker | Continuous and single-page viewers | First release |
+| Zoom, fit modes, resize | Fit width, fit page, percentages | First release |
+| Page number and navigation | "Page N of M" | First release |
+| Rotation | View rotation; also in the PDF editor | First release |
+| Text layer (select and copy) | Enabled for selectable documents | First release |
+| Find and highlight all | Driven by the app's search query in the **hover preview**; the document page does not pass it | First release, on both |
+| Internal and external links | External links open in a new tab with `noopener noreferrer nofollow` | First release, same policy |
+| Filled form values | Annotation layer | First release |
+| Password-protected files | Password prompt | First release |
+| CMaps, ICC profiles, WASM decoders | Served as static assets (CJK text, JBIG2/JPEG 2000 scans) | First release |
+
+### Not used by Paperless (on the document page)
+
+| Feature | Possible use in OWL | Recommendation |
+|---|---|---|
+| Text coordinates (`getTextContent`) | Evidence anchors, comparison differences | **Add** with highlighting |
+| Custom overlay layers (page viewport coordinates) | Amount/date highlights, region boxes (#134) | **Add** with highlighting |
+| Page labels and document metadata | Show printed page numbers | Cheap; add if useful |
+| Outline / bookmarks | Jump within long policies and statements | Later |
+| Thumbnails | Page overview for long documents | Later; the demo viewer's sidebar is not part of the component library |
+| Embedded attachments | E-invoices that carry data files | Later, on demand |
+| Optional content layers | Rare in this corpus | Skip |
+| Scroll and spread modes, hand tool, presentation mode | Little value here | Skip |
+| Demo viewer application | A ready-made full UI | Skip; heavy and hard to style |
+| Annotation editor (highlight, text, ink, stamp, signature) and `saveDocument` | Writes changes into the PDF | Skip; see [Editing](#editing) |
+| XFA forms and embedded JavaScript | Active content | Keep disabled |
+
+Printing and downloading are not automatic with a custom viewer. Keep **Open
+preview**, which hands both back to the browser. Paperless hides its Print menu
+item on mobile and when the browser viewer is selected.
+
+## OWL today
+
+- `DocumentPreviewPane.tsx` downloads the whole PDF into a `Blob`, then shows it
+  in an iframe. Nothing appears until the download finishes.
+- `SideBySideViewerModal.tsx` and the expanded preview in `InboxWorkflow.tsx`
+  use their own iframes.
+- `GET /api/statements/documents/{id}/preview` buffers the whole file in OWL
+  before responding, and marks private documents `Cache-Control: public`.
+- There is no PDF library in the frontend.
+- OCR Quality already renders page images with word boxes
+  (`RegionOverlayViewer.tsx`), from a server-side download and parse.
+
+## Design
+
+### Component
+
+Introduce a `DocumentViewer` that owns loading, availability, source recovery
+and the toolbar actions, with two renderers:
+
+- `BrowserPdfRenderer`: the current iframe.
+- `PdfJsRenderer`: `pdfjs-dist` with its viewer components (`PDFViewer`,
+  `EventBus`, `PDFLinkService`, `PDFFindController`), loaded with a dynamic
+  import so browser-viewer users do not download it.
+
+Use `pdfjs-dist` directly, as Paperless now does, rather than a React wrapper.
+
+The renderer contract is small: go to page, set zoom, set search terms, set
+highlights, and report page and scroll position. The browser renderer supports
+only the initial page and zoom, and says so through a capability flag.
+
+Move the two direct iframes to the shared component.
+
+### Preference
+
+- **PDF viewer: Browser (default) | OWL viewer.**
+- Store it per browser (as the theme is), because the right choice depends on
+  the device.
+- A per-view toggle allows a temporary switch.
+- If PDF.js fails to load or render, fall back to the browser viewer and say so.
+- Consider suggesting the OWL viewer on mobile after testing.
+
+## Streaming and partial loading
+
+**Recommendation: stream wherever possible, and add partial loading only when
+the source supports it.** These are different things.
+
+| Step | What it gives | Feasible now |
+|---|---|---|
+| 1. Stream the preview through OWL instead of buffering it | Lower server memory, earlier first byte | Yes; `stream_document_download` is the pattern |
+| 2. Stop fetching a `Blob` in the frontend; give the viewer the URL | The viewer can start while bytes arrive | Yes |
+| 3. PDF.js renders visible pages only | Less CPU and canvas memory | Yes, with `PDFViewer` |
+| 4. HTTP Range requests | Fetch only the pages being read | **Not expected from Paperless** |
+
+Paperless serves previews with Django `FileResponse` (Django 5.2), which does
+not implement Range. A reverse proxy could change that, so verify against the
+running instance with `curl -H "Range: bytes=0-99"`. OWL cannot pass through a
+capability the source lacks, and must not advertise `Accept-Ranges` if so.
+
+Without Range, a viewer can show the first page early only if the file is
+linearized ("fast web view"). OCRmyPDF linearizes larger output by default, so
+many archive PDFs may already be; check a sample before relying on it.
+
+If measurement shows large documents are still slow:
+
+1. Propose Range support upstream in Paperless.
+2. Only then consider a short-lived OWL file cache that serves ranges. It adds
+   sensitive data at rest and needs expiry and invalidation rules.
+
+Implementation notes:
+
+- Check the upstream status before sending headers, so
+  `paperless_document_unavailable` still reaches the UI.
+- The browser iframe cannot report HTTP errors. Replace the `Blob` fetch with a
+  lightweight availability check that does not download the file.
+- Use `Cache-Control: private`, and review the thumbnail endpoint too.
+
+## Synchronized scrolling (#714)
+
+This open item is the clearest reason for the OWL viewer: the parent page cannot
+read or set scroll position inside the browser viewer.
+
+- Turning sync on uses the OWL viewer in both panes.
+- Sync by page number and position within the page, not raw pixels.
+- Handle different page counts and sizes: stop at the shorter document and let
+  the user unlink.
+- Remember the toggle.
+- Difference highlighting can follow, using text-layer coordinates. It is weak
+  for separate scans and pages without text, and no highlights must not be read
+  as "identical".
+
+#714 also mentions the existing page-image endpoint. PDF.js is preferred because
+it keeps text selection and search and does not need a server render per page.
+
+## Search benefits
+
+- Open a result on the first matching page with terms highlighted, as the
+  Paperless hover preview does.
+- Step through matches.
+- Show the same highlights in a hover or side preview.
+
+Limits: pass plain terms, not Paperless query syntax. PDF.js searches the PDF
+text layer, which can differ from the Paperless `content` used for search
+(edits, newer OCR, stemming, metadata-only hits). When nothing matches, say the
+text was not located on a page.
+
+## AI feature benefits
+
+| Feature | What the viewer adds |
+|---|---|
+| Document investigations (#535) | Click a cited excerpt to open its page and highlight it |
+| Payment evidence (#397) | Show where an amount, date or reference appears |
+| Covered-date and similar extractions | Highlight the quoted evidence text for review |
+| Comparison (#714, #757) | Show differences beside both documents |
+| Stored AI findings (#758) | A durable location to return to |
+| OCR review (#134, #135) | A shared page-coordinate model with region boxes |
+
+Rules:
+
+- Store an **anchor**, not only a page number: document ID, file checksum or
+  version, exact quote with some surrounding text, and optionally page and
+  normalized rectangles. Capture this as part of #758 early, even before the
+  viewer can use it.
+- Derive page references on the server from per-page text where possible. The
+  viewer displays them; it should not be their only source.
+- Highlight only what can be located. #535 already requires that page references
+  and highlights are shown only when reliably mapped.
+- A highlight shows where text is, not that a claim is correct.
+- The viewer does not decide what is sent to a model. Existing consent rules and
+  #757 still apply.
+
+## Editing
+
+OWL will not edit PDF pages. Paperless has a PDF editor (rotate, delete,
+reorder, split, new version or new documents), but it is a dialog with no direct
+link. OWL should link to the Paperless document page and handle stale or
+replaced documents afterwards. See
+[#853](https://github.com/rsocko/owl/issues/853).
+
+## Phases
+
+1. **Measure.** Check Range and linearization. Record time to first page and
+   memory for small, large, scanned, CJK and password-protected documents, on
+   desktop and mobile.
+2. **Stream** the preview and make caching private. Useful on its own.
+3. **Shared component** with the preference and a basic OWL viewer. Browser
+   remains the default.
+4. **Synchronized comparison** (#714).
+5. **Search and evidence highlights**, with stored anchors.
+
+## Validation
+
+- Both renderers show the same loading, unavailable and recovery states.
+- Browser-viewer users do not download PDF.js.
+- The PDF.js worker and assets load from the built app and container, with
+  correct MIME types.
+- Selection, find, zoom, keyboard use and screen reader behavior are checked in
+  the OWL viewer.
+- Sync scroll covers unequal page counts and page sizes without feedback loops.
+- External links, XFA and embedded scripting follow the policy above.
+
+## Open questions
+
+- Should mobile default to the OWL viewer?
+- Is a per-browser preference enough, or is a server setting wanted?
+- Should OCR Quality later move from page images to the shared viewer?
