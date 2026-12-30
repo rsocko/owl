@@ -221,6 +221,61 @@ describe('Correspondent settings', () => {
     expect(mocks.createTag).not.toHaveBeenCalled();
   });
 
+  it('shows the parent on the linked category pill and finds children by parent in the picker', async () => {
+    mocks.categoryTags.mockResolvedValue({
+      tag_ids: [2],
+      tags: [{ id: 1, name: 'Financial', color: '#336699' }, { id: 2, name: 'Credit Card', parent: 1, color: '#80cc44' }],
+      available: true,
+    });
+    const { container } = renderSettings({ ...source, category: 'Credit Card', category_tag_id: 2 });
+    await edit();
+    const pill = screen.getByText('Linked Paperless tag:').querySelector('.tag-pill');
+    expect(pill).toHaveClass('tag-pill--md');
+    expect(pill?.querySelector('.tag-pill-parent')).toHaveTextContent('Financial');
+    expect(pill?.querySelector('.tag-pill-parent')).toHaveStyle({ backgroundColor: '#336699' });
+    expect(container.querySelector('datalist')).toBeNull();
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Paperless category tag' }), { target: { value: 'Financial' } });
+    const child = screen.getByRole('option', { name: /Credit Card\s*Financial/ });
+    expect(screen.queryByRole('option', { name: /^Financial$/ })).not.toBeInTheDocument();
+    fireEvent.click(child);
+    fireEvent.change(screen.getByLabelText('Website'), { target: { value: 'https://example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Credit Card', category_tag_id: 2,
+    })));
+  });
+
+  it('links the selected tag by ID even when names are ambiguous', async () => {
+    mocks.categoryTags.mockResolvedValue({
+      tag_ids: [],
+      tags: [{ id: 1, name: 'Financial' }, { id: 2, name: 'Medical', parent: 1 }, { id: 3, name: 'Medical' }],
+      available: true,
+    });
+    renderSettings();
+    await edit();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Paperless category tag' }), { target: { value: 'Financial' } });
+    fireEvent.click(screen.getByRole('option', { name: /Medical\s*Financial/ }));
+    expect(screen.getByLabelText('Category')).toHaveValue('Medical');
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Medical', category_tag_id: 2,
+    })));
+  });
+
+  it('clears the linked tag without removing the local category', async () => {
+    renderSettings({ ...source, category: 'Medical', category_tag_id: 2 });
+    await edit();
+    fireEvent.focus(screen.getByRole('combobox', { name: 'Paperless category tag' }));
+    fireEvent.click(screen.getByRole('option', { name: 'No linked tag' }));
+    expect(screen.getByLabelText('Category')).toHaveValue('Medical');
+    expect(screen.queryByText('Linked Paperless tag:')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({
+      category: 'Medical', category_tag_id: null,
+    })));
+  });
+
   it('saves a new category locally and removes its previous tag link by default', async () => {
     renderSettings({ ...source, category: 'Medical', category_tag_id: 2 });
     await edit();
