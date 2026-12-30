@@ -15,7 +15,7 @@ function ImportHistory() {
   const [search, setSearch] = useState('');
   const [kind, setKind] = useState('');
   const [source, setSource] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState('pending');
   const [sort, setSort] = useState('recent');
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
