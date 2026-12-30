@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL · Paperless imports — UX proposal</title>
+  <style>
+    /* Copied from frontend/src/styles/theme.css so the file renders on its own. */
+    :root {
+      --bg: #f3f5f9; --card: #ffffff; --surface-hover: #f3f5f9; --border: #cbd2de;
+      --text: #18263c; --text-muted: #526179; --accent: #1f5fa9;
+      --action-fill: #1f5fa9; --action-fill-hover: #174d89;
+      --success: #14804d; --warning: #d67600; --danger: #cb3b37; --selected-bg: #eaf2fe;
+      --success-bg: rgba(20, 128, 77, 0.1); --warning-bg: rgba(214, 118, 0, 0.15);
+      --danger-bg: rgba(203, 59, 55, 0.1); --muted-bg: rgba(82, 97, 121, 0.12);
+      --radius: 10px; --radius-sm: 6px; --topnav-height: 52px;
+      --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    [data-theme="dark"] {
+      --bg: #111827; --card: #1c2738; --surface-hover: #263347; --border: #46546a;
+      --text: #eef3fb; --text-muted: #b2c0d3; --accent: #a4c7ff;
+      --action-fill: #2866a8; --action-fill-hover: #20568f;
+      --success: #3dd68c; --warning: #f5a623; --danger: #f67471; --selected-bg: #263b58;
+      --success-bg: rgba(61, 214, 140, 0.15); --warning-bg: rgba(245, 166, 35, 0.15);
+      --danger-bg: rgba(246, 116, 113, 0.15); --muted-bg: rgba(178, 192, 211, 0.15);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--font-sans); background: var(--bg); color: var(--text); font-size: 14px; line-height: 1.5; }
+    button, input, select { font-family: inherit; color: inherit; }
+    ::selection { background: var(--action-fill); color: #fff; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 20px; line-height: 1.3; }
+    h2 { font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+    h3 { font-size: 14px; }
+    .muted { color: var(--text-muted); }
+    .num { font-variant-numeric: tabular-nums; }
+
+    .nav { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: var(--topnav-height); padding: 6px 16px; background: var(--card); border-bottom: 1px solid var(--border); }
+    .brand { font-weight: 700; margin-right: 16px; }
+    .nav button, .tab { border: 0; background: none; padding: 7px 10px; border-radius: var(--radius-sm); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+    .nav button:hover, button.tab:hover { background: var(--surface-hover); }
+    .nav [aria-current="page"], .tab[aria-pressed="true"] { background: var(--selected-bg); font-weight: 600; }
+    .nav .static { padding: 7px 10px; color: var(--text-muted); }
+    .nav .end { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .note { padding: 8px 16px; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 14px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); cursor: pointer; font-weight: 500; }
+    .btn:hover:not(:disabled) { background: var(--surface-hover); }
+    .btn.primary { background: var(--action-fill); border-color: var(--action-fill); color: #fff; }
+    .btn.primary:hover:not(:disabled) { background: var(--action-fill-hover); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    select, input[type="search"] { padding: 8px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--muted-bg); }
+    .badge svg.i { width: 12px; height: 12px; }
+    .badge.danger { background: var(--danger-bg); }
+    .badge.danger svg { color: var(--danger); }
+    .badge.warning { background: var(--warning-bg); }
+    .badge.warning svg { color: var(--warning); }
+    .badge.success { background: var(--success-bg); }
+    .badge.success svg { color: var(--success); }
+
+    .review { display: grid; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); min-height: calc(100vh - 96px); }
+    .queue { border-right: 1px solid var(--border); background: var(--card); }
+    .queue header { padding: 14px 16px; border-bottom: 1px solid var(--border); display: grid; gap: 8px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 4px; }
+    .row { display: grid; gap: 4px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: none; padding: 12px 16px; cursor: pointer; }
+    .row:hover { background: var(--surface-hover); }
+    .row[aria-current="true"] { background: var(--selected-bg); }
+    .row strong { overflow-wrap: anywhere; }
+    .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+
+    .detail { padding: 24px; display: grid; gap: 20px; align-content: start; max-width: 860px; }
+    .callout { display: flex; gap: 10px; padding: 12px 14px; border-radius: var(--radius); background: var(--muted-bg); }
+    .callout.danger { background: var(--danger-bg); }
+    .callout.warning { background: var(--warning-bg); }
+    .callout svg { margin-top: 3px; }
+    .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: grid; gap: 10px; align-content: start; }
+    dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
+    dt { color: var(--text-muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    ul.attempts { margin: 8px 0 0; padding: 0; list-style: none; }
+    ul.attempts li { padding: 8px 0; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+
+    .page { padding: 24px; display: grid; gap: 16px; max-width: 1200px; margin: 0 auto; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .toolbar .end { margin-left: auto; }
+    .table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
+    table { width: 100%; border-collapse: collapse; min-width: 820px; }
+    th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 12px; color: var(--text-muted); }
+    tbody tr:last-child td { border-bottom: 0; }
+
+    .empty { padding: 32px 0; display: grid; gap: 6px; }
+    .file-link { border: 0; background: none; padding: 0; cursor: pointer; font-weight: 600; color: var(--accent); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+    #import-detail { padding: 0; }
+    #import-detail > .btn { justify-self: start; }
+    summary { cursor: pointer; }
+    pre { margin: 8px 0 0; padding: 12px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+    #stale { margin: 12px 16px 0; }
+    .toast { position: fixed; right: 16px; bottom: 16px; max-width: 360px; padding: 12px 16px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
+    [hidden] { display: none !important; }
+
+    @media (max-width: 760px) {
+      .review { grid-template-columns: minmax(0, 1fr); }
+      .queue { border-right: 0; border-bottom: 1px solid var(--border); }
+      .compare { grid-template-columns: minmax(0, 1fr); }
+      .detail, .page { padding: 16px; }
+      .page { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav" aria-label="Primary">
+    <span class="brand">OWL</span>
+    <span class="static">Overview</span><span class="static">Inbox</span><span class="static">Actions</span>
+    <button data-view="review">Needs Review <span class="badge num" id="nav-count"></span></button>
+    <button data-view="imports">Browse <span aria-hidden="true">/</span> Imports</button>
+    <span class="end">
+      <label class="muted" for="state">Preview state</label>
+      <select id="state"><option value="normal">Normal</option><option value="stale">Paperless unreachable</option><option value="empty">Nothing to review</option></select>
+      <button class="btn" id="theme">Toggle theme</button>
+    </span>
+  </nav>
+  <p class="note">Interactive proposal with fictitious data. Nothing here is implemented or connected to Paperless.</p>
+  <div class="callout warning" id="stale" role="alert" hidden></div>
+
+  <main>
+    <section class="review" id="view-review" aria-label="Needs Review">
+      <div class="queue">
+        <header>
+          <div><h1>Needs Review</h1><p class="muted num" id="queue-count"></p></div>
+          <div class="filters" role="group" aria-label="Review type">
+            <span class="tab muted">Actions</span><span class="tab muted">OCR</span><span class="tab muted">Duplicates</span>
+            <button class="tab" aria-pressed="true">Imports</button>
+          </div>
+          <button class="btn" id="bulk"></button>
+        </header>
+        <div id="queue"></div>
+      </div>
+      <article class="detail" id="detail"></article>
+    </section>
+
+    <section class="page" id="view-imports" hidden>
+      <article class="detail" id="import-detail" hidden></article>
+      <div class="list-part">
+        <h1>Imports</h1>
+        <p class="muted">Every Paperless file import that did not become a new document, including ones already cleared.</p>
+      </div>
+      <div class="toolbar list-part">
+        <input type="search" id="search" aria-label="Search imports" placeholder="Find a file or document">
+        <select id="kind" aria-label="What happened"><option value="">All outcomes</option><option value="trashed">Matches a trashed document</option><option value="failed">Import failed</option><option value="duplicate">Duplicate</option><option value="cancelled">Cancelled</option></select>
+        <select id="source" aria-label="Source"><option value="">All sources</option><option>Email</option><option>Consume folder</option><option>Web upload</option></select>
+        <select id="filter" aria-label="Status"><option value="">All statuses</option><option value="open">Needs review</option><option value="later">Review later</option><option value="done">Resolved</option></select>
+        <span class="muted end">Last synced 2 minutes ago</span>
+      </div>
+      <div class="table-wrap list-part">
+        <table>
+          <thead><tr><th>Incoming file</th><th>What happened</th><th>Matched document</th><th>Source</th><th>Last attempt</th><th>In OWL</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script>
+    const paths = {
+      trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/>',
+      copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V4h11v1"/>',
+      alert: '<path d="M12 3 2 20h20L12 3zM12 10v4M12 17v.5"/>',
+      check: '<path d="M4 12l5 5L20 6"/>',
+      ban: '<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>'
+    };
+    const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${paths[name]}</svg>`;
+    const kinds = {
+      trashed: { label: 'Matches a trashed document', tone: 'danger', icon: 'trash' },
+      failed: { label: 'Import failed', tone: 'danger', icon: 'alert' },
+      duplicate: { label: 'Duplicate', tone: 'warning', icon: 'copy' },
+      cancelled: { label: 'Cancelled', tone: '', icon: 'ban' }
+    };
+    const items = [
+      { id: 1, kind: 'trashed', file: 'water-bill-march.pdf', doc: 'City Water bill, March', docId: 1042, source: 'Email', attempts: ['Today, 9:14 AM'], status: 'open' },
+      { id: 2, kind: 'failed', file: 'scan_0007.pdf', doc: '', source: 'Consume folder', attempts: ['Today, 8:02 AM'], status: 'open', error: 'The file is damaged and could not be read.' },
+      { id: 3, kind: 'duplicate', file: 'shipping-label.pdf', doc: 'Return shipping label', docId: 1188, source: 'Email', attempts: ['Yesterday, 4:40 PM', 'Yesterday, 4:12 PM', 'Mar 9, 11:30 AM'], status: 'open' },
+      { id: 4, kind: 'duplicate', file: 'instruction-sheet.pdf', doc: 'Appliance instruction sheet', docId: 1190, source: 'Email', attempts: ['Mar 9, 2:05 PM', 'Mar 8, 2:01 PM'], status: 'open', cleared: true },
+      { id: 5, kind: 'cancelled', file: 'tax-packet.pdf', doc: '', source: 'Web upload', attempts: ['Mar 2, 10:00 AM'], status: 'done', resolution: 'Dismissed', cleared: true },
+      { id: 6, kind: 'duplicate', file: 'bank-letter.pdf', doc: 'Bank account letter', docId: 1101, source: 'Consume folder', attempts: ['Feb 27, 3:20 PM'], status: 'done', resolution: 'Dismissed', cleared: true }
+    ];
+    const $ = id => document.getElementById(id);
+    let selected = 1, view = 'review', opened = null, timer;
+
+    const badge = kind => `<span class="badge ${kinds[kind].tone}">${icon(kinds[kind].icon)}${kinds[kind].label}</span>`;
+    const open = () => $('state').value === 'empty' ? [] : items.filter(i => i.status === 'open');
+
+    function toast(text) {
+      $('toast').textContent = text;
+      $('toast').hidden = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => $('toast').hidden = true, 4000);
+    }
+
+    function resolve(list, resolution) {
+      list.forEach(i => { i.status = 'done'; i.resolution = resolution; });
+      toast(resolution === 'Restored'
+        ? 'Restored from Trash. The import notice is cleared in Paperless.'
+        : `Dismissed ${list.length} in OWL and Paperless.`);
+      render();
+    }
+
+    function record(item) {
+      const duplicate = item.kind === 'duplicate' || item.kind === 'trashed';
+      return {
+        task_id: `00000000-0000-4000-8000-00000000000${item.id}`,
+        status: item.kind === 'cancelled' ? 'revoked' : 'failure',
+        date_created: item.attempts[0],
+        trigger_source: item.source,
+        acknowledged: Boolean(item.cleared),
+        input_data: { filename: item.file, mime_type: 'application/pdf' },
+        result_data: duplicate ? { duplicate_of: item.docId, duplicate_in_trash: item.kind === 'trashed' }
+          : item.error ? { error_message: item.error } : null
+      };
+    }
+
+    function reported(item) {
+      const r = record(item);
+      const said = r.result_data?.duplicate_of
+        ? `Duplicate of document #${item.docId} (“${item.doc}”).${r.result_data.duplicate_in_trash ? ' That document was in Trash when this file arrived.' : ''}`
+        : item.error || 'The import was cancelled before it finished. No message was recorded.';
+      return `<div class="panel"><h3>What Paperless reported${item.attempts.length > 1 ? ' (latest attempt)' : ''}</h3><p>${said}</p><dl>
+          <dt>Task ID</dt><dd class="num">${r.task_id}</dd><dt>Received</dt><dd class="num">${r.date_created}</dd>
+          <dt>Source</dt><dd>${r.trigger_source}</dd><dt>File type</dt><dd>${r.input_data.mime_type}</dd>
+          <dt>Cleared in Paperless</dt><dd>${r.acknowledged ? 'Yes' : 'No'}</dd></dl>
+          <details><summary>Full task record</summary><pre>${JSON.stringify(r, null, 2)}</pre></details></div>`;
+    }
+
+    function detail(item) {
+      if (!item) return '<div class="empty"><h2>No imports to review</h2><p class="muted">New duplicates and failed imports from Paperless appear here. Past ones stay under Browse / Imports.</p></div>';
+      const off = $('state').value === 'stale' ? 'disabled' : '';
+      const [tone, mark, message] = {
+        trashed: ['danger', 'trash', '<strong>You deleted this document, and the same file has arrived again.</strong> Restore it if you want it back. Paperless removes it from Trash in about 22 days (assumes the 30-day default).'],
+        duplicate: ['warning', 'copy', '<strong>Paperless already has this exact file.</strong> The incoming copy was not added.'],
+        failed: ['danger', 'alert', `<strong>Paperless could not import this file.</strong> ${item.error} Fix or re-scan it, then upload it again.`],
+        cancelled: ['', 'ban', '<strong>This import was cancelled.</strong> Upload the file again if you still want it.']
+      }[item.kind];
+      const done = item.status === 'done', restored = item.resolution === 'Restored';
+      const matched = item.doc ? `<div class="panel"><h3>Matched document</h3><dl>
+          <dt>Title</dt><dd>${item.doc}</dd><dt>ID</dt><dd class="num">#${item.docId}</dd>
+          <dt>State</dt><dd>          ${item.kind === 'trashed' && !restored ? 'In Trash since Mar 3' : 'In your library'}</dd></dl></div>` : '';
+                const primary = item.kind === 'trashed' && !restored
+        ? `<button class="btn primary" data-act="restore" ${off}>Restore document</button><button class="btn" data-act="trash" ${off}>View in Paperless Trash</button>`
+        : item.doc ? '<button class="btn primary" data-act="view">Open document</button>' : '';
+      const secondary = done
+        ? '<button class="btn" data-act="reopen">Reopen in OWL</button>'
+        : `<button class="btn" data-act="dismiss" ${off}>Dismiss</button><button class="btn" data-act="later">Review later</button>`;
+      return `<div class="meta">${badge(item.kind)}</div>
+        <h2>${item.file}</h2>
+        ${done ? `<p><span class="badge success">${icon('check')}${item.resolution}</span></p>` : `<div class="callout ${tone}">${icon(mark)}<p>${message}</p></div>`}
+        ${item.cleared && !done ? '<p class="muted">Already cleared in Paperless. It stays here until you dismiss it in OWL.</p>' : ''}
+        <div class="actions">${primary}${secondary}</div>
+        <div class="compare"><div class="panel"><h3>Incoming file</h3><dl>
+          <dt>Name</dt><dd>${item.file}</dd><dt>Source</dt><dd>${item.source}</dd><dt>Attempts</dt><dd class="num">${item.attempts.length}</dd></dl></div>${matched}</div>
+        <div><h3>Attempts</h3><ul class="attempts">${item.attempts.map(a => `<li><span class="num">${a}</span><span class="muted">${item.source}</span></li>`).join('')}</ul></div>
+        ${reported(item)}`;
+    }
+
+    function render() {
+      const state = $('state').value, list = open();
+      $('stale').hidden = state !== 'stale';
+      $('stale').innerHTML = `${icon('alert')}<p><strong>Paperless is unreachable.</strong> Showing imports synced at 9:20 AM. Restore and Dismiss are off until the connection returns.</p>`;
+      if (!list.some(i => i.id === selected)) selected = list[0]?.id;
+      $('nav-count').textContent = list.length;
+      $('queue-count').textContent = `${list.length} pending import${list.length === 1 ? '' : 's'}`;
+      $('queue').innerHTML = list.map(i => `<button class="row" data-id="${i.id}" aria-current="${i.id === selected}">
+          <strong>${i.file}</strong>
+          <span class="muted">${i.doc || i.error || ''}</span>
+          <span class="meta">${badge(i.kind)}<span class="muted num">${i.attempts.length > 1 ? i.attempts.length + ' attempts · ' : ''}${i.attempts[0]}</span></span>
+        </button>`).join('');
+      const dupes = list.filter(i => i.kind === 'duplicate');
+      $('bulk').hidden = !dupes.length;
+      $('bulk').disabled = state === 'stale';
+      $('bulk').textContent = `Dismiss ${dupes.length} routine duplicate${dupes.length > 1 ? 's' : ''}`;
+      $('detail').innerHTML = detail(list.find(i => i.id === selected));
+
+      const q = $('search').value.toLowerCase(), f = $('filter').value,       k = $('kind').value, s = $('source').value;
+            const rows = items.filter(i => (!f || i.status === f) && (!k || i.kind === k) && (!s || i.source === s) &&  (i.file + i.doc).toLowerCase().includes(q));
+      $('rows').innerHTML = rows.length ? rows.map(i => `<tr>
+          <td><button class="file-link" data-open="${i.id}">${i.file}</button></td><td>${badge(i.kind)}</td>
+          <td>${i.doc ? `${i.doc} <span class="muted num">#${i.docId}</span>` : '<span class="muted">None</span>'}</td>
+          <td>${i.source}</td>
+          <td class="num">${i.attempts[0]}${i.attempts.length > 1 ? `<br><span class="muted">${i.attempts.length} attempts</span>` : ''}</td>
+          <td>${i.status === 'done' ? `<span class="badge success">${icon('check')}${i.resolution}</span>` : `<button class="btn" data-review="${i.id}">${i.status === 'later' ? 'Review now' : 'Review'}</button>`}</td>
+        </tr>`).join('') : '<tr><td colspan="6" class="muted">No imports match. Clear the search or set the filters back to All.</td></tr>';
+
+      const drill = items.find(i => i.id === opened);
+      $('import-detail').hidden = !drill;
+      $('import-detail').innerHTML = drill ? `<button class="btn" data-back>Back to imports</button>${detail(drill)}` : '';
+      // Only one detail pane may hold action buttons at a time.
+      if (view === 'imports') $('detail').innerHTML = '';
+      document.querySelectorAll('.list-part').forEach(el => el.hidden = Boolean(drill));
+
+      $('view-review').hidden = view !== 'review';
+      $('view-imports').hidden = view !== 'imports';
+      document.querySelectorAll('.nav [data-view]').forEach(b => {
+        if (b.dataset.view === view) b.setAttribute('aria-current', 'page');
+        else b.removeAttribute('aria-current');
+      });
+    }
+
+    document.addEventListener('click', event => {
+      const b = event.target.closest('button');
+      if (!b) return;
+      const item = items.find(i => i.id === (view === 'imports' ? opened : selected));
+      if (b.id === 'theme') {
+        const root = document.documentElement;
+        root.dataset.theme = root.dataset.theme === 'dark' ? '' : 'dark';
+        return;
+      }
+      if (b.dataset.act === 'view') return toast('Opens the document. The review item stays until you dismiss it.');
+      if (b.dataset.act === 'trash') return toast('Opens Trash in Paperless. The review item stays.');
+      if (b.dataset.act === 'restore') return resolve([item], 'Restored');
+      if (b.dataset.act === 'dismiss') return resolve([item], 'Dismissed');
+      if (b.id === 'bulk') return resolve(open().filter(i => i.kind === 'duplicate'), 'Dismissed');
+      if (b.dataset.act === 'later') item.status = 'later';
+      else if (b.dataset.act === 'reopen') { item.status = 'open'; item.resolution = ''; }
+      else if (b.dataset.open) opened = Number(b.dataset.open);
+      else if (b.hasAttribute('data-back')) opened = null;
+      else if (b.dataset.view) { view = b.dataset.view; opened = null; history.replaceState(null, '', '#' + view); }
+      else if (b.dataset.id) selected = Number(b.dataset.id);
+      else if (b.dataset.review) {
+        selected = Number(b.dataset.review);
+        items.find(i => i.id === selected).status = 'open';
+        view = 'review';
+      }
+      else return;
+      render();
+    });
+    $('state').addEventListener('change', render);
+    $('search').addEventListener('input', render);
+    $('filter').addEventListener('change', render);
+    $('kind').addEventListener('change', render);
+    $('source').addEventListener('change', render);
+    const [, hashView, hashId] = location.hash.match(/^#(imports)(?:\/(\d+))?$/) || [];
+    if (hashView) { view = 'imports'; opened = Number(hashId) || null; }
+    render();
+  </script>
+</body>
+</html>

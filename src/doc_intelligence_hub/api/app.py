@@ -37,6 +37,7 @@ from doc_intelligence_hub.api.routers import (
     duplicates,
     eob,
     extraction,
+    imports,
     insights,
     intake_review,
     investigations,
@@ -353,6 +354,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         logger.info("Document Intelligence Hub started successfully.")
 
         projection_task = asyncio.create_task(series_tag_projection.projection_worker(app))
+        imports_task = asyncio.create_task(imports.sync_worker(app))
         yield
 
         # --- Shutdown ---
@@ -360,6 +362,9 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         projection_task.cancel()
         with suppress(asyncio.CancelledError):
             await projection_task
+        imports_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await imports_task
         scheduler.shutdown()
 
     app = FastAPI(
@@ -495,6 +500,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     app.include_router(stats.router)
     app.include_router(mc_connector.router)
     app.include_router(triage.router)
+    app.include_router(imports.router)
     app.include_router(dashboard.router)
     app.include_router(duplicates.router)
     app.include_router(relationships.router)

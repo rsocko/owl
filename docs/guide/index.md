@@ -86,6 +86,7 @@ graph LR
 
 - Docker & Docker Compose
 - A running Paperless-ngx instance with API access
+- Paperless-ngx 3.0 or later for Imports and Paperless task attention (API v10)
 - LLM access (Bifrost gateway or direct OpenAI-compatible endpoint)
 
 ### Environment Variables

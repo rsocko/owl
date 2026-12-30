@@ -58,6 +58,32 @@ class TriageQueueItem(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
+class PaperlessImportTask(Base):
+    __tablename__ = "paperless_import_tasks"
+
+    deployment = Column(String, primary_key=True)
+    task_id = Column(Integer, primary_key=True)
+    item_id = Column(String, nullable=False, index=True)
+    record_json = Column(Text, nullable=False)
+
+
+class PaperlessImportSync(Base):
+    __tablename__ = "paperless_import_sync"
+
+    deployment = Column(String, primary_key=True)
+    last_synced_at = Column(DateTime, nullable=True)
+    available = Column(Integer, nullable=False, default=0)
+
+
+class PaperlessImportEvent(Base):
+    __tablename__ = "paperless_import_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+
+
 class DocumentDuplicate(Base):
     """A detected pair of potentially duplicate documents."""
 
@@ -377,7 +403,7 @@ def _migrate_missing_columns(engine):
 
 def _naming_deployment_filter(deployment: str | None):
     if deployment is None:
-        return TriageQueueItem.item_type != "naming_review"
+        return TriageQueueItem.item_type.notin_(("naming_review", "paperless_import"))
     stored = case(
         (
             func.json_valid(TriageQueueItem.metadata_json),
@@ -385,7 +411,33 @@ def _naming_deployment_filter(deployment: str | None):
         ),
         else_=None,
     )
-    return (TriageQueueItem.item_type != "naming_review") | (stored == deployment)
+    return TriageQueueItem.item_type.notin_(("naming_review", "paperless_import")) | (
+        stored == deployment
+    )
+
+
+def reflag_expired_paperless_imports() -> int:
+    """Return expired Paperless reviews to the queue, even when Paperless is offline."""
+    session = get_session()
+    try:
+        items = (
+            session.query(TriageQueueItem)
+            .filter(
+                TriageQueueItem.item_type == "paperless_import",
+                TriageQueueItem.status == "deferred",
+                TriageQueueItem.deferred_until <= datetime.now(UTC).replace(tzinfo=None),
+            )
+            .all()
+        )
+        for item in items:
+            item.status = "pending"
+            item.deferred_until = None
+            session.add(PaperlessImportEvent(item_id=item.id, action="review_due"))
+        if items:
+            session.commit()
+        return len(items)
+    finally:
+        session.close()
 
 
 def list_queue_items(
@@ -401,6 +453,7 @@ def list_queue_items(
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> list[dict[str, Any]]:
     """List triage queue items with optional filters."""
+    reflag_expired_paperless_imports()
     session = get_session()
     try:
         query = session.query(TriageQueueItem)
@@ -636,6 +689,7 @@ def dismiss_queue_item(item_id: str) -> dict[str, Any] | None:
 
 def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict[str, Any]:
     """Get counts of queue items by type and status."""
+    reflag_expired_paperless_imports()
     session = get_session()
     try:
         query = session.query(
@@ -679,6 +733,7 @@ def count_queue_items(
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> int:
     """Count queue items matching one exact OWL-native view contract."""
+    reflag_expired_paperless_imports()
     session = get_session()
     try:
         query = session.query(func.count(TriageQueueItem.id)).filter(
