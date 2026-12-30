@@ -20,7 +20,7 @@ imports as tasks, but its Tasks page is easy to lose them in:
 - **Needs Review**, type **Imports** (`paperless_import`): all visible Paperless
   tasks with `failure` or `revoked` status, including non-import tasks.
 - **Browse > Imports** (`/imports`): full history, including resolved items,
-  searchable and filterable by what happened, source and OWL status.
+  searchable and filterable by what happened, source and Paperless status.
 
 Product decision: raise every needs-attention task, not only the risky ones. To
 keep routine duplicates from crowding the queue, items are grouped, filterable
@@ -37,9 +37,8 @@ Needs Review detail shows the same information.
 - For duplicates, Paperless 3.6.3 stores only `duplicate_of` and
   `duplicate_in_trash`, so OWL writes the sentence and looks up the matched
   document's title. Failures show `error_message` in full.
-- Resolved items drop Dismiss and Review later. Open document or Restore remain
-  where they still apply. "Reopen in OWL" returns the item to Needs Review; it
-  does not un-acknowledge the task in Paperless (no API found for that).
+- Cleared items drop Dismiss. Open document or Restore remain where they still
+  apply. Paperless does not expose a way to reopen an acknowledged task.
 - Acknowledging only hides a task in the Paperless UI; the API still returns it.
 
 ## Rules
@@ -49,15 +48,15 @@ Needs Review detail shows the same information.
 | Grouping | Open duplicate attempts for one matched document are one item. Failures and cancellations are one item per task. |
 | Order | Trashed matches first, then failures, then duplicates. |
 | Viewing | Opening a document never dismisses anything. |
-| Dismiss | Resolves in OWL and acknowledges every grouped task in Paperless. If Paperless rejects it, the item stays open with the error. |
-| Cleared in Paperless | The item stays open, labelled "Already cleared in Paperless". |
-| Restore | Manual only. On success, resolve and acknowledge. |
+| Dismiss | Acknowledges remaining grouped tasks in Paperless. If Paperless rejects it, the item stays open with the error. |
+| Cleared in Paperless | Synchronization removes the item from Needs Review when all grouped tasks are acknowledged. |
+| Restore | Manual only. Restore the document and acknowledge any remaining grouped tasks. |
 | Restored elsewhere | Re-label as a routine duplicate of a live document. |
 | Not found or inaccessible | Item stays open, Restore is removed, and OWL does not infer permanent deletion. |
 | New attempt after resolution | Creates a new open item. |
 | Newly observed task | Only unacknowledged tasks enter Needs Review. Already acknowledged tasks go to history. |
-| Review later | Returns to pending after seven days by default, even if Paperless is unavailable. |
 | Paperless unreachable | Show last synced data with its time; disable Restore and Dismiss. |
+| Task no longer returned | Show last known status; block actions requiring acknowledgement until all tasks are visible again. |
 
 Trash state is refreshed during sync and again before restore. The task's
 `duplicate_in_trash` value is a snapshot from consume time. Sync runs on startup

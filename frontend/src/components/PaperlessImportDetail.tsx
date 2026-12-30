@@ -35,18 +35,17 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
     return () => { active = false; };
   }, [id, revision]);
 
-  const act = useCallback(async (action: 'dismiss' | 'restore' | 'reopen' | 'defer') => {
+  const act = useCallback(async (action: 'dismiss' | 'restore') => {
     setBusy(true);
     setError('');
     try {
-      if (action === 'defer') await endpoints.triage.defer(id);
-      else await endpoints.imports[action](id);
+      await endpoints.imports[action](id);
       onChanged?.();
       setRevision((value) => value + 1);
     } catch (reason) {
       setError(action === 'restore' && restoreWasConfirmed(reason)
         ? `The document was restored, but acknowledgment could not be confirmed: ${message(reason)}. Refresh status before trying again.`
-        : `${action === 'restore' ? 'Restore' : action === 'dismiss' ? 'Dismissal' : action === 'defer' ? 'Review later' : 'Reopen'} could not be confirmed: ${message(reason)}. Refresh status before trying again.`);
+        : `${action === 'restore' ? 'Restore' : 'Dismissal'} could not be confirmed: ${message(reason)}. Refresh status before trying again.`);
       setUncertain(true);
     } finally {
       setBusy(false);
@@ -71,9 +70,10 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
   if (!item) return <div className="import-detail">{error ? <div role="alert">{error} <Button onClick={() => setRevision((value) => value + 1)}>Retry</Button></div> : <p role="status">Loading import details…</p>}</div>;
   const tasks = sortedImportTasks(item);
   const latest = tasks[0];
-  const open = item.status === 'open';
+  const open = !item.paperless_acknowledged;
   const blocked = busy || uncertain;
   const remoteBlocked = blocked || !item.available;
+  const taskActionBlocked = remoteBlocked || Boolean(item.unavailable_task_count);
   const eligible = trashEligibility(item);
   const isFile = latest?.task_type === 'consume_file' || Boolean(latest?.input_data?.filename);
 
@@ -81,8 +81,9 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
     <div><Badge tone={item.document_state === 'trash' || item.kind === 'failure' ? 'danger' : 'warning'}>{importOutcome(item)}</Badge></div>
     <h2>{importFilename(latest)}</h2>
     <p><Badge tone={open ? 'info' : 'success'}>{importStatus(item)}</Badge></p>
-    {item.owl_status === 'deferred' && item.deferred_until ? <p className="imports-muted">Returns to Needs Review after {importDate(item.deferred_until)}.</p> : null}
+    <p className="imports-muted">Paperless last checked {importDate(item.last_synced_at)}.</p>
     {!item.available ? <div className="import-warning" role="status">Paperless is unavailable. Showing the last synced details from {importDate(item.last_synced_at)}. Restore and dismiss are unavailable until a successful sync.</div> : null}
+    {item.available && item.unavailable_task_count ? <div className="import-warning" role="status">Paperless no longer returned {item.unavailable_task_count === 1 ? 'one task' : `${item.unavailable_task_count} tasks`} in this item. Its last known status is shown; the task may have been removed or become inaccessible. Check Paperless permissions or task history{open ? ' before dismissing or restoring' : ''}.</div> : null}
     {error ? <div className="import-error" role="alert">{error}</div> : null}
     {item.kind === 'duplicate' ? <div className={`import-callout ${item.document_state === 'trash' ? 'danger' : ''}`}>
       {item.document_state === 'trash' ? 'The matching document is in Paperless Trash. Restore it if you want it back.'
@@ -90,18 +91,13 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
             : 'Paperless already has this file. The incoming copy was not added.'}
       {item.document_state === 'trash' ? <p>{eligible ? `Eligible for automatic removal after ${importDate(eligible)}, based on Paperless's ${item.trash_delay}-day retention setting.` : 'Automatic removal timing is unavailable.'} Paperless can also empty Trash earlier.</p> : null}
     </div> : null}
-    {open && item.paperless_acknowledged ? <p className="imports-muted">Already cleared in Paperless. This item remains in OWL until you dismiss it.</p> : null}
+    {!open ? <p className="imports-muted">Paperless last reported this notice was cleared. Opening the document from a Paperless task can also clear its notice.</p> : null}
     <div className="import-actions">
       {item.document_state === 'live' && item.duplicate_of ? <Link className="btn primary" to={`/document-views/${item.duplicate_of}`}>Open document</Link> : null}
-      {item.document_state === 'trash' && item.duplicate_of ? <Button variant="primary" disabled={remoteBlocked} onClick={() => void act('restore')}>Restore document</Button> : null}
+      {item.document_state === 'trash' && item.duplicate_of ? <Button variant="primary" disabled={open ? taskActionBlocked : remoteBlocked} onClick={() => void act('restore')}>Restore document</Button> : null}
       {item.document_state === 'trash' && item.trash_url ? <a className="btn" href={item.trash_url} target="_blank" rel="noopener noreferrer">View in Paperless Trash</a> : null}
-      {open ? <>
-        <Button disabled={remoteBlocked} onClick={() => void act('dismiss')}>Dismiss</Button>
-        {item.owl_status === 'deferred'
-          ? <Button disabled={blocked} onClick={() => void act('reopen')}>Review now</Button>
-          : <Button disabled={blocked} onClick={() => void act('defer')}>Review later</Button>}
-      </> : <Button disabled={blocked} onClick={() => void act('reopen')}>Reopen in OWL</Button>}
-      {(uncertain || !item.available) ? <Button disabled={busy} onClick={() => void refresh()}>Refresh status</Button> : null}
+      {open ? <Button disabled={taskActionBlocked} onClick={() => void act('dismiss')}>Dismiss</Button> : null}
+      <Button disabled={busy} onClick={() => void refresh()}>Refresh status</Button>
     </div>
     <div className="import-panels">
       <section className="import-panel"><h3>{isFile ? 'Incoming file' : 'Paperless task'}</h3><dl>
