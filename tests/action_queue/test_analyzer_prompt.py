@@ -280,10 +280,36 @@ class TestPromptBuildingWithIntegerTags:
 
         prompt_sent = mock_chat.call_args[0][0]
         assert "PAY requires clear evidence of an unresolved obligation" in prompt_sent
+        assert "use the explicitly stated payment due date" in prompt_sent
+        assert "A due date alone does not establish" in prompt_sent
+        assert "Generic billing-error rights" in prompt_sent
+        assert "prefer REVIEW over DISPUTE" in prompt_sent
+        assert (
+            "Do not let dispute instructions obscure a separate payment obligation" in prompt_sent
+        )
         assert "treat the receipt as reconciliation evidence" in prompt_sent
         assert "PAY|RESPOND|FILE" not in prompt_sent
         assert "- FILE:" not in prompt_sent
         assert "- ARCHIVE:" not in prompt_sent
+
+    @pytest.mark.asyncio
+    async def test_prompt_includes_payment_details_from_middle_of_long_document(self, analyzer):
+        content = (
+            "Beginning of statement. " * 120
+            + "\nAmount due: $42.00. Payment due date: January 15, 2027.\n"
+            + "Billing rights and other information. " * 120
+        )
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.analyzer.chat_json", new_callable=AsyncMock
+        ) as mock_chat:
+            mock_chat.return_value = {"actions": [], "document_assessment": {}}
+            await analyzer.analyze_document({"title": "Statement", "content": content})
+
+        assert (
+            "Amount due: $42.00. Payment due date: January 15, 2027."
+            in (mock_chat.await_args.args[0])
+        )
+        assert len(analyzer._truncate_content(content)) <= 4000
 
     def test_legacy_filing_result_becomes_no_action(self, analyzer):
         result = analyzer._validate_response(

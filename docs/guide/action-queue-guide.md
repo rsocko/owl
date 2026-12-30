@@ -138,6 +138,7 @@ Documents are classified into one of these action categories:
 | `WAIT` | Pending external action | Application in progress |
 | `SHARE` | Forward to someone | Document for spouse/accountant |
 | `SCHEDULE` | Calendar event needed | Appointment reminder |
+| `DISPUTE` | Challenge a specific, evidenced problem | Documented unauthorized transaction |
 | `ARCHIVE` | Safe to archive immediately | Duplicate, outdated |
 | `TASK` | General to-do (catch-all) | Create account, register, cancel service |
 
@@ -150,6 +151,11 @@ matched remains a no-action document rather than becoming a speculative payment 
 If receipt metadata conflicts with text indicating a remaining balance or payment
 request, OWL creates a low-confidence `REVIEW` action and routes it to Needs Review
 instead of suppressing it or creating a new `PAY` action.
+
+Generic billing-error and dispute-rights instructions are not evidence that a
+transaction is wrong. The AI considers a payment obligation separately from those
+instructions and prefers review when a possible discrepancy is uncertain. The
+rule-based fallback does not infer a dispute from keywords.
 
 ### Find related documents
 

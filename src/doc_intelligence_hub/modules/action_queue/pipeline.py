@@ -82,7 +82,7 @@ console = Console(file=io.StringIO(), force_terminal=False, highlight=False)
 # analyzer/fallback-analyzer logic should make previously-computed actions
 # be treated as stale even if the document content hasn't changed.
 ACTION_QUEUE_ANALYSIS_MODULE_NAME = "action_queue"
-ACTION_QUEUE_ANALYSIS_MODULE_VERSION = "action-queue-analyzer-v3"
+ACTION_QUEUE_ANALYSIS_MODULE_VERSION = "action-queue-analyzer-v4"
 ACTION_QUEUE_RULES_VERSION = "action-queue-rules-v1"
 
 
