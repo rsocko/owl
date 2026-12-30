@@ -144,6 +144,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipSearchOptions: vi.fn().mockResolvedValue({ correspondents: [], document_types: [], series: [] }),
       relationshipMetadata: relationshipMetadataMock,
       relationshipDismissals: relationshipDismissalsMock,
       duplicateSuggestions: vi.fn().mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false, last_check_failed: false }),
@@ -265,6 +266,47 @@ function renderWorkspace(path = '/actions') {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('shows actions while TODO documents are still loading', async () => {
+    let finishTodo!: (value: { documents: Array<{ id: number; title: string; created: null }> }) => void;
+    todoDocumentsMock.mockImplementationOnce(() => new Promise((resolve) => { finishTodo = resolve; }));
+
+    renderWorkspace();
+
+    expect(await screen.findByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(screen.getByText('Loading TODO documents...')).toBeInTheDocument();
+    await act(async () => {
+      finishTodo({ documents: [{ id: 404, title: 'Unclassified TODO', created: null }] });
+    });
+    expect(await screen.findByRole('button', { name: /Unclassified TODO/ })).toBeInTheDocument();
+    expect(screen.queryByText('Loading TODO documents...')).not.toBeInTheDocument();
+  });
+
+  it('renders the page while actions load, without waiting for status', async () => {
+    let finishActions!: (value: { actions: typeof actions; total: number }) => void;
+    actionsMock.mockImplementationOnce(() => new Promise((resolve) => { finishActions = resolve; }));
+    statusMock.mockImplementationOnce(() => new Promise(() => {}));
+
+    renderWorkspace();
+
+    expect(screen.getByText('Loading actions...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Action status' })).toBeInTheDocument();
+    expect(screen.queryByText(/0 documents/)).not.toBeInTheDocument();
+    await act(async () => {
+      finishActions({ actions, total: actions.length });
+    });
+    expect(await screen.findByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(screen.queryByText('Loading actions...')).not.toBeInTheDocument();
+  });
+
+  it('reports a TODO loading failure without hiding actions', async () => {
+    todoDocumentsMock.mockRejectedValueOnce(new Error('Paperless unavailable'));
+
+    renderWorkspace();
+
+    expect(await screen.findByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(await screen.findByText(/TODO documents unavailable: Paperless unavailable/)).toBeInTheDocument();
+  });
+
   it.each([
     ['completed', 'Resolved'],
     ['dismissed', 'Resolved'],
@@ -2184,14 +2226,14 @@ describe('DocumentWorkspace actions mode', () => {
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
+    expect(await screen.findByLabelText('Search by correspondent')).toHaveValue('');
     expect(screen.getByLabelText('Amount')).toHaveValue(null);
     expect(screen.getByLabelText('On or after')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: '404' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
-      correspondent: '', documentType: '', amount: '', createdAfter: '',
+      correspondentId: '', documentTypeId: '', seriesId: '', amount: '', createdAfter: '', createdBefore: '',
     }, { signal: expect.any(AbortSignal) });
     expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' }).closest('.related-relationship-select')).toHaveTextContent('Payment receipt / evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);

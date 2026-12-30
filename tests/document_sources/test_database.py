@@ -93,7 +93,14 @@ def _confirm(database, occurrence_id, document_id, document_date, **kwargs):
 
 
 def _confirm_period(
-    database, occurrence_id, document_id, document_date, primary_id, expected_primary, expected_ids
+    database,
+    occurrence_id,
+    document_id,
+    document_date,
+    primary_id,
+    expected_primary,
+    expected_ids,
+    **kwargs,
 ):
     detail = database.get_occurrence_detail(occurrence_id)
     ids = {document_id, primary_id}
@@ -115,6 +122,7 @@ def _confirm_period(
         },
         acknowledged_conflicts={item: [] for item in ids},
         covered_dates={item: None for item in ids},
+        **kwargs,
     )
 
 
@@ -363,6 +371,8 @@ def _expectation(
     calendar_rule: CalendarRule | None = None,
     cadence_grace_period_days: int = 5,
     grace_period_days: int = 0,
+    expected_days: list[int] | None = None,
+    start_date: date | None = None,
 ):
     return database.create_expectation(
         DocumentExpectationCreate(
@@ -374,6 +384,8 @@ def _expectation(
             cadence=Cadence(
                 frequency=frequency,
                 expected_day=5,
+                expected_days=expected_days,
+                start_date=start_date,
                 grace_period_days=cadence_grace_period_days,
                 anchor=(
                     CadenceAnchor(version=1, month=anchor_month)
@@ -388,6 +400,67 @@ def _expectation(
             evidence=ExpectationEvidence(source="user"),
         )
     )
+
+
+def test_twice_monthly_paycheck_periods_follow_two_configured_days(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Paycheck",
+                kind="paycheck",
+                document_ids=[],
+            )
+        )
+        expectation = _expectation(
+            database,
+            series.id,
+            kind="paycheck",
+            frequency="semi_monthly",
+            expected_days=[1, 15],
+        )
+
+        periods = database._periods(expectation, date(2026, 1, 1), date(2026, 2, 28))
+
+        assert [period[0] for period in periods] == [
+            "2026-01-01",
+            "2026-01-15",
+            "2026-02-01",
+            "2026-02-15",
+        ]
+    finally:
+        database.close()
+
+
+def test_biweekly_paycheck_periods_follow_first_payday_anchor(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Paycheck",
+                kind="paycheck",
+                document_ids=[],
+            )
+        )
+        expectation = _expectation(
+            database,
+            series.id,
+            kind="paycheck",
+            frequency="biweekly",
+            start_date=date(2026, 1, 2),
+        )
+
+        periods = database._periods(expectation, date(2026, 1, 10), date(2026, 2, 1))
+        overlapping_window = database._periods(expectation, date(2026, 1, 5), date(2026, 1, 17))
+
+        assert [period[0] for period in periods] == ["2026-01-16", "2026-01-30"]
+        assert [period[0] for period in overlapping_window] == ["2026-01-02", "2026-01-16"]
+    finally:
+        database.close()
 
 
 def test_series_exposes_one_schedule_and_rejects_another(tmp_path):
@@ -2077,6 +2150,159 @@ def test_anchored_occurrence_keys_follow_due_cycle_across_years(
         database.close()
 
 
+def test_annual_subscription_periods_start_in_expected_month(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        periods = database.evaluate_coverage(date(2027, 12, 31), horizon_start=date(2026, 1, 1))
+        assert [
+            (p.period_key, p.due_start) for p in periods if p.expectation_id == expectation.id
+        ] == [
+            ("2026", date(2026, 7, 5)),
+            ("2027", date(2027, 7, 5)),
+        ]
+    finally:
+        database.close()
+
+
+def test_annual_period_change_does_not_reinterpret_existing_assignments(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 7, 5), "2025")
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Existing period assignments"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "after"
+    finally:
+        database.close()
+
+
+def test_annual_period_change_blocks_confirmed_schedule_match(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = next(
+            p
+            for p in database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+            if p.expectation_id == expectation.id
+        )
+        _confirm_period(database, period.id, 101, date(2026, 7, 5), 101, None, [])
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Existing period assignments"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.series_assignments(series.id)[0]["confirmed"][0]["period_key"] == "2025"
+    finally:
+        database.close()
+
+
+def test_annual_period_change_blocks_dismissed_suggestions(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.dismiss_period_suggestion(series.id, 101, "2025")
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="dismissed suggestions"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.series_assignments(series.id)[0]["dismissed_period_suggestions"] == ["2025"]
+    finally:
+        database.close()
+
+
+def test_annual_period_reset_requires_current_preview_and_preserves_members(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 7, 5), "2025")
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = next(
+            p
+            for p in database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+            if p.expectation_id == expectation.id
+        )
+        _confirm_period(database, period.id, 101, date(2026, 7, 5), 101, None, [])
+        database.dismiss_period_suggestion(series.id, 102, "2024")
+        preview = database.annual_period_reset_preview(series.id)
+        assert (
+            preview["schedule_assignments"],
+            preview["legacy_assignments"],
+            preview["dismissed_suggestions"],
+        ) == (1, 1, 1)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        update = DocumentExpectationUpdate(cadence=cadence)
+        database.dismiss_period_suggestion(series.id, 102, "2023")
+        with pytest.raises(ValueError, match="Period history changed"):
+            database.update_expectation(
+                expectation.id, update, annual_reset_revision=preview["revision"]
+            )
+        assert database.series_assignments(series.id)[0]["confirmed"]
+        preview = database.annual_period_reset_preview(series.id)
+        database.update_expectation(
+            expectation.id, update, annual_reset_revision=preview["revision"]
+        )
+        assignments = database.series_assignments(series.id)
+        assert database.get_series(series.id).document_ids == [101, 102]
+        assert all(
+            not item["confirmed"]
+            and not item["legacy_period"]
+            and not item["dismissed_period_suggestions"]
+            for item in assignments
+        )
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "start"
+        assert (
+            database.connect()
+            .execute(
+                "SELECT count(*) FROM coverage_human_confirmations WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            .fetchone()[0]
+            == 0
+        )
+    finally:
+        database.close()
+
+
+def test_annual_period_reset_does_not_reinterpret_skipped_periods(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))[0]
+        with database.connect() as conn:
+            conn.execute(
+                "INSERT INTO coverage_occurrence_skips (occurrence_id, skipped_at) VALUES (?, ?)",
+                (period.id, "2026-12-01"),
+            )
+        preview = database.annual_period_reset_preview(series.id)
+        assert preview["blocked"]
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Resolve skipped periods"):
+            database.update_expectation(
+                expectation.id,
+                DocumentExpectationUpdate(cadence=cadence),
+                annual_reset_revision=preview["revision"],
+            )
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "after"
+    finally:
+        database.close()
+
+
 def test_quarter_end_schedule_uses_last_day_of_q3(tmp_path) -> None:
     database = _database(tmp_path)
     try:
@@ -3725,7 +3951,18 @@ def test_period_confirmation_moves_only_a_tentative_assignment(tmp_path):
                 (expectation.id,),
             )
 
-        _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
+        _confirm_period(
+            database,
+            february.id,
+            102,
+            date(2026, 2, 1),
+            102,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
 
         assert database.series_period_documents(series.id, expectation.id) == {
             "2026-01": [101],
@@ -3733,8 +3970,193 @@ def test_period_confirmation_moves_only_a_tentative_assignment(tmp_path):
         }
         assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
 
-        with pytest.raises(CoverageAssignmentConflict, match="confirmed for 2026-02"):
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-02"):
             _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
+    finally:
+        database.close()
+
+
+def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february, march = database.evaluate_coverage(date(2026, 3, 31), date(2026, 1, 1))[
+            :3
+        ]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+        _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
+        with database.connect() as conn:
+            conn.execute(
+                """UPDATE document_series_members_v2 SET period_key = '2026-01'
+                   WHERE series_id = ? AND document_id = 102""",
+                (series.id,),
+            )
+            review = review_recognition(expectation, None, None)
+            conn.execute(
+                """INSERT INTO coverage_recognition_pending
+                   (occurrence_id, document_id, document_date, review_json, created_at, updated_at)
+                   VALUES (?, 102, '2026-02-01', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+                (january.id, review.model_dump_json()),
+            )
+
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
+        with pytest.raises(CoverageAssignmentConflict, match="previous period changed"):
+            _confirm_period(
+                database,
+                february.id,
+                102,
+                date(2026, 2, 1),
+                102,
+                None,
+                [],
+                move_from_period_key="2025-12",
+            )
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 101, date(2026, 1, 5), 101, None, [])
+
+        _confirm_period(
+            database,
+            february.id,
+            102,
+            date(2026, 2, 1),
+            102,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
+        assert database.series_period_documents(series.id, expectation.id) == {
+            "2026-01": [101],
+            "2026-02": [102],
+        }
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
+        assert database.confirmation_evidence(january.id)["document_id"] == 101
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
+        assert database.get_occurrence_detail(january.id).pending_match is None
+        assignment = next(
+            item for item in database.series_assignments(series.id) if item["document_id"] == 102
+        )
+        assert assignment["legacy_period"] is None
+        assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
+        with database.connect() as conn:
+            assert (
+                conn.execute(
+                    """SELECT COUNT(*) FROM coverage_schedule_match_events
+                   WHERE expectation_id = ? AND period_key = '2026-01'
+                     AND document_id = 102 AND event_type = 'unmatched'""",
+                    (expectation.id,),
+                ).fetchone()[0]
+                == 1
+            )
+            assert (
+                conn.execute(
+                    """SELECT COUNT(*) FROM coverage_recognition_events
+                   WHERE occurrence_id = ? AND document_id = 102 AND event_type = 'discarded'""",
+                    (january.id,),
+                ).fetchone()[0]
+                == 1
+            )
+        with pytest.raises(CoverageAssignmentConflict, match="previous period changed"):
+            _confirm_period(
+                database,
+                march.id,
+                102,
+                date(2026, 2, 1),
+                102,
+                None,
+                [],
+                move_from_period_key="2026-01",
+            )
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
+    finally:
+        database.close()
+
+
+def test_explicit_move_of_confirmed_primary_clears_previous_fulfillment(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+
+        _confirm_period(
+            database,
+            february.id,
+            101,
+            date(2026, 1, 5),
+            101,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
+
+        assert database._schedule_fulfillment(expectation.id, "2026-01") is None
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 101
+        assert database.series_period_documents(series.id, expectation.id) == {"2026-02": [101]}
+        assignment = next(
+            item for item in database.series_assignments(series.id) if item["document_id"] == 101
+        )
+        assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
+        with database.connect() as conn:
+            assert (
+                conn.execute(
+                    """SELECT event_type FROM coverage_schedule_match_events
+                   WHERE expectation_id = ? AND period_key = '2026-01' AND document_id = 101
+                   ORDER BY created_at DESC LIMIT 1""",
+                    (expectation.id,),
+                ).fetchone()["event_type"]
+                == "unmatched"
+            )
+    finally:
+        database.close()
+
+
+def test_move_rolls_back_if_destination_primary_review_is_stale(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.add_series_members(series.id, [103])
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+        _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
+        _confirm_period(database, february.id, 103, date(2026, 2, 5), 103, None, [])
+        documents = {
+            102: {"id": 102, "correspondent": 42, "created": "2026-02-01"},
+            103: {"id": 103, "correspondent": 42, "created": "2026-02-05"},
+        }
+        dates = {102: date(2026, 2, 1), 103: date(2026, 2, 5)}
+        with pytest.raises(CoverageAssignmentConflict, match="evidence changed"):
+            database.confirm_occurrence_document(
+                february.id,
+                102,
+                103,
+                103,
+                [103],
+                move_from_period_key="2026-01",
+                documents=documents,
+                document_dates=dates,
+                reviewed_recognitions={
+                    102: review_recognition(expectation, documents[102], dates[102]),
+                    103: review_recognition(expectation, None, None),
+                },
+                acknowledged_conflicts={102: [], 103: []},
+                covered_dates={102: None, 103: None},
+            )
+        assert database.series_period_documents(series.id, expectation.id) == {
+            "2026-01": [101, 102],
+            "2026-02": [103],
+        }
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 103
     finally:
         database.close()
 

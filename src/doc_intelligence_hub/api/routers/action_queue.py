@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -42,6 +43,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     ActionLifecycleEvent,
     CompletionNoteProjection,
     Obligation,
+    ObligationDocument,
     PaymentTagDismissal,
     PaymentTagEvidence,
     QueueConfiguration,
@@ -76,6 +78,7 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     replace_action_source,
     suggest_related_actions,
     sync_obligation_status,
+    timeline_documents,
     unlink_document,
 )
 from doc_intelligence_hub.modules.action_queue.payment_tags import (
@@ -90,6 +93,7 @@ from doc_intelligence_hub.modules.action_queue.pipeline import get_pipeline_prog
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
 from doc_intelligence_hub.modules.statements.config import resolve_api_token
 from doc_intelligence_hub.modules.triage.relationships import (
+    list_relationships_for_documents,
     requeue_active_relationship_projections,
 )
 
@@ -500,7 +504,46 @@ def _build_preview_url(document_id: int | None) -> str | None:
     return f"{paperless_base}/documents/{document_id}/details"
 
 
-def _serialize_action(a: Action) -> dict[str, Any]:
+@dataclass
+class _PageLookups:
+    """Related rows for a page of actions, loaded once instead of per action."""
+
+    corrections: dict[int, list[dict[str, Any]]]
+    relationships: dict[int, list[dict[str, Any]]]
+    # Held so the session identity map can serve ``db.get(Obligation, ...)``.
+    obligations: list[Obligation]
+    obligation_documents: dict[str, list[ObligationDocument]]
+    payment_tags: dict[int, PaymentTagEvidence]
+    tag_dismissals: dict[int, PaymentTagDismissal]
+
+
+def _load_page_lookups(db: Session, actions: list[Action]) -> _PageLookups:
+    from doc_intelligence_hub.modules.triage.database import get_corrections_for_documents
+
+    document_ids = {action.document_id for action in actions if action.document_id is not None}
+    obligation_ids = {action.obligation_id for action in actions if action.obligation_id}
+    action_ids = [action.id for action in actions]
+    return _PageLookups(
+        corrections=get_corrections_for_documents(document_ids),
+        relationships=list_relationships_for_documents(document_ids),
+        obligations=db.query(Obligation).filter(Obligation.id.in_(obligation_ids)).all(),
+        obligation_documents=timeline_documents(db, obligation_ids),
+        payment_tags={
+            row.document_id: row
+            for row in db.query(PaymentTagEvidence).filter(
+                PaymentTagEvidence.document_id.in_(document_ids)
+            )
+        },
+        tag_dismissals={
+            row.action_id: row
+            for row in db.query(PaymentTagDismissal).filter(
+                PaymentTagDismissal.action_id.in_(action_ids)
+            )
+        },
+    )
+
+
+def _serialize_action(a: Action, corrections: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """Serialize an Action row to a JSON-safe dict with preview_url."""
     import json
 
@@ -528,7 +571,9 @@ def _serialize_action(a: Action) -> dict[str, Any]:
     if a.document_id is not None:
         latest_by_field: dict[str, str | None] = {}
         seen_fields: set[str] = set()
-        for correction in get_corrections_for_document(a.document_id):
+        if corrections is None:
+            corrections = get_corrections_for_document(a.document_id)
+        for correction in corrections:
             field_name = correction.get("field_name")
             if field_name in seen_fields:
                 continue
@@ -618,21 +663,43 @@ def _serialize_action(a: Action) -> dict[str, Any]:
     return payload
 
 
-def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, Any]:
-    serialized = _serialize_action(action)
-    siblings = (
-        db.query(Action)
-        .filter(
-            Action.document_id == action.document_id,
-            Action.superseded_by_action_id.is_(None),
+def _serialize_action_with_siblings(
+    db: Session,
+    action: Action,
+    *,
+    sibling_ids: list[int] | None = None,
+    history: list[ActionLifecycleEvent] | None = None,
+    lookups: _PageLookups | None = None,
+) -> dict[str, Any]:
+    corrections = relationships = None
+    if lookups is not None:
+        corrections = lookups.corrections.get(action.document_id, [])
+        relationships = lookups.relationships.get(action.document_id, [])
+    serialized = _serialize_action(action, corrections)
+    if sibling_ids is None:
+        sibling_ids = [
+            sibling.id
+            for sibling in (
+                db.query(Action)
+                .filter(
+                    Action.document_id == action.document_id,
+                    Action.superseded_by_action_id.is_(None),
+                )
+                .order_by(Action.action_index.asc(), Action.id.asc())
+                .all()
+            )
+        ]
+    if history is None:
+        history = (
+            db.query(ActionLifecycleEvent)
+            .filter_by(action_id=action.id)
+            .order_by(ActionLifecycleEvent.id.asc())
+            .all()
         )
-        .order_by(Action.action_index.asc(), Action.id.asc())
-        .all()
-    )
-    serialized["sibling_count"] = len(siblings)
-    serialized["sibling_action_ids"] = [sibling.id for sibling in siblings]
+    serialized["sibling_count"] = len(sibling_ids)
+    serialized["sibling_action_ids"] = sibling_ids
     serialized["action_position"] = next(
-        (index for index, sibling in enumerate(siblings, start=1) if sibling.id == action.id),
+        (index for index, sibling_id in enumerate(sibling_ids, start=1) if sibling_id == action.id),
         None,
     )
     serialized["history"] = [
@@ -646,20 +713,11 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
             "details": event.details or {},
             "created_at": event.created_at.isoformat() if event.created_at else None,
         }
-        for event in (
-            db.query(ActionLifecycleEvent)
-            .filter_by(action_id=action.id)
-            .order_by(ActionLifecycleEvent.id.asc())
-            .all()
-        )
+        for event in history
     ]
-    documents = linked_documents(db, action)
+    documents = linked_documents(db, action, lookups.obligation_documents if lookups else None)
     serialized["obligation_id"] = action.obligation_id
-    obligation = (
-        db.query(Obligation).filter_by(id=action.obligation_id).first()
-        if action.obligation_id
-        else None
-    )
+    obligation = db.get(Obligation, action.obligation_id) if action.obligation_id else None
     serialized["obligation_identity"] = obligation.identity_key if obligation else None
     serialized["authoritative_document_id"] = (
         obligation.authoritative_document_id if obligation else None
@@ -684,9 +742,14 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
     ]
     serialized["linked_document_count"] = len(documents)
     serialized["completion_suggestion"] = completion_suggestion(db, action)
-    serialized["payment_tag"] = payment_tag_status(db, action)
-    serialized["related_duplicate_evidence"] = related_duplicate_evidence(db, action)
-    serialized["related_payment_evidence"] = related_payment_evidence(db, action)
+    serialized["payment_tag"] = payment_tag_status(
+        db,
+        action,
+        evidence_by_document=lookups.payment_tags if lookups else None,
+        dismissals_by_action=lookups.tag_dismissals if lookups else None,
+    )
+    serialized["related_duplicate_evidence"] = related_duplicate_evidence(db, action, relationships)
+    serialized["related_payment_evidence"] = related_payment_evidence(db, action, relationships)
     return serialized
 
 
@@ -1379,8 +1442,40 @@ async def list_actions(
         total = query.count()
         actions = query.offset(offset).limit(limit).all()
 
+        siblings_by_document: dict[int | None, list[int]] = {}
+        history_by_action: dict[int, list[ActionLifecycleEvent]] = {}
+        if actions:
+            document_ids = {action.document_id for action in actions}
+            sibling_filter = Action.document_id.in_(
+                [document_id for document_id in document_ids if document_id is not None]
+            )
+            if None in document_ids:
+                sibling_filter = or_(sibling_filter, Action.document_id.is_(None))
+            for document_id, sibling_id in (
+                db.query(Action.document_id, Action.id)
+                .filter(sibling_filter, Action.superseded_by_action_id.is_(None))
+                .order_by(Action.action_index.asc(), Action.id.asc())
+            ):
+                siblings_by_document.setdefault(document_id, []).append(sibling_id)
+            for event in (
+                db.query(ActionLifecycleEvent)
+                .filter(ActionLifecycleEvent.action_id.in_([action.id for action in actions]))
+                .order_by(ActionLifecycleEvent.id.asc())
+            ):
+                history_by_action.setdefault(event.action_id, []).append(event)
+
+        lookups = _load_page_lookups(db, actions)
         return {
-            "actions": [_serialize_action_with_siblings(db, a) for a in actions],
+            "actions": [
+                _serialize_action_with_siblings(
+                    db,
+                    action,
+                    sibling_ids=siblings_by_document.get(action.document_id, []),
+                    history=history_by_action.get(action.id, []),
+                    lookups=lookups,
+                )
+                for action in actions
+            ],
             "total": total,
             "limit": limit,
             "offset": offset,

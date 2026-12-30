@@ -143,13 +143,35 @@ preserve the current work. **Open in Paperless** opens the source document
 when its link is available, while **PDF in new tab** opens only the PDF preview.
 
 Choose **Find related** to search Paperless by text, document ID, or a
-URL from the configured Paperless instance. Editable correspondent, document type,
-amount, and on-or-after date filters help find payment receipts; clear filters to
-broaden the search. Documents with missing filter metadata remain eligible, so
-review the evidence before linking. Search is bounded and reports when results
-may be incomplete.
-General related-document suggestions also consider reference and date proximity,
-without excluding older recurring documents.
+URL from the configured Paperless instance. Searchable correspondent, document type,
+and series selectors, amount, and an inclusive date range help narrow results.
+Paperless receives the selected correspondent, type, dates, and series document IDs.
+When a monetary **Document Amount** field is available, OWL also sends an amount
+constraint while keeping documents with an absent or empty amount eligible; otherwise
+the amount is checked after retrieval. A document ID or trusted Paperless URL can
+look up the document directly, regardless of filters. Search is bounded and reports
+when results may be incomplete.
+
+Suggestions consider document roles, references, amounts, currency, dates, and
+reviewed series payment preferences. Series members can still be related or possible
+duplicates; series membership is not itself a document link. A document in a series
+marked as not requiring payment ranks lower as a receipt match, but remains visible.
+Receipt timing uses the document date and, when available, Document Due Date: a
+receipt after the document or near its due date is a helpful signal, not proof.
+Earlier receipts remain eligible and may be purchases or prepayments. A smaller
+receipt amount may indicate a partial payment or a purchase. When one unambiguous
+PAY obligation has recorded posted payments in a known matching currency, a receipt
+matching the remaining balance gets a separate review hint. Check that the receipt
+does not describe a payment already recorded; no payment is recorded automatically.
+OWL also highlights pairs of same-correspondent, same-currency receipts dated within
+90 days after a bill or statement when their amounts total the balance or recorded remainder.
+The pair is only a numerical clue: verify the documents represent separate payments,
+not purchases, duplicates, or payments already recorded. Other combinations can still
+be related even when no pair is suggested.
+If receipt OCR contains a uniquely matching active Tyrion account name and masked
+suffix on the same line, OWL displays a possible account match and checks its
+already-linked series for related documents. It does not create an account, series,
+or document link. Review suggestions before accepting them.
 
 For an EOB, Related also checks statements and invoices from Medical correspondents
 and correspondents without a category; for a medical or uncategorized bill, it checks
@@ -166,9 +188,7 @@ using their existing date. The new end field is provisioned alongside existing
 medical metadata, subject to the same projection safeguards.
 
 Use **Add to recurring series** to add the current document and a candidate to a
-reviewed series in Sources. Documents already in a series for the current
-correspondent are omitted from **Suggested**; use **Find related** to find them
-when needed. A series already containing either document is suggested when
+reviewed series in Sources. A series already containing either document is suggested when
 unambiguous; review it before adding. The Related tab is also available for
 TODO-tagged documents without actions and for document-backed action and OCR
 items in Needs Review. Separately, **Recurring series**
@@ -253,6 +273,11 @@ version changes; **Re-run** forces a new analysis. Values
 found on the page that are missing from a document are marked **Not saved** and can be
 saved to Paperless. A saved value that differs from the page is kept unless you choose
 **Use page value**, and values a person cleared are not refilled unless you select them.
+For credit card statements, the AI is instructed to use the labeled new or statement
+balance, not the minimum payment. Review the suggested amount against the page before
+saving; the model can still make mistakes. Separate metadata extraction only suggests
+a credit card amount when its text evidence matches an unambiguous labeled balance;
+it can therefore leave the amount blank when the text cannot be reliably read.
 **Auto-analyze** is off by default and can be changed in the comparison view or under
 **Settings → Documents & automation → Document comparison**. **Stop waiting** cancels the
 OWL request, but the gateway or provider may continue processing it.
@@ -649,10 +674,9 @@ incomplete-search warning applies whether or not a receipt is linked; a limited
 search with no current results shows a gray zero count. Transaction
 candidates remain amber even when none meets the automatic match threshold. Badge
 labels distinguish these states and show linked and possible counts separately.
-A receipt suggestion is ranked using available reference, amount, and document-date
-evidence. Suggestions more than 90 days before the invoice are omitted from payment
-evidence unless a reference matches; missing dates are not treated as a mismatch.
-The Related tab and manual search remain available for older receipts and prepayments.
+A receipt suggestion is ranked using available reference, amount, document-date,
+and due-date evidence. Older receipts and prepayments remain eligible, and missing
+dates are not treated as a mismatch.
 Linked and possible documents appear in separate groups, with available invoice numbers,
 amounts, dates, and match reasons for review. Choose **Refresh receipts** to repeat the
 receipt and check-document searches; a suggestion is not proof of payment.

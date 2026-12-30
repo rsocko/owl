@@ -503,7 +503,7 @@ describe('Correspondent workspace', () => {
     expect(schedule).toHaveAttribute('href', '/coverage/series/s1/settings');
   });
 
-  it('pages urgent work before other reviews and resets to the beginning when sorted', async () => {
+  it('pages actions before coverage and resets to the beginning when sorted', async () => {
     mocks.coverage.mockResolvedValue(Array.from({ length: 5 }, (_, index) => ({
       ...occurrences[0], id: `missing-${index}`, period_key: `2026-0${index + 1}`, due_end: `2026-0${index + 1}-28`,
     })));
@@ -514,7 +514,8 @@ describe('Correspondent workspace', () => {
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     const pages = within(attention).getByRole('navigation', { name: 'Attention pages' });
     await within(pages).findByText('1–5 of 7');
-    expect(within(attention).getAllByRole('link', { name: /Inspect coverage: Checking · Monthly statement/ })).toHaveLength(5);
+    expect(within(attention).getAllByRole('link')[0]).toHaveAttribute('href', '/actions/9');
+    expect(within(attention).getAllByRole('link', { name: /Inspect coverage: Checking · Monthly statement/ })).toHaveLength(4);
     expect(within(attention).queryByRole('link', { name: 'Review correspondent' })).not.toBeInTheDocument();
 
     fireEvent.click(within(pages).getByRole('button', { name: 'Next' }));
@@ -525,6 +526,24 @@ describe('Correspondent workspace', () => {
     fireEvent.change(within(attention).getByLabelText('Sort attention'), { target: { value: 'due' } });
     expect(within(pages).getByText('1–5 of 7')).toBeInTheDocument();
     expect(within(attention).getAllByRole('link')[0]).toHaveAttribute('href', '/actions/9');
+  });
+
+  it('uses the linked action due date to rank a payment review among actions', async () => {
+    mocks.activity.mockResolvedValue({
+      pending_actions: [
+        { action_id: 7, document_id: 101, title: 'Later bill', status: 'pending', urgency: 'HIGH', due_date: '2027-01-03' },
+        { action_id: 8, document_id: 102, title: 'Earlier bill', status: 'pending', urgency: 'LOW', due_date: '2026-12-09' },
+        { action_id: 9, document_id: 101, title: 'Undated action', status: 'pending', urgency: 'LOW', due_date: null },
+      ],
+      payment_reviews: [{ action_id: 8, document_id: 102, candidate_count: 1 }],
+    });
+    renderWorkspace();
+    const actions = await screen.findByRole('region', { name: 'Actions and payments' });
+    await within(actions).findByText(/Earlier bill/);
+    expect(within(actions).getAllByRole('article').map((article) => within(article).getByRole('link').getAttribute('href')))
+      .toEqual(['/actions/8', '/actions/7', '/actions/9']);
+    expect(within(actions).getByText(/Earlier bill/)).toHaveTextContent('Due Dec 9, 2026');
+    expect(screen.getByRole('region', { name: 'Coverage' })).toBeInTheDocument();
   });
 
   it('keeps in-page shortcuts and decision review from navigating the hash router away', async () => {
@@ -583,7 +602,7 @@ describe('Correspondent workspace', () => {
       account('b', 'Linked'),
     ]);
     renderWorkspace();
-    const urgent = await screen.findByRole('region', { name: 'Due or missing' });
+    const urgent = await screen.findByRole('region', { name: 'Coverage' });
     expect(within(urgent).getAllByRole('link', { name: 'Inspect coverage: Checking · Monthly statement · 2026-10' })).toHaveLength(1);
     const review = screen.getByRole('region', { name: 'Review' });
     expect(await within(review).findByText(/Checking · ending 4821 · unresolved/)).toBeInTheDocument();
@@ -1026,7 +1045,7 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     const attention = await screen.findByRole('region', { name: 'Items needing attention' });
     expect(await within(attention).findByText(/2 matches/)).toBeInTheDocument();
-    expect(within(within(attention).getByRole('region', { name: 'Due or missing' })).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
+    expect(within(within(attention).getByRole('region', { name: 'Actions and payments' })).getByRole('link', { name: 'Review payment action' })).toHaveAttribute('href', '/actions/7');
     expect(within(attention).getByText(/Review notice/)).toBeInTheDocument();
     expect(within(attention).getByRole('link', { name: 'Review payment' })).toHaveAttribute('href', '/document-views/102?reviewPayment=1');
     fireEvent.click(within(attention).getByRole('button', { name: 'Next' }));

@@ -3,14 +3,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import AnnualPeriodTiming, { type AnnualPeriodTimingValue } from '../components/AnnualPeriodTiming';
 import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import PaidFromLookup from '../components/PaidFromLookup';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import { endpoints } from '../lib/api';
-import { CALENDAR_MONTHS, humanize, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { memberDocumentDates } from '../lib/seriesDocumentDates';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 import TagSelect from '../components/tags/TagSelect';
@@ -298,10 +300,13 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
   onDraftChange?: (dirty: boolean) => void;
 }) {
   const [mode, setMode] = useState<'recurring' | 'one_off' | 'irregular'>('recurring');
-  const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'semi_annual' | 'annual'>('monthly');
+  const [frequency, setFrequency] = useState<CadenceFrequency>('monthly');
   const [day, setDay] = useState('1');
+  const [expectedDays, setExpectedDays] = useState<[string, string]>(['1', '15']);
+  const [firstPayday, setFirstPayday] = useState('');
   const [grace, setGrace] = useState('0');
   const [anchor, setAnchor] = useState('');
+  const [annualPeriodTiming, setAnnualPeriodTiming] = useState<AnnualPeriodTimingValue>('after');
   const [dueStart, setDueStart] = useState('');
   const [dueEnd, setDueEnd] = useState('');
   const [saving, setSaving] = useState(false);
@@ -314,6 +319,10 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
   );
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (mode === 'recurring' && frequency === 'semi_monthly' && Number(expectedDays[0]) === Number(expectedDays[1])) {
+      setError('Choose two different expected pay days.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -325,8 +334,12 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
         evidence: { source: 'user' },
         ...(mode === 'recurring' ? {
           cadence: {
-            frequency, expected_day: Number(day), grace_period_days: 0,
-            ...(frequency === 'monthly' ? {} : { anchor: { version: 1, month: Number(anchor) } }),
+            frequency, ...(frequency === 'semi_monthly' ? { expected_days: expectedDays.map(Number) } : {}),
+            ...(frequency === 'biweekly' ? { start_date: firstPayday } : {}),
+            ...(frequency === 'semi_monthly' || frequency === 'biweekly' ? {} : { expected_day: Number(day) }),
+            grace_period_days: 0,
+            ...(['quarterly', 'semi_annual', 'annual'].includes(frequency) ? { anchor: { version: 1, month: Number(anchor) } } : {}),
+            ...(frequency === 'annual' ? { annual_period_timing: annualPeriodTiming } : {}),
           },
         } : mode === 'one_off' ? {
           calendar_rule: { rule_type: 'one_off', occurrence_id: dueStart, due_start: dueStart, due_end: dueEnd, occurrence_status: 'pending' },
@@ -344,8 +357,11 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
     setMode('recurring');
     setFrequency('monthly');
     setDay('1');
+    setExpectedDays(['1', '15']);
+    setFirstPayday('');
     setGrace('0');
     setAnchor('');
+    setAnnualPeriodTiming('after');
     setDueStart('');
     setDueEnd('');
     setError('');
@@ -359,11 +375,13 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
       </select></label>
       {mode === 'recurring' ? <>
         <label>Frequency<select value={frequency} onChange={(event) => { const next = event.target.value as typeof frequency; setFrequency(next); setAnchor(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); setTouched(true); }}>
-          <option value="monthly">Monthly</option><option value="quarterly">Quarterly</option><option value="semi_annual">Every 6 months</option><option value="annual">Annual</option>
+          <option value="monthly">Monthly</option><option value="semi_monthly">Twice a month</option><option value="biweekly">Every 2 weeks</option><option value="quarterly">Quarterly</option><option value="semi_annual">Every 6 months</option><option value="annual">Annual</option>
         </select></label>
-        <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => { setDay(event.target.value); setTouched(true); }} /></label>
+        {frequency === 'semi_monthly' ? expectedDays.map((value, index) => <label key={index}>Expected payday {index + 1}<input type="number" min="1" max="31" required value={value} onChange={(event) => { setExpectedDays((current) => current.map((date, dateIndex) => dateIndex === index ? event.target.value : date) as [string, string]); setTouched(true); }} /></label>) : null}
+        {frequency === 'biweekly' ? <label>First expected payday<input type="date" required value={firstPayday} onChange={(event) => { setFirstPayday(event.target.value); setTouched(true); }} /></label> : null}
+        {!['semi_monthly', 'biweekly'].includes(frequency) ? <label>Expected near day<input type="number" min="1" max="31" required value={day} onChange={(event) => { setDay(event.target.value); setTouched(true); }} /></label> : null}
         <label>Schedule grace period (days)<input type="number" min="0" max="365" required value={grace} onChange={(event) => { setGrace(event.target.value); setTouched(true); }} /></label>
-        {frequency !== 'monthly' ? <label>One expected month<select required value={anchor} onChange={(event) => { setAnchor(event.target.value); setTouched(true); }}>
+        {['quarterly', 'semi_annual', 'annual'].includes(frequency) ? <label>One expected month<select required value={anchor} onChange={(event) => { setAnchor(event.target.value); setTouched(true); }}>
           <option value="">Choose a month</option>{CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
         </select></label> : null}
       </> : mode === 'one_off' ? <>
@@ -371,7 +389,9 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
         <label>Availability window ends<input type="date" required value={dueEnd} min={dueStart || undefined} onChange={(event) => { setDueEnd(event.target.value); setTouched(true); }} /></label>
       </> : null}
     </div>
-    {mode === 'recurring' && frequency !== 'monthly' ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {anchor ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchor))}.` : ''} {frequency === 'quarterly' ? quarterlyTimingExample(Number(anchor), Number(day)) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window.</p> : null}
+    {mode === 'recurring' && ['quarterly', 'semi_annual', 'annual'].includes(frequency) ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {anchor ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchor))}.` : ''} {frequency === 'quarterly' ? quarterlyTimingExample(Number(anchor), Number(day)) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window.</p> : null}
+    {mode === 'recurring' && frequency === 'semi_monthly' ? <p>Choose two different calendar days. Days beyond a month’s last day fall on its final day.</p> : null}
+    {mode === 'recurring' && frequency === 'annual' ? <AnnualPeriodTiming value={annualPeriodTiming} month={anchor ? Number(anchor) : null} onChange={(value) => { setAnnualPeriodTiming(value); setTouched(true); }} /> : null}
     {mode === 'recurring' && (frequency === 'quarterly' || frequency === 'semi_annual') ? <p>{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
     {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
       key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
@@ -604,6 +624,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   const [errors, setErrors] = useState<Partial<Record<ScheduleSection, string>>>({});
   const [savedSection, setSavedSection] = useState<ScheduleSection | null>(null);
   const [recoveryNotice, setRecoveryNotice] = useState('');
+  const [annualReset, setAnnualReset] = useState<Awaited<ReturnType<typeof endpoints.documentSources.annualPeriodResetPreview>> | null>(null);
 
   const changed = useCallback((key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(baseSchedule[key]), [draft, baseSchedule]);
   const changedSection = useCallback((section: ScheduleSection) => scheduleSectionKeys[section].some(changed), [changed]);
@@ -613,12 +634,16 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
 
   const update = (patch: Partial<SeriesSchedule>) => {
     setDraft((current) => ({ ...current, ...patch }));
+    setAnnualReset(null);
     setSavedSection(null);
     const affected = (Object.keys(scheduleSectionKeys) as ScheduleSection[])
       .filter((section) => scheduleSectionKeys[section].some((key) => key in patch));
     setErrors((current) => Object.fromEntries(Object.entries(current).filter(([section]) => !affected.includes(section as ScheduleSection))));
   };
   const cadence = draft.cadence;
+  const memberDates = documentHistoryLoading || documentHistoryUnavailable ? [] : memberDocumentDates(series.document_ids, documents);
+  const earliestDate = memberDates[0];
+  const latestDate = memberDates.at(-1);
   const timingSuggestion = cadence
     ? suggestSeriesTiming(documents.filter((document) => series.document_ids.includes(document.id)), cadence.frequency)
     : null;
@@ -629,10 +654,17 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   ));
   const rule = draft.fulfillment_rule;
   const calendar = draft.calendar_rule as CalendarRule | null | undefined;
+  const annualTitlePeriod = cadence?.frequency === 'annual' || calendar?.rule_type === 'annual_month' || calendar?.rule_type === 'tax_year';
   const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
-  const showAnchor = Boolean(cadence && cadence.frequency !== 'monthly' && !specialCalendar);
+  const showAnchor = Boolean(cadence && ['quarterly', 'semi_annual', 'annual'].includes(cadence.frequency) && !specialCalendar);
   const removedQuarterRule = baseSchedule.calendar_rule?.rule_type === 'quarter' && !calendar;
-  const needsAnchor = Boolean(showAnchor && (cadence?.frequency !== baseSchedule.cadence?.frequency || removedQuarterRule) && !cadence?.anchor);
+  const needsAnchor = Boolean(showAnchor && (cadence?.frequency !== baseSchedule.cadence?.frequency
+    || removedQuarterRule || cadence?.annual_period_timing === 'start') && !cadence?.anchor);
+  const needsPaySchedule = Boolean(cadence && (
+    cadence.frequency === 'semi_monthly' && (!cadence.expected_days || cadence.expected_days.length !== 2
+      || cadence.expected_days.some((day) => day < 1 || day > 31) || cadence.expected_days[0] === cadence.expected_days[1])
+    || cadence.frequency === 'biweekly' && !cadence.start_date
+  ));
   const needsTiming = draft.status === 'confirmed' && (
     (['recurring', 'periodic'].includes(draft.expectation_mode) && !cadence)
     || (draft.expectation_mode === 'one_off' && calendar?.rule_type !== 'one_off')
@@ -653,10 +685,9 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     ? ['none'] : draft.expectation_mode === 'one_off'
       ? ['none', 'deadline'] : ['none', 'presence', ...(calendar ? ['deadline'] : [])];
 
-  const save = async (section: ScheduleSection, event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const save = async (section: ScheduleSection, annualResetRevision?: string) => {
     if (savingSection) return;
-    if (section === 'monitoring' && (needsAnchor || needsTiming)) return;
+    if (section === 'monitoring' && (needsAnchor || needsTiming || needsPaySchedule)) return;
     if (section === 'filing' && invalidTitleConvention) return;
     const patch: Partial<SeriesSchedule> = {};
     for (const key of scheduleSectionKeys[section]) {
@@ -671,7 +702,22 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     setErrors((current) => ({ ...current, [section]: undefined }));
     setSavedSection(null);
     try {
-      const result = await endpoints.documentSources.updateSeriesScheduleGuarded(series.id, scheduleRevision, patch);
+      const oldCadence = baseSchedule.cadence;
+      const newCadence = draft.cadence;
+      const oldStart = Boolean(oldCadence?.frequency === 'annual' && oldCadence.annual_period_timing === 'start');
+      const newStart = Boolean(newCadence?.frequency === 'annual' && newCadence.annual_period_timing === 'start');
+      const changesAnnualPeriods = oldStart !== newStart || (oldStart && newStart
+        && JSON.stringify(oldCadence?.anchor) !== JSON.stringify(newCadence?.anchor));
+      if (section === 'monitoring' && changesAnnualPeriods && !annualResetRevision) {
+        const preview = await endpoints.documentSources.annualPeriodResetPreview(series.id);
+        if (preview.blocked || preview.schedule_assignments || preview.legacy_assignments || preview.dismissed_suggestions || preview.period_selections) {
+          setAnnualReset(preview);
+          return;
+        }
+      }
+      const result = annualResetRevision
+        ? await endpoints.documentSources.updateSeriesScheduleGuarded(series.id, scheduleRevision, patch, annualResetRevision)
+        : await endpoints.documentSources.updateSeriesScheduleGuarded(series.id, scheduleRevision, patch);
       if (!result.schedule) throw new Error('The saved series has no schedule.');
       const nextDraft = { ...result.schedule };
       for (const key of Object.keys(scheduleSectionKeys).flatMap((item) => scheduleSectionKeys[item as ScheduleSection])) {
@@ -680,9 +726,11 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
       setBaseSchedule(result.schedule);
       setDraft(nextDraft);
       setScheduleRevision(result.schedule_updated_at ?? null);
+      setAnnualReset(null);
       onSaved(result);
       setSavedSection(section);
     } catch (requestError) {
+      if (annualResetRevision) setAnnualReset(null);
       setErrors((current) => ({ ...current, [section]: errorMessage(requestError) }));
     } finally {
       setSavingSection(null);
@@ -690,6 +738,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   };
 
   const discard = (section: ScheduleSection) => {
+    setAnnualReset(null);
     setDraft((current) => {
       const next = { ...current };
       for (const key of scheduleSectionKeys[section]) Object.assign(next, { [key]: baseSchedule[key] });
@@ -750,7 +799,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
       {series.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
         ? 'This legacy quarter rule is not used to calculate recurring expected dates. Remove it and review the schedule timing below.'
         : 'Choose and save an expected month to confirm this schedule.'}</p> : null}
-      <form id="schedule-monitoring" className="series-settings-schedule" onSubmit={(event) => void save('monitoring', event)}>
+      <form id="schedule-monitoring" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('monitoring'); }}>
         <fieldset disabled={savingSection !== null}>
           <div className="series-settings-fields">
             <label>Schedule status<select value={draft.status} onChange={(event) => update({ status: event.target.value as SeriesSchedule['status'] })}>
@@ -767,14 +816,28 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
               <label>Frequency<select value={cadence.frequency} onChange={(event) => {
                 const next = { ...cadence, frequency: event.target.value as typeof cadence.frequency };
                 delete next.anchor;
+                if (next.frequency !== 'annual') delete next.annual_period_timing;
                 if (next.frequency === baseSchedule.cadence?.frequency && baseSchedule.cadence.anchor !== undefined) next.anchor = baseSchedule.cadence.anchor;
+                if (next.frequency === 'semi_monthly' && !next.expected_days) next.expected_days = [1, 15];
+                if (next.frequency !== 'semi_monthly') delete next.expected_days;
+                if (next.frequency === 'annual' && next.frequency === baseSchedule.cadence?.frequency
+                    && baseSchedule.cadence.annual_period_timing !== undefined) next.annual_period_timing = baseSchedule.cadence.annual_period_timing;
                 update({ cadence: next });
               }}>
-                <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="semi_annual" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'semi_annual'}>Every 6 months</option><option value="annual" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'annual'}>Annual</option>
+              <option value="monthly">Monthly</option><option value="semi_monthly" disabled={specialCalendar}>Twice a month</option><option value="biweekly" disabled={specialCalendar}>Every 2 weeks</option><option value="quarterly" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="semi_annual" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'semi_annual'}>Every 6 months</option><option value="annual" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'annual'}>Annual</option>
               </select></label>
-              <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label>
-              <label>Series start date<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
+            {!['semi_monthly', 'biweekly'].includes(cadence.frequency) ? <label>Expected near day<input type="number" min="1" max="31" value={cadence.expected_day ?? ''} onChange={(event) => update({ cadence: { ...cadence, expected_day: event.target.value === '' ? null : event.target.valueAsNumber } })} /></label> : null}
+            {cadence.frequency === 'semi_monthly' ? cadence.expected_days?.map((day, index) => <label key={index}>Expected payday {index + 1}<input type="number" min="1" max="31" value={day} onChange={(event) => update({
+              cadence: { ...cadence, expected_days: cadence.expected_days?.map((current, dayIndex) => dayIndex === index ? event.target.valueAsNumber : current) as [number, number] },
+            })} /></label>) : null}
+            <div className="series-settings-date-field">
+              <label>{cadence.frequency === 'biweekly' ? 'First expected payday' : 'Series start date'}<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
+              {earliestDate ? <div className="series-settings-date-suggestion">Suggested: <button type="button" onClick={() => update({ cadence: { ...cadence, start_date: earliestDate } })}>Earliest document · {earliestDate}</button></div> : null}
+            </div>
+            <div className="series-settings-date-field">
               <label>Series end date<input type="date" min={cadence.start_date ?? undefined} value={cadence.end_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, end_date: event.target.value || null } })} /></label>
+              {latestDate ? <div className="series-settings-date-suggestion">Suggested: <button type="button" onClick={() => update({ cadence: { ...cadence, end_date: latestDate } })}>Latest document · {latestDate}</button></div> : null}
+            </div>
               {showAnchor ? <label>One expected month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
                 cadence: { ...cadence, anchor: event.target.value ? { version: 1, month: Number(event.target.value) } : null },
               })}>
@@ -796,6 +859,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
               <label>Tax year offset<input type="number" min="-10" max="10" required value={calendar.tax_year_offset ?? ''} onChange={(event) => updateCalendar({ tax_year_offset: event.target.valueAsNumber })} /></label>
             ) : null}
           </div>
+          {cadence && earliestDate ? <p>These are document dates, not confirmed series boundaries. The latest document does not necessarily mean the series has ended.{memberDates.length < series.document_ids.length ? ' Some member dates are unavailable; suggestions use available dates only.' : ''}{cadence.frequency === 'biweekly' ? ' The first expected payday also anchors the two-week schedule.' : ''}</p> : null}
           {timingMateriallyChanged && timingSuggestion && cadence ? <SeriesTimingSuggestion
             key={`${cadence.frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
             suggestion={timingSuggestion}
@@ -822,8 +886,11 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             <Button type="button" onClick={() => update({ calendar_rule: null })}>Remove legacy quarter rule</Button>
           </p> : null}
           {needsAnchor && removedQuarterRule ? <p>Choose an expected month before saving.</p> : null}
+          {needsPaySchedule ? <p>Choose two different expected pay days or a first payday before saving this schedule.</p> : null}
+          {cadence?.frequency === 'semi_monthly' ? <p>Expected days beyond a month’s last day fall on its final day.</p> : null}
           {showAnchor && cadence ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {cadence.anchor ? `Expected months: ${recurringExpectedMonths(cadence.frequency, cadence.anchor.month)}.` : ''} {cadence.frequency === 'quarterly' ? quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
-          {showAnchor && cadence?.frequency === 'annual' ? <p>Each annual period covers one calendar year. January–November means that month after the year ends; December means the end of that year.</p> : null}
+          {showAnchor && cadence?.frequency === 'annual' ? <><AnnualPeriodTiming value={cadence.annual_period_timing ?? 'after'} month={cadence.anchor?.month ?? null} onChange={(value) => update({ cadence: { ...cadence, annual_period_timing: value } })} />
+            <p>Changing this setting or a subscription's expected month may require clearing period assignments and dismissed suggestions after review.</p></> : null}
           {showAnchor && (cadence?.frequency === 'quarterly' || cadence?.frequency === 'semi_annual') ? <p>{cadence.frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? <p>
             The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
@@ -833,10 +900,16 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             {' '}Cadence grace is preserved when you edit this schedule.
           </p> : null}
           {monitoringError ? <p className="series-settings-error" role="alert">Could not save monitoring settings: {monitoringError} Your edits are still here.</p> : null}
+          {annualReset ? <div className="series-settings-warning" role="alert">
+            <p>Changing annual timing will clear {annualReset.schedule_assignments} schedule {annualReset.schedule_assignments === 1 ? 'assignment' : 'assignments'}, {annualReset.legacy_assignments} legacy period {annualReset.legacy_assignments === 1 ? 'assignment' : 'assignments'}, {annualReset.period_selections} primary {annualReset.period_selections === 1 ? 'selection' : 'selections'}, and {annualReset.dismissed_suggestions} dismissed {annualReset.dismissed_suggestions === 1 ? 'suggestion' : 'suggestions'}. Documents stay in the series and must be assigned again. A document can appear in both assignment counts.</p>
+            {annualReset.blocked ? <p>Resolve skipped periods, grace extensions, pending recognition, or standalone attachments before changing annual timing.</p>
+              : <Button type="button" onClick={() => void save('monitoring', annualReset.revision)}>Clear assignments and save schedule</Button>}
+            {' '}<Button type="button" onClick={() => setAnnualReset(null)}>Cancel</Button>
+          </div> : null}
           {recoveryControl('monitoring')}
           {savedSection === 'monitoring' ? <p role="status">Schedule saved.</p> : null}
           <div className="series-settings-actions">
-            <Button type="submit" variant="primary" disabled={!monitoringDirty || savingSection !== null || needsAnchor || needsTiming}>Save this schedule</Button>
+            <Button type="submit" variant="primary" disabled={Boolean(annualReset) || !monitoringDirty || savingSection !== null || needsAnchor || needsTiming || needsPaySchedule}>Save this schedule</Button>
             <Button type="button" disabled={!monitoringDirty || savingSection !== null} onClick={() => discard('monitoring')}>Discard changes</Button>
           </div>
         </fieldset>
@@ -849,13 +922,13 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     </section>
 
     <section className="series-settings-panel" id="settings-panel-recognition" role="tabpanel" aria-labelledby="settings-tab-recognition" tabIndex={-1} hidden={activeSection !== 'recognition'}>
-      <form id="schedule-recognition" className="series-settings-schedule" onSubmit={(event) => void save('recognition', event)}>
+      <form id="schedule-recognition" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('recognition'); }}>
         <header><h2>Recognition and covered period</h2></header>
         <fieldset disabled={savingSection !== null}>
-          <div className="series-settings-fields">
+          {cadence?.frequency === 'monthly' || draft.covered_period_convention ? <><div className="series-settings-fields">
             <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
           </div>
-          <p>This optional choice applies only to a separately entered covered date range, not the document date. For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Suggestions never confirm a match.</p>
+          <p>This optional choice applies only to a separately entered covered date range, not the document date. For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. It does not affect annual periods. Suggestions never confirm a match.</p></> : null}
           <p>Period confirmation checks this schedule’s recognition requirements. Known tag or document-type conflicts need an explicit override. A document must already belong to this series before its period can be confirmed, regardless of the series matching setting.</p>
           {rule ? <div className="series-settings-checks">
             <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series recognition requirement</label>
@@ -877,7 +950,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
 
     <section className="series-settings-panel" id="settings-panel-acquisition" role="tabpanel" aria-labelledby="settings-tab-acquisition" tabIndex={-1} hidden={activeSection !== 'acquisition'}>
       <header className="series-settings-schedule-header"><h2>Acquisition and retrieval</h2><p>These details apply only to this series.</p></header>
-      <form id="schedule-acquisition" className="series-settings-schedule" onSubmit={(event) => void save('acquisition', event)}>
+      <form id="schedule-acquisition" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('acquisition'); }}>
         <fieldset disabled={savingSection !== null}>
           <div className="series-settings-fields">
             <SeriesAcquisitionFields acquisition={draft.acquisition ?? null} notes={draft.acquisition_notes ?? ''} onChange={(acquisition, notes) => update({
@@ -897,12 +970,12 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     </section>
 
     <section className="series-settings-panel" id="settings-panel-filing" role="tabpanel" aria-labelledby="settings-tab-filing" tabIndex={-1} hidden={activeSection !== 'filing'}>
-      <form id="schedule-filing" className="series-settings-schedule" onSubmit={(event) => void save('filing', event)}>
+      <form id="schedule-filing" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('filing'); }}>
         <header><h2>Naming and filing</h2></header>
         <fieldset disabled={savingSection !== null}>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
-              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind) } })} /></label>
+              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind, undefined, annualTitlePeriod) } })} /></label>
               <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
               <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
                 <option value="period">Covered period</option><option value="document_date">Document date</option>
@@ -951,7 +1024,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
             <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
           </> : <><p>No title convention is recorded.</p>
-            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind) } })}>Add title convention</Button></>}
+            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind, undefined, annualTitlePeriod) } })}>Add title convention</Button></>}
           <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}?titleReview=1`}>Review proposed document titles</Link></p>
           {filingError ? <p className="series-settings-error" role="alert">Could not save naming and filing settings: {filingError} Your edits are still here.</p> : null}
           {recoveryControl('filing')}

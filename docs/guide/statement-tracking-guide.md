@@ -121,6 +121,13 @@ and the range does not imply continuous coverage. An incomplete range means
 some members or their dates were unavailable. Coverage indicators reflect the
 past 12 months; schedule start and end dates are not the stored date range.
 
+In series settings, Monitoring suggests the earliest and latest available
+member document dates for the schedule bounds. Select a suggestion and save to
+use it; document dates are not confirmed boundaries, and the latest document
+does not mean the series has ended. A start or end date filters occurrences by
+when their expected window starts. For a biweekly schedule, the first expected
+payday also anchors its two-week cycle.
+
 The Series list summarizes distinct obligations linked to its member documents.
 Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
@@ -147,10 +154,19 @@ when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored
 quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels
 use calendar quarters (Q1 is January–March), independently of the due month.
-Each annual period covers one calendar year, and the expected month follows it:
+By default, each annual period covers one calendar year, and the expected month follows it:
 January–November means that month after the year ends (a January schedule expects
 the 2025 document in January 2026); December means December of that year. OWL
-suggests annual periods from the document date the same way.
+suggests annual periods from the document date the same way. For an annual
+subscription, choose **A year starting in the expected month** instead. A
+July 2026 invoice is then suggested for the period July 2026–June 2027, labeled
+2026. These month-level ranges are not exact subscription renewal dates. The
+expected document date and missing alert remain separate from the covered dates.
+Existing annual schedules retain their previous behavior. When changing the timing
+or a subscription's expected month, review the counts and confirm clearing existing
+period assignments and dismissed suggestions. Documents remain in the series and
+need to be assigned again. Resolve any skipped periods, grace extensions, pending
+recognition or standalone attachments first.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
 
@@ -172,6 +188,13 @@ shows possible overlaps and gaps among loaded, conclusive ranges and warns when
 other members suggest or already cover the same month. Other documents may fill
 an apparent gap, and an overlap does not establish a duplicate.
 
+The optional covered-range labeling setting is for monthly periods: a range
+January 12–February 11 can suggest January using its start or February using its
+end. It does not choose whether an invoice is paid in advance and does not
+change annual period suggestions. OWL can extract explicit covered dates from
+recognized Paperless date fields or document OCR, with optional AI assistance.
+Evidence may be absent, ambiguous, or stale and never confirms a match by itself.
+
 The timeline counts documents assigned or suggested for a period. Review each
 suggestion and compare its date, amount and type with another document when
 available; matching details do not establish a duplicate. The document date is
@@ -184,10 +207,10 @@ and the period counts only once. The same review is available in the document
 workspace. A series has at most one schedule, and membership alone never confirms
 a period.
 
-If a document is only tentatively assigned to another period (it is not that
-period's primary and you have never confirmed it), confirming a different period
-moves it there. A document already confirmed for a period, including its primary,
-is not moved.
+To move a non-primary document to another period, acknowledge that its previous
+assignment will be removed, then confirm the new period. The previous period's
+primary and other documents remain in place. A document that is primary for
+another period cannot be moved this way.
 
 For a later invoice that belongs to the same quarterly or six-month period,
 choose that original period manually. Keep both documents and choose the newer
@@ -470,17 +493,24 @@ rules do not automatically rename documents.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
-settings from the series. Confirm suggested schedules or reactivate retired
+settings from the series. To triage correspondents without a recorded series
+decision, choose **Show correspondents → Series decision not set**. This includes
+correspondents with existing series and excludes recorded decisions such as
+waiting for more history. Confirm suggested schedules or reactivate retired
 ones explicitly in Series settings; confirming can resume monitoring when the
 correspondent is eligible. A migrated series remains paused until its separate
 migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**To do** shows five cards at a time, with due or missing items before
-other reviews. Sort by due date or type within each group, and expand **Preview
-evidence** on an item to inspect its documents. On-demand payee suggestions are
-under **Tyrion relationships**, separate from the attention count.
+**To do** shows five cards at a time. By default, actions and payment reviews
+come first in due-date order, with undated items last; coverage and other
+reviews follow. Urgent actions come first when dates match. Missing or due
+coverage comes before other coverage. Coverage dates describe expected periods,
+not payment deadlines.
+Sort by due date or type within each group, and expand **Preview evidence** on
+an item to inspect its documents. On-demand payee suggestions are under
+**Tyrion relationships**, separate from the attention count.
 
 Open **Documents → Tyrion relationships** to review all signals, including
 unassociated accounts and obligations. Choose an existing Paperless correspondent
@@ -545,16 +575,22 @@ write access and a fresh settings revision; another writer can still change
 Paperless between OWL's check and the update. If a save cannot be confirmed,
 reload the affected settings before trying again. **Choose icon** opens the
 picker directly. Search can send terms to public icon providers; do not enter
-private data. Select a preset color or use the theme color for icons that
-support tinting. Emoji and Dashboard Icons retain their original colors.
+private data. Select a preset color or use Auto for icons that support
+tinting. Auto uses the brand color for Brands and the theme color for other
+tintable icons. Emoji and Dashboard Icons retain their original colors.
 Selected icons and colors are applied when you save settings. PNG, JPEG, or
 WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
 immediately; other settings remain drafts until saved.
 Correspondent categories remain OWL-owned text, with an optional link to a
 Paperless tag. Configure the available tag choices under **Settings →
 Documents & automation → Correspondent categories**; an empty curated list
-offers all Paperless tags. In correspondent settings, select an existing tag
-in the category field to link it, or enter a category without creating a tag.
+offers all Paperless tags. In correspondent settings, use **Paperless category
+tag** to select an existing tag from the hierarchical picker; search also matches
+parent names. The linked tag pill shows its parent, with the full path in its
+tooltip, only when that hierarchy exists in Paperless. Selecting a tag fills the
+**Category** text; you can also enter an OWL-only category without creating a tag.
+**No linked tag** removes the link
+without clearing the category text.
 For a new category, **Create in Paperless** creates the tag immediately; save
 settings to keep the link. Changing the category removes the previous link
 unless the new category matches another tag. OWL never creates a tag silently.

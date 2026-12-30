@@ -6,7 +6,8 @@ import asyncio
 import json
 import time
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -19,6 +20,9 @@ from doc_intelligence_hub.core.paperless.client import (
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     IntakeSuggestionSnapshot,
+    Obligation,
+    ObligationPaymentEdge,
+    PaymentEvidence,
     PaymentTagEvidence,
 )
 from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
@@ -1150,7 +1154,204 @@ def test_relationship_search_filters_receipts_and_keeps_unknown_metadata(client,
     assert "amount_match" in matched["recommendation"]["reason_codes"]
     assert "on_or_after_document_date" in matched["recommendation"]["reason_codes"]
     assert response.json()["search_defaults"]["amount"] == "82.45"
-    mock_paperless.list_documents.assert_awaited_once_with(query=None, limit=201)
+    mock_paperless.list_documents.assert_awaited_once_with(
+        query=None, limit=201, created_after="2026-10-14"
+    )
+
+
+def test_relationship_search_scopes_paperless_to_series_and_selected_fields(client, mock_paperless):
+    database = MagicMock()
+    database.get_series.return_value = SimpleNamespace(document_ids=list(range(100, 301)))
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.list_documents.return_value = []
+    with patch(
+        "doc_intelligence_hub.api.routers.document_sources._database", return_value=database
+    ):
+        response = client.get(
+            "/api/intake/documents/42/relationship-candidates",
+            params={
+                "search": "true",
+                "series_id": "s1",
+                "correspondent_id": 3,
+                "document_type_id": 4,
+                "created_after": "2026-01-01",
+                "created_before": "2026-06-30",
+            },
+        )
+    assert response.status_code == 200
+    calls = mock_paperless.list_documents.await_args_list
+    assert len(calls) == 2
+    assert [len(call.kwargs["document_ids"]) for call in calls] == [200, 1]
+    for call in calls:
+        assert call.kwargs["correspondent_id"] == 3
+        assert call.kwargs["document_type_id"] == 4
+        assert call.kwargs["created_after"] == "2026-01-01"
+        assert call.kwargs["created_before"] == "2026-06-30"
+
+
+def test_relationship_search_rejects_reversed_date_range(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"search": "true", "created_after": "2026-06-01", "created_before": "2026-01-01"},
+    )
+    assert response.status_code == 400
+    mock_paperless.list_documents.assert_not_awaited()
+
+
+def test_relationship_search_pushes_known_amount_field_to_paperless(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 11, "name": "Document Amount", "data_type": "monetary"},
+        {"id": 12, "name": "Notes", "data_type": "string"},
+    ]
+    mock_paperless.list_documents.return_value = []
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"search": "true", "q": "utility", "amount": "82.45"},
+    )
+    assert response.status_code == 200
+    amount_query = ["OR", [[11, "exact", "82.45"], [11, "isnull", True], [11, "exists", False]]]
+    calls = mock_paperless.list_documents.await_args_list
+    assert calls[0].kwargs["query"] == "utility"
+    assert calls[0].kwargs["custom_field_query"] == amount_query
+    assert calls[1].kwargs["custom_field_query"] == [
+        "AND",
+        [["OR", [[11, "icontains", "utility"], [12, "icontains", "utility"]]], amount_query],
+    ]
+
+
+def test_related_ranking_uses_series_payment_preference_without_excluding_matches(
+    client, mock_paperless
+):
+    database = MagicMock()
+    database.list_series.return_value = [
+        SimpleNamespace(document_ids=[70], expected_payment_mode="not_applicable"),
+        SimpleNamespace(document_ids=[73], expected_payment_mode="not_applicable"),
+    ]
+    mock_paperless.get_document.return_value = _document(title="Payment receipt")
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Account statement"),
+        _document(id=71, title="Other statement"),
+        _document(id=72, title="Other receipt"),
+        _document(id=73, title="Invoice"),
+        _document(id=74, title="Other invoice"),
+    ]
+    with patch(
+        "doc_intelligence_hub.api.routers.document_sources._database", return_value=database
+    ):
+        response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    assert {item["document"]["id"] for item in candidates} == {70, 71, 72, 73, 74}
+    by_id = {item["document"]["id"]: item for item in candidates}
+    assert by_id[71]["related_evidence_rank"] > by_id[70]["related_evidence_rank"]
+    assert "series_payment_not_applicable" in by_id[70]["recommendation"]["reason_codes"]
+    assert by_id[74]["related_evidence_rank"] > by_id[73]["related_evidence_rank"]
+    assert "series_payment_not_applicable" in by_id[73]["recommendation"]["reason_codes"]
+    assert "series_payment_not_applicable" not in by_id[74]["recommendation"]["reason_codes"]
+    assert "possible_receipt_statement" in by_id[71]["recommendation"]["reason_codes"]
+
+
+def test_ocr_account_hint_requires_name_suffix_and_unambiguous_active_account():
+    account = SimpleNamespace(
+        id="a1",
+        kind="accountStatementCandidate",
+        active=True,
+        account_name="Example Bank Sample Rewards",
+        institution_name="Example Bank",
+        account_last_four="4827",
+    )
+    duplicate = SimpleNamespace(**{**vars(account), "id": "a2"})
+    assert intake_review._ocr_payment_account_hint("Sample Rewards (...4827)", [account]) == account
+    assert intake_review._ocr_payment_account_hint("Sample Rewards (...9999)", [account]) is None
+    assert intake_review._ocr_payment_account_hint("Other card (...4827)", [account]) is None
+    assert (
+        intake_review._ocr_payment_account_hint("Sample Rewards (...4827)", [account, duplicate])
+        is None
+    )
+
+
+def test_related_ranking_does_not_count_equal_amounts_in_different_currencies(
+    client, mock_paperless
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 11, "name": "Amount", "data_type": "monetary"},
+        {"id": 12, "name": "Currency", "data_type": "string"},
+    ]
+    mock_paperless.get_document.return_value = _document(
+        title="Payment receipt",
+        custom_fields=[{"field": 11, "value": "50"}, {"field": 12, "value": "USD"}],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(
+            id=70,
+            title="Invoice",
+            custom_fields=[{"field": 11, "value": "50"}, {"field": 12, "value": "EUR"}],
+        ),
+    ]
+    response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    assert response.status_code == 200
+    reasons = response.json()["candidates"][0]["recommendation"]["reason_codes"]
+    assert "currency_mismatch" in reasons
+    assert "amount_match" not in reasons
+    assert "amount_close" not in reasons
+
+
+def test_ocr_account_hint_finds_reviewed_series_documents_without_creating_links(
+    client, mock_paperless
+):
+    account = SimpleNamespace(
+        id="a1",
+        kind="accountStatementCandidate",
+        active=True,
+        account_name="Example Bank Sample Rewards",
+        institution_name="Example Bank",
+        account_last_four="4827",
+    )
+    series = SimpleNamespace(id="s1", document_ids=[70], expected_payment_mode=None)
+    source_db = MagicMock()
+    source_db.list_series.return_value = [series]
+    source_db.get_external_relationship.return_value = SimpleNamespace(
+        resolution="linked", series_ids=["s1"]
+    )
+    legacy_db = MagicMock()
+    legacy_db.list_external_candidates.return_value = [account]
+    mock_paperless.get_document.side_effect = lambda doc_id: (
+        _document(id=42, title="Payment receipt")
+        if doc_id == 42
+        else _document(id=70, title="Card statement")
+    )
+    mock_paperless.get_document_content.return_value = "Sample Rewards (...4827)"
+    mock_paperless.list_document_page.return_value = PaperlessPage(
+        results=(_document(id=70, title="Card statement"),),
+        next_cursor=None,
+        total_count=1,
+    )
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.document_sources._database", return_value=source_db
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.document_sources._legacy_database",
+            return_value=(legacy_db, "deployment"),
+        ),
+        patch.object(intake_review, "extract_explicit_references", new=AsyncMock(return_value=[])),
+        patch.object(intake_review, "resolve_references", new=AsyncMock(return_value=[])),
+    ):
+        response = client.get("/api/intake/documents/42/relationship-candidates?stage=references")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ocr_account_hint"] == {"name": "Example Bank Sample Rewards", "last_four": "4827"}
+    assert body["candidates"][0]["document"]["id"] == 70
+    assert (
+        "ocr_payment_account_series_match"
+        in body["candidates"][0]["recommendation"]["reason_codes"]
+    )
+    with get_triage_session() as session:
+        assert session.query(DocumentRelationship).count() == 0
 
 
 def test_suggestions_rank_receipt_evidence_beyond_first_page(client, mock_paperless):
@@ -1267,7 +1468,7 @@ def test_payment_suggestions_rank_evidence_and_keep_older_documents_searchable(
     assert response.status_code == 200
     candidates = response.json()["candidates"]
     assert [item["document"]["id"] for item in candidates[:3]] == [71, 72, 73]
-    assert {item["document"]["id"] for item in candidates[3:]} == {74, 75}
+    assert {item["document"]["id"] for item in candidates[3:]} == {70, 74, 75, 77}
     assert "document_before_invoice" in candidates[0]["recommendation"]["reason_codes"]
     assert "amount_match" in candidates[1]["recommendation"]["reason_codes"]
     assert "document_date_near_invoice" in candidates[1]["recommendation"]["reason_codes"]
@@ -1290,7 +1491,7 @@ def test_payment_suggestions_rank_evidence_and_keep_older_documents_searchable(
     assert 70 in {item["document"]["id"] for item in search["candidates"]}
 
 
-def test_payment_suggestions_filter_before_result_limit(client, mock_paperless):
+def test_payment_suggestions_rank_before_result_limit(client, mock_paperless):
     intake_review._taxonomy_cache = None
     mock_paperless.get_document.return_value = _document(title="Invoice", created="2025-12-10")
     mock_paperless.list_documents.return_value = [
@@ -1301,7 +1502,7 @@ def test_payment_suggestions_filter_before_result_limit(client, mock_paperless):
         "/api/intake/documents/42/relationship-candidates?stage=quick&purpose=payment&limit=1"
     )
     assert [item["document"]["id"] for item in response.json()["candidates"]] == [200]
-    assert response.json()["results_truncated"] is False
+    assert response.json()["results_truncated"] is True
 
 
 def test_payment_suggestions_keep_receipts_when_invoice_date_is_missing(client, mock_paperless):
@@ -1371,6 +1572,387 @@ def test_related_suggestions_prefer_nearby_dates_without_excluding_older_records
     ]
     response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
     assert [item["document"]["id"] for item in response.json()["candidates"]] == [71, 70]
+
+
+@pytest.mark.parametrize("receipt_is_current", [False, True])
+def test_related_payment_timing_uses_document_and_due_dates(
+    client, mock_paperless, receipt_is_current
+):
+    intake_review._taxonomy_cache = None
+    bill = _document(
+        id=70 if receipt_is_current else 42,
+        title="Card statement",
+        document_type=1,
+        created="2026-10-01",
+        custom_fields=[{"name": "Document Due Date", "value": "2026-10-25"}],
+    )
+    after = _document(id=42 if receipt_is_current else 71, title="Receipt", created="2026-10-24")
+    before = _document(id=72, title="Receipt", created="2026-09-24")
+    if receipt_is_current:
+        mock_paperless.get_document.return_value = after
+        mock_paperless.list_documents.return_value = [bill]
+    else:
+        mock_paperless.get_document.return_value = bill
+        mock_paperless.list_documents.return_value = [before, after]
+
+    candidates = client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()[
+        "candidates"
+    ]
+    matched = candidates[0]
+    assert matched["document"]["id"] == (70 if receipt_is_current else 71)
+    assert {"receipt_after_document_date", "receipt_near_due_date"} <= set(
+        matched["recommendation"]["reason_codes"]
+    )
+    if not receipt_is_current:
+        assert candidates[1]["document"]["id"] == 72
+        assert "receipt_before_document_date" in candidates[1]["recommendation"]["reason_codes"]
+
+
+@pytest.mark.parametrize("receipt_is_current", [False, True])
+def test_related_suggestions_use_recorded_partial_coverage_without_recording_payment(
+    client, mock_paperless, receipt_is_current
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 10, "name": "Document Amount", "data_type": "monetary"},
+        {"id": 11, "name": "Currency", "data_type": "string"},
+    ]
+
+    def fields(amount, currency="USD"):
+        return [{"field": 10, "value": amount}, {"field": 11, "value": currency}]
+
+    bill_id = 70 if receipt_is_current else 42
+    bill = _document(
+        id=bill_id,
+        title="Card statement",
+        document_type=1,
+        created="2026-10-01",
+        custom_fields=fields("1000"),
+    )
+    remainder = _document(
+        id=42 if receipt_is_current else 71,
+        title="Payment receipt",
+        created="2026-10-20",
+        custom_fields=fields("975"),
+    )
+    full = _document(
+        id=72,
+        title="Payment receipt",
+        created="2026-10-20",
+        custom_fields=fields("1000"),
+    )
+    minimum = _document(
+        id=73,
+        title="Payment receipt",
+        created="2026-10-20",
+        custom_fields=fields("25"),
+    )
+    with get_action_session() as session:
+        session.add_all(
+            [
+                Obligation(id="card-obligation", expected_amount_minor=100000, currency="USD"),
+                Action(
+                    document_id=bill_id,
+                    document_title="Card statement",
+                    action_type="PAY",
+                    title="Pay card",
+                    status="pending",
+                    obligation_id="card-obligation",
+                ),
+                PaymentEvidence(
+                    id="minimum-payment",
+                    source_system="tyrion_bill_match",
+                    connector_ref="card",
+                    evidence_ref="minimum",
+                    transaction_ref="transaction-minimum",
+                    kind="posted_transaction",
+                    amount_minor=2500,
+                    currency="USD",
+                    source_state="posted",
+                    match_state="matched",
+                    payment_status="paid",
+                    source_generation="g1",
+                    source_as_of=datetime(2026, 10, 10),
+                    active=True,
+                    payload_digest="digest",
+                ),
+                ObligationPaymentEdge(
+                    id="minimum-edge",
+                    obligation_id="card-obligation",
+                    evidence_id="minimum-payment",
+                    state="active",
+                    manual_precedence=True,
+                ),
+            ]
+        )
+        session.commit()
+    mock_paperless.get_document.return_value = remainder if receipt_is_current else bill
+    mock_paperless.list_documents.return_value = (
+        [bill] if receipt_is_current else [full, remainder, minimum]
+    )
+    response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    assert response.status_code == 200
+    candidates = response.json()["candidates"]
+    matched = candidates[0]
+    assert matched["document"]["id"] == (70 if receipt_is_current else 71)
+    assert "matches_recorded_payment_remainder" in matched["recommendation"]["reason_codes"]
+    if not receipt_is_current:
+        by_id = {candidate["document"]["id"]: candidate for candidate in candidates}
+        assert (
+            "matches_recorded_payment_remainder" not in by_id[72]["recommendation"]["reason_codes"]
+        )
+        assert "possible_partial_payment" in by_id[73]["recommendation"]["reason_codes"]
+    with get_action_session() as session:
+        assert session.query(Action).filter_by(document_id=bill_id).one().status == "pending"
+        assert session.query(ObligationPaymentEdge).count() == 1
+
+
+def test_recorded_coverage_rejects_pending_and_conflicting_posted_evidence(client):
+    with get_action_session() as session:
+        session.add_all(
+            [
+                Obligation(id="ambiguous", expected_amount_minor=10000, currency="USD"),
+                Action(
+                    document_id=42,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay bill",
+                    status="pending",
+                    obligation_id="ambiguous",
+                ),
+                PaymentEvidence(
+                    id="pending",
+                    source_system="tyrion_bill_match",
+                    connector_ref="card",
+                    evidence_ref="pending",
+                    transaction_ref="pending-tx",
+                    kind="pending_transaction",
+                    amount_minor=2500,
+                    currency="USD",
+                    source_state="pending",
+                    match_state="matched",
+                    payment_status="pending",
+                    source_generation="g1",
+                    source_as_of=datetime(2026, 1, 1),
+                    active=True,
+                    payload_digest="digest",
+                ),
+                ObligationPaymentEdge(
+                    id="pending-edge",
+                    obligation_id="ambiguous",
+                    evidence_id="pending",
+                    state="active",
+                    manual_precedence=True,
+                ),
+            ]
+        )
+        session.commit()
+    assert intake_review._recorded_coverage_by_document({42}) == {}
+    with get_action_session() as session:
+        evidence = session.query(PaymentEvidence).filter_by(id="pending").one()
+        evidence.payment_status = "paid"
+        evidence.match_state = "conflict"
+        session.commit()
+    assert intake_review._recorded_coverage_by_document({42}) == {}
+    with get_action_session() as session:
+        evidence = session.query(PaymentEvidence).filter_by(id="pending").one()
+        evidence.match_state = "matched"
+        evidence.currency = "EUR"
+        session.commit()
+    assert intake_review._recorded_coverage_by_document({42}) == {}
+    with get_action_session() as session:
+        evidence = session.query(PaymentEvidence).filter_by(id="pending").one()
+        evidence.currency = "USD"
+        edge = session.query(ObligationPaymentEdge).filter_by(id="pending-edge").one()
+        edge.manual_precedence = False
+        session.commit()
+    assert intake_review._recorded_coverage_by_document({42}) == {}
+    with get_action_session() as session:
+        edge = session.query(ObligationPaymentEdge).filter_by(id="pending-edge").one()
+        edge.manual_precedence = True
+        session.commit()
+    assert intake_review._recorded_coverage_by_document({42})[42]["recorded_amount"] == 25
+    with get_action_session() as session:
+        session.add_all(
+            [
+                Obligation(id="other-obligation", expected_amount_minor=10000, currency="USD"),
+                Action(
+                    document_id=42,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Other bill",
+                    status="pending",
+                    obligation_id="other-obligation",
+                ),
+            ]
+        )
+        session.commit()
+    assert intake_review._recorded_coverage_by_document({42}) == {}
+
+
+@pytest.mark.parametrize(
+    ("bill_amount", "receipt_currency", "should_match"),
+    [("1000", "USD", True), ("1000", "EUR", False), ("1000", None, False), ("1100", "USD", False)],
+)
+def test_recorded_remainder_requires_agreeing_amount_and_currency(
+    client, mock_paperless, bill_amount, receipt_currency, should_match
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 10, "name": "Document Amount", "data_type": "monetary"},
+        {"id": 11, "name": "Currency", "data_type": "string"},
+    ]
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice",
+        custom_fields=[
+            {"field": 10, "value": bill_amount},
+            {"field": 11, "value": "USD"},
+        ],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(
+            id=70,
+            title="Payment receipt",
+            custom_fields=[
+                {"field": 10, "value": "975"},
+                {"field": 11, "value": receipt_currency},
+            ],
+        )
+    ]
+    with patch.object(
+        intake_review,
+        "_recorded_coverage_by_document",
+        return_value={
+            42: {
+                "expected_amount": 1000,
+                "recorded_amount": 25,
+                "currency": "USD",
+                "covers_total": False,
+            }
+        },
+    ):
+        response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    reasons = response.json()["candidates"][0]["recommendation"]["reason_codes"]
+    assert ("matches_recorded_payment_remainder" in reasons) is should_match
+
+
+def test_unavailable_recorded_coverage_is_reported_without_hiding_suggestions(
+    client, mock_paperless
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_documents.return_value = [_document(id=70, title="Receipt")]
+    with patch.object(
+        intake_review, "_recorded_coverage_by_document", side_effect=OSError("database unavailable")
+    ):
+        response = client.get("/api/intake/documents/42/relationship-candidates?stage=quick")
+    assert response.status_code == 200
+    assert response.json()["payment_coverage_unavailable"] is True
+    assert response.json()["candidates"][0]["document"]["id"] == 70
+
+
+def test_due_date_before_bill_does_not_influence_related_ranking(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice",
+        created="2026-10-10",
+        custom_fields=[{"name": "Document Due Date", "value": "2026-10-01"}],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Payment receipt", created="2026-10-11")
+    ]
+    candidate = client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()[
+        "candidates"
+    ][0]
+    assert "receipt_after_document_date" in candidate["recommendation"]["reason_codes"]
+    assert "receipt_near_due_date" not in candidate["recommendation"]["reason_codes"]
+
+
+def test_due_date_signal_works_without_a_document_date(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice",
+        created=None,
+        custom_fields=[{"name": "Document Due Date", "value": "2026-10-25"}],
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Payment receipt", created="2026-10-24")
+    ]
+    candidate = client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()[
+        "candidates"
+    ][0]
+    assert "receipt_near_due_date" in candidate["recommendation"]["reason_codes"]
+    assert "receipt_after_document_date" not in candidate["recommendation"]["reason_codes"]
+
+
+@pytest.mark.parametrize("purpose", ["related", "payment"])
+def test_suggests_unrecorded_payment_pairs_only_with_matching_context(
+    client, mock_paperless, purpose
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 10, "name": "Document Amount", "data_type": "monetary"},
+        {"id": 11, "name": "Currency", "data_type": "string"},
+    ]
+
+    def fields(amount, currency):
+        return [{"field": 10, "value": amount}, {"field": 11, "value": currency}]
+
+    mock_paperless.get_document.return_value = _document(
+        title="Card statement",
+        document_type=1,
+        created="2026-10-01",
+        custom_fields=fields("1000", "USD"),
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(
+            id=70,
+            title="Minimum payment receipt",
+            created="2026-10-20",
+            custom_fields=fields("25", "USD"),
+        ),
+        _document(
+            id=71,
+            title="Manual payment receipt",
+            created="2026-10-21",
+            custom_fields=fields("975", "USD"),
+        ),
+        _document(
+            id=72,
+            title="Full payment receipt",
+            created="2026-10-21",
+            custom_fields=fields("1000", "USD"),
+        ),
+        _document(
+            id=73,
+            title="Other currency receipt",
+            created="2026-10-21",
+            custom_fields=fields("975", "EUR"),
+        ),
+        _document(
+            id=74, title="Early receipt", created="2026-09-30", custom_fields=fields("975", "USD")
+        ),
+        _document(
+            id=75,
+            title="Different correspondent receipt",
+            correspondent=2,
+            created="2026-10-21",
+            custom_fields=fields("975", "USD"),
+        ),
+    ]
+    response = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"stage": "quick", "purpose": purpose},
+    )
+    assert response.status_code == 200
+    candidates = {item["document"]["id"]: item for item in response.json()["candidates"]}
+    assert candidates[70]["partial_payment_partner_ids"] == [71]
+    assert candidates[71]["partial_payment_partner_ids"] == [70]
+    assert "possible_combined_partial_payments" in candidates[70]["recommendation"]["reason_codes"]
+    assert 72 in candidates
+    for candidate_id in (72, 73, 74, 75):
+        assert not candidates[candidate_id].get("partial_payment_partner_ids")
+    with get_triage_session() as session:
+        assert session.query(DocumentRelationship).count() == 0
 
 
 def test_relationship_search_looks_up_id_and_trusted_url_without_applying_filters(

@@ -8,7 +8,7 @@ import { TagCatalogContext } from '../components/tags/tagCatalog';
 import { pickTag } from '../components/tags/testUtils';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), annualPeriodResetPreview: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -50,11 +50,62 @@ beforeEach(() => {
     endpoints.documentSources.updateSeriesSchedule(_seriesId, update));
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first }]);
   vi.mocked(endpoints.documentSources.documents).mockResolvedValue([]);
+  vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({ revision: 'r', schedule_assignments: 0, legacy_assignments: 0, dismissed_suggestions: 0, period_selections: 0, blocked: false });
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'account-1', active: true, kind: 'accountStatementCandidate', account_name: 'Checking', account_last_four: '1234' }]);
 });
 
 describe('Series settings', () => {
+  it('shows impact counts before clearing period history and saving annual timing', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({
+      revision: 'impact-revision', schedule_assignments: 2, legacy_assignments: 1, dismissed_suggestions: 3, period_selections: 1, blocked: false,
+    });
+    vi.mocked(endpoints.documentSources.updateSeriesScheduleGuarded).mockResolvedValue({
+      ...series, schedule: { ...second, cadence: { ...cadence, annual_period_timing: 'start' } },
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByText(/2 schedule assignments, 1 legacy period assignment, 1 primary selection, and 3 dismissed suggestions/)).toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear assignments and save schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at, { cadence: { ...cadence, annual_period_timing: 'start' } }, 'impact-revision',
+    ));
+  });
+
+  it('lets the operator cancel an annual reset without saving', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({
+      revision: 'r', schedule_assignments: 1, legacy_assignments: 0, dismissed_suggestions: 0, period_selections: 0, blocked: false,
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Clear assignments and save schedule' })).not.toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('What year does the annual document cover?')).toHaveValue('start');
+  });
+
+  it('saves an annual subscription timing choice for an existing schedule', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...second, cadence: { ...cadence, annual_period_timing: 'start' } },
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    expect(screen.getByText(/July 2026 – June 2027/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith(
+      'series-1', { cadence: { ...cadence, annual_period_timing: 'start' } },
+    ));
+  });
+
   it('focuses the migration review when opened from period matching', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, migration_review_required: true }]);
     renderPage('/settings/series-1#series-migration-review');
@@ -109,6 +160,33 @@ describe('Series settings', () => {
     renderPage();
     expect(await screen.findByRole('heading', { name: 'Schedule settings' })).toBeInTheDocument();
     expect(screen.getByText(/Timing suggestions are unavailable because document history could not be loaded/)).toBeInTheDocument();
+  });
+
+  it('suggests available member document dates without changing the schedule until saved', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, document_ids: [1, 2, 3] }]);
+    vi.mocked(endpoints.documentSources.documents).mockResolvedValue([
+      { id: 1, title: 'Newest', created: '2026-03-15', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'Oldest', created: '2025-01-05T12:00:00Z', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'Invalid', created: '2025-02-30', document_type: 'Statement', tags: [] },
+      { id: 4, title: 'Not a member', created: '2000-01-01', document_type: 'Statement', tags: [] },
+    ]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...first, cadence: { ...first.cadence!, start_date: '2025-01-05', end_date: '2026-03-15' } },
+    });
+    renderPage();
+    const earliest = await screen.findByRole('button', { name: 'Earliest document · 2025-01-05' });
+    const latest = screen.getByRole('button', { name: 'Latest document · 2026-03-15' });
+    expect(screen.getByText(/Some member dates are unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/latest document does not necessarily mean the series has ended/)).toBeInTheDocument();
+    fireEvent.click(earliest);
+    fireEvent.click(latest);
+    expect(screen.getByLabelText('Series start date')).toHaveValue('2025-01-05');
+    expect(screen.getByLabelText('Series end date')).toHaveValue('2026-03-15');
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      cadence: { ...first.cadence, start_date: '2025-01-05', end_date: '2026-03-15' },
+    }));
   });
 
   it('shows a material timing change and requires applying and saving it explicitly', async () => {
@@ -538,6 +616,23 @@ describe('Series settings', () => {
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
   });
 
+  it('switches between annual subscription and twice-monthly timing without mixing their fields', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      ...series,
+      schedule: { ...second, cadence: { ...second.cadence!, anchor: { version: 1, month: 8 }, annual_period_timing: 'start' } },
+    }]);
+    renderPage();
+    const frequency = await screen.findByLabelText('Frequency');
+    fireEvent.change(frequency, { target: { value: 'semi_monthly' } });
+    expect(screen.getByLabelText('Expected payday 1')).toHaveValue(1);
+    expect(screen.getByLabelText('Expected payday 2')).toHaveValue(15);
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at,
+      { cadence: { ...second.cadence, frequency: 'semi_monthly', expected_days: [1, 15] } },
+    ));
+  });
+
   it('does not offer anchor confirmation for a legacy quarter rule', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([
       { ...series, schedule: { ...second, calendar_rule: { rule_type: 'quarter' } }, schedule_review_required: true },
@@ -589,6 +684,31 @@ describe('Series settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
     await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
       cadence: expect.objectContaining({ frequency, anchor: { version: 1, month: Number(anchor) } }),
+    })));
+  });
+
+  it('creates twice-monthly schedules with two pay days', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'semi_monthly' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 1'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 2'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency: 'semi_monthly', expected_days: [1, 15] }),
+    })));
+  });
+
+  it('creates biweekly schedules from a selected first payday', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'biweekly' } });
+    fireEvent.change(screen.getByLabelText('First expected payday'), { target: { value: '2026-01-02' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency: 'biweekly', start_date: '2026-01-02' }),
     })));
   });
 
@@ -703,6 +823,16 @@ describe('Series settings', () => {
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       title_convention: { template: '{kind} - {period}', date_basis: 'period', example: 'My example' },
     }));
+  });
+
+  it('uses the year when adding and editing an annual title convention', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: second }]);
+    renderPage();
+    await openSettingsSection('Naming & filing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    expect(screen.getByLabelText('Example title')).toHaveValue('2026 - Checking');
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
+    expect(screen.getByLabelText('Example title')).toHaveValue('Statement - 2026');
   });
 
   it('blocks an oversized generated example until corrected', async () => {

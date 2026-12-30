@@ -10,12 +10,14 @@ describe('proposeSeries', () => {
       document(1, '4821', 'Statement'), document(2, '4821', 'Statement'),
       document(3, '4821', 'Tax Document'), document(4, '1394', 'Statement'),
       document(5, null, 'Statement'), document(6, '4821', 'Bank statement'),
+      document(8, '4821', 'Pay Stub'),
       { ...document(7, '4821', 'Statement'), account_identifier_source: 'extraction_failed' },
     ], 'Harbor');
     expect(groups.map(({ kind, documentIds }) => ({ kind, documentIds }))).toEqual([
       { kind: 'statement', documentIds: [1, 2] },
       { kind: 'tax_document', documentIds: [3] },
       { kind: 'statement', documentIds: [4] },
+      { kind: 'paycheck', documentIds: [8] },
     ]);
     expect(groups.every((group) => !group.reviewed)).toBe(true);
   });

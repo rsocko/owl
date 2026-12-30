@@ -325,6 +325,13 @@ export default function DocumentDetailsFields({
     : suggestions;
   const historicalTags = tagHistory?.key === historyKey && metadata.correspondent
     && metadata.correspondent !== String(core.document.correspondent || '') ? tagHistory : null;
+  const visibleHistoricalTags = historicalTags?.tags?.filter((item) => {
+    const tag = core.taxonomies.tags.find((value) => value.id === item.id);
+    return tag && tag.name.trim().toLowerCase() !== 'inbox'
+      && !metadata.tags.includes(String(item.id))
+      && !suggestions.some((suggestion) => suggestion.field === 'tags' && suggestion.id === item.id
+        && !(correspondentChanged && suggestion.source === 'correspondent_category'));
+  }).sort((a, b) => (b.same_type_count || b.count) - (a.same_type_count || a.count)).slice(0, 5);
   const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
@@ -469,22 +476,21 @@ export default function DocumentDetailsFields({
                         {historicalTags?.error ? <p role="alert">Common tags unavailable: {historicalTags.error}{' '}
                           <button type="button" onClick={() => setTagHistoryRetry((value) => value + 1)}>Retry</button>
                         </p> : null}
-                        {historicalTags?.tags?.filter((item) => {
-                          const tag = core.taxonomies.tags.find((value) => value.id === item.id);
-                          return tag && tag.name.trim().toLowerCase() !== 'inbox'
-                            && !metadata.tags.includes(String(item.id))
-                            && !suggestions.some((suggestion) => suggestion.field === 'tags' && suggestion.id === item.id
-                              && !(correspondentChanged && suggestion.source === 'correspondent_category'));
-                        }).slice(0, 5).map((item) => {
-                          const tag = core.taxonomies.tags.find((value) => value.id === item.id)!;
-                          return <div className="intake-field-suggestions" key={item.id}>
-                            <span>{item.same_type_count
-                              ? `Used on ${item.same_type_count} ${item.same_type_count === 1 ? 'document' : 'documents'} of this type:`
-                              : `Used on ${item.count} ${item.count === 1 ? 'document' : 'documents'} for this correspondent:`}</span>
-                            <button type="button" disabled={!core.write_enabled} onClick={() => setMetadata((current) => current
-                              ? { ...current, tags: Array.from(new Set([...current.tags, String(item.id)])) } : current)}>{tag.name}</button>
-                          </div>;
-                        })}
+                        {visibleHistoricalTags?.length ? (
+                          <div className="intake-field-suggestions intake-tag-suggestions" aria-label="Common tag suggestions">
+                            {visibleHistoricalTags.map((item) => {
+                              const tag = core.taxonomies.tags.find((value) => value.id === item.id)!;
+                              const count = item.same_type_count || item.count;
+                              const context = item.same_type_count ? 'of this type' : 'for this correspondent';
+                              return <button type="button" key={item.id} disabled={!core.write_enabled}
+                                title={`Used on ${count} ${count === 1 ? 'document' : 'documents'} ${context}`}
+                                onClick={() => setMetadata((current) => current
+                                  ? { ...current, tags: Array.from(new Set([...current.tags, String(item.id)])) } : current)}>
+                                {tag.name} ({count})
+                              </button>;
+                            })}
+                          </div>
+                        ) : null}
 
                         {fields.length ? (
                           <>

@@ -3717,7 +3717,9 @@ class SourceDatabase:
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
         if not (
-            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2]))", period_key)
+            re.fullmatch(
+                r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2])))?", period_key
+            )
             and period_key[:4] != "0000"
         ):
             raise ValueError("Invalid period key.")
@@ -4358,6 +4360,7 @@ class SourceDatabase:
         update: DocumentExpectationUpdate,
         *,
         expected_updated_at: datetime | None = None,
+        annual_reset_revision: str | None = None,
     ) -> DocumentExpectation:
         current = self.get_expectation(expectation_id)
         if current is None:
@@ -4400,6 +4403,39 @@ class SourceDatabase:
                 raise ValueError("The schedule changed. Refresh and try again.")
             if expected_updated_at is not None and current.updated_at != expected_updated_at:
                 raise ValueError("The schedule changed. Refresh and try again.")
+            old_cadence, new_cadence = current.cadence, validated.cadence
+            old_start = bool(
+                old_cadence
+                and old_cadence.frequency == "annual"
+                and old_cadence.annual_period_timing == "start"
+            )
+            new_start = bool(
+                new_cadence
+                and new_cadence.frequency == "annual"
+                and new_cadence.annual_period_timing == "start"
+            )
+            changes_annual_periods = old_start != new_start or (
+                old_start and new_start and old_cadence.anchor != new_cadence.anchor
+            )
+            annual_preview = (
+                self._annual_period_reset_preview_locked(current.series_id)
+                if changes_annual_periods
+                else None
+            )
+            has_annual_history = annual_preview and any(
+                annual_preview[key]
+                for key in (
+                    "schedule_assignments",
+                    "legacy_assignments",
+                    "dismissed_suggestions",
+                    "period_selections",
+                )
+            )
+            if has_annual_history and annual_reset_revision is None:
+                raise ValueError(
+                    "Existing period assignments or dismissed suggestions must be reviewed before "
+                    "changing annual period timing. This change cannot safely reinterpret them."
+                )
             changes_periods = (
                 validated.expectation_mode != current.expectation_mode
                 or validated.cadence != current.cadence
@@ -4416,6 +4452,51 @@ class SourceDatabase:
             ):
                 raise ValueError(
                     "Resolve the pending recognition review before changing the schedule periods."
+                )
+            if annual_preview and annual_preview["blocked"]:
+                raise ValueError(
+                    "Resolve skipped periods, grace extensions, pending recognition, or standalone "
+                    "attachments before changing annual period timing."
+                )
+            if annual_reset_revision is not None:
+                if not changes_annual_periods:
+                    raise ValueError(
+                        "The annual period timing has not changed. Refresh and try again."
+                    )
+                preview = annual_preview
+                assert preview is not None
+                if preview["revision"] != annual_reset_revision:
+                    raise ValueError(
+                        "Period history changed. Review the updated counts before saving."
+                    )
+                if preview["blocked"]:
+                    raise ValueError(
+                        "Resolve skipped periods, grace extensions, pending recognition, or standalone "
+                        "attachments before changing annual period timing."
+                    )
+                now = _now()
+                matches = conn.execute(
+                    "SELECT * FROM coverage_schedule_documents WHERE expectation_id = ?",
+                    (expectation_id,),
+                ).fetchall()
+                for match in matches:
+                    self._unmatch_schedule_document_locked(match, now)
+                for match in conn.execute(
+                    "SELECT * FROM coverage_schedule_matches WHERE expectation_id = ?",
+                    (expectation_id,),
+                ).fetchall():
+                    self._unmatch_schedule_document_locked(match, now)
+                conn.execute(
+                    "DELETE FROM coverage_period_primaries WHERE deployment_id = ? AND expectation_id = ?",
+                    (self.deployment_id, expectation_id),
+                )
+                conn.execute(
+                    "UPDATE document_series_members_v2 SET period_key = NULL WHERE series_id = ?",
+                    (current.series_id,),
+                )
+                conn.execute(
+                    "DELETE FROM document_series_period_suggestion_dismissals WHERE series_id = ?",
+                    (current.series_id,),
                 )
             updated_at = _now()
             schedule = validated.model_dump(mode="json")
@@ -4446,6 +4527,79 @@ class SourceDatabase:
         result = self.get_expectation(expectation_id)
         assert result is not None
         return result
+
+    def annual_period_reset_preview(self, series_id: str) -> dict:
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            return self._annual_period_reset_preview_locked(series_id)
+
+    def _annual_period_reset_preview_locked(self, series_id: str) -> dict:
+        series = self.get_series(series_id)
+        if series is None:
+            raise KeyError("document_series_not_found")
+        conn = self.connect()
+        queries = {
+            "legacy_assignments": (
+                "document_series_members_v2",
+                "series_id = ? AND period_key IS NOT NULL",
+            ),
+            "schedule_assignments": ("coverage_schedule_documents", "expectation_id = ?"),
+            "matches": ("coverage_schedule_matches", "expectation_id = ?"),
+            "confirmations": ("coverage_human_confirmations", "expectation_id = ?"),
+            "primaries": ("coverage_period_primaries", "expectation_id = ?"),
+            "dismissed_suggestions": (
+                "document_series_period_suggestion_dismissals",
+                "series_id = ?",
+            ),
+            "recognition_pending": (
+                "coverage_recognition_pending",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "skips": (
+                "coverage_occurrence_skips",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "overrides": (
+                "coverage_occurrence_overrides",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "attachments": (
+                "standalone_occurrence_attachments",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+        }
+        snapshot = {
+            key: sorted(
+                (
+                    dict(row)
+                    for row in conn.execute(f'SELECT * FROM "{table}" WHERE {where}', (series_id,))
+                ),
+                key=lambda row: json.dumps(row, sort_keys=True, default=str),
+            )
+            for key, (table, where) in queries.items()
+        }
+        return {
+            "revision": stable_digest(
+                {
+                    "series_id": series_id,
+                    "schedule_updated_at": series.schedule_updated_at,
+                    "rows": snapshot,
+                }
+            ),
+            "schedule_assignments": len(
+                {
+                    (row["period_key"], row["document_id"])
+                    for row in snapshot["schedule_assignments"] + snapshot["matches"]
+                }
+            ),
+            "legacy_assignments": len(snapshot["legacy_assignments"]),
+            "dismissed_suggestions": len(snapshot["dismissed_suggestions"]),
+            "period_selections": len(snapshot["primaries"]),
+            "blocked": any(
+                snapshot[key]
+                for key in ("recognition_pending", "skips", "overrides", "attachments")
+            ),
+        }
 
     def _acquisition_source_exists(self, source_id: str) -> bool:
         conn = self.connect()
@@ -4849,6 +5003,52 @@ class SourceDatabase:
         if cadence is None:
             return []
         periods = []
+        if cadence.frequency == "biweekly":
+            assert cadence.start_date is not None
+            days_from_anchor = (start - cadence.start_date).days
+            step_count = max(0, days_from_anchor // 14)
+            due_date = cadence.start_date + timedelta(days=step_count * 14)
+            while due_date <= end:
+                due_start = due_date + timedelta(days=cadence.availability_delay_days)
+                due_end = due_start + timedelta(days=cadence.grace_period_days)
+                if cadence.end_date and due_start > cadence.end_date:
+                    break
+                if due_end >= start:
+                    periods.append(
+                        (
+                            due_date.isoformat(),
+                            due_start,
+                            due_end,
+                        )
+                    )
+                due_date += timedelta(days=14)
+            return periods
+        if cadence.frequency == "semi_monthly":
+            assert cadence.expected_days is not None
+            cursor = date(start.year, start.month, 1)
+            while cursor <= end:
+                last_day = monthrange(cursor.year, cursor.month)[1]
+                seen_due_dates: set[date] = set()
+                for expected_day in sorted(cadence.expected_days):
+                    due_date = date(cursor.year, cursor.month, min(expected_day, last_day))
+                    if due_date in seen_due_dates:
+                        continue
+                    seen_due_dates.add(due_date)
+                    due_start = due_date + timedelta(days=cadence.availability_delay_days)
+                    if cadence.start_date and due_start < cadence.start_date:
+                        continue
+                    if cadence.end_date and due_start > cadence.end_date:
+                        continue
+                    periods.append(
+                        (
+                            due_date.isoformat(),
+                            due_start,
+                            due_start + timedelta(days=cadence.grace_period_days),
+                        )
+                    )
+                month_index = cursor.year * 12 + cursor.month
+                cursor = date(month_index // 12, month_index % 12 + 1, 1)
+            return periods
         step = {"monthly": 1, "quarterly": 3, "semi_annual": 6, "annual": 12}[cadence.frequency]
         if cadence.anchor and not (rule and rule.rule_type == "quarter"):
             start_month_index = start.year * 12 + start.month - 1
@@ -4883,11 +5083,12 @@ class SourceDatabase:
             elif cadence.frequency == "semi_annual":
                 period_key = f"{cursor.year:04d}-H{1 if cursor.month <= 6 else 2}"
             else:
-                # An annual period covers one year and its document follows that year;
-                # a December expectation closes its own year.
+                # Legacy annual periods follow the calendar year except in December.
                 follows_year = (
-                    cadence.anchor and not (rule and rule.rule_type == "quarter")
-                ) and cursor.month != 12
+                    cadence.annual_period_timing != "start"
+                    and (cadence.anchor and not (rule and rule.rule_type == "quarter"))
+                    and cursor.month != 12
+                )
                 period_key = f"{cursor.year - int(bool(follows_year)):04d}"
             periods.append((period_key, due_start, due_end))
             month_index = cursor.year * 12 + cursor.month - 1 + step
@@ -5132,6 +5333,8 @@ class SourceDatabase:
         covered_start: date | None = None,
         covered_end: date | None = None,
         covered_dates: dict[str, Any] | None = None,
+        move_from_period_key: str | None = None,
+        require_move_confirmation: bool = False,
     ) -> CoverageOccurrence:
         if confirm_by_user and reviewed_recognition is None:
             raise ValueError("Human confirmation requires a recognition review.")
@@ -5242,8 +5445,7 @@ class SourceDatabase:
                         "Confirm this document's series membership before matching a period.",
                     )
             elsewhere = conn.execute(
-                """SELECT d.*, d.evidence_json IS NOT NULL
-                              OR m.document_id IS NOT NULL AS confirmed
+                """SELECT d.*, m.document_id IS NOT NULL AS is_primary
                    FROM coverage_schedule_documents d
                    LEFT JOIN coverage_schedule_matches m
                      ON m.expectation_id = d.expectation_id AND m.period_key = d.period_key
@@ -5251,11 +5453,28 @@ class SourceDatabase:
                    WHERE d.expectation_id = ? AND d.document_id = ? AND d.period_key != ?""",
                 (expectation.id, document_id, row["period_key"]),
             ).fetchone()
-            if elsewhere and elsewhere["confirmed"]:
+            if move_from_period_key is not None and (
+                not elsewhere or elsewhere["period_key"] != move_from_period_key
+            ):
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    "The document's previous period changed; refresh and review it again.",
+                )
+            if elsewhere and require_move_confirmation and move_from_period_key is None:
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    f"This document is already assigned to {elsewhere['period_key']} "
+                    "in this schedule. Refresh and confirm the move.",
+                )
+            if (
+                elsewhere
+                and move_from_period_key is None
+                and (elsewhere["is_primary"] or elsewhere["evidence_json"] is not None)
+            ):
                 raise CoverageAssignmentConflict(
                     "series_period_conflict",
                     f"This document is already confirmed for {elsewhere['period_key']} "
-                    "in this schedule.",
+                    "in this schedule. Refresh and explicitly confirm the move.",
                 )
             now = _now()
             evidence = {
@@ -5325,8 +5544,40 @@ class SourceDatabase:
                 return self._recalculate_occurrence(occurrence_id, as_of or date.today())
             date_value = document_date.isoformat() if document_date else None
             if elsewhere:
-                # A tentative assignment moves with the confirmation.
                 self._unmatch_schedule_document_locked(elsewhere, now)
+                if expectation.series_id:
+                    conn.execute(
+                        """UPDATE document_series_members_v2 SET period_key = NULL
+                           WHERE series_id = ? AND document_id = ? AND period_key = ?""",
+                        (expectation.series_id, document_id, elsewhere["period_key"]),
+                    )
+                previous = conn.execute(
+                    """SELECT p.* FROM coverage_recognition_pending p
+                       JOIN coverage_occurrences o ON o.id = p.occurrence_id
+                       WHERE o.deployment_id = ? AND o.expectation_id = ?
+                         AND o.period_key = ? AND p.document_id = ?""",
+                    (self.deployment_id, expectation.id, elsewhere["period_key"], document_id),
+                ).fetchone()
+                if previous:
+                    conn.execute(
+                        "DELETE FROM coverage_recognition_pending WHERE occurrence_id = ?",
+                        (previous["occurrence_id"],),
+                    )
+                    conn.execute(
+                        """INSERT INTO coverage_recognition_events
+                           (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                           VALUES (?, ?, ?, 'discarded', ?, ?)""",
+                        (
+                            uuid.uuid4().hex,
+                            previous["occurrence_id"],
+                            document_id,
+                            previous["review_json"],
+                            now,
+                        ),
+                    )
+                    self._recalculate_occurrence_locked(
+                        previous["occurrence_id"], as_of or date.today()
+                    )
             conn.execute(
                 """INSERT INTO coverage_schedule_documents
                        (expectation_id, period_key, document_id, document_date, evidence_json, updated_at)
@@ -5433,6 +5684,7 @@ class SourceDatabase:
         expected_primary_document_id: int | None,
         expected_period_document_ids: list[int],
         *,
+        move_from_period_key: str | None = None,
         documents: dict[int, dict[str, Any] | None],
         document_dates: dict[int, date | None],
         reviewed_recognitions: dict[int, RecognitionReview],
@@ -5494,6 +5746,8 @@ class SourceDatabase:
                     if evidence.get("covered_end")
                     else None,
                     covered_dates=covered_dates.get(item),
+                    move_from_period_key=move_from_period_key if item == document_id else None,
+                    require_move_confirmation=True,
                 )
             return self._recalculate_occurrence_locked(occurrence_id, date.today())
 

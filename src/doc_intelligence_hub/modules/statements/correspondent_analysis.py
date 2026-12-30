@@ -34,6 +34,7 @@ _KIND_KEYWORDS: tuple[tuple[DocumentKind, tuple[str, ...]], ...] = (
     ("invoice", ("invoice",)),
     ("bill", ("bill",)),
     ("receipt", ("receipt",)),
+    ("paycheck", ("paycheck", "pay stub", "paystub", "pay slip", "payslip")),
     ("record", ("record", "eob", "explanation of benefits")),
 )
 
@@ -454,6 +455,7 @@ def _dominant_document_kind(documents: list[DocumentRecord]) -> DocumentKind:
         "invoice",
         "bill",
         "receipt",
+        "paycheck",
         "record",
         "other",
     )

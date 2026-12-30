@@ -443,10 +443,13 @@ export const endpoints = {
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     updateSeriesSchedule: (seriesId: string, body: unknown) =>
       api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
-    updateSeriesScheduleGuarded: (seriesId: string, expectedUpdatedAt: string, update: import('./documentSources').DocumentExpectationUpdate) =>
+    annualPeriodResetPreview: (seriesId: string) =>
+      api.get<{ revision: string; schedule_assignments: number; legacy_assignments: number; dismissed_suggestions: number; period_selections: number; blocked: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/annual-reset-preview`),
+    updateSeriesScheduleGuarded: (seriesId: string, expectedUpdatedAt: string, update: import('./documentSources').DocumentExpectationUpdate, annualResetRevision?: string) =>
       api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule/guarded`, {
         expected_updated_at: expectedUpdatedAt,
         update,
+        ...(annualResetRevision ? { annual_reset_revision: annualResetRevision } : {}),
       }),
     seriesScheduleCoverageEligibility: (seriesId: string) =>
       api.get<{ eligible: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/coverage-eligibility`),
@@ -493,7 +496,7 @@ export const endpoints = {
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
-    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>) =>
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>, moveFromPeriodKey?: string) =>
       api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
         document_id: documentId,
         primary_document_id: primaryDocumentId,
@@ -501,6 +504,7 @@ export const endpoints = {
         expected_period_document_ids: expectedPeriodDocumentIds,
         reviewed_recognitions: reviewedRecognitions,
         acknowledged_conflicts: acknowledgedConflicts,
+        ...(moveFromPeriodKey ? { move_from_period_key: moveFromPeriodKey } : {}),
       }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
@@ -752,6 +756,12 @@ export const endpoints = {
       }>(`/api/intake/documents/${id}/duplicate-suggestions`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
+    relationshipSearchOptions: (id: string | number, signal?: AbortSignal) =>
+      api.get<{
+        correspondents: Array<{ id: number; name: string }>;
+        document_types: Array<{ id: number; name: string }>;
+        series: Array<{ id: string; name: string; correspondent_id: number }>;
+      }>(`/api/intake/documents/${id}/relationship-search-options`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
       api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
     restoreRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
@@ -759,8 +769,12 @@ export const endpoints = {
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
+      correspondentId?: string;
+      documentTypeId?: string;
+      seriesId?: string;
       amount?: string;
       createdAfter?: string;
+      createdBefore?: string;
     }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
@@ -768,8 +782,12 @@ export const endpoints = {
         params.set('search', 'true');
         if (filters.correspondent?.trim()) params.set('correspondent', filters.correspondent.trim());
         if (filters.documentType?.trim()) params.set('document_type', filters.documentType.trim());
+        if (filters.correspondentId) params.set('correspondent_id', filters.correspondentId);
+        if (filters.documentTypeId) params.set('document_type_id', filters.documentTypeId);
+        if (filters.seriesId) params.set('series_id', filters.seriesId);
         if (filters.amount?.trim()) params.set('amount', filters.amount.trim());
         if (filters.createdAfter) params.set('created_after', filters.createdAfter);
+        if (filters.createdBefore) params.set('created_before', filters.createdBefore);
       }
       if (options?.stage) params.set('stage', options.stage);
       if (options?.purpose) params.set('purpose', options.purpose);

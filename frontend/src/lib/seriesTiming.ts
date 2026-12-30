@@ -1,6 +1,12 @@
 import { CALENDAR_MONTHS } from './documentSources';
 
-export type TimingFrequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
+export type TimingFrequency = 'monthly' | 'semi_monthly' | 'biweekly' | 'quarterly' | 'semi_annual' | 'annual';
+
+export function annualPeriodRange(year: number, month: number): string {
+  const endMonth = month === 1 ? 12 : month - 1;
+  const endYear = month === 1 ? year : year + 1;
+  return `${CALENDAR_MONTHS[month - 1]} ${year} – ${CALENDAR_MONTHS[endMonth - 1]} ${endYear}`;
+}
 
 export type TimingEvidence = {
   created: string;
@@ -16,6 +22,7 @@ export type TimingSuggestion = {
 
 export function recurringExpectedMonths(frequency: TimingFrequency, anchorMonth: number) {
   if (!Number.isInteger(anchorMonth) || anchorMonth < 1 || anchorMonth > 12) return null;
+  if (frequency === 'semi_monthly' || frequency === 'biweekly') return null;
   const step = frequency === 'quarterly' ? 3 : frequency === 'semi_annual' ? 6 : frequency === 'annual' ? 12 : 1;
   return CALENDAR_MONTHS.filter((_, index) => (index + 1 - anchorMonth) % step === 0).join(', ');
 }
@@ -58,6 +65,7 @@ export function suggestSeriesTiming(
   documents: TimingEvidence[],
   frequency: TimingFrequency,
 ): TimingSuggestion | null {
+  if (frequency === 'semi_monthly' || frequency === 'biweekly') return null;
   const periods = new Map<string, number[]>();
   const validDates = documents
     .map((document) => parseDocumentDate(document.created))

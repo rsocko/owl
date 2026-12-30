@@ -26,7 +26,7 @@ not unique identifiers; do not infer identity or merge accounts solely from a su
 Prioritize statement-like records, but do not exclude receipts. Titles are unavailable.
 Do not assert confirmed membership, account identity or period matches.
 Return a JSON object with only a "groups" array. Each group has "name", "kind"
-(statement, invoice, bill, receipt, tax_document, renewal, record, or other),
+(statement, invoice, bill, receipt, paycheck, tax_document, renewal, record, or other),
 "document_ids", "evidence" (an array of objects with "document_ids" and "observation"),
 and "uncertainty" (a nonempty explanation). Evidence must cite IDs within its group.
 Each ID can appear in at most one group. Do not copy sensitive OCR text verbatim."""

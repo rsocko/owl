@@ -1330,6 +1330,55 @@ def test_guarded_series_schedule_api_rejects_stale_subsection_save(
     assert client.get("/api/series").json()[0]["schedule"]["acquisition_notes"] is None
 
 
+def test_annual_period_reset_requires_confirmation_and_fresh_preview(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "A", "kind": "record", "document_ids": [1]},
+    ).json()
+    created = _post_series_schedule(
+        client,
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "kind": "record",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "annual", "anchor": {"version": 1, "month": 7}},
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    base = f"/api/series/{series['id']}"
+    assert client.post(f"{base}/members/1/period-suggestions/2025/dismiss").status_code == 200
+    update = {"cadence": {**created["schedule"]["cadence"], "annual_period_timing": "start"}}
+    payload = {"expected_updated_at": created["schedule_updated_at"], "update": update}
+    assert client.patch(f"{base}/schedule/guarded", json=payload).status_code == 409
+    preview = client.get(f"{base}/schedule/annual-reset-preview").json()
+    assert preview["dismissed_suggestions"] == 1
+    assert client.post(f"{base}/members/1/period-suggestions/2024/dismiss").status_code == 200
+    assert (
+        client.patch(
+            f"{base}/schedule/guarded",
+            json={**payload, "annual_reset_revision": preview["revision"]},
+        ).status_code
+        == 409
+    )
+    preview = client.get(f"{base}/schedule/annual-reset-preview").json()
+    assert preview["dismissed_suggestions"] == 2
+    result = client.patch(
+        f"{base}/schedule/guarded", json={**payload, "annual_reset_revision": preview["revision"]}
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["schedule"]["cadence"]["annual_period_timing"] == "start"
+    assert result.json()["document_ids"] == [1]
+    assert client.get(f"{base}/assignments").json()[0]["dismissed_period_suggestions"] == []
+
+
 def test_standalone_attachment_endpoint_is_removed(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
@@ -3135,6 +3184,34 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         1,
         2,
     ]
+    october = next(item for item in later.json() if item["period_key"] == "2026-10")
+    new_review = client.get(
+        f"/api/coverage/occurrences/{october['id']}/recognition/2",
+        params={"use_document_date": "true"},
+    ).json()
+    move_body = {
+        "document_id": 2,
+        "primary_document_id": 2,
+        "expected_primary_document_id": None,
+        "expected_period_document_ids": [],
+        "reviewed_recognitions": {"2": new_review},
+        "acknowledged_conflicts": {"2": new_review["conflicts"]},
+    }
+    move_path = f"/api/coverage/occurrences/{october['id']}/confirm-period"
+    assert client.post(move_path, json=move_body).status_code == 409
+    moved = client.post(move_path, json={**move_body, "move_from_period_key": "2026-09"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["fulfilled_document_id"] == 2
+    refreshed = client.get(
+        f"/api/series/{series['id']}/coverage-periods",
+        params={"horizon_start": "2026-09-01", "as_of": "2026-10-31"},
+    ).json()
+    assert next(item for item in refreshed if item["period_key"] == "2026-09")[
+        "period_document_ids"
+    ] == [1]
+    assert next(item for item in refreshed if item["period_key"] == "2026-10")[
+        "period_document_ids"
+    ] == [2]
 
 
 def test_series_suggestions_report_sampled_members_as_limited(

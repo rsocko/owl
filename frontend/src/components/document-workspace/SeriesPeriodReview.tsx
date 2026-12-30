@@ -2,14 +2,15 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
 import { documentDatePeriod } from '../../lib/documentDatePeriod';
-import { formatDate, humanize, type CoveragePeriodReview, type RecognitionConflict, type RecognitionReview, type SourceDocument } from '../../lib/documentSources';
+import { formatDate, humanize, type CadenceFrequency, type CoveragePeriodReview, type RecognitionConflict, type RecognitionReview, type SeriesDocumentAssignment, type SourceDocument } from '../../lib/documentSources';
 import { type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload } from './documentDetailsModel';
 import { TagList } from '../tags/TagPill';
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
+import { annualPeriodRange } from '../../lib/seriesTiming';
 
-function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, frequency: 'quarterly' | 'annual' | null, priorMonthOnFirst: boolean): number {
-  const datePeriod = documentDatePeriod(documentDate, frequency ?? 'monthly', priorMonthOnFirst);
+function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, frequency: CadenceFrequency | null, priorMonthOnFirst: boolean, annualStartMonth?: number, cadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null): number {
+  const datePeriod = documentDatePeriod(documentDate, frequency ?? 'monthly', priorMonthOnFirst, annualStartMonth, cadence);
   const samePeriod = periods.findIndex((period) => period.period_key === datePeriod);
   const nearest = samePeriod >= 0 ? samePeriod : periods.findIndex((period) => period.due_end >= documentDate);
   return nearest < 0 ? Math.max(periods.length - 1, 0) : nearest;
@@ -28,6 +29,9 @@ function localToday(): string {
 }
 
 function periodName(key: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+    return new Date(`${key}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+  }
   const match = /^(\d{4})-(\d{2})$/.exec(key);
   if (!match || Number(match[2]) < 1 || Number(match[2]) > 12) return key;
   return new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, 1))
@@ -84,7 +88,7 @@ function maskedAccount(core?: IntakeCore): string | null {
   return match ? `ending ${match[1]}` : null;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, dateSuggestionFrequency = null, priorMonthOnFirst = false, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
+export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, dateSuggestionFrequency = null, dateSuggestionCadence, priorMonthOnFirst = false, annualStartMonth, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
   sourceDocument?: SourceDocument;
@@ -95,8 +99,10 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   initialPeriodId?: string;
   initialPeriodKey?: string;
   showDateSuggestion?: boolean;
-  dateSuggestionFrequency?: 'quarterly' | 'annual' | null;
+  dateSuggestionFrequency?: CadenceFrequency | null;
+  dateSuggestionCadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null;
   priorMonthOnFirst?: boolean;
+  annualStartMonth?: number;
   suggestedPeriodKey?: string | null;
   suggestionSource?: 'covered dates' | 'document date';
   preselectSuggestion?: boolean;
@@ -115,6 +121,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const [saving, setSaving] = useState(false);
   const [loadedDismissals, setLoadedDismissals] = useState<string[] | null>(null);
   const [loadedSuggestionEligible, setLoadedSuggestionEligible] = useState(false);
+  const [assignment, setAssignment] = useState<SeriesDocumentAssignment | null>(null);
+  const [moveAcknowledged, setMoveAcknowledged] = useState(false);
   const [dismissalError, setDismissalError] = useState('');
   const [dismissalRevision, setDismissalRevision] = useState(0);
   const [reviews, setReviews] = useState<Record<number, RecognitionReview> | null>(null);
@@ -145,8 +153,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     return () => { mounted.current = false; };
   }, []);
   useEffect(() => {
-    if (!isMember || !showDateSuggestion || dismissedPeriods !== undefined) return;
+    if (!isMember) return;
     let active = true;
+    setAssignment(null);
     setLoadedDismissals(null);
     setLoadedSuggestionEligible(false);
     setDismissalError('');
@@ -154,6 +163,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       if (!active) return;
       const assignment = assignments.find((item) => item.document_id === documentId && item.is_member);
       if (!assignment) throw new Error('Series membership could not be verified.');
+      setAssignment(assignment);
       setLoadedDismissals(assignment.dismissed_period_suggestions ?? []);
       setLoadedSuggestionEligible(!assignment.legacy_period && !assignment.confirmed.length
         && !assignment.candidates.length && !assignment.pending.length);
@@ -161,7 +171,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       if (active) setDismissalError(reason instanceof Error ? reason.message : 'Suggestion decisions could not be loaded.');
     });
     return () => { active = false; };
-  }, [seriesId, documentId, isMember, showDateSuggestion, dismissedPeriods, dismissalRevision]);
+  }, [seriesId, documentId, isMember, dismissalRevision]);
   useEffect(() => {
     const element = containerRef.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
@@ -172,12 +182,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       setWindowSize(next);
       const { periods: current, selectedId: id, documentDate: date } = positionRef.current;
       const index = current.findIndex((period) => period.id === id);
-      const anchor = index >= 0 ? index : indexNearDocument(current, date, dateSuggestionFrequency, priorMonthOnFirst);
+      const anchor = index >= 0 ? index : indexNearDocument(current, date, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
       setWindowStart(next === 3 ? Math.max(0, Math.min(current.length - next, anchor - 1)) : Math.floor(anchor / next) * next);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [dateSuggestionFrequency, priorMonthOnFirst]);
+  }, [dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth]);
 
   const loadPeriods = useCallback(async () => {
     const request = ++requestId.current;
@@ -212,7 +222,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           : null);
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
         const suggestedIndex = suggestedPeriodKey ? result.findIndex((period) => period.period_key === suggestedPeriodKey) : -1;
-        const index = resolvedIndex >= 0 ? resolvedIndex : suggestedIndex >= 0 ? suggestedIndex : indexNearDocument(result, date ?? reference, dateSuggestionFrequency, priorMonthOnFirst);
+        const index = resolvedIndex >= 0 ? resolvedIndex : suggestedIndex >= 0 ? suggestedIndex : indexNearDocument(result, date ?? reference, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
         setWindowStart(sizeRef.current === 3
           ? Math.max(0, Math.min(result.length - 3, index - 1))
           : Math.floor(index / 6) * 6);
@@ -222,7 +232,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
-  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, dateSuggestionFrequency, priorMonthOnFirst, suggestedPeriodKey]);
+  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth, suggestedPeriodKey]);
 
   useEffect(() => {
     void loadPeriods();
@@ -233,9 +243,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   positionRef.current = { periods: timeline, selectedId, documentDate: validDocumentDate(documentDate) ?? localToday() };
   const visiblePeriods = timeline.slice(windowStart, windowStart + windowSize);
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
+  const activeAssignment = [...(assignment?.confirmed ?? []), ...(assignment?.candidates ?? [])]
+    .find((item) => item.schedule_status === 'confirmed');
+  const assignedKey = activeAssignment?.period_key ?? assignedPeriod?.period_key;
+  const assignedIsPrimary = activeAssignment?.is_primary ?? (assignedPeriod?.fulfilled_document_id === documentId);
+  const moving = Boolean(selected && assignedKey && selected.period_key !== assignedKey);
+  useEffect(() => { setMoveAcknowledged(false); }, [assignedKey, selectedId]);
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
   const datePeriod = suggestedPeriodKey !== undefined ? suggestedPeriodKey
-    : documentDatePeriod(documentDate, dateSuggestionFrequency ?? 'monthly', priorMonthOnFirst);
+    : documentDatePeriod(documentDate, dateSuggestionFrequency ?? 'monthly', priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
   const dismissals = dismissedPeriods ?? loadedDismissals;
   const suggestedPeriod = showDateSuggestion && (!isMember || (dismissals !== null && (dismissedPeriods !== undefined || loadedSuggestionEligible)))
     && !dismissals?.includes(datePeriod ?? '') && !assignedPeriod && !pendingPeriod && datePeriod
@@ -306,7 +322,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   }, [documentId, selectedId, selected?.period_document_ids, coreRevision]);
 
   const confirm = async () => {
-    if (!selected || loading || metadataBusy || primaryId === null || !currentReviews || reviewIds.some((id) =>
+    if (!selected || loading || metadataBusy || !assignment || primaryId === null || !currentReviews
+      || (moving && !moveAcknowledged) || reviewIds.some((id) =>
       !currentReviews[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id])
     )) return;
     setSaving(true);
@@ -314,12 +331,21 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     setMessage('');
     try {
       const acknowledged = Object.fromEntries(reviewIds.map((id) => [id, currentReviews[id].conflicts]));
-      const updated = await endpoints.coverage.confirmPeriod(selected.id, documentId, primaryId, existingPrimary, selected.period_document_ids, currentReviews, acknowledged);
+      const args = [selected.id, documentId, primaryId, existingPrimary, selected.period_document_ids, currentReviews, acknowledged] as const;
+      const updated = moving && assignedKey
+        ? await endpoints.coverage.confirmPeriod(...args, assignedKey)
+        : await endpoints.coverage.confirmPeriod(...args);
       if (mounted.current) {
         setPeriods((current) => current?.map((period) => period.id === updated.id
           ? { ...updated, period_document_ids: [...new Set([...period.period_document_ids, documentId])].sort((a, b) => a - b) }
-          : period) ?? null);
-        setMessage('Period confirmed. All documents are retained when a period is shared.');
+          : moving && period.period_key === assignedKey
+            ? { ...period, period_document_ids: period.period_document_ids.filter((id) => id !== documentId) }
+            : period) ?? null);
+        setAssignment(null);
+        setDismissalRevision((value) => value + 1);
+        setMessage(moving
+          ? `Moved from ${assignedKey} to ${selected.period_key}.${assignedIsPrimary ? ` ${assignedKey} no longer has a confirmed document.` : ` The confirmed document for ${assignedKey} remains.`}`
+          : 'Period confirmed. All documents are retained when a period is shared.');
         setSelectedId('');
         setPrimaryId(null);
         onConfirmed?.();
@@ -417,7 +443,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const comparedPeriod = selected ?? suggestedPeriod;
   const date = validDocumentDate(documentDate);
   const comparison = comparedPeriod ? expectedWindow(date, comparedPeriod) : null;
-  const comparedPeriodDateRange = comparedPeriod ? periodDateRange(comparedPeriod.period_key) : null;
+  const displayRange = (key: string) => annualStartMonth && /^\d{4}$/.test(key)
+    ? annualPeriodRange(Number(key), annualStartMonth) : periodDateRange(key);
+  const comparedPeriodDateRange = comparedPeriod ? displayRange(comparedPeriod.period_key) : null;
   const details = (id: number) => {
     const core = cores[id];
     const source = id === documentId ? sourceDocument : relatedDocuments?.find((item) => item.id === id);
@@ -454,7 +482,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       </div>
     </div> : <p>Confirm series membership before assigning a coverage period.</p>}
     {error && !showActions ? <p role="alert">{error}</p> : null}
-    {dismissalError ? <p role="alert">Could not load suggestion decisions: {dismissalError} <Button size="sm" onClick={() => setDismissalRevision((value) => value + 1)}>Retry suggestion decisions</Button></p> : null}
+    {dismissalError ? <p role="alert">Could not load period assignments and suggestion decisions: {dismissalError} <Button size="sm" onClick={() => setDismissalRevision((value) => value + 1)}>Retry</Button></p> : null}
     {message ? <p role="status">{message}</p> : null}
     {initialPeriodId && periods && !selected && !periods.some((period) => period.id === initialPeriodId)
       ? <p role="alert">The requested period is not available for this active schedule. Refresh or review the series settings.</p> : null}
@@ -468,10 +496,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
               : currentReviews ? 'Review any conflicts, then confirm the period match below.'
                 : 'Review the period evidence below.'}
       </p> : null}
-      {assignedPeriod ? <p>
-        This document is assigned to {assignedPeriod.period_key} for this schedule.
-        {selected && selected.id !== assignedPeriod.id && assignedPeriod.fulfilled_document_id !== documentId
-          ? ` Unless you already confirmed it there, confirming ${selected.period_key} moves it.` : null}
+      {assignedKey ? <p>
+        This document is assigned to {assignedKey} for this schedule.
+        {moving && assignedIsPrimary ? ' Moving it will clear its confirmed match for that period.' : null}
       </p>
         : pendingPeriod ? <p>This document has an unverified proposal for {pendingPeriod.period_key}.</p>
           : null}
@@ -496,6 +523,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             const hintId = `period-suggestion-${encodeURIComponent(seriesId)}-${encodeURIComponent(period.id)}-${documentId}`;
             const description = <span><strong>{periodName(period.period_key)}</strong>
               {periodName(period.period_key) !== period.period_key ? <small>{period.period_key}</small> : null}
+              {annualStartMonth && displayRange(period.period_key) ? <small>{displayRange(period.period_key)}</small> : null}
               <small className="intake-period-status">{status}</small></span>;
             return <div className="intake-period-cell" key={period.id}>
               {isMember ? <label className={`intake-period-option ${period.state}`}>
@@ -589,8 +617,14 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         })}
       </section> : null}
       {error && showActions ? <p role="alert">{error}</p> : null}
+      {moving && selected ? <label className="intake-primary-choice">
+        <input type="checkbox" checked={moveAcknowledged} onChange={(event) => setMoveAcknowledged(event.target.checked)} />
+        Move this document from {assignedKey} to {selected.period_key}.{assignedIsPrimary
+          ? ` ${assignedKey} will no longer have a confirmed document.`
+          : ` The confirmed document for ${assignedKey} will remain.`}
+      </label> : null}
       {showActions ? <div className="period-review-actions">
-        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || !assignment || (moving && !moveAcknowledged) || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
           {saving ? 'Confirming…' : 'Confirm period match'}
         </Button> : null}
         {isMember && suggestedPeriod ? <Button disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
@@ -601,6 +635,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     <Button size="sm" disabled={loading || saving || metadataBusy} onClick={() => {
       attemptedRecovery.current = false;
       recoveredSelection.current = null;
+      setDismissalRevision((value) => value + 1);
       void loadPeriods();
     }}>{loading ? 'Loading periods…' : periods ? 'Refresh periods' : 'Retry periods'}</Button>
   </div>;

@@ -12,12 +12,13 @@ import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
-import type { SeriesSchedule } from '../lib/documentSources';
+import type { CadenceFrequency, SeriesSchedule } from '../lib/documentSources';
 import DocumentBrowser from '../components/DocumentBrowser';
 import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { api, ApiError, endpoints } from '../lib/api';
 import { anchoredSuggestionFrequency, documentDatePeriod } from '../lib/documentDatePeriod';
+import { annualPeriodRange } from '../lib/seriesTiming';
 import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
@@ -97,6 +98,16 @@ function validPeriodDate(value: string) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function earliestPeriodWindowDate(schedule?: SeriesSchedule | null) {
+  const cadence = schedule?.cadence;
+  const start = cadence?.start_date;
+  if (!start || !validPeriodDate(start) || schedule?.expectation_mode === 'one_off') return null;
+  if (cadence.frequency === 'biweekly' || ['annual_month', 'tax_year'].includes(schedule?.calendar_rule?.rule_type ?? '')) return start;
+  const earliest = new Date(`${start}T00:00:00Z`);
+  earliest.setUTCDate(earliest.getUTCDate() - (cadence.availability_delay_days || 0));
+  return earliest.toISOString().slice(0, 10);
+}
+
 function scheduledPeriodDate(periodKey: string, schedule?: SeriesSchedule | null) {
   const rule = schedule?.calendar_rule;
   if (rule?.rule_type === 'one_off' && rule.occurrence_id === periodKey) return rule.due_start ?? null;
@@ -135,6 +146,9 @@ function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired
 }
 
 function periodMonth(periodKey: string) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(periodKey)) {
+    return new Date(`${periodKey}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  }
   const [year, month] = periodKey.split('-').map(Number);
   return Number.isFinite(year) && Number.isFinite(month)
     ? new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'short' })
@@ -144,12 +158,13 @@ function periodMonth(periodKey: string) {
 function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries, evidence?: PeriodEvidence | null): { month: string; source: 'covered dates' | 'document date' } | null {
   const cadence = series.schedule?.cadence;
   if (series.migration_review_required || series.schedule_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none'
-      || !cadence || (cadence.frequency !== 'monthly' && !anchoredSuggestionFrequency(series.schedule))
+      || !cadence || !anchoredSuggestionFrequency(series.schedule)
       || assignment.legacy_period || assignment.confirmed.length || assignment.candidates.length || assignment.pending.length) return null;
   const candidate = evidence && evidence.stale === false && evidence.status === 'conclusive' ? evidence.candidates[0] : null;
   const covered = candidate?.start_date && candidate.end_date
     ? suggestCoveredPeriod(series.schedule, candidate.start_date, candidate.end_date) : null;
-  const period = covered ?? documentDatePeriod(document.created, cadence.frequency, series.kind === 'statement');
+  const period = covered ?? documentDatePeriod(document.created, cadence.frequency, series.kind === 'statement',
+    cadence.annual_period_timing === 'start' ? cadence.anchor?.month : undefined, cadence);
   return period && !assignment.dismissed_period_suggestions?.includes(period)
     ? { month: period, source: covered ? 'covered dates' : 'document date' } : null;
 }
@@ -220,6 +235,106 @@ type CatalogOption = { id: number; name: string };
 
 function DocumentTags({ document, tags }: { document: SourceDocument; tags: CatalogTag[] }) {
   return <TagList tags={document.tags} catalog={tags} focusable className="series-document-tags" />;
+}
+
+function assumedMonthGroups(documents: SourceDocument[], start: string, end: string) {
+  const firstMonth = start.slice(0, 7);
+  const lastMonth = end.slice(0, 7);
+  const grouped = new Map<string, SourceDocument[]>();
+  for (const document of documents) {
+    const month = documentDatePeriod(document.created, 'monthly');
+    if (!month || month < firstMonth || month > lastMonth) continue;
+    const members = grouped.get(month) ?? [];
+    members.push(document);
+    grouped.set(month, members);
+  }
+  return [...grouped].sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, members]) => ({
+      month,
+      documents: members.sort((a, b) => a.created.localeCompare(b.created) || a.id - b.id),
+    }));
+}
+
+function AssumedDocumentTimeline({ documents, memberCount, start, end, offset, loading, error, onMove, onPreview, onRetry }: {
+  documents: SourceDocument[];
+  memberCount: number;
+  start: string;
+  end: string;
+  offset: number;
+  loading: boolean;
+  error: string | null;
+  onMove: (direction: number) => void;
+  onPreview: (document: SourceDocument) => void;
+  onRetry: () => void;
+}) {
+  const groups = assumedMonthGroups(documents, start, end);
+  const undated = documents.filter((document) => !documentDatePeriod(document.created, 'monthly'));
+  const groupId = (month: string) => `series-assumed-month-${month}`;
+  return <div className="series-timeline-shell">
+    <header className="series-timeline-header">
+      <div className="series-timeline-window series-timeline-window--earlier">
+        <Button size="sm" onClick={() => onMove(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier months</Button>
+      </div>
+      <div className="series-timeline-period">
+        <strong>{formatPeriodWindow(start, end)}</strong>
+        <span>Months assumed from Paperless document dates</span>
+      </div>
+      <div className="series-timeline-window series-timeline-window--later">
+        <Button size="sm" disabled={offset >= 0} onClick={() => onMove(1)}>Later months <ChevronRight size={16} aria-hidden="true" /></Button>
+      </div>
+    </header>
+    {error ? <p role="alert">Document details could not be loaded: {error} <Button onClick={onRetry}>Retry document details</Button></p>
+      : loading ? <LoadingSkeleton label="Loading series documents…" rows={3} />
+      : memberCount === 0 ? <p className="series-assumed-timeline-empty">This series has no member documents yet.</p>
+        : groups.length === 0 && undated.length === 0 ? <p className="series-assumed-timeline-empty">No member documents have a document date in this window.</p> : <>
+          {groups.length ? <ol className="series-timeline-track" aria-label="Assumed document months">
+            {groups.map(({ month, documents: monthDocuments }) => <li key={month}>
+              <button type="button" className="series-timeline-marker series-timeline-marker--assumed"
+                aria-label={`${month}: ${monthDocuments.length} document${monthDocuments.length === 1 ? '' : 's'}, grouped by document date`}
+                onClick={() => document.getElementById(groupId(month))?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })}>
+                <span className="series-timeline-marker-label">
+                  <strong>{periodMonth(month)}</strong>
+                  <span>{monthDocuments.length} document{monthDocuments.length === 1 ? '' : 's'}</span>
+                </span>
+              </button>
+            </li>)}
+          </ol> : null}
+          <ol className="series-period-list" aria-label="Documents grouped by assumed month">
+            {groups.map(({ month, documents: monthDocuments }) => <li className="series-assumed-month" id={groupId(month)} key={month} tabIndex={-1}>
+              <div className="series-period-title">
+                <strong>{month}</strong>
+                <small>Assumed month</small>
+              </div>
+              <div className="series-period-evidence-list">
+                {monthDocuments.map((document) => <article className="series-period-evidence" key={document.id}>
+                  <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => onPreview(document)}>
+                    <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
+                  </button>
+                  <div>
+                    <strong>{document.title}</strong>
+                    <small>Paperless document date: {formatDate(document.created.slice(0, 10))} · #{document.id}</small>
+                    {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
+                  </div>
+                </article>)}
+                {monthDocuments.length > 1 ? <p className="series-period-evidence-note">
+                  Multiple documents share this assumed month. This grouping does not identify duplicates.
+                </p> : null}
+              </div>
+            </li>)}
+            {undated.length ? <li className="series-assumed-month series-assumed-month--undated">
+              <div className="series-period-title"><strong>Date unavailable</strong><small>Not placed in a month</small></div>
+              <div className="series-period-evidence-list">
+                {undated.map((document) => <article className="series-period-evidence" key={document.id}>
+                  <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => onPreview(document)}>
+                    <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
+                  </button>
+                  <div><strong>{document.title}</strong><small>Paperless document date unavailable · #{document.id}</small></div>
+                </article>)}
+              </div>
+            </li> : null}
+          </ol>
+        </>}
+  </div>;
 }
 
 function DocumentTitle({ document, id, loading, failed }: {
@@ -422,15 +537,17 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
   correspondentId: number;
   period?: { id: string; key: string };
   suggestion: { month: string; source: 'covered dates' | 'document date' } | null;
-  dateSuggestionFrequency: 'quarterly' | 'annual' | null;
+  dateSuggestionFrequency: CadenceFrequency | null;
+  dateSuggestionCadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null;
   priorMonthOnFirst: boolean;
+  annualStartMonth?: number;
   dismissedPeriods: string[];
   onEvidence: (results: Record<number, PeriodEvidence | null>) => void;
   onClose: () => void;
@@ -459,7 +576,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, cor
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
         showDateSuggestion={Boolean(initialSuggestion)} suggestedPeriodKey={initialSuggestion?.month ?? null} suggestionSource={initialSuggestion?.source}
-        dateSuggestionFrequency={dateSuggestionFrequency} priorMonthOnFirst={priorMonthOnFirst} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+        dateSuggestionFrequency={dateSuggestionFrequency} dateSuggestionCadence={dateSuggestionCadence} priorMonthOnFirst={priorMonthOnFirst} annualStartMonth={annualStartMonth} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
       {sourceDocument.correspondent_id === undefined || sourceDocument.correspondent_id === correspondentId
         ? <SeriesCoveredDateAnalysis correspondentId={correspondentId}
           selected={[sourceDocument.id]} documents={documents} onEvidence={onEvidence} />
@@ -1114,6 +1231,7 @@ export default function DocumentSeriesDetail() {
     }
   }
   const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset, yearlyPeriods);
+  const earliestPeriodDate = earliestPeriodWindowDate(series?.schedule);
   const missingSummary = (missingSummaryPeriods ?? [])
     .filter((period) => !series?.migration_review_required && period.state === 'missing')
     .sort((a, b) => a.due_start.localeCompare(b.due_start));
@@ -1351,6 +1469,10 @@ export default function DocumentSeriesDetail() {
   const updateSavedSeries = (saved: DocumentSeries) => {
     setSeries((current) => current?.id === saved.id ? withLatestMembership(saved, current) : current);
     setAllSeries((current) => current.map((item) => item.id === saved.id ? withLatestMembership(saved, item) : item));
+    if (JSON.stringify(saved.schedule) !== JSON.stringify(series?.schedule)
+      || saved.migration_review_required !== series?.migration_review_required) {
+      setPeriodRevision((value) => value + 1);
+    }
   };
 
   const rescanCoveredDates = async (documentIds: number[] = selectedMembers) => {
@@ -1594,7 +1716,7 @@ export default function DocumentSeriesDetail() {
       </section>
       <nav className="series-detail-tabs" role="tablist" aria-label="Series workspace">
         <button id="series-tab-coverage" type="button" role="tab" aria-selected={activeTab === 'coverage'} aria-controls="series-panel-coverage"
-          onClick={() => setActiveTab('coverage')}>Coverage</button>
+          onClick={() => setActiveTab('coverage')}>Timeline</button>
         <button ref={documentsTabRef} id="series-tab-documents" type="button" role="tab" aria-selected={activeTab === 'documents'} aria-controls="series-panel-documents"
           onClick={() => setActiveTab('documents')}>Series documents <span className="series-tab-count" aria-hidden="true">{series.document_ids.length}</span></button>
         <button id="series-tab-add" type="button" role="tab" aria-selected={activeTab === 'add'} aria-controls="series-panel-add"
@@ -1604,13 +1726,16 @@ export default function DocumentSeriesDetail() {
       </nav>
       {activeTab === 'coverage' || activeTab === 'documents' ? membershipForm : null}
       {activeTab === 'coverage' ? <div id="series-panel-coverage" role="tabpanel" aria-labelledby="series-tab-coverage">
-      <section className="series-coverage-periods" aria-label="Series coverage periods">
-        <h2>Coverage timeline</h2>
-        <p>Review periods or select documents to manage series membership.</p>
+      <section className="series-coverage-periods" aria-label="Series timeline">
+        <h2>Timeline</h2>
+        <p>{series.schedule
+          ? 'Review periods or select documents to manage series membership.'
+          : 'Documents are grouped into assumed months using their Paperless document dates. This is not a coverage match or a missing-document check.'}</p>
         <div className="series-document-entrypoints">
           <Link to={`/document-views?series=${encodeURIComponent(series.id)}`}>Open this series in Documents</Link>
           <Button size="sm" onClick={() => setActiveTab('add')}>Add documents to this series</Button>
         </div>
+        {series.schedule ? <>
         <div className="series-timeline-toolbar">
           <label className="series-timeline-filter">Show periods
             <select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
@@ -1644,7 +1769,7 @@ export default function DocumentSeriesDetail() {
         <div ref={timelineShellRef} className="series-timeline-shell" style={{ minHeight: timelineMinHeight || undefined }}>
           <header className="series-timeline-header">
             <div className="series-timeline-window series-timeline-window--earlier">
-              <Button size="sm" onClick={() => movePeriodWindow(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
+              <Button size="sm" disabled={Boolean(earliestPeriodDate && windowStart <= earliestPeriodDate)} onClick={() => movePeriodWindow(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
             </div>
             <div className="series-timeline-period">
               <strong>{formatPeriodWindow(windowStart, windowEnd)}</strong>
@@ -1680,7 +1805,9 @@ export default function DocumentSeriesDetail() {
                       const label = `${group.periods.length} filtered period${group.periods.length === 1 ? '' : 's'}: ${periodMonth(first)}${first === last ? '' : ` – ${periodMonth(last)}`}`;
                       return <li className="series-timeline-gap" key={`gap:${first}`}>
                         <button type="button" aria-label={`${label}. Show all periods`} onClick={() => setPeriodFilter('all')}>
-                          <strong aria-hidden="true">···</strong><span>{label}</span>
+                          <span className="series-timeline-marker-label">
+                            <strong aria-hidden="true">···</strong><span>{label}</span>
+                          </span>
                         </button>
                       </li>;
                     }
@@ -1702,7 +1829,9 @@ export default function DocumentSeriesDetail() {
                           row?.focus();
                           row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                         }}>
-                        <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
+                        <span className="series-timeline-marker-label">
+                          <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
+                        </span>
                         {reviewSummary ? <span className={`series-timeline-marker-review${candidateCount > 1 ? ' series-timeline-marker-review--multiple' : ''}`}>{reviewSummary}</span> : null}
                       </button>
                     </li>;
@@ -1733,6 +1862,8 @@ export default function DocumentSeriesDetail() {
                     return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
                       <div className="series-period-title">
                         <strong>{period.period_key}</strong>
+                        {series.schedule?.cadence?.annual_period_timing === 'start' && series.schedule.cadence.anchor?.month && /^\d{4}$/.test(period.period_key)
+                          ? <small>{annualPeriodRange(Number(period.period_key), series.schedule.cadence.anchor.month)}</small> : null}
                         <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
                         {review ? <span className="coverage-status due_soon">Needs review</span> : null}
                         <small>Expected {formatExpectedWindow(period.due_start, period.due_end, period.period_key)}</small>
@@ -1755,7 +1886,14 @@ export default function DocumentSeriesDetail() {
                                 {sourceDocument.document_amount != null ? <small><SourceDocumentAmount document={sourceDocument} /></small> : null}
                                 <DocumentComparisonSignals document={sourceDocument} baseline={baseline} />
                                 <DocumentTags document={sourceDocument} tags={catalogTags} /></> : null}</div>
-                            <div className="series-document-actions">{documentActions(id, title)}</div>
+                            <div className="series-document-actions">
+                              {canReviewPeriod && sourceDocument && series.document_ids.includes(id) ? <Button size="sm"
+                                aria-label={`Move ${title} to another period`}
+                                onClick={() => setReviewDocument({ document: sourceDocument, period: { id: period.id, key: period.period_key } })}>
+                                Move period
+                              </Button> : null}
+                              {documentActions(id, title)}
+                            </div>
                           </article>;
                         })}
                         {period.pending_document_id != null ? <article className="series-period-evidence">
@@ -1827,6 +1965,9 @@ export default function DocumentSeriesDetail() {
                 <div className="series-timeline-legend">Membership and policy are separate. A series member does not automatically fulfill a period.</div>
               </>}
         </div>
+        </> : <AssumedDocumentTimeline documents={memberDocuments} memberCount={series.document_ids.length}
+          start={windowStart} end={windowEnd} offset={windowOffset} loading={documentsLoading}
+          error={documentsError} onMove={movePeriodWindow} onPreview={setPreview} onRetry={() => void load()} />}
       </section>
       </div> : activeTab === 'documents' ? <section id="series-panel-documents" role="tabpanel" aria-labelledby="series-tab-documents">
         {series.migration_review_required ? <p>Period matching is paused until migration review is complete.{' '}
@@ -1977,7 +2118,9 @@ export default function DocumentSeriesDetail() {
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={detailDocuments} seriesId={seriesId}
         correspondentId={series.source_correspondent_id} period={reviewDocument.period}
         dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
+        dateSuggestionCadence={series.schedule?.cadence}
         priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
+        annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
         suggestion={dateSuggestions.find((item) => item.document.id === reviewDocument.document.id) ?? null}
         dismissedPeriods={assignments?.find((assignment) => assignment.document_id === reviewDocument.document.id)?.dismissed_period_suggestions ?? []}
         onClose={() => setReviewDocument(null)}

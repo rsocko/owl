@@ -62,6 +62,9 @@ def test_visual_comparison_limits_pages_and_uses_vision(monkeypatch):
     assert create.await_args.kwargs["extra_headers"]["x-bf-mcp-include-tools"] == ""
     messages = create.await_args.kwargs["messages"]
     assert "not a pixel-by-pixel verification" in messages[0]["content"]
+    assert "For a credit card statement" in messages[0]["content"]
+    assert "not the minimum payment due" in messages[0]["content"]
+    assert "For non-credit-card documents" in messages[0]["content"]
     assert "First document has 4 pages" in messages[1]["content"][0]["text"]
 
 
@@ -229,6 +232,9 @@ def test_saved_analysis_is_reused_masked_and_saved_without_overwriting(monkeypat
             1, {"created": "2026-01-09"}, expected_modified="rev"
         )
 
+        with monkeypatch.context() as patch:
+            patch.setattr(comparison, "PROMPT_VERSION", "next-version")
+            assert asyncio.run(duplicates.get_saved_comparison(request, 1, 2)) == {"analysis": None}
         documents[1] = pdf(3)
         assert asyncio.run(duplicates.get_saved_comparison(request, 1, 2)) == {"analysis": None}
     finally:

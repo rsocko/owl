@@ -1,4 +1,7 @@
+import asyncio
 from unittest.mock import AsyncMock
+
+import pytest
 
 from doc_intelligence_hub.api.routers import metadata_extraction
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
@@ -69,6 +72,77 @@ def test_metadata_extraction_preview_and_run_are_action_queue_independent(
         assert session.query(Action).count() == before
     finally:
         session.close()
+
+
+@pytest.mark.parametrize(
+    ("title", "content", "value", "evidence", "expected"),
+    [
+        (
+            "Credit Card Statement",
+            "New Balance: $1,234.56\nMinimum Payment Due: $40.00",
+            40,
+            "Minimum Payment Due: $40.00",
+            False,
+        ),
+        (
+            "Credit Card Statement",
+            "New Balance: $1,234.56\nMinimum Payment Due: $40.00",
+            1234.56,
+            "New Balance: $1,234.56",
+            True,
+        ),
+        (
+            "Monthly statement",
+            "New Balance: $1,234.56\nMinimum Payment Due: $40.00",
+            40,
+            "Minimum Payment Due: $40.00",
+            False,
+        ),
+        (
+            "Credit Card Statement",
+            "Minimum Payment Due: $40.00",
+            40,
+            "Minimum Payment Due: $40.00",
+            False,
+        ),
+        (
+            "Credit Card Statement",
+            "New Balance: $100.00\nStatement Balance: $200.00",
+            100,
+            "New Balance: $100.00",
+            False,
+        ),
+        ("Invoice", "Amount due: $40.00", 40, "Amount due: $40.00", True),
+        ("Invoice", "Amount due: $40.00\nPay by credit card", 40, "Amount due: $40.00", True),
+    ],
+)
+def test_credit_card_document_amount_requires_labeled_statement_balance(
+    monkeypatch, title, content, value, evidence, expected
+):
+    gateway = AsyncMock(
+        return_value={
+            "fields": {
+                "document_amount": {
+                    "value": value,
+                    "confidence": 95,
+                    "evidence": evidence,
+                }
+            }
+        }
+    )
+    monkeypatch.setattr(metadata_extraction, "chat_json", gateway)
+    result = asyncio.run(
+        metadata_extraction._extract_document(
+            {
+                "id": 1,
+                "title": title,
+                "content": content,
+            }
+        )
+    )
+    amounts = [field for field in result["fields"] if field["field_name"] == "document_amount"]
+    assert bool(amounts) is expected
+    assert "not the minimum payment due" in gateway.await_args.args[0]
 
 
 def test_metadata_extraction_records_latest_failure(client, mock_paperless, monkeypatch):

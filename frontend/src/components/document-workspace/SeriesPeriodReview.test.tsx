@@ -68,6 +68,17 @@ it('groups dismissal with confirmation and retains the suggested period when sel
   await waitFor(() => expect(dismiss).toHaveBeenCalledWith('s1', 1, '2026-10'));
 });
 
+it('suggests the subscription year and shows its month-level coverage', async () => {
+  periods.mockResolvedValue([
+    { id: 'a', period_key: '2025', series_name: 'Subscription', due_start: '2025-07-01', due_end: '2025-07-31', state: 'missing', period_document_ids: [] },
+    { id: 'b', period_key: '2026', series_name: 'Subscription', due_start: '2026-07-01', due_end: '2026-07-31', state: 'missing', period_document_ids: [] },
+  ]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-07-10" seriesId="s1"
+    dateSuggestionFrequency="annual" annualStartMonth={7} preselectSuggestion onCompare={() => {}} />);
+  const option = await screen.findByRole('radio', { name: /2026.*July 2026.*June 2027/ });
+  await waitFor(() => expect(option).toBeChecked());
+});
+
 it('allows dismissing the suggestion when period evidence fails to load', async () => {
   recognition.mockRejectedValue(new Error('Evidence unavailable'));
   periods.mockResolvedValue([{ id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31',
@@ -197,6 +208,75 @@ it('surfaces conflicting updates without reporting success', async () => {
   expect(alert).toHaveTextContent('Period match was not saved. Period changed');
   expect(alert.nextElementSibling).toContainElement(screen.getByRole('button', { name: 'Confirm period match' }));
   expect(screen.queryByText(/Period confirmed/)).not.toBeInTheDocument();
+});
+
+it('requires explicit acknowledgment to move a confirmed non-primary assignment', async () => {
+  assignments.mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null,
+    confirmed: [{ period_key: '2025-12', schedule_status: 'confirmed', is_primary: false }],
+    candidates: [], pending: [], dismissed_period_suggestions: [] }]);
+  periods.mockResolvedValue([{ id: 'target', period_key: '2026-10', series_name: 'Monthly',
+    due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
+  confirm.mockResolvedValue({ id: 'target', period_key: '2026-10', fulfilled_document_id: 1 });
+  render(<SeriesPeriodReview documentId={1} seriesId="s1" initialPeriodId="target" onCompare={() => {}} />);
+  const consent = await screen.findByRole('checkbox', { name: /Move this document from 2025-12 to 2026-10/ });
+  const button = await screen.findByRole('button', { name: 'Confirm period match' });
+  expect(button).toBeDisabled();
+  fireEvent.click(consent);
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(
+    'target', 1, 1, null, [], expect.any(Object), expect.any(Object), '2025-12',
+  ));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Moved from 2025-12 to 2026-10. The confirmed document for 2025-12 remains.',
+  );
+});
+
+it('allows an explicitly acknowledged move of the confirmed primary assignment', async () => {
+  assignments.mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null,
+    confirmed: [{ period_key: '2025-12', schedule_status: 'confirmed', is_primary: true }],
+    candidates: [], pending: [], dismissed_period_suggestions: [] }]);
+  periods.mockResolvedValue([{ id: 'target', period_key: '2026-10', series_name: 'Monthly',
+    due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
+  confirm.mockResolvedValue({ id: 'target', period_key: '2026-10', fulfilled_document_id: 1 });
+  render(<SeriesPeriodReview documentId={1} seriesId="s1" initialPeriodId="target" onCompare={() => {}} />);
+  const consent = await screen.findByRole('checkbox', { name: /Move this document from 2025-12 to 2026-10/ });
+  const button = await screen.findByRole('button', { name: 'Confirm period match' });
+  expect(button).toBeDisabled();
+  fireEvent.click(consent);
+  expect(button).toBeEnabled();
+  fireEvent.click(button);
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(
+    'target', 1, 1, null, [], expect.any(Object), expect.any(Object), '2025-12',
+  ));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Moved from 2025-12 to 2026-10. 2025-12 no longer has a confirmed document.',
+  );
+});
+
+it('waits for assignment history before allowing confirmation', async () => {
+  let resolveAssignments!: (value: unknown[]) => void;
+  assignments.mockReturnValue(new Promise((resolve) => { resolveAssignments = resolve; }));
+  periods.mockResolvedValue([{ id: 'target', period_key: '2026-10', series_name: 'Monthly',
+    due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
+  render(<SeriesPeriodReview documentId={1} seriesId="s1" initialPeriodId="target" onCompare={() => {}} />);
+  const button = await screen.findByRole('button', { name: 'Confirm period match' });
+  expect(button).toBeDisabled();
+  await act(async () => resolveAssignments([{ document_id: 1, is_member: true, legacy_period: null,
+    confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]));
+  expect(button).toBeEnabled();
+});
+
+it('explains that moving a primary assignment clears its previous match', async () => {
+  assignments.mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null,
+    confirmed: [{ period_key: '2025-12', schedule_status: 'confirmed', is_primary: true }],
+    candidates: [], pending: [], dismissed_period_suggestions: [] }]);
+  periods.mockResolvedValue([{ id: 'target', period_key: '2026-10', series_name: 'Monthly',
+    due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
+  render(<SeriesPeriodReview documentId={1} seriesId="s1" initialPeriodId="target" onCompare={() => {}} />);
+  expect(await screen.findByText(/Moving it will clear its confirmed match for that period/)).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Confirm period match' })).toBeDisabled();
+  expect(await screen.findByRole('checkbox', { name: /Move this document from 2025-12 to 2026-10/ })).toBeInTheDocument();
 });
 
 it('navigates periods without selecting one or offering a schedule selector', async () => {

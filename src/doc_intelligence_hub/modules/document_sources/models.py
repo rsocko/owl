@@ -42,6 +42,7 @@ DocumentKind = Literal[
     "invoice",
     "bill",
     "receipt",
+    "paycheck",
     "tax_document",
     "renewal",
     "record",
@@ -539,6 +540,7 @@ class CoveragePeriodConfirmation(ContractModel):
     primary_document_id: int = Field(gt=0)
     expected_primary_document_id: int | None = Field(default=None, gt=0)
     expected_period_document_ids: list[int] = Field(max_length=5000)
+    move_from_period_key: str | None = Field(default=None, min_length=1, max_length=100)
     reviewed_recognitions: dict[int, RecognitionReview]
     acknowledged_conflicts: dict[int, list[RecognitionConflict]] = Field(default_factory=dict)
 
@@ -732,6 +734,15 @@ class DocumentExpectationPolicy(ContractModel):
 
     @model_validator(mode="after")
     def validate_policy(self) -> DocumentExpectationPolicy:
+        if (
+            self.cadence
+            and self.cadence.frequency == "annual"
+            and self.cadence.annual_period_timing == "start"
+        ):
+            if self.cadence.anchor is None or self.calendar_rule is not None:
+                raise ValueError(
+                    "annual periods starting in the expected month require an anchored schedule without a calendar rule"
+                )
         if self.expectation_mode in {"irregular", "not_expected"}:
             if self.monitoring_mode != "none":
                 raise ValueError(f"{self.expectation_mode} expectations cannot enable monitoring")
@@ -791,6 +802,7 @@ class DocumentExpectationUpdate(ContractModel):
 class GuardedScheduleUpdate(ContractModel):
     expected_updated_at: datetime
     update: DocumentExpectationUpdate
+    annual_reset_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class SeriesDeletionRequest(ContractModel):

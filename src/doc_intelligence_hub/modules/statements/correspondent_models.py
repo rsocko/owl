@@ -24,6 +24,7 @@ DocumentKind = Literal[
     "invoice",
     "bill",
     "receipt",
+    "paycheck",
     "tax_document",
     "renewal",
     "record",
@@ -35,7 +36,9 @@ ExpectationImportance = Literal["routine", "important", "critical"]
 MonitoringMode = Literal["none", "presence", "deadline"]
 CalendarRuleType = Literal["annual_month", "quarter", "tax_year", "one_off"]
 OneOffStatus = Literal["pending", "fulfilled", "overdue", "cancelled"]
-CadenceFrequency = Literal["monthly", "quarterly", "semi_annual", "annual"]
+CadenceFrequency = Literal[
+    "monthly", "semi_monthly", "biweekly", "quarterly", "semi_annual", "annual"
+]
 EvidenceSource = Literal["paperless", "user", "legacy_override"]
 ExternalSignalKind = Literal["accountStatementCandidate", "recurringDocumentCandidate"]
 ExternalCandidateOutcome = Literal[
@@ -429,7 +432,9 @@ class CadenceAnchor(PolicyModel):
 
 class Cadence(PolicyModel):
     frequency: CadenceFrequency
+    annual_period_timing: Literal["after", "start"] = "after"
     expected_day: int | None = Field(default=None, ge=1, le=31)
+    expected_days: list[int] | None = Field(default=None, min_length=2, max_length=2)
     availability_delay_days: int = Field(default=0, ge=0, le=365)
     grace_period_days: int = Field(default=5, ge=0, le=90)
     anchor: CadenceAnchor | None = None
@@ -440,6 +445,24 @@ class Cadence(PolicyModel):
     def validate_cadence(self) -> Cadence:
         if self.frequency == "monthly" and self.anchor is not None:
             raise ValueError("monthly cadence does not use a schedule anchor")
+        if self.frequency == "semi_monthly":
+            if (
+                self.expected_days is None
+                or any(day < 1 or day > 31 for day in self.expected_days)
+                or self.expected_days[0] == self.expected_days[1]
+            ):
+                raise ValueError("semi-monthly cadence requires two different expected days")
+            if self.anchor is not None:
+                raise ValueError("semi-monthly cadence does not use a month anchor")
+        elif self.expected_days is not None:
+            raise ValueError("expected_days are only valid for semi-monthly cadence")
+        if self.frequency == "biweekly":
+            if self.start_date is None:
+                raise ValueError("biweekly cadence requires a first expected payday")
+            if self.anchor is not None:
+                raise ValueError("biweekly cadence does not use a month anchor")
+        if self.frequency != "annual" and self.annual_period_timing == "start":
+            raise ValueError("annual period timing requires an annual cadence")
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("cadence start date must be on or before its end date")
         return self
