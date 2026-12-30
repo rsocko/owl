@@ -4826,6 +4826,48 @@ class SourceDatabase:
         if cadence is None:
             return []
         periods = []
+        if cadence.frequency == "biweekly":
+            assert cadence.start_date is not None
+            days_from_anchor = (start - cadence.start_date).days
+            step_count = max(0, days_from_anchor // 14)
+            due_date = cadence.start_date + timedelta(days=step_count * 14)
+            while due_date <= end:
+                due_start = due_date + timedelta(days=cadence.availability_delay_days)
+                due_end = due_start + timedelta(days=cadence.grace_period_days)
+                if cadence.end_date and due_start > cadence.end_date:
+                    break
+                if due_end >= start:
+                    periods.append((
+                        due_date.isoformat(),
+                        due_start,
+                        due_end,
+                    ))
+                due_date += timedelta(days=14)
+            return periods
+        if cadence.frequency == "semi_monthly":
+            assert cadence.expected_days is not None
+            cursor = date(start.year, start.month, 1)
+            while cursor <= end:
+                last_day = monthrange(cursor.year, cursor.month)[1]
+                seen_due_dates: set[date] = set()
+                for expected_day in sorted(cadence.expected_days):
+                    due_date = date(cursor.year, cursor.month, min(expected_day, last_day))
+                    if due_date in seen_due_dates:
+                        continue
+                    seen_due_dates.add(due_date)
+                    due_start = due_date + timedelta(days=cadence.availability_delay_days)
+                    if cadence.start_date and due_start < cadence.start_date:
+                        continue
+                    if cadence.end_date and due_start > cadence.end_date:
+                        continue
+                    periods.append((
+                        due_date.isoformat(),
+                        due_start,
+                        due_start + timedelta(days=cadence.grace_period_days),
+                    ))
+                month_index = cursor.year * 12 + cursor.month
+                cursor = date(month_index // 12, month_index % 12 + 1, 1)
+            return periods
         step = {"monthly": 1, "quarterly": 3, "semi_annual": 6, "annual": 12}[cadence.frequency]
         if cadence.anchor and not (rule and rule.rule_type == "quarter"):
             start_month_index = start.year * 12 + start.month - 1

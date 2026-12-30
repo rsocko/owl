@@ -21,11 +21,13 @@ export type DocumentKind =
   | 'invoice'
   | 'bill'
   | 'receipt'
+  | 'paycheck'
   | 'tax_document'
   | 'renewal'
   | 'record'
   | 'other';
 export type ExpectationMode = 'recurring' | 'periodic' | 'one_off' | 'irregular' | 'not_expected';
+export type CadenceFrequency = 'monthly' | 'semi_monthly' | 'biweekly' | 'quarterly' | 'semi_annual' | 'annual';
 export type CoverageState =
   | 'upcoming'
   | 'due_soon'
@@ -319,8 +321,9 @@ export interface DocumentExpectation {
   covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
   updated_at?: string;
   cadence?: {
-    frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
+    frequency: CadenceFrequency;
     expected_day?: number | null;
+    expected_days?: [number, number] | null;
     availability_delay_days: number;
     grace_period_days: number;
     anchor?: { version: 1; month: number } | null;

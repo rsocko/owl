@@ -35,7 +35,7 @@ function readRecovery(key: string, correspondentId: number): { pending: PendingS
       && typeof value.series === 'object' && 'source_correspondent_id' in value.series
       && value.series.source_correspondent_id === correspondentId && 'name' in value.series && typeof value.series.name === 'string'
       && 'kind' in value.series && typeof value.series.kind === 'string'
-      && ['statement', 'invoice', 'bill', 'receipt', 'tax_document', 'renewal', 'record', 'other'].includes(value.series.kind)
+      && ['statement', 'invoice', 'bill', 'receipt', 'paycheck', 'tax_document', 'renewal', 'record', 'other'].includes(value.series.kind)
       && 'document_ids' in value.series && Array.isArray(value.series.document_ids)
       && value.series.document_ids.length > 0 && value.series.document_ids.every((id: unknown) => Number.isInteger(id) && Number(id) > 0)) {
       return { pending: value as PendingSetup, error: null };

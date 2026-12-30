@@ -371,6 +371,8 @@ def _expectation(
     calendar_rule: CalendarRule | None = None,
     cadence_grace_period_days: int = 5,
     grace_period_days: int = 0,
+    expected_days: list[int] | None = None,
+    start_date: date | None = None,
 ):
     return database.create_expectation(
         DocumentExpectationCreate(
@@ -382,6 +384,8 @@ def _expectation(
             cadence=Cadence(
                 frequency=frequency,
                 expected_day=5,
+                expected_days=expected_days,
+                start_date=start_date,
                 grace_period_days=cadence_grace_period_days,
                 anchor=(
                     CadenceAnchor(version=1, month=anchor_month)
@@ -396,6 +400,67 @@ def _expectation(
             evidence=ExpectationEvidence(source="user"),
         )
     )
+
+
+def test_twice_monthly_paycheck_periods_follow_two_configured_days(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Paycheck",
+                kind="paycheck",
+                document_ids=[],
+            )
+        )
+        expectation = _expectation(
+            database,
+            series.id,
+            kind="paycheck",
+            frequency="semi_monthly",
+            expected_days=[1, 15],
+        )
+
+        periods = database._periods(expectation, date(2026, 1, 1), date(2026, 2, 28))
+
+        assert [period[0] for period in periods] == [
+            "2026-01-01",
+            "2026-01-15",
+            "2026-02-01",
+            "2026-02-15",
+        ]
+    finally:
+        database.close()
+
+
+def test_biweekly_paycheck_periods_follow_first_payday_anchor(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Paycheck",
+                kind="paycheck",
+                document_ids=[],
+            )
+        )
+        expectation = _expectation(
+            database,
+            series.id,
+            kind="paycheck",
+            frequency="biweekly",
+            start_date=date(2026, 1, 2),
+        )
+
+        periods = database._periods(expectation, date(2026, 1, 10), date(2026, 2, 1))
+        overlapping_window = database._periods(expectation, date(2026, 1, 5), date(2026, 1, 17))
+
+        assert [period[0] for period in periods] == ["2026-01-16", "2026-01-30"]
+        assert [period[0] for period in overlapping_window] == ["2026-01-02", "2026-01-16"]
+    finally:
+        database.close()
 
 
 def test_series_exposes_one_schedule_and_rejects_another(tmp_path):

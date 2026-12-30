@@ -592,6 +592,31 @@ describe('Series settings', () => {
     })));
   });
 
+  it('creates twice-monthly schedules with two pay days', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'semi_monthly' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 1'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 2'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency: 'semi_monthly', expected_days: [1, 15] }),
+    })));
+  });
+
+  it('creates biweekly schedules from a selected first payday', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'biweekly' } });
+    fireEvent.change(screen.getByLabelText('First expected payday'), { target: { value: '2026-01-02' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency: 'biweekly', start_date: '2026-01-02' }),
+    })));
+  });
+
   it('creates a one-time schedule with an explicit availability window', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
     vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });

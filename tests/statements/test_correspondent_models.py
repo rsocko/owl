@@ -127,6 +127,16 @@ def test_confirmed_recurring_expectation_requires_cadence() -> None:
         )
 
 
+def test_paycheck_cadences_require_their_period_anchors() -> None:
+    with pytest.raises(ValidationError, match="two different expected days"):
+        Cadence(frequency="semi_monthly")
+    with pytest.raises(ValidationError, match="first expected payday"):
+        Cadence(frequency="biweekly")
+
+    assert Cadence(frequency="semi_monthly", expected_days=[1, 15]).expected_days == [1, 15]
+    assert Cadence(frequency="biweekly", start_date=date(2026, 1, 2)).start_date == date(2026, 1, 2)
+
+
 def test_confirmed_non_statement_expectation_requires_document_membership() -> None:
     with pytest.raises(ValidationError, match="durable document membership"):
         DocumentExpectationCreate(

@@ -510,6 +510,35 @@ describe('Guided series setup', () => {
     })));
   });
 
+  it('creates a paycheck series with two configured monthly pay days', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Tracy Paycheck' } });
+    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'paycheck' } });
+    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'semi_monthly' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 1'), { target: { value: '7' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 2'), { target: { value: '22' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      series: expect.objectContaining({ name: 'Tracy Paycheck', kind: 'paycheck' }),
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'semi_monthly', expected_days: [7, 22] }) }),
+    })));
+  });
+
+  it('anchors a biweekly paycheck schedule to its first expected payday', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Tracy Paycheck' } });
+    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'paycheck' } });
+    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'biweekly' } });
+    fireEvent.change(screen.getByLabelText('First expected payday'), { target: { value: '2026-01-02' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      series: expect.objectContaining({ kind: 'paycheck' }),
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'biweekly', start_date: '2026-01-02' }) }),
+    })));
+  });
+
   it('defaults quarterly timing to the last month of each quarter and allows changing it', async () => {
     mocks.setupSeries.mockRejectedValueOnce(new Error('Connection lost'));
     renderSetup();

@@ -32,6 +32,21 @@ describe('documentDatePeriod', () => {
     expect(documentDatePeriod('2026-12-31', 'semi_annual')).toBe('2026-H2');
   });
 
+  it('maps dates to the nearest configured twice-monthly payday', () => {
+    const cadence = { expected_days: [1, 15] as [number, number] };
+    expect(documentDatePeriod('2026-01-16', 'semi_monthly', false, cadence)).toBe('2026-01-15');
+    expect(documentDatePeriod('2026-01-30', 'semi_monthly', false, cadence)).toBe('2026-02-01');
+    expect(documentDatePeriod('2026-02-27', 'semi_monthly', false, { expected_days: [15, 31] as [number, number] })).toBe('2026-02-28');
+    expect(documentDatePeriod('2026-01-16', 'semi_monthly')).toBeNull();
+  });
+
+  it('maps biweekly document dates to the nearest payday from the selected anchor', () => {
+    const cadence = { start_date: '2026-01-02' };
+    expect(documentDatePeriod('2026-01-15', 'biweekly', false, cadence)).toBe('2026-01-16');
+    expect(documentDatePeriod('2026-01-01', 'biweekly', false, cadence)).toBeNull();
+    expect(documentDatePeriod('2026-01-15', 'biweekly')).toBeNull();
+  });
+
   it.each([
     ['2024-03-01', '2024-02'],
     ['2021-03-01', '2021-02'],
