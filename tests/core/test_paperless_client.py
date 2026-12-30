@@ -170,6 +170,40 @@ def client(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_restore_document_sends_one_id_and_checks_confirmation():
+    async def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/trash/"
+        assert json.loads(request.content) == {"action": "restore", "documents": [101]}
+        return httpx.Response(200, json={"result": "OK", "doc_ids": [101]})
+
+    client = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(handler)
+    )
+    try:
+        await client.restore_document(101)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_restore_document_rejects_an_unconfirmed_response():
+    def handler(request):
+        return httpx.Response(200, json={"result": "OK", "doc_ids": []})
+
+    client = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(handler)
+    )
+    try:
+        with pytest.raises(ValueError, match="did not confirm"):
+            await client.restore_document(101)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_health_check(client):
     result = await client.health_check()
     assert result["status"] == "ok"
