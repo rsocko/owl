@@ -291,28 +291,31 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     {notice ? <p role="status">{notice}</p> : null}
     {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <fieldset disabled={busy || reopening || localLocked}>
-      <label htmlFor={`category-tag-${source.correspondent_id}`}>Paperless category tag</label>
+      <label htmlFor={`category-${source.correspondent_id}`}>Category</label>
       <TagSelect
-        inputId={`category-tag-${source.correspondent_id}`}
+        inputId={`category-${source.correspondent_id}`}
         catalog={categoryTagSettings?.tags}
         only={categoryTagChoices}
-        value={local.categoryTagId == null ? '' : String(local.categoryTagId)}
-        emptyLabel="No linked tag"
+        value={linkedTag && (!local.category || local.category === linkedTag.name) ? String(linkedTag.id) : ''}
+        customValue={local.category}
+        emptyLabel="No category"
+        placeholder="Find a tag or type a category…"
         loading={!categoryTagSettings}
-        disabled={!categoryTagSettings?.available || busy || reopening || localLocked}
+        disabled={busy || reopening || localLocked}
         onChange={(value) => {
           const tag = categoryTagSettings?.tags.find((item) => String(item.id) === value);
-          setLocal((current) => ({ ...current, category: tag?.name ?? current.category, categoryTagId: tag?.id ?? null }));
+          setLocal((current) => ({ ...current, category: tag?.name ?? '', categoryTagId: tag?.id ?? null }));
+        }}
+        createLabel={(name) => `Use “${name}” as category`}
+        onCreate={(name) => {
+          const category = name.slice(0, 80);
+          const matches = (categoryTagSettings?.tags ?? []).filter(
+            (tag) => tag.name.trim().toLocaleLowerCase() === category.toLocaleLowerCase(),
+          );
+          setLocal((current) => ({ ...current, category, categoryTagId: matches.length === 1 ? matches[0].id : null }));
         }}
       />
-      <label>Category<input value={local.category} maxLength={80} onChange={(event) => {
-        const category = event.target.value;
-        const matches = (categoryTagSettings?.tags ?? []).filter(
-          (tag) => tag.name.trim().toLocaleLowerCase() === category.trim().toLocaleLowerCase(),
-        );
-        setLocal({ ...local, category, categoryTagId: category.trim() && matches.length === 1 ? matches[0].id : null });
-      }} /></label>
-      <p>Choose a Paperless tag above, or enter an OWL-only category.</p>
+      <p>Choose a Paperless tag, or type a new name and press Enter to keep an OWL-only category.</p>
       {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag ? <TagPill tag={linkedTag} catalog={categoryTagSettings?.tags} size="md" focusable /> : `#${local.categoryTagId} (unavailable)`}</p> : null}
       {local.category.trim() && local.categoryTagId == null && categoryMatches.length > 1
         ? <p>Multiple Paperless tags have this name. This category will not be linked to a tag.</p>

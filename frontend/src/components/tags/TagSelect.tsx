@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import Select, { type MultiValueProps, type Props as SelectProps, type StylesConfig } from 'react-select';
+import { useCallback, useMemo, useRef, useState } from 'react';
+import Select, { type MultiValueProps, type Props as SelectProps, type SelectInstance, type StylesConfig } from 'react-select';
 import CreatableSelect from 'react-select/creatable';
 import { indexTags, tagAncestors, tagColour, tagTree, type PaperlessTag } from '../../lib/tags';
 import { useTagIndex } from './tagCatalog';
@@ -43,6 +43,11 @@ export type TagSelectProps = CommonProps & ({
   onChange: (value: string) => void;
   /** Label of the empty choice, for filters and optional fields. */
   emptyLabel?: string;
+  /** Accept typed text that isn't one of the choices. */
+  onCreate?: (name: string) => void;
+  createLabel?: (name: string) => string;
+  /** Shown as the selection when `value` is empty, for text accepted through `onCreate`. */
+  customValue?: string;
 });
 
 function MultiTag({ data, removeProps, selectProps }: MultiValueProps<TagOption, boolean>) {
@@ -64,6 +69,13 @@ export default function TagSelect(props: TagSelectProps) {
   const { only, valueKey = 'id', inputId, ariaLabel, placeholder, disabled, loading } = props;
   const index = useTagIndex(props.catalog);
   const [creating, setCreating] = useState(false);
+  // A modal dialog paints above document.body, so a menu portalled there can't be seen or clicked.
+  const [inDialog, setInDialog] = useState(false);
+  const select = useRef<SelectInstance<TagOption, boolean> | null>(null);
+  const attach = useCallback((instance: SelectInstance<TagOption, boolean> | null) => {
+    select.current = instance;
+    if (instance) setInDialog(Boolean(instance.controlRef?.closest('dialog')));
+  }, []);
   const { options, catalog } = useMemo(() => {
     const named = valueKey === 'name' ? only ?? [] : [];
     const unknown = named.filter((name) => !index.byName.has(name)).map((name, position) => ({ id: -1 - position, name }));
@@ -94,8 +106,15 @@ export default function TagSelect(props: TagSelectProps) {
     classNamePrefix: 'tag-select',
     unstyled: true,
     styles,
-    menuPortalTarget: document.body,
+    menuPortalTarget: inDialog ? undefined : document.body,
     menuPlacement: 'auto',
+    onKeyDown: (event) => {
+      // Escape should close the open menu, not the dialog around it.
+      if (inDialog && event.key === 'Escape' && (event.target as Element).getAttribute('aria-expanded') === 'true') {
+        event.preventDefault();
+        select.current?.onMenuClose();
+      }
+    },
     isDisabled: disabled || creating,
     isLoading: loading || creating,
     placeholder: placeholder ?? 'Find a tag…',
@@ -106,7 +125,8 @@ export default function TagSelect(props: TagSelectProps) {
     closeMenuOnSelect: !props.multi,
     value: props.multi
       ? props.value.map((value) => ({ ...optionFor(value), locked: props.value.length <= (props.minimumSelections ?? 0) }))
-      : props.value ? optionFor(props.value) : empty,
+      : props.value ? optionFor(props.value)
+        : props.customValue ? plain(`custom:${props.customValue}`, props.customValue) : empty,
     onChange: (next) => {
       if (!props.multi) {
         props.onChange((next as TagOption | null)?.value ?? '');
@@ -132,18 +152,25 @@ export default function TagSelect(props: TagSelectProps) {
     noOptionsMessage: () => 'No matching tags',
   };
 
-  const create = props.multi ? props.onCreate : undefined;
-  if (!create) return <Select<TagOption, boolean> {...shared} />;
+  if (!props.onCreate) return <Select<TagOption, boolean> ref={attach} {...shared} />;
+  // Free text only has to differ from what can be picked; new tags must differ from every tag.
+  const taken = props.multi ? index.tags.map((tag) => tag.name) : options.map((option) => option.label);
+  const createLabel = (!props.multi && props.createLabel) || ((name: string) => `Create “${name}”`);
   return (
     <CreatableSelect<TagOption, boolean>
+      ref={attach}
       {...shared}
-      formatCreateLabel={(name) => `Create “${name.trim()}”`}
+      formatCreateLabel={(name) => createLabel(name.trim())}
       getNewOptionData={(name, label) => ({ ...plain(name, String(label)), __isNew__: true })}
       isValidNewOption={(input) => Boolean(input.trim())
-        && !index.tags.some((tag) => tag.name.trim().toLocaleLowerCase() === input.trim().toLocaleLowerCase())}
+        && !taken.some((name) => name.trim().toLocaleLowerCase() === input.trim().toLocaleLowerCase())}
       onCreateOption={(name) => {
+        if (!props.multi) {
+          props.onCreate?.(name.trim());
+          return;
+        }
         setCreating(true);
-        void create(name.trim()).finally(() => setCreating(false));
+        void props.onCreate?.(name.trim()).finally(() => setCreating(false));
       }}
     />
   );
