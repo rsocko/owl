@@ -468,7 +468,7 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
     fireEvent.change(screen.getByLabelText('Availability window starts'), { target: { value: '2027-01-01' } });
     fireEvent.change(screen.getByLabelText('Availability window ends'), { target: { value: '2027-01-31' } });
-    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
+    fireEvent.change(screen.getByLabelText('Importance'), { target: { value: 'important' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Save failed');
     expect(screen.getByRole('heading', { name: 'Check the setup result' })).toBeInTheDocument();
@@ -502,11 +502,12 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Enable expectations for this correspondent/i }));
     expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '4' } });
-    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'end_date' } });
+    fireEvent.change(screen.getByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    expect(screen.getByText(/April 2026 – March 2027/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       disposition: 'expectations_configured',
-      schedule: expect.objectContaining({ covered_period_convention: 'end_date', cadence: expect.objectContaining({ frequency: 'annual', anchor: { version: 1, month: 4 } }) }),
+      schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'annual', annual_period_timing: 'start', anchor: { version: 1, month: 4 } }) }),
     })));
   });
 
@@ -552,7 +553,6 @@ describe('Guided series setup', () => {
     fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '1' } });
     expect(screen.getByText(/expected window starts July 31, 2026/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '3' } });
-    fireEvent.change(screen.getByLabelText('How should a covered date range be labeled?'), { target: { value: 'ask_me' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
       schedule: expect.objectContaining({ cadence: expect.objectContaining({ frequency: 'quarterly', expected_day: 31, anchor: { version: 1, month: 3 } }), monitoring_mode: 'none' }),

@@ -322,6 +322,7 @@ export interface DocumentExpectation {
   updated_at?: string;
   cadence?: {
     frequency: CadenceFrequency;
+    annual_period_timing?: 'after' | 'start';
     expected_day?: number | null;
     expected_days?: [number, number] | null;
     availability_delay_days: number;

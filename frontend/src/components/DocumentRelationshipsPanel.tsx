@@ -1717,6 +1717,7 @@ export default function DocumentRelationshipsPanel({
                   priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
                   dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
                   dateSuggestionCadence={currentSeries.schedule?.cadence}
+                  annualStartMonth={currentSeries.schedule?.cadence?.annual_period_timing === 'start' ? currentSeries.schedule.cadence.anchor?.month : undefined}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
                 {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
                   <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
@@ -1768,6 +1769,7 @@ export default function DocumentRelationshipsPanel({
                   priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
                   dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
                   dateSuggestionCadence={series.schedule?.cadence}
+                  annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
               </div>;
             }) : null}

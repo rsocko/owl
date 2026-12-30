@@ -432,6 +432,7 @@ class CadenceAnchor(PolicyModel):
 
 class Cadence(PolicyModel):
     frequency: CadenceFrequency
+    annual_period_timing: Literal["after", "start"] = "after"
     expected_day: int | None = Field(default=None, ge=1, le=31)
     expected_days: list[int] | None = Field(default=None, min_length=2, max_length=2)
     availability_delay_days: int = Field(default=0, ge=0, le=365)
@@ -460,6 +461,8 @@ class Cadence(PolicyModel):
                 raise ValueError("biweekly cadence requires a first expected payday")
             if self.anchor is not None:
                 raise ValueError("biweekly cadence does not use a month anchor")
+        if self.frequency != "annual" and self.annual_period_timing == "start":
+            raise ValueError("annual period timing requires an annual cadence")
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("cadence start date must be on or before its end date")
         return self

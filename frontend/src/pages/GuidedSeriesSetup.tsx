@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import GuidedSeriesAccountMatches from '../components/GuidedSeriesAccountMatches';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import AnnualPeriodTiming, { type AnnualPeriodTimingValue } from '../components/AnnualPeriodTiming';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
@@ -33,6 +34,7 @@ type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: nu
 type SetupDraft = {
   name: string; kind: DocumentKind; mode: Mode; frequency: Frequency; anchorMonth: string;
   expectedDays: [string, string]; firstPayday: string;
+  annualPeriodTiming?: AnnualPeriodTimingValue;
   periodConvention: 'start_date' | 'end_date' | 'ask_me' | ''; selected: number[]; reviewed: boolean;
   monitor: boolean; day: string; grace: string; dueStart: string; dueEnd: string;
   importance: 'routine' | 'important' | 'critical'; titleTemplate: string;
@@ -47,7 +49,7 @@ type LegacySetupBody = {
   series?: { name?: string; kind?: DocumentKind; document_ids?: number[] };
   schedule?: {
     expectation_mode?: Mode; covered_period_convention?: SetupDraft['periodConvention'];
-    cadence?: { frequency?: Frequency; expected_day?: number; expected_days?: [number, number]; start_date?: string; anchor?: { month?: number } } | null;
+    cadence?: { frequency?: Frequency; expected_day?: number; expected_days?: [number, number]; start_date?: string; anchor?: { month?: number }; annual_period_timing?: AnnualPeriodTimingValue } | null;
     monitoring_mode?: string; grace_period_days?: number; importance?: SetupDraft['importance'];
     calendar_rule?: { due_start?: string; due_end?: string } | null;
     title_convention?: { template?: string } | null;
@@ -92,6 +94,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [anchorMonth, setAnchorMonth] = useState('');
   const [expectedDays, setExpectedDays] = useState<[string, string]>(['1', '15']);
   const [firstPayday, setFirstPayday] = useState('');
+  const [annualPeriodTiming, setAnnualPeriodTiming] = useState<AnnualPeriodTimingValue>('after');
   const [periodConvention, setPeriodConvention] = useState<'start_date' | 'end_date' | 'ask_me' | ''>('');
   const [selected, setSelected] = useState<number[]>([]);
   const [reviewed, setReviewed] = useState(false);
@@ -251,6 +254,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         const savedPayDays = schedule?.cadence?.expected_days;
         setExpectedDays(savedPayDays ? [String(savedPayDays[0]), String(savedPayDays[1])] : ['1', '15']);
         setFirstPayday(schedule?.cadence?.start_date ?? '');
+        setAnnualPeriodTiming(schedule?.cadence?.annual_period_timing ?? 'after');
         setPeriodConvention(schedule?.covered_period_convention ?? '');
         setMonitor(schedule?.monitoring_mode !== 'none' && Boolean(schedule?.monitoring_mode));
         setDay(schedule?.cadence?.expected_day?.toString() ?? '28');
@@ -272,6 +276,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     } else {
       setName(draft.name); setKind(draft.kind); setMode(draft.mode); setFrequency(draft.frequency);
       setAnchorMonth(draft.anchorMonth); setExpectedDays(draft.expectedDays ?? ['1', '15']); setFirstPayday(draft.firstPayday ?? ''); setPeriodConvention(draft.periodConvention);
+      setAnnualPeriodTiming(draft.annualPeriodTiming ?? 'after');
       setSelected(draft.selected); setReviewed(draft.reviewed); setMonitor(draft.monitor);
       setDay(draft.day); setGrace(draft.grace); setDueStart(draft.dueStart); setDueEnd(draft.dueEnd);
       setImportance(draft.importance); setTitleTemplate(draft.titleTemplate);
@@ -363,6 +368,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         ...(frequency === 'biweekly' ? { start_date: firstPayday } : {}),
         ...(frequency === 'semi_monthly' || frequency === 'biweekly' ? {} : { expected_day: Number(day) }),
         ...(['quarterly', 'semi_annual', 'annual'].includes(frequency) ? { anchor: { version: 1, month: Number(anchorMonth) } } : {}),
+        ...(frequency === 'annual' ? { annual_period_timing: annualPeriodTiming } : {}),
       } : null,
       monitoring_mode: monitoring ? (mode === 'one_off' ? 'deadline' : 'presence') : 'none',
       calendar_rule: mode === 'one_off' ? {
@@ -390,7 +396,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       ...(signalId !== null ? { signal_id: signalId } : {}),
     };
     const draft: SetupDraft = {
-      name, kind, mode, frequency, anchorMonth, periodConvention, selected, reviewed, monitor,
+      name, kind, mode, frequency, anchorMonth, annualPeriodTiming, periodConvention, selected, reviewed, monitor,
       expectedDays, firstPayday,
       day, grace, dueStart, dueEnd, importance, titleTemplate, acquisition, acquisitionId: legacyAcquisitionId, acquisitionNotes,
       enableSource, proposals, activeProposal,
@@ -482,16 +488,16 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               {frequency === 'quarterly' || frequency === 'semi_annual' ? <p className="guided-series-hint">{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
               {frequency === 'quarterly' ? <p className="guided-series-hint">{quarterlyTimingExample(Number(anchorMonth), Number(day))}</p> : null}
               <p className="guided-series-hint">OWL compares document dates with this window and uses it for monitoring.</p>
-              {frequency === 'annual' ? <p className="guided-series-hint">Each annual period covers one calendar year. January–November means that month after the year ends; December means the end of that year.</p> : null}
+              {frequency === 'annual' ? <AnnualPeriodTiming value={annualPeriodTiming} month={anchorMonth ? Number(anchorMonth) : null} onChange={setAnnualPeriodTiming} /> : null}
             </div> : null}
             {mode === 'one_off' ? <div className="guided-series-fields"><label>Availability window starts<input type="date" value={dueStart} onChange={(event) => setDueStart(event.target.value)} /></label><label>Availability window ends<input type="date" value={dueEnd} onChange={(event) => setDueEnd(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
             {mode === 'recurring' || mode === 'one_off' ? <p className="guided-series-hint">Extra days delay missing-document alerts after the expected window; they do not extend the window shown in Coverage. They are saved even when monitoring is off.</p> : null}
-            {mode === 'recurring' && !['semi_monthly', 'biweekly', 'semi_annual'].includes(frequency) ? <p className="guided-series-hint">OWL can suggest the {frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'calendar quarter' : 'calendar year'} containing the document date. Review each suggestion before confirming; the expected window is separate.</p> : null}
+            {mode === 'recurring' && frequency !== 'semi_annual' ? <p className="guided-series-hint">OWL can suggest a period from the document date. Review each suggestion before confirming; the expected window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
             {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
-              <CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
-              <p className="guided-series-hint">Optional: if you enter a covered date range, choose which end labels the period. This does not change document-date suggestions.</p>
+              {frequency === 'monthly' && mode === 'recurring' ? <><CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
+              <p className="guided-series-hint">Optional: for a monthly range such as January 12–February 11, use the start to suggest January or the end to suggest February. This does not change document-date suggestions.</p></> : null}
               <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
               <label>Paperless title convention<input maxLength={256} value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
               {titleTemplate.trim() ? <p className="guided-series-hint">Example title: {example}</p> : null}

@@ -7,9 +7,10 @@ import { type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload } fro
 import { TagList } from '../tags/TagPill';
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
+import { annualPeriodRange } from '../../lib/seriesTiming';
 
-function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, frequency: CadenceFrequency | null, priorMonthOnFirst: boolean, cadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null): number {
-  const datePeriod = documentDatePeriod(documentDate, frequency ?? 'monthly', priorMonthOnFirst, cadence);
+function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, frequency: CadenceFrequency | null, priorMonthOnFirst: boolean, annualStartMonth?: number, cadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null): number {
+  const datePeriod = documentDatePeriod(documentDate, frequency ?? 'monthly', priorMonthOnFirst, annualStartMonth, cadence);
   const samePeriod = periods.findIndex((period) => period.period_key === datePeriod);
   const nearest = samePeriod >= 0 ? samePeriod : periods.findIndex((period) => period.due_end >= documentDate);
   return nearest < 0 ? Math.max(periods.length - 1, 0) : nearest;
@@ -87,7 +88,7 @@ function maskedAccount(core?: IntakeCore): string | null {
   return match ? `ending ${match[1]}` : null;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, dateSuggestionFrequency = null, dateSuggestionCadence, priorMonthOnFirst = false, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
+export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, dateSuggestionFrequency = null, dateSuggestionCadence, priorMonthOnFirst = false, annualStartMonth, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
   documentId: number;
   documentDate?: string | null;
   sourceDocument?: SourceDocument;
@@ -101,6 +102,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   dateSuggestionFrequency?: CadenceFrequency | null;
   dateSuggestionCadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null;
   priorMonthOnFirst?: boolean;
+  annualStartMonth?: number;
   suggestedPeriodKey?: string | null;
   suggestionSource?: 'covered dates' | 'document date';
   preselectSuggestion?: boolean;
@@ -180,12 +182,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
       setWindowSize(next);
       const { periods: current, selectedId: id, documentDate: date } = positionRef.current;
       const index = current.findIndex((period) => period.id === id);
-      const anchor = index >= 0 ? index : indexNearDocument(current, date, dateSuggestionFrequency, priorMonthOnFirst, dateSuggestionCadence);
+      const anchor = index >= 0 ? index : indexNearDocument(current, date, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
       setWindowStart(next === 3 ? Math.max(0, Math.min(current.length - next, anchor - 1)) : Math.floor(anchor / next) * next);
     });
     observer.observe(element);
     return () => observer.disconnect();
-  }, [dateSuggestionFrequency, priorMonthOnFirst]);
+  }, [dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth]);
 
   const loadPeriods = useCallback(async () => {
     const request = ++requestId.current;
@@ -220,7 +222,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           : null);
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
         const suggestedIndex = suggestedPeriodKey ? result.findIndex((period) => period.period_key === suggestedPeriodKey) : -1;
-        const index = resolvedIndex >= 0 ? resolvedIndex : suggestedIndex >= 0 ? suggestedIndex : indexNearDocument(result, date ?? reference, dateSuggestionFrequency, priorMonthOnFirst, dateSuggestionCadence);
+        const index = resolvedIndex >= 0 ? resolvedIndex : suggestedIndex >= 0 ? suggestedIndex : indexNearDocument(result, date ?? reference, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
         setWindowStart(sizeRef.current === 3
           ? Math.max(0, Math.min(result.length - 3, index - 1))
           : Math.floor(index / 6) * 6);
@@ -230,7 +232,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     } finally {
       if (mounted.current && request === requestId.current) setLoading(false);
     }
-  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, suggestedPeriodKey]);
+  }, [documentDate, documentId, initialPeriodId, initialPeriodKey, isMember, seriesId, dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth, suggestedPeriodKey]);
 
   useEffect(() => {
     void loadPeriods();
@@ -249,7 +251,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   useEffect(() => { setMoveAcknowledged(false); }, [assignedKey, selectedId]);
   const pendingPeriod = timeline.find((period) => period.pending_document_id === documentId);
   const datePeriod = suggestedPeriodKey !== undefined ? suggestedPeriodKey
-    : documentDatePeriod(documentDate, dateSuggestionFrequency ?? 'monthly', priorMonthOnFirst, dateSuggestionCadence);
+    : documentDatePeriod(documentDate, dateSuggestionFrequency ?? 'monthly', priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
   const dismissals = dismissedPeriods ?? loadedDismissals;
   const suggestedPeriod = showDateSuggestion && (!isMember || (dismissals !== null && (dismissedPeriods !== undefined || loadedSuggestionEligible)))
     && !dismissals?.includes(datePeriod ?? '') && !assignedPeriod && !pendingPeriod && datePeriod
@@ -441,7 +443,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const comparedPeriod = selected ?? suggestedPeriod;
   const date = validDocumentDate(documentDate);
   const comparison = comparedPeriod ? expectedWindow(date, comparedPeriod) : null;
-  const comparedPeriodDateRange = comparedPeriod ? periodDateRange(comparedPeriod.period_key) : null;
+  const displayRange = (key: string) => annualStartMonth && /^\d{4}$/.test(key)
+    ? annualPeriodRange(Number(key), annualStartMonth) : periodDateRange(key);
+  const comparedPeriodDateRange = comparedPeriod ? displayRange(comparedPeriod.period_key) : null;
   const details = (id: number) => {
     const core = cores[id];
     const source = id === documentId ? sourceDocument : relatedDocuments?.find((item) => item.id === id);
@@ -519,6 +523,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             const hintId = `period-suggestion-${encodeURIComponent(seriesId)}-${encodeURIComponent(period.id)}-${documentId}`;
             const description = <span><strong>{periodName(period.period_key)}</strong>
               {periodName(period.period_key) !== period.period_key ? <small>{period.period_key}</small> : null}
+              {annualStartMonth && displayRange(period.period_key) ? <small>{displayRange(period.period_key)}</small> : null}
               <small className="intake-period-status">{status}</small></span>;
             return <div className="intake-period-cell" key={period.id}>
               {isMember ? <label className={`intake-period-option ${period.state}`}>

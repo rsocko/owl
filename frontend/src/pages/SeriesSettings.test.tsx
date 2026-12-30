@@ -55,6 +55,21 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('saves an annual subscription timing choice for an existing schedule', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...second, cadence: { ...cadence, annual_period_timing: 'start' } },
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    expect(screen.getByText(/July 2026 – June 2027/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith(
+      'series-1', { cadence: { ...cadence, annual_period_timing: 'start' } },
+    ));
+  });
+
   it('focuses the migration review when opened from period matching', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, migration_review_required: true }]);
     renderPage('/settings/series-1#series-migration-review');
@@ -536,6 +551,23 @@ describe('Series settings', () => {
     fireEvent.change(frequency, { target: { value: 'annual' } });
     expect(screen.getByLabelText('One expected month')).toHaveValue('8');
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
+  });
+
+  it('switches between annual subscription and twice-monthly timing without mixing their fields', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      ...series,
+      schedule: { ...second, cadence: { ...second.cadence!, anchor: { version: 1, month: 8 }, annual_period_timing: 'start' } },
+    }]);
+    renderPage();
+    const frequency = await screen.findByLabelText('Frequency');
+    fireEvent.change(frequency, { target: { value: 'semi_monthly' } });
+    expect(screen.getByLabelText('Expected payday 1')).toHaveValue(1);
+    expect(screen.getByLabelText('Expected payday 2')).toHaveValue(15);
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at,
+      { cadence: { ...second.cadence, frequency: 'semi_monthly', expected_days: [1, 15] } },
+    ));
   });
 
   it('does not offer anchor confirmation for a legacy quarter rule', async () => {
