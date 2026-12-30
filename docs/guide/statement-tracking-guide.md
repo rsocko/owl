@@ -552,8 +552,9 @@ write access and a fresh settings revision; another writer can still change
 Paperless between OWL's check and the update. If a save cannot be confirmed,
 reload the affected settings before trying again. **Choose icon** opens the
 picker directly. Search can send terms to public icon providers; do not enter
-private data. Select a preset color or use the theme color for icons that
-support tinting. Emoji and Dashboard Icons retain their original colors.
+private data. Select a preset color or use Auto for icons that support
+tinting. Auto uses the brand color for Brands and the theme color for other
+tintable icons. Emoji and Dashboard Icons retain their original colors.
 Selected icons and colors are applied when you save settings. PNG, JPEG, or
 WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
 immediately; other settings remain drafts until saved.
