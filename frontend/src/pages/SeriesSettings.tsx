@@ -624,6 +624,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   const [errors, setErrors] = useState<Partial<Record<ScheduleSection, string>>>({});
   const [savedSection, setSavedSection] = useState<ScheduleSection | null>(null);
   const [recoveryNotice, setRecoveryNotice] = useState('');
+  const [annualReset, setAnnualReset] = useState<Awaited<ReturnType<typeof endpoints.documentSources.annualPeriodResetPreview>> | null>(null);
 
   const changed = useCallback((key: keyof SeriesSchedule) => JSON.stringify(draft[key]) !== JSON.stringify(baseSchedule[key]), [draft, baseSchedule]);
   const changedSection = useCallback((section: ScheduleSection) => scheduleSectionKeys[section].some(changed), [changed]);
@@ -633,6 +634,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
 
   const update = (patch: Partial<SeriesSchedule>) => {
     setDraft((current) => ({ ...current, ...patch }));
+    setAnnualReset(null);
     setSavedSection(null);
     const affected = (Object.keys(scheduleSectionKeys) as ScheduleSection[])
       .filter((section) => scheduleSectionKeys[section].some((key) => key in patch));
@@ -682,8 +684,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     ? ['none'] : draft.expectation_mode === 'one_off'
       ? ['none', 'deadline'] : ['none', 'presence', ...(calendar ? ['deadline'] : [])];
 
-  const save = async (section: ScheduleSection, event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
+  const save = async (section: ScheduleSection, annualResetRevision?: string) => {
     if (savingSection) return;
     if (section === 'monitoring' && (needsAnchor || needsTiming || needsPaySchedule)) return;
     if (section === 'filing' && invalidTitleConvention) return;
@@ -700,7 +701,22 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     setErrors((current) => ({ ...current, [section]: undefined }));
     setSavedSection(null);
     try {
-      const result = await endpoints.documentSources.updateSeriesScheduleGuarded(series.id, scheduleRevision, patch);
+      const oldCadence = baseSchedule.cadence;
+      const newCadence = draft.cadence;
+      const oldStart = Boolean(oldCadence?.frequency === 'annual' && oldCadence.annual_period_timing === 'start');
+      const newStart = Boolean(newCadence?.frequency === 'annual' && newCadence.annual_period_timing === 'start');
+      const changesAnnualPeriods = oldStart !== newStart || (oldStart && newStart
+        && JSON.stringify(oldCadence?.anchor) !== JSON.stringify(newCadence?.anchor));
+      if (section === 'monitoring' && changesAnnualPeriods && !annualResetRevision) {
+        const preview = await endpoints.documentSources.annualPeriodResetPreview(series.id);
+        if (preview.blocked || preview.schedule_assignments || preview.legacy_assignments || preview.dismissed_suggestions || preview.period_selections) {
+          setAnnualReset(preview);
+          return;
+        }
+      }
+      const result = annualResetRevision
+        ? await endpoints.documentSources.updateSeriesScheduleGuarded(series.id, scheduleRevision, patch, annualResetRevision)
+        : await endpoints.documentSources.updateSeriesScheduleGuarded(series.id, scheduleRevision, patch);
       if (!result.schedule) throw new Error('The saved series has no schedule.');
       const nextDraft = { ...result.schedule };
       for (const key of Object.keys(scheduleSectionKeys).flatMap((item) => scheduleSectionKeys[item as ScheduleSection])) {
@@ -709,9 +725,11 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
       setBaseSchedule(result.schedule);
       setDraft(nextDraft);
       setScheduleRevision(result.schedule_updated_at ?? null);
+      setAnnualReset(null);
       onSaved(result);
       setSavedSection(section);
     } catch (requestError) {
+      if (annualResetRevision) setAnnualReset(null);
       setErrors((current) => ({ ...current, [section]: errorMessage(requestError) }));
     } finally {
       setSavingSection(null);
@@ -719,6 +737,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   };
 
   const discard = (section: ScheduleSection) => {
+    setAnnualReset(null);
     setDraft((current) => {
       const next = { ...current };
       for (const key of scheduleSectionKeys[section]) Object.assign(next, { [key]: baseSchedule[key] });
@@ -779,7 +798,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
       {series.schedule_review_required ? <p className="series-settings-warning">Needs schedule review. {calendar?.rule_type === 'quarter'
         ? 'This legacy quarter rule is not used to calculate recurring expected dates. Remove it and review the schedule timing below.'
         : 'Choose and save an expected month to confirm this schedule.'}</p> : null}
-      <form id="schedule-monitoring" className="series-settings-schedule" onSubmit={(event) => void save('monitoring', event)}>
+      <form id="schedule-monitoring" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('monitoring'); }}>
         <fieldset disabled={savingSection !== null}>
           <div className="series-settings-fields">
             <label>Schedule status<select value={draft.status} onChange={(event) => update({ status: event.target.value as SeriesSchedule['status'] })}>
@@ -870,7 +889,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
           {cadence?.frequency === 'semi_monthly' ? <p>Expected days beyond a month’s last day fall on its final day.</p> : null}
           {showAnchor && cadence ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {cadence.anchor ? `Expected months: ${recurringExpectedMonths(cadence.frequency, cadence.anchor.month)}.` : ''} {cadence.frequency === 'quarterly' ? quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
           {showAnchor && cadence?.frequency === 'annual' ? <><AnnualPeriodTiming value={cadence.annual_period_timing ?? 'after'} month={cadence.anchor?.month ?? null} onChange={(value) => update({ cadence: { ...cadence, annual_period_timing: value } })} />
-            <p>Changing this setting or a subscription's expected month is blocked if existing period assignments or dismissed suggestions would be reinterpreted.</p></> : null}
+            <p>Changing this setting or a subscription's expected month may require clearing period assignments and dismissed suggestions after review.</p></> : null}
           {showAnchor && (cadence?.frequency === 'quarterly' || cadence?.frequency === 'semi_annual') ? <p>{cadence.frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? <p>
             The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
@@ -880,10 +899,16 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             {' '}Cadence grace is preserved when you edit this schedule.
           </p> : null}
           {monitoringError ? <p className="series-settings-error" role="alert">Could not save monitoring settings: {monitoringError} Your edits are still here.</p> : null}
+          {annualReset ? <div className="series-settings-warning" role="alert">
+            <p>Changing annual timing will clear {annualReset.schedule_assignments} schedule {annualReset.schedule_assignments === 1 ? 'assignment' : 'assignments'}, {annualReset.legacy_assignments} legacy period {annualReset.legacy_assignments === 1 ? 'assignment' : 'assignments'}, {annualReset.period_selections} primary {annualReset.period_selections === 1 ? 'selection' : 'selections'}, and {annualReset.dismissed_suggestions} dismissed {annualReset.dismissed_suggestions === 1 ? 'suggestion' : 'suggestions'}. Documents stay in the series and must be assigned again. A document can appear in both assignment counts.</p>
+            {annualReset.blocked ? <p>Resolve skipped periods, grace extensions, pending recognition, or standalone attachments before changing annual timing.</p>
+              : <Button type="button" onClick={() => void save('monitoring', annualReset.revision)}>Clear assignments and save schedule</Button>}
+            {' '}<Button type="button" onClick={() => setAnnualReset(null)}>Cancel</Button>
+          </div> : null}
           {recoveryControl('monitoring')}
           {savedSection === 'monitoring' ? <p role="status">Schedule saved.</p> : null}
           <div className="series-settings-actions">
-            <Button type="submit" variant="primary" disabled={!monitoringDirty || savingSection !== null || needsAnchor || needsTiming || needsPaySchedule}>Save this schedule</Button>
+            <Button type="submit" variant="primary" disabled={Boolean(annualReset) || !monitoringDirty || savingSection !== null || needsAnchor || needsTiming || needsPaySchedule}>Save this schedule</Button>
             <Button type="button" disabled={!monitoringDirty || savingSection !== null} onClick={() => discard('monitoring')}>Discard changes</Button>
           </div>
         </fieldset>
@@ -896,7 +921,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     </section>
 
     <section className="series-settings-panel" id="settings-panel-recognition" role="tabpanel" aria-labelledby="settings-tab-recognition" tabIndex={-1} hidden={activeSection !== 'recognition'}>
-      <form id="schedule-recognition" className="series-settings-schedule" onSubmit={(event) => void save('recognition', event)}>
+      <form id="schedule-recognition" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('recognition'); }}>
         <header><h2>Recognition and covered period</h2></header>
         <fieldset disabled={savingSection !== null}>
           {cadence?.frequency === 'monthly' || draft.covered_period_convention ? <><div className="series-settings-fields">
@@ -924,7 +949,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
 
     <section className="series-settings-panel" id="settings-panel-acquisition" role="tabpanel" aria-labelledby="settings-tab-acquisition" tabIndex={-1} hidden={activeSection !== 'acquisition'}>
       <header className="series-settings-schedule-header"><h2>Acquisition and retrieval</h2><p>These details apply only to this series.</p></header>
-      <form id="schedule-acquisition" className="series-settings-schedule" onSubmit={(event) => void save('acquisition', event)}>
+      <form id="schedule-acquisition" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('acquisition'); }}>
         <fieldset disabled={savingSection !== null}>
           <div className="series-settings-fields">
             <SeriesAcquisitionFields acquisition={draft.acquisition ?? null} notes={draft.acquisition_notes ?? ''} onChange={(acquisition, notes) => update({
@@ -944,7 +969,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     </section>
 
     <section className="series-settings-panel" id="settings-panel-filing" role="tabpanel" aria-labelledby="settings-tab-filing" tabIndex={-1} hidden={activeSection !== 'filing'}>
-      <form id="schedule-filing" className="series-settings-schedule" onSubmit={(event) => void save('filing', event)}>
+      <form id="schedule-filing" className="series-settings-schedule" onSubmit={(event) => { event.preventDefault(); void save('filing'); }}>
         <header><h2>Naming and filing</h2></header>
         <fieldset disabled={savingSection !== null}>
           {draft.title_convention ? <>

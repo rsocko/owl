@@ -802,6 +802,7 @@ class DocumentExpectationUpdate(ContractModel):
 class GuardedScheduleUpdate(ContractModel):
     expected_updated_at: datetime
     update: DocumentExpectationUpdate
+    annual_reset_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class SeriesDeletionRequest(ContractModel):
