@@ -17,14 +17,14 @@ export interface TagIndex {
   byName: Map<string, PaperlessTag>;
 }
 
-/** Index one or more catalogs; later catalogs win, but never erase known values with blanks. */
+/** Index one or more catalogs; later catalogs win, but missing values retain known values. */
 export function indexTags(...catalogs: (PaperlessTag[] | undefined)[]): TagIndex {
   const byId = new Map<number, PaperlessTag>();
   for (const catalog of catalogs) {
     for (const tag of catalog ?? []) {
       const merged = { ...byId.get(tag.id) } as PaperlessTag;
       for (const [key, value] of Object.entries(tag)) {
-        if (value !== null && value !== undefined) Object.assign(merged, { [key]: value });
+        if (value !== undefined && (value !== null || key === 'parent')) Object.assign(merged, { [key]: value });
       }
       byId.set(tag.id, merged);
     }
@@ -36,7 +36,7 @@ export function indexTags(...catalogs: (PaperlessTag[] | undefined)[]): TagIndex
 export function resolveTag(ref: TagRef, index: TagIndex): PaperlessTag {
   if (typeof ref === 'number') return index.byId.get(ref) ?? { id: ref, name: `Tag #${ref}` };
   if (typeof ref === 'string') return index.byName.get(ref) ?? { id: -1, name: ref };
-  return { ...index.byId.get(ref.id), ...ref, parent: ref.parent ?? index.byId.get(ref.id)?.parent };
+  return { ...index.byId.get(ref.id), ...ref, parent: ref.parent === undefined ? index.byId.get(ref.id)?.parent : ref.parent };
 }
 
 /** Parents of a tag, root first. */
