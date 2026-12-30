@@ -5284,14 +5284,15 @@ class SourceDatabase:
                     f"This document is already assigned to {elsewhere['period_key']} "
                     "in this schedule. Refresh and confirm the move.",
                 )
-            if elsewhere and (
-                elsewhere["is_primary"]
-                or (elsewhere["evidence_json"] is not None and move_from_period_key is None)
+            if (
+                elsewhere
+                and move_from_period_key is None
+                and (elsewhere["is_primary"] or elsewhere["evidence_json"] is not None)
             ):
                 raise CoverageAssignmentConflict(
                     "series_period_conflict",
                     f"This document is already confirmed for {elsewhere['period_key']} "
-                    "in this schedule. Refresh and review the existing assignment.",
+                    "in this schedule. Refresh and explicitly confirm the move.",
                 )
             now = _now()
             evidence = {

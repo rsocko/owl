@@ -3862,17 +3862,8 @@ def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
                 [],
                 move_from_period_key="2025-12",
             )
-        with pytest.raises(CoverageAssignmentConflict, match="confirmed for 2026-01"):
-            _confirm_period(
-                database,
-                february.id,
-                101,
-                date(2026, 1, 5),
-                101,
-                None,
-                [],
-                move_from_period_key="2026-01",
-            )
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 101, date(2026, 1, 5), 101, None, [])
 
         _confirm_period(
             database,
@@ -3927,6 +3918,48 @@ def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
                 move_from_period_key="2026-01",
             )
         assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
+    finally:
+        database.close()
+
+
+def test_explicit_move_of_confirmed_primary_clears_previous_fulfillment(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+
+        _confirm_period(
+            database,
+            february.id,
+            101,
+            date(2026, 1, 5),
+            101,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
+
+        assert database._schedule_fulfillment(expectation.id, "2026-01") is None
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 101
+        assert database.series_period_documents(series.id, expectation.id) == {"2026-02": [101]}
+        assignment = next(
+            item for item in database.series_assignments(series.id) if item["document_id"] == 101
+        )
+        assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
+        with database.connect() as conn:
+            assert (
+                conn.execute(
+                    """SELECT event_type FROM coverage_schedule_match_events
+                   WHERE expectation_id = ? AND period_key = '2026-01' AND document_id = 101
+                   ORDER BY created_at DESC LIMIT 1""",
+                    (expectation.id,),
+                ).fetchone()["event_type"]
+                == "unmatched"
+            )
     finally:
         database.close()
 
