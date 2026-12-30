@@ -736,6 +736,12 @@ export const endpoints = {
       }>(`/api/intake/documents/${id}/duplicate-suggestions`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
+    relationshipSearchOptions: (id: string | number, signal?: AbortSignal) =>
+      api.get<{
+        correspondents: Array<{ id: number; name: string }>;
+        document_types: Array<{ id: number; name: string }>;
+        series: Array<{ id: string; name: string; correspondent_id: number }>;
+      }>(`/api/intake/documents/${id}/relationship-search-options`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
       api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
     restoreRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
@@ -743,8 +749,12 @@ export const endpoints = {
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
+      correspondentId?: string;
+      documentTypeId?: string;
+      seriesId?: string;
       amount?: string;
       createdAfter?: string;
+      createdBefore?: string;
     }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
@@ -752,8 +762,12 @@ export const endpoints = {
         params.set('search', 'true');
         if (filters.correspondent?.trim()) params.set('correspondent', filters.correspondent.trim());
         if (filters.documentType?.trim()) params.set('document_type', filters.documentType.trim());
+        if (filters.correspondentId) params.set('correspondent_id', filters.correspondentId);
+        if (filters.documentTypeId) params.set('document_type_id', filters.documentTypeId);
+        if (filters.seriesId) params.set('series_id', filters.seriesId);
         if (filters.amount?.trim()) params.set('amount', filters.amount.trim());
         if (filters.createdAfter) params.set('created_after', filters.createdAfter);
+        if (filters.createdBefore) params.set('created_before', filters.createdBefore);
       }
       if (options?.stage) params.set('stage', options.stage);
       if (options?.purpose) params.set('purpose', options.purpose);

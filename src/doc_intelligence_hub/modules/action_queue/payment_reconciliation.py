@@ -82,6 +82,41 @@ BACKGROUND_CHECK_FRESH_FOR = timedelta(hours=24)
 BACKGROUND_CHECK_RETRY_AFTER = timedelta(hours=6)
 
 
+def recorded_posted_coverage(
+    obligation: Obligation, active_evidence: list[tuple[PaymentEvidence, ObligationPaymentEdge]]
+) -> dict | None:
+    """Return coverage only for unambiguous, recorded posted transactions."""
+    recorded_posted = [
+        (evidence, edge)
+        for evidence, edge in active_evidence
+        if edge.manual_precedence and evidence.transaction_ref and evidence.payment_status == "paid"
+    ]
+    if not (
+        recorded_posted
+        and obligation.expected_amount_minor is not None
+        and obligation.currency is not None
+        and all(
+            evidence.currency == obligation.currency
+            and evidence.amount_minor is not None
+            and evidence.match_state == "matched"
+            for evidence, _edge in recorded_posted
+        )
+    ):
+        return None
+    total = sum(
+        edge.allocated_amount_minor
+        if edge.allocated_amount_minor is not None
+        else evidence.amount_minor
+        for evidence, edge in recorded_posted
+    )
+    return {
+        "recorded_amount": total / 100,
+        "expected_amount": obligation.expected_amount_minor / 100,
+        "currency": obligation.currency,
+        "covers_total": total >= obligation.expected_amount_minor,
+    }
+
+
 def _utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
@@ -2223,37 +2258,7 @@ class PaymentReconciliationService:
                     "document_title": document.title if document else None,
                 }
             )
-        recorded_posted = [
-            (evidence, edge)
-            for evidence, edge in active_edges.values()
-            if edge.manual_precedence
-            and evidence.transaction_ref
-            and evidence.payment_status == "paid"
-        ]
-        coverage = None
-        if (
-            recorded_posted
-            and obligation.expected_amount_minor is not None
-            and obligation.currency is not None
-            and all(
-                evidence.currency == obligation.currency
-                and evidence.amount_minor is not None
-                and evidence.match_state == "matched"
-                for evidence, _edge in recorded_posted
-            )
-        ):
-            total = sum(
-                edge.allocated_amount_minor
-                if edge.allocated_amount_minor is not None
-                else evidence.amount_minor
-                for evidence, edge in recorded_posted
-            )
-            coverage = {
-                "recorded_amount": total / 100,
-                "expected_amount": obligation.expected_amount_minor / 100,
-                "currency": obligation.currency,
-                "covers_total": total >= obligation.expected_amount_minor,
-            }
+        coverage = recorded_posted_coverage(obligation, list(active_edges.values()))
         for candidate in candidates:
             other_confirmed = [
                 (evidence, edge)

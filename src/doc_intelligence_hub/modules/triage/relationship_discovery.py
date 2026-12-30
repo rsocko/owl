@@ -25,6 +25,7 @@ _FIELD_ALIASES = {
     "patient_name": ("patient name",),
     "patient_responsibility": ("patient responsibility",),
     "document_date": ("document date", "notice date"),
+    "document_due_date": ("document due date",),
 }
 
 
@@ -108,6 +109,7 @@ def normalize_paperless_document(
             or document.get("created_date")
             or document.get("created")
         ),
+        "document_due_date": _first_value(custom, _FIELD_ALIASES["document_due_date"]),
         "explicit_references": [
             reference.value
             for reference in extract_title_references(str(document.get("title") or ""))
