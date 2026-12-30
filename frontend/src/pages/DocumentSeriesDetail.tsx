@@ -292,8 +292,10 @@ function AssumedDocumentTimeline({ documents, memberCount, start, end, offset, l
               <button type="button" className="series-timeline-marker series-timeline-marker--assumed"
                 aria-label={`${month}: ${monthDocuments.length} document${monthDocuments.length === 1 ? '' : 's'}, grouped by document date`}
                 onClick={() => document.getElementById(groupId(month))?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })}>
-                <strong>{periodMonth(month)}</strong>
-                <span>{monthDocuments.length} document{monthDocuments.length === 1 ? '' : 's'}</span>
+                <span className="series-timeline-marker-label">
+                  <strong>{periodMonth(month)}</strong>
+                  <span>{monthDocuments.length} document{monthDocuments.length === 1 ? '' : 's'}</span>
+                </span>
               </button>
             </li>)}
           </ol> : null}
@@ -1803,7 +1805,9 @@ export default function DocumentSeriesDetail() {
                       const label = `${group.periods.length} filtered period${group.periods.length === 1 ? '' : 's'}: ${periodMonth(first)}${first === last ? '' : ` – ${periodMonth(last)}`}`;
                       return <li className="series-timeline-gap" key={`gap:${first}`}>
                         <button type="button" aria-label={`${label}. Show all periods`} onClick={() => setPeriodFilter('all')}>
-                          <strong aria-hidden="true">···</strong><span>{label}</span>
+                          <span className="series-timeline-marker-label">
+                            <strong aria-hidden="true">···</strong><span>{label}</span>
+                          </span>
                         </button>
                       </li>;
                     }
@@ -1825,7 +1829,9 @@ export default function DocumentSeriesDetail() {
                           row?.focus();
                           row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
                         }}>
-                        <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
+                        <span className="series-timeline-marker-label">
+                          <strong>{month}</strong><span>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
+                        </span>
                         {reviewSummary ? <span className={`series-timeline-marker-review${candidateCount > 1 ? ' series-timeline-marker-review--multiple' : ''}`}>{reviewSummary}</span> : null}
                       </button>
                     </li>;
