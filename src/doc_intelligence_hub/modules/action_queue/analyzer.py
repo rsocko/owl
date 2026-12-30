@@ -90,8 +90,11 @@ IMPORTANT:
 - If the document requires NO action (informational receipt, old statement, etc.), set "requires_action": false and return an empty actions array.
 - Filing, retaining, or archiving a document is metadata/intake work, not an action. Statements, receipts, tax records, confirmations, reference documents, and "for your records" notices return no action unless the text explicitly requires a separate real-world task.
 - PAY requires clear evidence of an unresolved obligation: an amount currently due, a payment request, or an unpaid balance.
+- On a statement, assess payment information independently of other sections. If an unresolved payment is required, create a PAY action and use the explicitly stated payment due date as its deadline. A due date alone does not establish that payment is still owed.
 - A check payable to the recipient is not a request to pay its issuer. A received check may need depositing, but do not assume it is still undeposited. If direction or a separate payment obligation is unclear, use REVIEW rather than PAY.
 - For a credit card PAY action, use the statement balance (also called new balance) as the amount, not the minimum payment, current balance, or credit limit. If the statement balance is not clear, use null.
+- DISPUTE requires document-specific evidence of an actual problem and a clear reason to challenge it. Generic billing-error rights, conditional instructions about what to do if a mistake is found, and contact details for disputes are not evidence of a dispute and must not create an action.
+- If an actual discrepancy is uncertain or merely suspected, prefer REVIEW over DISPUTE. An unusual amount alone does not establish an error. Do not let dispute instructions obscure a separate payment obligation.
 - Receipts, payment confirmations, and successful-transaction notices record completed payments. Return no action for them, even if they contain an amount, payment URL, provider name, or references to a bill or invoice.
 - If receipt metadata conflicts with text indicating an outstanding balance or payment request, create a REVIEW action instead of PAY so a person can resolve the contradiction.
 - When a receipt refers to a bill or invoice, treat the receipt as reconciliation evidence for that source document; never turn the receipt itself into a new PAY action.
@@ -112,7 +115,7 @@ Rules for action_type:
 - SIGN: Documents requiring signature
 - CANCEL: Cancellation notices, opt-outs, unsubscribes, service terminations requiring confirmation
 - RENEW: Subscriptions, memberships, licenses, or registrations coming due for renewal
-- DISPUTE: Documents indicating an error, overcharge, or discrepancy requiring correction or challenge
+- DISPUTE: A specific, evidenced error, overcharge, or unauthorized transaction that needs to be challenged
 - TASK: General to-do items that don't fit the above (create account, register, update info, etc.)
 
 Rules for recommended_cta:
@@ -150,6 +153,11 @@ _OUTSTANDING_PAYMENT_REQUEST = re.compile(
     r"\b(amount|balance|payment|minimum payment|total)\s+(?:is\s+)?due\b|"
     r"\b(?:pay|payment|remit)\s+by\b|\b(?:past|over)\s*due\b|"
     r"\bpayment\s+required\b",
+    re.IGNORECASE,
+)
+_PAYMENT_CONTEXT = re.compile(
+    r"\b(?:amount\s+due|balance\s+due|payment\s+due|due\s+date|pay\s+by|"
+    r"statement\s+balance|new\s+balance)\b",
     re.IGNORECASE,
 )
 _CHECK_IDENTIFIER = re.compile(
@@ -712,6 +720,28 @@ class OllamaAnalyzer:
         """Truncate document content to fit within model context."""
         if len(content) <= max_chars:
             return content
+        # Preserve a few payment passages that would otherwise fall in the omitted middle.
+        if max_chars >= 1000:
+            edge = max_chars * 3 // 8
+            middle = content[edge:-edge]
+            excerpts = []
+            last_end = 0
+            for match in _PAYMENT_CONTEXT.finditer(middle):
+                if match.start() < last_end:
+                    continue
+                start = max(last_end, match.start() - 80)
+                end = min(len(middle), match.end() + 160)
+                if start >= end:
+                    continue
+                excerpts.append(middle[start:end])
+                last_end = end
+                if len(excerpts) == 3:
+                    break
+            if excerpts:
+                marker = "\n\n[...content truncated...]\n\n"
+                budget = max_chars - 2 * edge - 4 * len(marker)
+                snippets = marker.join(excerpts)[:budget]
+                return content[:edge] + marker + snippets + marker + content[-edge:]
         half = max_chars // 2
         return content[:half] + "\n\n[...content truncated...]\n\n" + content[-half:]
 
