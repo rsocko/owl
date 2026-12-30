@@ -11,7 +11,8 @@
 .document-groups-panel label:not(.document-groups-check) { display: block; font-weight: 600; margin: 12px 0 4px; }
 .document-groups-panel select, .document-groups-panel input:not([type='checkbox']) { max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); }
 .document-groups-controls, .document-groups-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.document-groups-controls select, .document-groups-controls input { flex: 1; min-width: 180px; }
+.document-groups-controls > select, .document-groups-controls > input { flex: 1; min-width: 180px; }
+.document-groups-controls > .tag-select { flex: 1; min-width: min(180px, 100%); }
 .document-groups-list { list-style: none; padding: 0; }
 .document-groups-list li { display: flex; flex-direction: column; padding: 9px 0; border-top: 1px solid var(--border); }
 .document-groups-list li span { color: var(--text-muted); }
