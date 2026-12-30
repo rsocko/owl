@@ -109,6 +109,7 @@ vi.mock('../lib/api', () => ({
       documents: documentsMock,
       documentCore: documentCoreMock,
       documentSuggestions: documentSuggestionsMock,
+      changeSuggestionDismissals: vi.fn().mockResolvedValue({ dismissed_suggestions: [], added_suggestions: [] }),
       savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
       documentActions: documentActionsMock,
       documentOcr: documentOcrMock,
@@ -244,6 +245,7 @@ describe('DocumentWorkspace inbox mode', () => {
     documentCoreMock.mockImplementation((id: number) => Promise.resolve(core(id)));
     documentSuggestionsMock.mockResolvedValue({
       suggestions: [],
+      dismissed_suggestions: [],
       suggestion_sources: {
         paperless_ml: { available: true },
         paperless_ai: { available: true },

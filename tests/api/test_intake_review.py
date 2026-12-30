@@ -54,6 +54,32 @@ def _document(**overrides):
     }
 
 
+def test_suggestion_dismissals_persist_per_document_and_do_not_change_metadata(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    url = "/api/intake/documents/42/suggestion-dismissals"
+    first = '["title","Suggested title"]'
+    second = '["tags",5]'
+    response = client.post(url, json={"add": [first, second, first]})
+    assert response.status_code == 200
+    assert set(response.json()["dismissed_suggestions"]) == {first, second}
+    assert set(response.json()["added_suggestions"]) == {first, second}
+    assert client.post(url, json={"add": [first]}).json()["added_suggestions"] == []
+    assert set(client.get("/api/intake/documents/42/suggestions").json()["dismissed_suggestions"]) == {first, second}
+    assert client.get("/api/intake/documents/43/suggestions").json()["dismissed_suggestions"] == []
+    assert client.post(url, json={"remove": [first]}).json()["dismissed_suggestions"] == [second]
+    assert client.post(url, json={"clear": True}).json()["dismissed_suggestions"] == []
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_suggestion_dismissal_requires_document_access(client, mock_paperless):
+    request = httpx.Request("GET", "http://paperless/api/documents/42/")
+    mock_paperless.get_document.side_effect = httpx.HTTPStatusError(
+        "Forbidden", request=request, response=httpx.Response(403, request=request)
+    )
+    response = client.post("/api/intake/documents/42/suggestion-dismissals", json={"add": ["key"]})
+    assert response.status_code == 403
+
+
 def test_correspondent_common_tags_cache_and_rank_by_draft_type(client, mock_paperless):
     mock_paperless.list_documents.return_value = [
         _document(id=42, document_type=2, tags=[9]),

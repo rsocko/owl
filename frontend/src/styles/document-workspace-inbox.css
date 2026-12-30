@@ -1602,6 +1602,30 @@
   outline: 0;
 }
 
+.intake-suggestion {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  max-width: 100%;
+}
+
+.intake-field-suggestions .intake-dismiss-suggestion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: 0 0 auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+}
+
+.intake-field-suggestions .intake-dismiss-suggestion:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .intake-combobox {
   position: relative;
 }

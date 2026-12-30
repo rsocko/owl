@@ -60,6 +60,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     VALID_ACTION_TYPES,
     Action,
     ActionLifecycleEvent,
+    IntakeSuggestionDismissal,
     IntakeSuggestionSnapshot,
     Obligation,
     ObligationPaymentEdge,
@@ -131,6 +132,28 @@ from doc_intelligence_hub.modules.triage.relationships import (
 router = APIRouter(prefix="/api/intake", tags=["intake-review"])
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
+
+
+class SuggestionDismissalChange(BaseModel):
+    add: list[str] = Field(default_factory=list, max_length=1000)
+    remove: list[str] = Field(default_factory=list, max_length=1000)
+    clear: bool = False
+
+    @field_validator("add", "remove")
+    @classmethod
+    def validate_keys(cls, keys: list[str]) -> list[str]:
+        if any(not key or len(key) > 4096 for key in keys):
+            raise ValueError("Suggestion keys must be between 1 and 4096 characters.")
+        return list(dict.fromkeys(keys))
+
+
+def _dismissed_suggestion_keys(document_id: int) -> list[str]:
+    init_db()
+    with get_session() as db:
+        return list(db.scalars(select(IntakeSuggestionDismissal.suggestion_key).where(
+            IntakeSuggestionDismissal.document_id == document_id
+        )))
+
 
 _TAXONOMY_METHODS = {
     "tag": ("list_tags", "create_tag"),
@@ -3416,12 +3439,50 @@ async def get_intake_document_suggestions(
             _raise_paperless_error(exc, "loading document suggestions")
         return {
             "suggestions": suggestions,
+            "dismissed_suggestions": _dismissed_suggestion_keys(document_id),
             "suggestion_sources": sources,
             "cached": cached,
             "has_snapshot": cached or refresh,
             "stale": stale,
             "source_modified": document.get("modified"),
         }
+    finally:
+        await client.aclose()
+
+
+@router.post("/documents/{document_id}/suggestion-dismissals")
+async def change_suggestion_dismissals(
+    request: Request, document_id: int, body: SuggestionDismissalChange
+) -> dict[str, list[str]]:
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            await client.get_document(document_id)
+        except Exception as exc:
+            _raise_paperless_error(exc, "loading document for suggestion dismissal")
+        init_db()
+        with get_session() as db:
+            added: list[str] = []
+            if body.clear:
+                db.execute(delete(IntakeSuggestionDismissal).where(
+                    IntakeSuggestionDismissal.document_id == document_id
+                ))
+            if body.remove:
+                db.execute(delete(IntakeSuggestionDismissal).where(
+                    IntakeSuggestionDismissal.document_id == document_id,
+                    IntakeSuggestionDismissal.suggestion_key.in_(body.remove),
+                ))
+            for key in body.add:
+                result = db.execute(sqlite_insert(IntakeSuggestionDismissal).values(
+                    document_id=document_id, suggestion_key=key,
+                ).on_conflict_do_nothing())
+                if result.rowcount:
+                    added.append(key)
+            keys = list(db.scalars(select(IntakeSuggestionDismissal.suggestion_key).where(
+                IntakeSuggestionDismissal.document_id == document_id
+            )))
+            db.commit()
+        return {"dismissed_suggestions": keys, "added_suggestions": added}
     finally:
         await client.aclose()
 
