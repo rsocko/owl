@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createHashRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation, useParams } from 'react-router-dom';
 import { TopNav } from './components/TopNav';
 import RelationshipOperationNotices from './components/RelationshipOperationNotices';
+import OperationNotices from './components/OperationNotices';
 import DocumentDeletionNotice from './components/DocumentDeletionNotice';
 import { TooltipProvider } from './components/ui';
 import OverviewDashboard from './pages/OverviewDashboard';
@@ -122,7 +123,10 @@ function AppShell() {
         <TopNav />
         <main className="app-main">
           <DocumentDeletionNotice />
-          <RelationshipOperationNotices />
+          <div className="app-operation-notices">
+            <OperationNotices />
+            <RelationshipOperationNotices />
+          </div>
           <Routes>
             <Route path="/" element={<OverviewDashboard />} />
             <Route path="/dashboard-view" element={<DashboardView />} />

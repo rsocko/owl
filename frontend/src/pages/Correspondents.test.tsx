@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
+import { operations } from '../lib/operations';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), sync: vi.fn(), setCategory: vi.fn(), setDisposition: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
@@ -24,6 +25,7 @@ const occurrences = [
   { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 beforeEach(() => {
+  for (const notice of operations.snapshot()) operations.dismiss(notice.id);
   mocks.list.mockReset().mockResolvedValue(sources);
   mocks.series.mockReset().mockResolvedValue(series);
   mocks.expectations.mockReset().mockResolvedValue(expectations);
@@ -134,6 +136,30 @@ describe('Correspondents', () => {
       waiting_revisit_date: null,
       notes: null,
     });
+  });
+
+  it('reports progress and partial failures without claiming every change was rolled back', async () => {
+    mocks.list.mockResolvedValue([
+      sources[0],
+      { ...sources[0], correspondent_id: 3, current_name: 'Water Works' },
+    ]);
+    let finish!: () => void;
+    mocks.setCategory.mockImplementation((id: number) => id === 1
+      ? new Promise((resolve) => { finish = () => resolve(sources[0]); })
+      : Promise.reject(new Error('Unavailable')));
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Harbor Bank' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Water Works' }));
+    fireEvent.change(screen.getByLabelText('Assign category'), { target: { value: 'Utilities' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply bulk edit' }));
+    await waitFor(() => expect(operations.snapshot().find((item) => item.title === 'Edit correspondents')).toMatchObject({
+      state: 'running', progress: { current: 1, total: 2 },
+    }));
+    await act(async () => finish());
+    await waitFor(() => expect(operations.snapshot().find((item) => item.title === 'Edit correspondents')).toMatchObject({
+      state: 'attention', message: expect.stringContaining('#3; some changes may have been saved'),
+    }));
   });
 
   it('offers historical correspondents in their own filter', async () => {

@@ -5,6 +5,7 @@ import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
 import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
+import { operations } from '../lib/operations';
 import { correspondentTarget } from '../lib/routeTargets';
 import { stateLabel } from '../lib/coverageReview';
 import { formatDate, humanize, type CoverageOccurrence, type CoverageState, type DocumentSeries } from '../lib/documentSources';
@@ -88,7 +89,12 @@ export default function Correspondents({ attention = false }: { attention?: bool
       : categoryName || undefined;
     setBulkBusy(true);
     setBulkStatus(null);
-    const failures: unknown[] = [];
+    const operationId = operations.start({
+      title: 'Edit correspondents', message: `0 of ${ids.length} correspondents processed. Keep this tab open.`,
+      state: 'running', detailsPath: '/correspondents-home', progress: { current: 0, total: ids.length },
+    });
+    const failures: number[] = [];
+    let processed = 0;
     await Promise.all(ids.map(async (correspondentId) => {
       try {
         if (category !== undefined) {
@@ -101,8 +107,14 @@ export default function Correspondents({ attention = false }: { attention?: bool
             notes: null,
           });
         }
-      } catch (reason) {
-        failures.push(reason);
+      } catch {
+        failures.push(correspondentId);
+      } finally {
+        processed += 1;
+        operations.update(operationId, {
+          message: `${processed} of ${ids.length} correspondents processed. Keep this tab open.`,
+          progress: { current: processed, total: ids.length },
+        });
       }
     }));
     setBulkBusy(false);
@@ -114,6 +126,12 @@ export default function Correspondents({ attention = false }: { attention?: bool
     setBulkStatus(failures.length
       ? { message: `Bulk edit saved for ${ids.length - failures.length} correspondents; ${failures.length} failed.`, error: true }
       : { message: `Bulk edit applied to ${ids.length} correspondent${ids.length === 1 ? '' : 's'}.`, error: false });
+    operations.update(operationId, {
+      state: failures.length ? 'attention' : 'success',
+      message: failures.length
+        ? `Edit completed for ${ids.length - failures.length} of ${ids.length} correspondents. Check correspondents ${failures.map((id) => `#${id}`).join(', ')}; some changes may have been saved.`
+        : `Bulk edit applied to ${ids.length} correspondent${ids.length === 1 ? '' : 's'}.`,
+    });
   }
 
   const visibleSources = useMemo(() => {
