@@ -529,6 +529,8 @@ export default function ReviewWorkflow() {
   const [collapsed, setCollapsed] = useState(false);
   const [toast, setToast] = useState<ToastState>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [uncertainImports, setUncertainImports] = useState<Record<string, string>>({});
+  const [importDetailBusy, setImportDetailBusy] = useState(false);
   const [populating, setPopulating] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [confirmReviseId, setConfirmReviseId] = useState<string | null>(null);
@@ -768,8 +770,30 @@ export default function ReviewWorkflow() {
     item.item_type === 'paperless_import'
       && item.status === 'pending'
       && item.metadata?.kind === 'duplicate'
-      && item.metadata?.document_state === 'live',
-  ), [visibleItems]);
+      && item.metadata?.document_state === 'live'
+      && !uncertainImports[item.id],
+  ), [visibleItems, uncertainImports]);
+  const clearImportUncertainty = (id: string) => {
+    setUncertainImports((previous) => {
+      if (!previous[id]) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  };
+  const dismissImport = async (id: string) => {
+    setBusyAction(`${id}-import-dismiss`);
+    try {
+      await endpoints.imports.dismiss(id);
+      setToast({ message: 'Import dismissed.', tone: 'success' });
+      await loadData();
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message : 'Please try again.';
+      setUncertainImports((previous) => ({ ...previous, [id]: `Dismissal could not be confirmed: ${detail}. Open the item and refresh status before trying again.` }));
+    } finally {
+      setBusyAction(null);
+    }
+  };
   const dismissRoutineImports = async () => {
     setBusyAction('bulk-imports');
     try {
@@ -1383,7 +1407,7 @@ export default function ReviewWorkflow() {
                 {/* Select-all + populate */}
                 <div className="triage-list-toolbar">
                   {typeFilter === 'paperless_import' && statusFilter === 'pending' && routineImports.length > 0 ? (
-                    <Button size="sm" disabled={busyAction !== null} onClick={() => void dismissRoutineImports()}>
+                    <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning)} onClick={() => void dismissRoutineImports()}>
                       Dismiss {routineImports.length} shown routine duplicate{routineImports.length === 1 ? '' : 's'}
                     </Button>
                   ) : null}
@@ -1435,9 +1459,9 @@ export default function ReviewWorkflow() {
                           checkedIds.has(item.id) ? 'checked' : '',
                         ].filter(Boolean).join(' ')}
                         onClick={() => selectItem(item.id)}
-                        role={item.contextReview || item.item_type === 'paperless_import' ? 'button' : undefined}
-                        tabIndex={item.contextReview || item.item_type === 'paperless_import' ? 0 : undefined}
-                        onKeyDown={item.contextReview || item.item_type === 'paperless_import' ? (event) => {
+                        role={item.contextReview ? 'button' : undefined}
+                        tabIndex={item.contextReview ? 0 : undefined}
+                        onKeyDown={item.contextReview ? (event) => {
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
                             selectItem(item.id);
@@ -1479,7 +1503,9 @@ export default function ReviewWorkflow() {
                               </Badge>
                             ) : null}
                           </div>
-                          <div className="triage-item-title">{itemTitle(item)}</div>
+                          {item.item_type === 'paperless_import'
+                            ? <button type="button" className="triage-item-title triage-import-select" onClick={(event) => { event.stopPropagation(); selectItem(item.id); }}>{itemTitle(item)}</button>
+                            : <div className="triage-item-title">{itemTitle(item)}</div>}
                           <div className="triage-item-reason">{item.reason || 'Flagged for review'}</div>
                           <div className="triage-item-meta">
                             {item.contextReview ? <span>{item.contextReview.correspondent}</span> : <Badge tone={priorityBadgeTone(item.priority)}>{priorityLabel(item.priority)}</Badge>}
@@ -1488,6 +1514,14 @@ export default function ReviewWorkflow() {
                             ) : null}
                             {!item.contextReview ? <span>{timeAgo(item.created_at)}</span> : null}
                           </div>
+                          {item.item_type === 'paperless_import' ? <>
+                            <div className="triage-import-actions" onClick={(event) => event.stopPropagation()}>
+                              {item.metadata?.document_state === 'live' && typeof item.metadata.duplicate_of === 'number' && item.metadata.duplicate_of > 0
+                                ? <Link className="btn sm" to={`/document-views/${item.metadata.duplicate_of}`}>Open document</Link> : null}
+                              {item.status === 'pending' ? <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning) || Boolean(item.metadata?.unavailable_task_count) || Boolean(uncertainImports[item.id])} onClick={() => void dismissImport(item.id)}>Dismiss</Button> : null}
+                            </div>
+                            {uncertainImports[item.id] ? <p className="import-error" role="alert">{uncertainImports[item.id]}</p> : null}
+                          </> : null}
                         </div>
                       </article>
                     )})
@@ -1521,7 +1555,12 @@ export default function ReviewWorkflow() {
                   </div>
                 </div>
               ) : selectedItem.item_type === 'paperless_import' ? (
-                <PaperlessImportDetail key={selectedItem.id} id={selectedItem.id} onChanged={() => { void loadData(); }} />
+                <PaperlessImportDetail key={selectedItem.id} id={selectedItem.id}
+                  requiresRefresh={Boolean(uncertainImports[selectedItem.id])}
+                  externallyBusy={busyAction !== null}
+                  onBusyChange={setImportDetailBusy}
+                  onUncertain={(errorMessage) => setUncertainImports((previous) => ({ ...previous, [selectedItem.id]: errorMessage }))}
+                  onChanged={() => { clearImportUncertainty(selectedItem.id); void loadData(); }} />
               ) : selectedItem.item_type === 'action_classification' ? (
                 <DocumentWorkspaceDocumentView
                   className="document-review-document"
