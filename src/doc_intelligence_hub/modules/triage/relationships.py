@@ -342,6 +342,28 @@ def list_document_relationships(
         session.close()
 
 
+def list_relationships_for_documents(document_ids: set[int]) -> dict[int, list[dict[str, Any]]]:
+    """Active relationships for several documents in one query, keyed by document ID."""
+    grouped: dict[int, list[dict[str, Any]]] = {document_id: [] for document_id in document_ids}
+    if not document_ids:
+        return grouped
+    session = get_session()
+    try:
+        query = session.query(DocumentRelationship).filter(
+            DocumentRelationship.removed_at.is_(None),
+            DocumentRelationship.source_document_id.in_(document_ids)
+            | DocumentRelationship.target_document_id.in_(document_ids),
+        )
+        for item in query.order_by(DocumentRelationship.created_at):
+            relationship = _relationship_to_dict(item)
+            for document_id in {item.source_document_id, item.target_document_id}:
+                if document_id in grouped:
+                    grouped[document_id].append(relationship)
+        return grouped
+    finally:
+        session.close()
+
+
 def get_document_relationship(relationship_id: str) -> dict[str, Any] | None:
     session = get_session()
     try:

@@ -868,7 +868,17 @@ class TestListActions:
         assert len(history_queries) == 1
         for action in listed:
             detail = client.get(f"/api/queue/actions/{action['id']}").json()
-            for key in ("sibling_count", "sibling_action_ids", "action_position", "history"):
+            for key in (
+                "sibling_count",
+                "sibling_action_ids",
+                "action_position",
+                "history",
+                "linked_documents",
+                "completion_suggestion",
+                "payment_tag",
+                "related_duplicate_evidence",
+                "related_payment_evidence",
+            ):
                 assert action[key] == detail[key]
             assert action["sibling_count"] == 2
         assert [
@@ -877,6 +887,46 @@ class TestListActions:
             "created",
             "updated",
         ]
+
+    def test_list_query_count_does_not_grow_with_page_size(self, client, seed_actions):
+        from sqlalchemy import event
+        from sqlalchemy.engine import Engine
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        statements: list[str] = []
+
+        def capture(_conn, _cursor, statement, _parameters, _context, _many):
+            statements.append(statement)
+
+        def warm_page():
+            client.get("/api/queue/actions?status=pending")  # one-time backfill
+            event.listen(Engine, "before_cursor_execute", capture)
+            try:
+                statements.clear()
+                listed = client.get("/api/queue/actions?status=pending").json()["actions"]
+            finally:
+                event.remove(Engine, "before_cursor_execute", capture)
+            return len(listed), len(statements)
+
+        small_size, small_queries = warm_page()
+        db = get_session()
+        db.add_all(
+            Action(
+                document_id=100 + index,
+                document_title=f"Bill {index}",
+                action_type="PAY",
+                title="Pay",
+                status="pending",
+            )
+            for index in range(20)
+        )
+        db.commit()
+        db.close()
+        large_size, large_queries = warm_page()
+
+        assert large_size == small_size + 20
+        assert large_queries == small_queries
 
 
 class TestUpdateAction:
