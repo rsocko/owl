@@ -26,6 +26,7 @@ export interface PaperlessImport {
   deleted_at?: string | null;
   trash_delay?: number | null;
   task_count: number;
+  unavailable_task_count?: number;
   tasks: PaperlessImportTask[];
   history: Array<{ action: string; at: string }>;
   paperless_acknowledged: boolean;
@@ -88,9 +89,8 @@ export function importOutcome(item: PaperlessImport): string {
 }
 
 export function importStatus(item: PaperlessImport): string {
-  if (item.owl_status === 'deferred') return 'Review later';
-  if (item.status === 'resolved') return 'Resolved';
-  return 'Needs review';
+  const status = item.paperless_acknowledged ? 'Cleared in Paperless' : 'Needs attention';
+  return !item.available || item.unavailable_task_count ? `Last known: ${status}` : status;
 }
 
 export function importDate(value: string | null | undefined): string {

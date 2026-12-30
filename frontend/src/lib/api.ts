@@ -210,7 +210,6 @@ export const endpoints = {
     sync: () => api.post('/api/imports/sync'),
     dismiss: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/dismiss`),
     restore: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/restore`),
-    reopen: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/reopen`),
   },
   health: () => api.get('/health'),
   status: () => api.get('/api/status'),

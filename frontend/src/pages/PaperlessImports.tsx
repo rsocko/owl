@@ -80,13 +80,13 @@ function ImportHistory() {
         <option value="">All sources</option>{(page?.sources ?? []).map((value) => <option value={value} key={value}>{importSourceLabel(value)}</option>)}
       </select></label>
       <label>Status<select value={status} onChange={(event) => { setOffset(0); setStatus(event.target.value); }}>
-        <option value="">All statuses</option><option value="pending">Needs review</option><option value="deferred">Review later</option><option value="resolved">Resolved</option>
+        <option value="">All statuses</option><option value="pending">Needs attention</option><option value="resolved">Cleared in Paperless</option>
       </select></label>
       {page?.last_synced_at ? <span className="imports-muted">Last synced {importDate(page.last_synced_at)}</span> : null}
     </div>
     {loading ? <p role="status">Loading imports…</p> : page ? <>
       <div className="imports-table-wrap"><table className="imports-table">
-        <thead><tr><th>File or task</th><th>What happened</th><th>Matched document</th><th>Source</th><th>Last attempt</th><th>In OWL</th></tr></thead>
+        <thead><tr><th>File or task</th><th>What happened</th><th>Matched document</th><th>Source</th><th>Last attempt</th><th>Status</th></tr></thead>
         <tbody>{page.items.length ? page.items.map((item) => {
           const task = sortedImportTasks(item)[0];
           return <tr key={item.id}>
@@ -94,7 +94,7 @@ function ImportHistory() {
             <td data-label="What happened"><Badge tone={item.document_state === 'trash' || item.kind === 'failure' ? 'danger' : 'warning'}>{importOutcome(item)}</Badge></td>
             <td data-label="Matched document">{item.duplicate_of ? <>{item.document_title || 'Document'} <span className="imports-muted">#{item.duplicate_of}</span></> : 'None'}</td>
             <td data-label="Source">{importSource(task)}</td><td data-label="Last attempt">{importDate(task?.date_created)}{item.task_count > 1 ? <div className="imports-muted">{item.task_count} attempts</div> : null}</td>
-            <td data-label="In OWL">{importStatus(item)}</td>
+            <td data-label="Status">{importStatus(item)}</td>
           </tr>;
         }) : <tr><td colSpan={6}>No tasks match. Clear the filters or sync Paperless.</td></tr>}</tbody>
       </table></div>

@@ -179,6 +179,8 @@ describe('Needs Review actions', () => {
     render(<MemoryRouter initialEntries={['/needs-review?type=paperless_import']}><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByText('What Paperless reported')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore document' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(document.querySelector('.triage-keyboard-hint')).not.toHaveTextContent('Review later');
     fireEvent.keyDown(window, { key: 'y' });
     expect(resolveMock).not.toHaveBeenCalled();
   });
