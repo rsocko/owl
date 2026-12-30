@@ -145,6 +145,28 @@ describe('Correspondents', () => {
     expect(screen.getByRole('link', { name: 'Closed Bank' })).toBeInTheDocument();
   });
 
+  it('filters for unset series decisions independently of review state and existing series', async () => {
+    mocks.list.mockResolvedValue([
+      { ...sources[0], disposition: null, review_state: 'resolved' },
+      { ...sources[1], correspondent_id: 3, current_name: 'New Shop', disposition: null, review_state: 'needs_review' },
+      { ...sources[0], correspondent_id: 4, current_name: 'Waiting Bank', disposition: 'waiting_for_history' },
+      sources[1],
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'unresolved' } });
+
+    expect(screen.getByRole('option', { name: 'Series decision not set' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Show correspondents')).toHaveValue('unresolved');
+    expect(screen.getByRole('link', { name: 'Harbor Bank' })).toHaveAttribute('href', '/correspondents-home/1?show=unresolved');
+    expect(screen.getByRole('link', { name: 'New Shop' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Waiting Bank' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Old Shop' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible correspondents' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+  });
+
   it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
     render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
 
