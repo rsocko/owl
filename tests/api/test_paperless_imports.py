@@ -24,6 +24,13 @@ def paperless(mock_paperless):
     mock_paperless.list_import_tasks.return_value = []
     mock_paperless.list_trash.return_value = []
     mock_paperless.get_trash_delay.return_value = 30
+
+    async def acknowledge(ids):
+        for record in mock_paperless.list_import_tasks.return_value:
+            if record["id"] in ids:
+                record["acknowledged"] = True
+
+    mock_paperless.acknowledge_import_tasks.side_effect = acknowledge
     with patch(
         "doc_intelligence_hub.api.routers.imports.make_paperless_client",
         return_value=mock_paperless,
@@ -53,9 +60,8 @@ def test_sync_grouping_history_triage_and_acknowledgement(client, paperless):
     assert client.post(f"/api/triage/queue/{item['id']}/dismiss").status_code == 200
     paperless.acknowledge_import_tasks.assert_awaited_once_with([1, 2])
     assert client.get(f"/api/imports/{item['id']}").json()["paperless_acknowledged"] is True
-    reopened = client.post(f"/api/imports/{item['id']}/reopen").json()
-    assert reopened["status"] == "open"
-    assert [event["action"] for event in reopened["history"]] == ["opened", "dismiss", "reopened"]
+    assert client.post(f"/api/imports/{item['id']}/reopen").status_code == 409
+    assert client.get(f"/api/imports/{item['id']}").json()["status"] == "resolved"
 
 
 def test_import_detail_links_to_configured_paperless_trash(client, paperless, app):
@@ -115,14 +121,74 @@ def test_external_acknowledgement_new_attempt_and_purged_state(client, paperless
     )
     client.post("/api/imports/sync")
     current = client.get(f"/api/imports/{item['id']}").json()
-    assert current["paperless_acknowledged"] is True and current["status"] == "open"
+    assert current["paperless_acknowledged"] is True and current["status"] == "resolved"
+    assert client.get("/api/triage/queue?type=paperless_import").json()["total"] == 0
     assert current["document_state"] == "unknown"
     assert client.post(f"/api/imports/{item['id']}/restore").status_code == 409
-    assert client.post(f"/api/imports/{item['id']}/dismiss").status_code == 200
     paperless.list_import_tasks.return_value.append(task(2, duplicate=42))
     client.post("/api/imports/sync")
     assert client.get("/api/imports", params={"status": "open"}).json()["total"] == 1
     assert client.post(f"/api/imports/{item['id']}/reopen").status_code == 409
+
+
+def test_group_stays_open_until_all_tasks_are_acknowledged(client, paperless):
+    paperless.list_import_tasks.return_value = [task(1, duplicate=42), task(2, duplicate=42)]
+    client.post("/api/imports/sync")
+    item = client.get("/api/imports").json()["items"][0]
+    paperless.list_import_tasks.return_value[0]["acknowledged"] = True
+    client.post("/api/imports/sync")
+    assert client.get(f"/api/imports/{item['id']}").json()["status"] == "open"
+    assert client.get("/api/triage/queue?type=paperless_import").json()["total"] == 1
+    assert client.post(f"/api/imports/{item['id']}/dismiss").status_code == 200
+    paperless.acknowledge_import_tasks.assert_awaited_once_with([2])
+    assert client.get("/api/triage/queue?type=paperless_import").json()["total"] == 0
+
+
+def test_new_duplicate_is_separate_when_previous_task_clears_during_same_sync(client, paperless):
+    paperless.list_import_tasks.return_value = [task(1, duplicate=42)]
+    client.post("/api/imports/sync")
+    previous = client.get("/api/imports").json()["items"][0]
+    paperless.list_import_tasks.return_value = [
+        task(1, duplicate=42, acknowledged=True),
+        task(2, duplicate=42),
+    ]
+    client.post("/api/imports/sync")
+    results = client.get("/api/imports").json()["items"]
+    assert len(results) == 2
+    assert next(item for item in results if item["id"] == previous["id"])["status"] == "resolved"
+    assert next(item for item in results if item["id"] != previous["id"])["status"] == "open"
+
+
+def test_missing_task_keeps_last_known_state_and_cannot_be_falsely_acknowledged(client, paperless):
+    paperless.list_import_tasks.return_value = [task(1, duplicate=42)]
+    paperless.list_trash.return_value = [{"id": 42, "title": "Original"}]
+    client.post("/api/imports/sync")
+    item = client.get("/api/imports").json()["items"][0]
+    paperless.list_import_tasks.return_value = []
+    client.post("/api/imports/sync")
+    current = client.get(f"/api/imports/{item['id']}").json()
+    assert current["available"] is True
+    assert current["unavailable_task_count"] == 1
+    assert current["paperless_acknowledged"] is False
+    assert client.post(f"/api/imports/{item['id']}/dismiss").status_code == 409
+    assert client.post(f"/api/imports/{item['id']}/restore").status_code == 409
+    paperless.acknowledge_import_tasks.assert_not_awaited()
+    paperless.restore_trash_document.assert_not_awaited()
+    assert client.get(f"/api/imports/{item['id']}").json()["status"] == "open"
+
+
+def test_restore_remains_available_for_cleared_task_no_longer_returned(client, paperless):
+    paperless.list_import_tasks.return_value = [task(1, duplicate=42, acknowledged=True)]
+    paperless.list_trash.return_value = [{"id": 42, "title": "Original"}]
+    client.post("/api/imports/sync")
+    item = client.get("/api/imports").json()["items"][0]
+    paperless.list_import_tasks.return_value = []
+    assert client.post(f"/api/imports/{item['id']}/restore").status_code == 200
+    paperless.restore_trash_document.assert_awaited_once_with(42)
+    paperless.acknowledge_import_tasks.assert_not_awaited()
+    current = client.get(f"/api/imports/{item['id']}").json()
+    assert current["unavailable_task_count"] == 1
+    assert current["status"] == "resolved"
 
 
 def test_non_import_attention_and_newly_observed_acknowledged_tasks(client, paperless):
@@ -149,30 +215,27 @@ def test_non_import_attention_and_newly_observed_acknowledged_tasks(client, pape
     assert client.get("/api/imports?status=resolved").json()["total"] == 2
 
 
-def test_expired_import_deferral_resurfaces_without_paperless(client, paperless):
+def test_existing_snoozes_are_removed_even_when_paperless_is_offline(client, paperless):
     from doc_intelligence_hub.modules.triage.database import TriageQueueItem, get_session
 
-    paperless.list_import_tasks.return_value = [task(1), task(2)]
+    paperless.list_import_tasks.return_value = [task(1), task(2, acknowledged=True)]
     client.post("/api/imports/sync")
     items = client.get("/api/imports").json()["items"]
-    for item in items:
-        client.post(f"/api/triage/queue/{item['id']}/defer")
     with get_session() as db:
-        db.get(TriageQueueItem, items[0]["id"]).deferred_until = datetime.now(UTC) - timedelta(
-            days=1
-        )
-        db.get(TriageQueueItem, items[1]["id"]).deferred_until = datetime.now(UTC) + timedelta(
-            days=1
-        )
+        for item in items:
+            stored = db.get(TriageQueueItem, item["id"])
+            stored.status = "deferred"
+            stored.deferred_until = datetime.now(UTC) + timedelta(days=1)
         db.commit()
     paperless.list_import_tasks.side_effect = RuntimeError("offline")
     assert client.post("/api/imports/sync").status_code == 502
     assert client.get("/api/triage/stats").json()["by_type_status"]["paperless_import"] == {
         "pending": 1,
-        "deferred": 1,
+        "resolved": 1,
     }
     assert (
-        client.get(f"/api/imports/{items[0]['id']}").json()["history"][-1]["action"] == "review_due"
+        client.get(f"/api/imports/{items[0]['id']}").json()["history"][-1]["action"]
+        == "snooze_removed"
     )
 
 
@@ -199,6 +262,9 @@ def test_bulk_dismiss_reports_failures_without_closing_failed_items(client, pape
     async def acknowledge(ids):
         if ids == [2]:
             raise RuntimeError("unavailable")
+        for record in paperless.list_import_tasks.return_value:
+            if record["id"] in ids:
+                record["acknowledged"] = True
 
     paperless.acknowledge_import_tasks.side_effect = acknowledge
     response = client.post(
@@ -230,34 +296,21 @@ def test_routine_bulk_dismiss_rechecks_document_state(client, paperless):
     assert client.get(f"/api/imports/{item['id']}").json()["status"] == "open"
 
 
-@pytest.mark.parametrize("fail_ack", [False, True])
-def test_restore_resolved_item_never_reopens(client, paperless, fail_ack):
+def test_restore_cleared_item_does_not_reacknowledge_or_reopen(client, paperless):
     paperless.list_import_tasks.return_value = [task(1, duplicate=42, acknowledged=True)]
     paperless.list_trash.return_value = [{"id": 42, "title": "Original"}]
     client.post("/api/imports/sync")
     item = client.get("/api/imports?status=resolved").json()["items"][0]
-    if fail_ack:
-        paperless.acknowledge_import_tasks.side_effect = RuntimeError("unavailable")
-
     response = client.post(f"/api/imports/{item['id']}/restore")
     paperless.restore_trash_document.assert_awaited_once_with(42)
-    if fail_ack:
-        assert response.status_code == 502
-        assert response.json()["error"]["details"] == {
-            "document_id": 42,
-            "restore_attempted": True,
-            "restore_confirmed": True,
-            "acknowledgement_attempted": True,
-            "acknowledgement_confirmed": False,
-        }
-    else:
-        assert response.status_code == 200
-        assert response.json()["status"] == "resolved"
+    paperless.acknowledge_import_tasks.assert_not_awaited()
+    assert response.status_code == 200
+    assert response.json()["status"] == "resolved"
     stored = client.get(f"/api/imports/{item['id']}").json()
     assert stored["status"] == "resolved"
     assert stored["resolved_at"] == item["resolved_at"]
     assert stored["document_state"] == "live"
-    assert stored["history"][-1]["action"] == ("restored" if fail_ack else "restore")
+    assert stored["history"][-1]["action"] == "restore"
 
 
 def test_restore_sync_failure_reports_no_restore_attempt(client, paperless):
@@ -298,34 +351,33 @@ def test_unconfirmed_restore_does_not_attempt_acknowledgement(client, paperless)
     assert client.get(f"/api/imports/{item['id']}").json()["status"] == "open"
 
 
-def test_deferred_review_now_reopens_queue_item(client, paperless):
+def test_paperless_tasks_cannot_be_deferred_or_reopened(client, paperless):
     paperless.list_import_tasks.return_value = [task(1, duplicate=42)]
     client.post("/api/imports/sync")
     item = client.get("/api/imports").json()["items"][0]
-    assert client.post(f"/api/triage/queue/{item['id']}/defer").status_code == 200
-    assert client.get("/api/triage/queue?type=paperless_import").json()["total"] == 0
-    assert client.get("/api/imports?status=open").json()["total"] == 1
-    assert client.get("/api/imports?status=pending").json()["total"] == 0
-    deferred = client.get("/api/imports?status=deferred").json()
-    assert deferred["total"] == 1
-    assert deferred["items"][0]["status"] == "open"
-    assert deferred["items"][0]["triage_status"] == "deferred"
-    assert deferred["items"][0]["owl_status"] == "deferred"
-    response = client.post(f"/api/imports/{item['id']}/reopen")
-    assert response.status_code == 200
-    assert response.json()["triage_status"] == "pending"
-    assert response.json()["owl_status"] == "pending"
-    assert response.json()["history"][-1]["action"] == "review_now"
+    assert client.post(f"/api/triage/queue/{item['id']}/defer").status_code == 422
+    assert (
+        client.post(
+            "/api/triage/queue/bulk", json={"action": "defer", "item_ids": [item["id"]]}
+        ).status_code
+        == 422
+    )
+    assert client.post(f"/api/triage/queue/{item['id']}/undo").status_code == 422
     assert client.get("/api/triage/queue?type=paperless_import").json()["total"] == 1
     assert client.get("/api/imports?status=pending").json()["total"] == 1
     assert client.get("/api/imports?status=deferred").json()["total"] == 0
     assert client.post(f"/api/imports/{item['id']}/reopen").status_code == 409
 
 
-def test_owl_status_filters_remain_distinct_after_sort_and_pagination(client, paperless):
+def test_status_filters_follow_paperless_not_stale_owl_status(client, paperless):
     from doc_intelligence_hub.modules.triage.database import TriageQueueItem, get_session
 
-    paperless.list_import_tasks.return_value = [task(1), task(2), task(3), task(4)]
+    paperless.list_import_tasks.return_value = [
+        task(1),
+        task(2),
+        task(3, acknowledged=True),
+        task(4, acknowledged=True),
+    ]
     client.post("/api/imports/sync")
     items = client.get("/api/imports").json()["items"]
     with get_session() as db:
@@ -334,16 +386,14 @@ def test_owl_status_filters_remain_distinct_after_sort_and_pagination(client, pa
         ):
             db.get(TriageQueueItem, item["id"]).status = status
         db.commit()
-    for status in ("pending", "deferred", "resolved", "dismissed"):
+    for status, acknowledged in (("pending", False), ("resolved", True)):
         page = client.get("/api/imports", params={"status": status, "limit": 1}).json()
-        assert page["total"] == 1
-        assert page["items"][0]["owl_status"] == status
-        assert (
-            client.get("/api/imports", params={"status": status, "offset": 1}).json()["items"] == []
-        )
+        assert page["total"] == 2
+        assert page["items"][0]["paperless_acknowledged"] is acknowledged
     assert client.get("/api/imports?status=open").json()["total"] == 2
-    result = client.get("/api/imports?limit=2&offset=2").json()
-    assert [item["owl_status"] for item in result["items"]] == ["resolved", "dismissed"]
+    assert client.get("/api/imports?status=deferred").json()["total"] == 0
+    client.post("/api/imports/sync")
+    assert client.get("/api/triage/queue?type=paperless_import").json()["total"] == 2
 
 
 def test_sources_and_disjoint_outcomes_are_filtered_before_pagination(client, paperless, app):

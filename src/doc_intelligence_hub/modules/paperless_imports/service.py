@@ -16,9 +16,9 @@ from doc_intelligence_hub.modules.triage.database import (
     PaperlessImportSync,
     PaperlessImportTask,
     TriageQueueItem,
+    clear_paperless_import_deferrals,
     get_session,
     init_db,
-    reflag_expired_paperless_imports,
 )
 
 lock = asyncio.Lock()
@@ -162,7 +162,7 @@ async def document_states(
 async def sync(client: Any, deployment: str) -> dict:
     """Fetch complete task snapshot before committing any changes."""
     init_db()
-    reflag_expired_paperless_imports()
+    clear_paperless_import_deferrals()
     try:
         tasks = await client.list_import_tasks()
         for task in tasks:
@@ -198,6 +198,35 @@ async def sync(client: Any, deployment: str) -> dict:
         existing = {
             t.task_id: t for t in db.query(PaperlessImportTask).filter_by(deployment=deployment)
         }
+        for task in tasks:
+            row = existing.get(task["id"])
+            if row is not None:
+                row.record_json = json.dumps(task)
+        db.flush()
+        tasks_by_item: dict[str, list[dict]] = {}
+        for row in existing.values():
+            tasks_by_item.setdefault(row.item_id, []).append(json.loads(row.record_json))
+        existing_items = db.query(TriageQueueItem).filter_by(item_type="paperless_import").all()
+        for item in existing_items:
+            if _meta(item).get("deployment_id") != deployment:
+                continue
+            records = tasks_by_item.get(item.id, [])
+            if not records:
+                continue
+            acknowledged = all(record["acknowledged"] for record in records)
+            if acknowledged and item.status in {"pending", "deferred"}:
+                item.status = "resolved"
+                item.resolved_at = _now()
+                item.resolved_action = "acknowledged_in_paperless"
+                item.deferred_until = None
+                db.add(PaperlessImportEvent(item_id=item.id, action="cleared_in_paperless"))
+            elif not acknowledged and item.status != "pending":
+                item.status = "pending"
+                item.resolved_at = None
+                item.resolved_action = None
+                item.deferred_until = None
+                db.add(PaperlessImportEvent(item_id=item.id, action="needs_attention_in_paperless"))
+        db.flush()
         open_items = (
             db.query(TriageQueueItem)
             .filter(
@@ -216,7 +245,6 @@ async def sync(client: Any, deployment: str) -> dict:
         for task in sorted(tasks, key=lambda t: (t.get("date_created") or "", t["id"])):
             row = existing.get(task["id"])
             if row is not None:
-                row.record_json = json.dumps(task)
                 continue
             kind = _kind(task)
             duplicate = (
@@ -269,10 +297,14 @@ async def sync(client: Any, deployment: str) -> dict:
         tasks_by_item: dict[str, list[dict]] = {}
         for row in db.query(PaperlessImportTask).filter_by(deployment=deployment):
             tasks_by_item.setdefault(row.item_id, []).append(json.loads(row.record_json))
+        observed_ids = {task["id"] for task in tasks}
         for item in db.query(TriageQueueItem).filter_by(item_type="paperless_import").all():
             meta = _meta(item)
             if meta.get("deployment_id") != deployment:
                 continue
+            meta["unavailable_task_count"] = sum(
+                record["id"] not in observed_ids for record in tasks_by_item.get(item.id, [])
+            )
             duplicate = meta.get("duplicate_of")
             if duplicate in states:
                 doc_state, title, deleted_at = states[duplicate]
@@ -284,7 +316,7 @@ async def sync(client: Any, deployment: str) -> dict:
                 if title:
                     meta["document_title"] = title
                 item.priority = 90 if doc_state == "trash" else 60 if doc_state == "live" else 65
-                item.metadata_json = json.dumps(meta)
+            item.metadata_json = json.dumps(meta)
             _update_review_metadata(item, tasks_by_item.get(item.id, []))
         state.last_synced_at = _now()
         state.available = 1
@@ -314,7 +346,7 @@ def item_dict(db: Any, item: TriageQueueItem, state: PaperlessImportSync | None)
     )
     return {
         "id": item.id,
-        "status": "open" if item.status in {"pending", "deferred"} else "resolved",
+        "status": "resolved" if tasks and all(t["acknowledged"] for t in tasks) else "open",
         "owl_status": item.status,
         "triage_status": item.status if item.status in {"pending", "deferred"} else "resolved",
         "kind": meta["kind"],
@@ -324,6 +356,7 @@ def item_dict(db: Any, item: TriageQueueItem, state: PaperlessImportSync | None)
         "deleted_at": meta.get("deleted_at"),
         "trash_delay": meta.get("trash_delay"),
         "task_count": len(tasks),
+        "unavailable_task_count": meta.get("unavailable_task_count", 0),
         "tasks": tasks,
         "history": [
             {"action": event.action, "at": event.created_at.isoformat() + "Z"} for event in events

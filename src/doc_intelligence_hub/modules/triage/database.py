@@ -416,8 +416,8 @@ def _naming_deployment_filter(deployment: str | None):
     )
 
 
-def reflag_expired_paperless_imports() -> int:
-    """Return expired Paperless reviews to the queue, even when Paperless is offline."""
+def clear_paperless_import_deferrals() -> int:
+    """Migrate old Paperless snoozes to the last observed Paperless status."""
     session = get_session()
     try:
         items = (
@@ -425,14 +425,19 @@ def reflag_expired_paperless_imports() -> int:
             .filter(
                 TriageQueueItem.item_type == "paperless_import",
                 TriageQueueItem.status == "deferred",
-                TriageQueueItem.deferred_until <= datetime.now(UTC).replace(tzinfo=None),
             )
             .all()
         )
         for item in items:
-            item.status = "pending"
+            records = session.query(PaperlessImportTask).filter_by(item_id=item.id).all()
+            if not records:
+                continue
+            acknowledged = all(json.loads(record.record_json)["acknowledged"] for record in records)
+            item.status = "resolved" if acknowledged else "pending"
             item.deferred_until = None
-            session.add(PaperlessImportEvent(item_id=item.id, action="review_due"))
+            item.resolved_at = datetime.now(UTC).replace(tzinfo=None) if acknowledged else None
+            item.resolved_action = "already_acknowledged" if acknowledged else None
+            session.add(PaperlessImportEvent(item_id=item.id, action="snooze_removed"))
         if items:
             session.commit()
         return len(items)
@@ -453,7 +458,7 @@ def list_queue_items(
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> list[dict[str, Any]]:
     """List triage queue items with optional filters."""
-    reflag_expired_paperless_imports()
+    clear_paperless_import_deferrals()
     session = get_session()
     try:
         query = session.query(TriageQueueItem)
@@ -689,7 +694,7 @@ def dismiss_queue_item(item_id: str) -> dict[str, Any] | None:
 
 def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict[str, Any]:
     """Get counts of queue items by type and status."""
-    reflag_expired_paperless_imports()
+    clear_paperless_import_deferrals()
     session = get_session()
     try:
         query = session.query(
@@ -733,7 +738,7 @@ def count_queue_items(
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> int:
     """Count queue items matching one exact OWL-native view contract."""
-    reflag_expired_paperless_imports()
+    clear_paperless_import_deferrals()
     session = get_session()
     try:
         query = session.query(func.count(TriageQueueItem.id)).filter(

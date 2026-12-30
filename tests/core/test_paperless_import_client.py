@@ -2,7 +2,14 @@ import httpx
 import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessClient
-from doc_intelligence_hub.core.resilience import PaperlessError
+from doc_intelligence_hub.core.resilience import PaperlessError, reset_circuit_breakers
+
+
+@pytest.fixture(autouse=True)
+def isolate_circuit_breakers():
+    reset_circuit_breakers()
+    yield
+    reset_circuit_breakers()
 
 
 @pytest.mark.asyncio
