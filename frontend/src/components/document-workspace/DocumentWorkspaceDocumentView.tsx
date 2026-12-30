@@ -222,7 +222,7 @@ export default function DocumentWorkspaceDocumentView({
         title={typeof document.title === 'string' ? document.title : undefined}
         onCancel={() => setDeletingId(null)}
         onDelete={async () => {
-          await endpoints.documents.delete(document.id);
+          await endpoints.documents.delete(document.id, 'document_workspace');
           setDeletingId(null);
           void onDeleted();
         }}

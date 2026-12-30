@@ -2501,6 +2501,19 @@ async def check_series_setup_request(
         database.close()
 
 
+@router.post("/series/setup-requests/{request_id}/cancel", status_code=204)
+async def cancel_series_setup_request(request: Request, request_id: str) -> Response:
+    database = _database(request)
+    try:
+        try:
+            database.cancel_guided_setup(request_id)
+        except ValueError as exc:
+            _domain_error(exc)
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
 @router.post("/series", response_model=DocumentSeries, status_code=201)
 async def create_document_series(request: Request, body: DocumentSeriesCreate) -> DocumentSeries:
     database = _database(request)

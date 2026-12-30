@@ -9,6 +9,7 @@ import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import PaidFromLookup from '../components/PaidFromLookup';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
+import SeriesTitlePlaceholderFields from '../components/SeriesTitlePlaceholderFields';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
@@ -984,16 +985,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             {exampleTooLong ? <p role="alert">The example title exceeds 128 characters. Shorten the convention or edit the example.</p> : null}
             <details className="series-settings-title-fields">
               <summary>Available placeholders</summary>
-              <dl>
-                <dt><code>{'{period}'}</code></dt><dd>Confirmed covered period in title review.</dd>
-                <dt><code>{'{series}'}</code></dt><dd>Series name in title review.</dd>
-                <dt><code>{'{correspondent}'}</code></dt><dd>Paperless correspondent name.</dd>
-                <dt><code>{'{kind}'}</code></dt><dd>OWL document kind, not necessarily the Paperless document type.</dd>
-                <dt><code>{'{document_type}'}</code></dt><dd>Paperless document type name.</dd>
-                <dt><code>{'{document_date}'}</code></dt><dd>Paperless document date.</dd>
-                <dt><code>{'{subject}'}</code></dt><dd>The single matching tag in the schedule's any-of metadata policy.</dd>
-              </dl>
-              {tagBindings.map((binding, bindingIndex) => <div key={bindingIndex}><dt><code>{`{tag_${binding.name || 'name'}}`}</code></dt><dd>{binding.parent || 'Choose a parent'} · {binding.mode === 'leaf' ? 'leaf name' : 'full tag path'}</dd></div>)}
+              <SeriesTitlePlaceholderFields tagBindings={tagBindings} />
               <p>Missing or ambiguous values require review.</p>
             </details>
             <details className="series-settings-title-fields">

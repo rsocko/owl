@@ -1,12 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
-const { core, settings, saveSettings, checksums, compareOcr, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, cleanUp } = vi.hoisted(() => ({
+const { core, settings, saveSettings, checksums, compareOcr, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, restoreDeletion, cleanUp } = vi.hoisted(() => ({
   core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), compareOcr: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
   saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
-  impact: vi.fn(), remove: vi.fn(), cleanUp: vi.fn(),
+  impact: vi.fn(), remove: vi.fn(), restoreDeletion: vi.fn(), cleanUp: vi.fn(),
 }));
 const { linkGet, linkSet } = vi.hoisted(() => ({ linkGet: vi.fn(), linkSet: vi.fn() }));
 vi.mock('../../lib/api', () => ({
@@ -14,7 +14,7 @@ vi.mock('../../lib/api', () => ({
     intake: { documentCore: core },
     documents: {
       previewUrl: (id: number) => `/preview/${id}`, thumbnailUrl: (id: number) => `/thumb/${id}`,
-      deletionImpact: impact, delete: remove, cleanUpDeleted: cleanUp,
+      deletionImpact: impact, delete: remove, restoreDeletion, cleanUpDeleted: cleanUp,
     },
     duplicates: {
       comparisonSettings: settings, saveComparisonSettings: saveSettings, compareChecksums: checksums, compareOcr, analyzeComparison: analyze,
@@ -51,6 +51,7 @@ beforeEach(() => {
   confirm.mockReset().mockResolvedValue({ fulfilled_document_id: 2 });
   impact.mockReset().mockResolvedValue({ series: [], periods: [] });
   remove.mockReset().mockResolvedValue({});
+  restoreDeletion.mockReset().mockResolvedValue({});
   cleanUp.mockReset().mockResolvedValue({});
   linkGet.mockReset().mockResolvedValue({ link_type: 'none', source_document_id: null, pair: null });
   linkSet.mockReset().mockImplementation(({ link_type, source_document_id }: { link_type: string; source_document_id?: number }) =>
@@ -422,6 +423,44 @@ it('keeps both documents with the chosen primary', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Keep both' }));
   await waitFor(() => expect(onSaved).toHaveBeenCalled());
   expect(confirm).toHaveBeenCalledWith('occ', 2, 2, 1, [1], expect.any(Object), expect.any(Object));
+  expect(remove).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Current document preview', 1],
+  ['Other document preview', 2],
+])('deletes only the selected %s and can restore it', async (region, id) => {
+  remove.mockResolvedValue({ deletion_event_id: 'event-1', status: 'completed' });
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  fireEvent.click(within(screen.getByRole('region', { name: region })).getByRole('button', { name: 'Delete' }));
+  const confirmation = screen.getByRole('dialog', { name: `Delete document #${id}?` });
+  const deleteButton = within(confirmation).getByRole('button', { name: 'Delete' });
+  await waitFor(() => expect(deleteButton).toBeEnabled());
+  fireEvent.click(deleteButton);
+  const restore = await screen.findByRole('button', { name: 'Restore in Paperless' });
+  expect(remove).toHaveBeenCalledTimes(1);
+  expect(remove).toHaveBeenCalledWith(id, id === 1 ? 'comparison_left' : 'comparison_right');
+  fireEvent.click(restore);
+  await waitFor(() => expect(restoreDeletion).toHaveBeenCalledWith('event-1'));
+  expect(await screen.findByText(/OWL series, period assignments and review work must be reviewed separately/)).toBeInTheDocument();
+});
+
+it('does not mistake a stale metadata response for a restored document', async () => {
+  let resolveFirst: (value: unknown) => void = () => {};
+  core.mockImplementation((id: number) => id === 1
+    ? new Promise((resolve) => { resolveFirst = resolve; })
+    : Promise.resolve({ document: { id, title: 'Bill', page_count: 1 } }));
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  const left = screen.getByRole('region', { name: 'Current document preview' });
+  fireEvent.click(within(left).getByRole('button', { name: 'Delete' }));
+  const confirmation = screen.getByRole('dialog', { name: 'Delete document #1?' });
+  const deleteButton = within(confirmation).getByRole('button', { name: 'Delete' });
+  await waitFor(() => expect(deleteButton).toBeEnabled());
+  fireEvent.click(deleteButton);
+  expect(await within(left).findByText('Source document unavailable')).toBeInTheDocument();
+  await act(async () => { resolveFirst({ document: { id: 1, title: 'Bill', page_count: 1 } }); });
+  expect(within(left).getByText('Source document unavailable')).toBeInTheDocument();
+  expect(within(left).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
 });
 
 it('flags a document that is gone from Paperless and offers to remove it', async () => {
@@ -451,7 +490,7 @@ it('deletes a document only after confirmation and stops offering it', async () 
   expect(remove).not.toHaveBeenCalled();
   fireEvent.click(within(confirmation).getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(onDeleted).toHaveBeenCalledWith(2));
-  expect(remove).toHaveBeenCalledWith(2);
+  expect(remove).toHaveBeenCalledWith(2, 'comparison_right');
   expect(screen.getByText(/restore it from the Paperless trash/)).toBeInTheDocument();
   expect(within(other).getByText('Source document unavailable')).toBeInTheDocument();
   expect(screen.queryByRole('radio', { name: '#2' })).not.toBeInTheDocument();

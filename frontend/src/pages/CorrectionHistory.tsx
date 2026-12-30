@@ -38,6 +38,7 @@ interface CorrectionsResponse {
   count: number;
   offset: number;
   limit: number;
+  paperless_trash_url?: string | null;
 }
 
 // ------------------------------------------------------------------
@@ -77,6 +78,7 @@ const FILTER_OPTIONS = [
   { key: 'merge', label: 'Merges' },
   { key: 'orphan', label: 'Orphan resolutions' },
   { key: 'series', label: 'Series changes' },
+  { key: 'deletions', label: 'Document deletions' },
 ];
 
 function filterToEventTypes(filter: string): string | undefined {
@@ -86,6 +88,7 @@ function filterToEventTypes(filter: string): string | undefined {
     case 'merge': return 'triage_manual_link';
     case 'orphan': return 'triage_defer';
     case 'series': return 'triage_series_split';
+    case 'deletions': return 'document_deleted';
     default: return undefined;  // 'all' — no filter
   }
 }
@@ -143,8 +146,10 @@ export default function CorrectionHistory() {
   const [filter, setFilter] = useState('all');
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
   const [undoingId, setUndoingId] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [trashUrl, setTrashUrl] = useState<string | null>(null);
 
-  const loadCorrections = useCallback(async (activeFilter: string) => {
+  const loadCorrections = useCallback(async (activeFilter: string, pageOffset: number) => {
     setLoading(true);
     setError(null);
     try {
@@ -152,8 +157,12 @@ export default function CorrectionHistory() {
       const params = new URLSearchParams();
       if (eventType) params.set('event_type', eventType);
       params.set('limit', '50');
+      params.set('offset', String(pageOffset));
+      params.set('include_undone', 'true');
       const result = await endpoints.dashboard.corrections(params.toString()) as CorrectionsResponse;
+      if (!Array.isArray(result.items)) throw new Error('Correction history returned an invalid response.');
       setItems(result.items);
+      setTrashUrl(result.paperless_trash_url ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load corrections');
     } finally {
@@ -162,8 +171,8 @@ export default function CorrectionHistory() {
   }, []);
 
   useEffect(() => {
-    void loadCorrections(filter);
-  }, [filter, loadCorrections]);
+    void loadCorrections(filter, offset);
+  }, [filter, offset, loadCorrections]);
 
   useEffect(() => {
     if (!toast) return undefined;
@@ -187,28 +196,41 @@ export default function CorrectionHistory() {
     }
   }, []);
 
+  const handleRestore = useCallback(async (eventId: string) => {
+    if (!window.confirm('Restore this document in Paperless? OWL series and period assignments and review work are not restored.')) return;
+    setUndoingId(eventId);
+    try {
+      await endpoints.documents.restoreDeletion(eventId);
+      await loadCorrections(filter, offset);
+      setToast({ message: 'Restored in Paperless. Review OWL series and period assignments separately.', tone: 'success' });
+    } catch (err) {
+      setToast({ message: err instanceof Error ? err.message : 'Restore could not be confirmed. Check Paperless.', tone: 'error' });
+      await loadCorrections(filter, offset);
+    } finally {
+      setUndoingId(null);
+    }
+  }, [filter, offset, loadCorrections]);
+
   return (
     <>
       <PageHeader
         title="Correction History"
         desc="Chronological record of all triage corrections, with before/after diffs and Paperless sync status."
         actions={
-          <Button onClick={() => void loadCorrections(filter)} disabled={loading}>Refresh</Button>
+          <Button onClick={() => void loadCorrections(filter, offset)} disabled={loading}>Refresh</Button>
         }
       />
 
       <div className="ch-integration-note">
-        <strong>📋 Dual History Sources:</strong> Corrections are tracked in both the DI{' '}
-        <code>correction_events</code> table (with training context) and the{' '}
-        <strong>Paperless audit log</strong> (django-auditlog, on by default since v2.7). The
-        "✅ Synced to Paperless" badges below indicate successful writeback.
+        OWL records its correction and deletion attempts here. Paperless maintains its own history
+        separately. An interrupted or unconfirmed attempt requires checking Paperless before retrying.
       </div>
 
       <div className="section">
         <Card>
           <FilterPills
             active={filter}
-            onChange={setFilter}
+            onChange={(value) => { setOffset(0); setFilter(value); }}
             options={FILTER_OPTIONS}
           />
         </Card>
@@ -217,19 +239,21 @@ export default function CorrectionHistory() {
       {loading && items.length === 0 ? (
         <div className="section"><SkeletonLoader variant="cards" /></div>
       ) : error ? (
-        <ErrorState message={error} onRetry={() => void loadCorrections(filter)} />
+        <ErrorState message={error} onRetry={() => void loadCorrections(filter, offset)} />
       ) : items.length === 0 ? (
         <EmptyState title="No correction events" desc="Corrections will appear here as triage items are resolved." />
       ) : (
         <div className="ch-list section">
           {items.map((item) => {
             const display = getEventDisplay(item.event_type);
+            const deletion = item.event_type === 'document_deleted';
+            const status = typeof item.payload.status === 'string' ? item.payload.status : 'legacy';
             return (
               <div key={item.id} className="ch-entry">
                 <div className="ch-header">
                   <div className={`ch-icon ${display.iconClass}`}>{display.icon}</div>
                   <div className="ch-title">{display.label}</div>
-                  <div className="ch-time">{formatDateTime(item.created_at)}</div>
+                  <time className="ch-time" dateTime={item.created_at ?? undefined} title={item.created_at ?? undefined}>{formatDateTime(item.created_at)}</time>
                 </div>
                 <div className="ch-body">
                   <div className="ch-detail">
@@ -239,7 +263,24 @@ export default function CorrectionHistory() {
 
                   <DiffView payload={item.payload} />
 
-                  <div className="ch-sync-row">
+                  {deletion ? <>
+                    {typeof item.payload.title === 'string' ? <p>{item.payload.title}</p> : null}
+                    <p>Status: {status.replaceAll('_', ' ')}. Source: {item.payload.source === 'paperless' ? 'Paperless cleanup' : item.payload.source === 'owl' ? 'OWL' : 'unknown'}.</p>
+                    {typeof item.payload.origin === 'string' ? <p>Initiated from: {item.payload.origin.replaceAll('_', ' ')}.</p> : null}
+                    {item.undone ? <p>This history entry was previously marked undone; that did not restore the Paperless document.</p> : null}
+                    {status === 'legacy' ? <p>This older entry cannot be restored automatically. Check Paperless trash.</p> : null}
+                    {Array.isArray(item.payload.periods) && item.payload.periods.length > 0
+                      ? <p>Periods affected: {item.payload.periods.map((period: { series_name: string; period_key: string }) => `${period.series_name} · ${period.period_key}`).join(', ')}</p> : null}
+                    <details>
+                      <summary>Operation details</summary>
+                      {item.created_at ? <p>Started: {parseApiDate(item.created_at).toLocaleString()}</p> : null}
+                      {Object.entries(item.payload).filter(([key, value]) => key.endsWith('_at') && typeof value === 'string').map(([key, value]) =>
+                        <p key={key}>{key.replace(/_at$/, '').replaceAll('_', ' ')}: {parseApiDate(value as string).toLocaleString()}</p>)}
+                      {typeof item.payload.reason === 'string' ? <p>Result detail: {item.payload.reason}</p> : null}
+                    </details>
+                    <p>Restoring in Paperless does not restore OWL series, period assignments or review work.</p>
+                    {trashUrl ? <a href={trashUrl} target="_blank" rel="noopener noreferrer">Open current Paperless trash</a> : null}
+                  </> : <div className="ch-sync-row">
                     {item.paperless_synced ? (
                       <span className="ch-sync-badge synced">✅ Synced to Paperless</span>
                     ) : (
@@ -248,16 +289,19 @@ export default function CorrectionHistory() {
                     {item.paperless_synced_at && (
                       <span className="ch-sync-time">{formatDateTime(item.paperless_synced_at)}</span>
                     )}
-                  </div>
+                  </div>}
 
                   <div className="ch-actions">
-                    <button
+                    {deletion ? (status === 'completed' || (status === 'cleanup_failed' && item.payload.paperless_deleted_at)) && item.payload.source === 'owl' && item.payload.deployment_id ? <button
+                      className="ch-undo" onClick={() => void handleRestore(item.id)} disabled={undoingId === item.id}>
+                      {undoingId === item.id ? 'Restoring…' : 'Restore in Paperless'}
+                    </button> : null : <button
                       className="ch-undo"
                       onClick={() => void handleUndo(item.id)}
                       disabled={undoingId === item.id}
                     >
                       {undoingId === item.id ? 'Undoing…' : '↩ Undo'}
-                    </button>
+                    </button>}
                   </div>
                 </div>
               </div>
@@ -265,6 +309,10 @@ export default function CorrectionHistory() {
           })}
         </div>
       )}
+      <div className="ch-actions">
+        <Button size="sm" disabled={loading || offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</Button>{' '}
+        <Button size="sm" disabled={loading || items.length < 50} onClick={() => setOffset(offset + 50)}>Next</Button>
+      </div>
 
       {toast ? <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} /> : null}
     </>
