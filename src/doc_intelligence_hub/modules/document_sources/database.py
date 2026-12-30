@@ -4871,11 +4871,13 @@ class SourceDatabase:
                 if cadence.end_date and due_start > cadence.end_date:
                     break
                 if due_end >= start:
-                    periods.append((
-                        due_date.isoformat(),
-                        due_start,
-                        due_end,
-                    ))
+                    periods.append(
+                        (
+                            due_date.isoformat(),
+                            due_start,
+                            due_end,
+                        )
+                    )
                 due_date += timedelta(days=14)
             return periods
         if cadence.frequency == "semi_monthly":
@@ -4894,11 +4896,13 @@ class SourceDatabase:
                         continue
                     if cadence.end_date and due_start > cadence.end_date:
                         continue
-                    periods.append((
-                        due_date.isoformat(),
-                        due_start,
-                        due_start + timedelta(days=cadence.grace_period_days),
-                    ))
+                    periods.append(
+                        (
+                            due_date.isoformat(),
+                            due_start,
+                            due_start + timedelta(days=cadence.grace_period_days),
+                        )
+                    )
                 month_index = cursor.year * 12 + cursor.month
                 cursor = date(month_index // 12, month_index % 12 + 1, 1)
             return periods
