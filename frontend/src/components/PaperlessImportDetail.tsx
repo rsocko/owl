@@ -15,7 +15,14 @@ function restoreWasConfirmed(error: unknown): boolean {
   return response.error?.details?.restore_confirmed === true || response.detail?.details?.restore_confirmed === true;
 }
 
-export default function PaperlessImportDetail({ id, onChanged }: { id: string; onChanged?: () => void }) {
+export default function PaperlessImportDetail({ id, onChanged, requiresRefresh = false, onUncertain, onBusyChange, externallyBusy = false }: {
+  id: string;
+  onChanged?: () => void;
+  requiresRefresh?: boolean;
+  onUncertain?: (message: string) => void;
+  onBusyChange?: (busy: boolean) => void;
+  externallyBusy?: boolean;
+}) {
   const [item, setItem] = useState<PaperlessImport | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,23 +44,28 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
 
   const act = useCallback(async (action: 'dismiss' | 'restore') => {
     setBusy(true);
+    onBusyChange?.(true);
     setError('');
     try {
       await endpoints.imports[action](id);
       onChanged?.();
       setRevision((value) => value + 1);
     } catch (reason) {
-      setError(action === 'restore' && restoreWasConfirmed(reason)
+      const errorMessage = action === 'restore' && restoreWasConfirmed(reason)
         ? `The document was restored, but acknowledgment could not be confirmed: ${message(reason)}. Refresh status before trying again.`
-        : `${action === 'restore' ? 'Restore' : 'Dismissal'} could not be confirmed: ${message(reason)}. Refresh status before trying again.`);
+        : `${action === 'restore' ? 'Restore' : 'Dismissal'} could not be confirmed: ${message(reason)}. Refresh status before trying again.`;
+      setError(errorMessage);
+      onUncertain?.(errorMessage);
       setUncertain(true);
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
-  }, [id, onChanged]);
+  }, [id, onBusyChange, onChanged, onUncertain]);
 
   const refresh = async () => {
     setBusy(true);
+    onBusyChange?.(true);
     setError('');
     try {
       await endpoints.imports.sync();
@@ -64,6 +76,7 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
       setError(`Paperless could not be refreshed: ${message(reason)}`);
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
 
@@ -71,7 +84,7 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
   const tasks = sortedImportTasks(item);
   const latest = tasks[0];
   const open = !item.paperless_acknowledged;
-  const blocked = busy || uncertain;
+  const blocked = busy || externallyBusy || uncertain || requiresRefresh;
   const remoteBlocked = blocked || !item.available;
   const taskActionBlocked = remoteBlocked || Boolean(item.unavailable_task_count);
   const eligible = trashEligibility(item);
@@ -85,6 +98,7 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
     {!item.available ? <div className="import-warning" role="status">Paperless is unavailable. Showing the last synced details from {importDate(item.last_synced_at)}. Restore and dismiss are unavailable until a successful sync.</div> : null}
     {item.available && item.unavailable_task_count ? <div className="import-warning" role="status">Paperless no longer returned {item.unavailable_task_count === 1 ? 'one task' : `${item.unavailable_task_count} tasks`} in this item. Its last known status is shown; the task may have been removed or become inaccessible. Check Paperless permissions or task history{open ? ' before dismissing or restoring' : ''}.</div> : null}
     {error ? <div className="import-error" role="alert">{error}</div> : null}
+    {requiresRefresh ? <div className="import-warning" role="status">Refresh status before trying this action again.</div> : null}
     {item.kind === 'duplicate' ? <div className={`import-callout ${item.document_state === 'trash' ? 'danger' : ''}`}>
       {item.document_state === 'trash' ? 'The matching document is in Paperless Trash. Restore it if you want it back.'
         : item.document_state === 'missing' || item.document_state === 'unknown' ? 'The matching document could not be located. It may have been deleted, or this Paperless account may not have permission to see it.'
@@ -97,7 +111,7 @@ export default function PaperlessImportDetail({ id, onChanged }: { id: string; o
       {item.document_state === 'trash' && item.duplicate_of ? <Button variant="primary" disabled={open ? taskActionBlocked : remoteBlocked} onClick={() => void act('restore')}>Restore document</Button> : null}
       {item.document_state === 'trash' && item.trash_url ? <a className="btn" href={item.trash_url} target="_blank" rel="noopener noreferrer">View in Paperless Trash</a> : null}
       {open ? <Button disabled={taskActionBlocked} onClick={() => void act('dismiss')}>Dismiss</Button> : null}
-      <Button disabled={busy} onClick={() => void refresh()}>Refresh status</Button>
+      <Button disabled={busy || externallyBusy} onClick={() => void refresh()}>Refresh status</Button>
     </div>
     <div className="import-panels">
       <section className="import-panel"><h3>{isFile ? 'Incoming file' : 'Paperless task'}</h3><dl>

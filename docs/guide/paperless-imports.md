@@ -8,7 +8,10 @@ Trash matches, other failures or cancellations, then routine duplicates.
 Use **Status > Needs attention** to hide cleared history. **Needs Review > Imports** contains
 unacknowledged items. Opening a document in OWL does not dismiss a notice;
 opening it from a Paperless task can acknowledge it. Use **Dismiss** to
-acknowledge a notice or restore a matching document from Trash. Paperless does
+acknowledge a notice or restore a matching document from Trash. The Imports
+review queue offers **Open document** for live matches and **Dismiss** directly
+on each item. If dismissal cannot be confirmed, open the item and refresh its
+status before trying again. Paperless does
 not support reopening an acknowledged notice. The Imports review filter defaults to priority:
 Trash matches, other failures/cancellations, then routine duplicates.
 
