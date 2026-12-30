@@ -37,7 +37,8 @@
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
     "react-router-dom": "7.18.2",
-    "react-select": "^5.10.2"
+    "react-select": "^5.10.2",
+    "simple-icons": "16.0.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.9.1",

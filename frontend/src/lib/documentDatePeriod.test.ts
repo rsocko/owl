@@ -25,6 +25,12 @@ describe('documentDatePeriod', () => {
     expect(documentDatePeriod('2025-12-31', 'annual')).toBe('2025');
   });
 
+  it('maps annual subscription dates to the year in which the period starts', () => {
+    expect(documentDatePeriod('2026-07-12', 'annual', false, 7)).toBe('2026');
+    expect(documentDatePeriod('2027-06-30', 'annual', false, 7)).toBe('2026');
+    expect(documentDatePeriod('2027-07-01', 'annual', false, 7)).toBe('2027');
+  });
+
   it('maps semiannual dates to H1 and H2', () => {
     expect(documentDatePeriod('2026-01-01', 'semi_annual')).toBe('2026-H1');
     expect(documentDatePeriod('2026-06-30', 'semi_annual')).toBe('2026-H1');
