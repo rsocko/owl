@@ -49,7 +49,7 @@ describe('document save and next navigation', () => {
       return { warnings: [] };
     });
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
-      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: false, stale: false,
+      suggestions: [], suggestion_sources: {}, dismissed_suggestions: [], cached: false, has_snapshot: false, stale: false,
     });
     vi.mocked(endpoints.intake.documentActions).mockResolvedValue({ actions: [] });
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({

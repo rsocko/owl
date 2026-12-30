@@ -8,6 +8,7 @@ import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
 import type { DetailLayoutSettings, IntakeCore, MetadataDraft, ReviewField, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
+import { suggestionKey } from './documentDetailsModel';
 import { TagList } from '../tags/TagPill';
 import TagSelect from '../tags/TagSelect';
 
@@ -45,12 +46,16 @@ function SuggestionLinks({
   suggestions,
   busy,
   onApply,
+  onDismiss,
+  dismissalDisabled,
   customFieldId,
 }: {
   field: Suggestion['field'];
   suggestions: Suggestion[];
   busy: boolean;
   onApply: (suggestion: Suggestion) => void;
+  onDismiss?: (keys: string[]) => void;
+  dismissalDisabled: boolean;
   customFieldId?: number;
 }) {
   const matches = suggestions.filter((suggestion) => suggestion.field === field
@@ -60,17 +65,19 @@ function SuggestionLinks({
     <div className="intake-field-suggestions" aria-label={`Suggestions for ${field === 'custom_fields' ? matches[0].label || 'document field' : field.replace('_', ' ')}`}>
       <span>Suggested:</span>
       {matches.map((suggestion) => (
-        <button
-          type="button"
-          key={`${suggestion.source}-${suggestion.id ?? suggestion.name}`}
-          disabled={busy}
-          onClick={() => onApply(suggestion)}
-          title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
-            : suggestion.source === 'correspondent_category' ? 'Linked correspondent category tag'
-              : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}
-        >
-          {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
-        </button>
+        <span className="intake-suggestion" key={`${suggestion.source}-${suggestion.id ?? suggestion.name}`}>
+          <button type="button" disabled={busy} onClick={() => onApply(suggestion)}
+            title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
+              : suggestion.source === 'correspondent_category' ? 'Linked correspondent category tag'
+                : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}>
+            {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
+          </button>
+          {onDismiss ? <button type="button" className="intake-dismiss-suggestion" disabled={dismissalDisabled}
+            aria-label={`Dismiss ${suggestion.name} suggestion for ${field === 'custom_fields' ? suggestion.label || 'document field' : field.replace('_', ' ')}`}
+            onClick={() => onDismiss([suggestionKey(suggestion)])}>
+            <X size={14} aria-hidden="true" />
+          </button> : null}
+        </span>
       ))}
     </div>
   );
@@ -241,6 +248,7 @@ export default function DocumentDetailsFields({
   core, metadata, setMetadata, accountIdentifierClass, setAccountIdentifierClass,
   suggestions, recognizedCorrespondent, checkDirection, suggestionSources, suggestionsCached, suggestionsAvailable, suggestionsStale, loadingSuggestions, suggestionError,
   busyKey, createTaxonomy, applySuggestion, onRefreshSuggestions, metadataCheckNotice, detailLayout, additionalFields = [], draftReset = 0,
+  dismissedSuggestions = [], dismissalDisabled = false, onDismissSuggestions,
 }: {
   core: IntakeCore;
   metadata: MetadataDraft;
@@ -259,6 +267,9 @@ export default function DocumentDetailsFields({
   busyKey: string;
   createTaxonomy: (kind: TaxonomyKind, name: string) => Promise<void>;
   applySuggestion: (suggestion: Suggestion) => Promise<void>;
+  dismissedSuggestions?: string[];
+  dismissalDisabled?: boolean;
+  onDismissSuggestions?: (keys: string[]) => void;
   onRefreshSuggestions?: (check: MetadataCheck) => void;
   metadataCheckNotice?: ReactNode;
   detailLayout?: DetailLayoutSettings | null;
@@ -323,15 +334,43 @@ export default function DocumentDetailsFields({
       ...(checkTitle && checkTitle !== metadata.title
         ? [{ field: 'title' as const, source: 'check_extraction' as const, name: checkTitle, value: checkTitle }] : [])]
     : suggestions;
+  const isUnapplied = (suggestion: Suggestion) => {
+    if (dismissedSuggestions.includes(suggestionKey(suggestion))) return false;
+    if (suggestion.field === 'custom_fields') {
+      return suggestion.id == null || suggestion.value == null
+        || metadata.customFields[String(suggestion.id)] !== suggestion.value;
+    }
+    if (suggestion.field === 'title' || suggestion.field === 'created') {
+      return metadata[suggestion.field] !== (suggestion.value || suggestion.name);
+    }
+    const catalog = suggestion.field === 'tags' ? core.taxonomies.tags
+      : suggestion.field === 'correspondent' ? core.taxonomies.correspondents
+        : suggestion.field === 'document_type' ? core.taxonomies.document_types : core.taxonomies.storage_paths;
+    const selected = suggestion.field === 'tags' ? metadata.tags : [metadata[suggestion.field]];
+    if (suggestion.id != null) return !selected.includes(String(suggestion.id));
+    return !selected.some((id) => catalog.some((item) => String(item.id) === id
+      && item.name.trim().toLowerCase() === suggestion.name.trim().toLowerCase()));
+  };
+  const visibleSuggestions = suggestions.filter(isUnapplied);
+  const visibleTitleSuggestions = titleSuggestions.filter(isUnapplied);
   const historicalTags = tagHistory?.key === historyKey && metadata.correspondent
     && metadata.correspondent !== String(core.document.correspondent || '') ? tagHistory : null;
-  const visibleHistoricalTags = historicalTags?.tags?.filter((item) => {
+  const dismissibleHistoricalTags = historicalTags?.tags?.filter((item) => {
     const tag = core.taxonomies.tags.find((value) => value.id === item.id);
     return tag && tag.name.trim().toLowerCase() !== 'inbox'
       && !metadata.tags.includes(String(item.id))
+      && !dismissedSuggestions.includes(suggestionKey({ field: 'tags', source: 'correspondent_category', id: item.id, name: tag.name }))
       && !suggestions.some((suggestion) => suggestion.field === 'tags' && suggestion.id === item.id
         && !(correspondentChanged && suggestion.source === 'correspondent_category'));
-  }).sort((a, b) => (b.same_type_count || b.count) - (a.same_type_count || a.count)).slice(0, 5);
+  }).sort((a, b) => (b.same_type_count || b.count) - (a.same_type_count || a.count));
+  const visibleHistoricalTags = dismissibleHistoricalTags?.slice(0, 5);
+  const dismissibleKeys = Array.from(new Set([
+    ...suggestions,
+    ...titleSuggestions,
+  ].map(suggestionKey).concat((dismissibleHistoricalTags || []).map((item) =>
+    suggestionKey({ field: 'tags', source: 'correspondent_category', id: item.id, name: '' })))));
+  const hasVisibleSuggestions = visibleSuggestions.length > 0 || visibleTitleSuggestions.length > 0
+    || Boolean(visibleHistoricalTags?.length);
   const financialDocument = /invoice|bill|statement|check|cheque/i.test(documentType);
   const medicalDocument = /eob|medical|insurance|hospital|provider/i.test(documentType);
   const isFocused = (field: typeof fields[number]) => field.field_key === 'account_identifier'
@@ -398,6 +437,12 @@ export default function DocumentDetailsFields({
                             <RefreshCw size={15} aria-hidden="true" className={busyKey === 'refresh' ? 'intake-spin' : undefined} />
                             {busyKey === 'refresh' ? 'Checking metadata…' : 'Re-check metadata'}
                           </button>
+                          {onDismissSuggestions && hasVisibleSuggestions ? <button type="button" className="btn"
+                            disabled={dismissalDisabled || Boolean(metadata.correspondent && correspondentChanged && !historicalTags)}
+                            title="Dismiss suggestions without changing stored document values"
+                            onClick={() => onDismissSuggestions(dismissibleKeys)}>
+                            Dismiss all suggestions
+                          </button> : null}
                         </div> : null}
                         {busyKey === 'refresh' ? <div className="intake-inline-state" role="status">
                           Checking metadata. This may take a while; wait for the result before editing.
@@ -412,7 +457,7 @@ export default function DocumentDetailsFields({
                             {suggestionsStale ? 'Saved Paperless suggestions may be out of date. Re-check metadata to update them.' : 'Showing saved Paperless suggestions.'}
                           </div>
                         ) : null}
-                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && !suggestions.length ? (
+                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && !visibleSuggestions.length && !visibleTitleSuggestions.length ? (
                           <div className="intake-inline-state">
                             No unapplied suggestions.
                           </div>
@@ -427,13 +472,13 @@ export default function DocumentDetailsFields({
                                 <input value={metadata.title} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, title: event.target.value })} />
                               </label>
                             </InlineField>
-                            <SuggestionLinks field="title" suggestions={titleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                            <SuggestionLinks field="title" suggestions={visibleTitleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                           </div>
                           <div>
                             <InlineField label="Document type" value={nameFor(core.taxonomies.document_types, metadata.document_type)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Document type" value={metadata.document_type} values={core.taxonomies.document_types} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, document_type: value })} onCreate={(name) => createTaxonomy('document_type', name)} />
                             </InlineField>
-                            <SuggestionLinks field="document_type" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                            <SuggestionLinks field="document_type" suggestions={visibleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                           </div>
                           <div>
                             <InlineField label="Document date" value={metadata.created} disabled={!core.write_enabled}>
@@ -441,14 +486,14 @@ export default function DocumentDetailsFields({
                                 <input type="date" value={metadata.created} disabled={!core.write_enabled} onChange={(event) => setMetadata({ ...metadata, created: event.target.value })} />
                               </label>
                             </InlineField>
-                            <SuggestionLinks field="created" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                            <SuggestionLinks field="created" suggestions={visibleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                           </div>
                           <div>
                             <InlineField label="Correspondent" value={nameFor(core.taxonomies.correspondents, metadata.correspondent)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Correspondent" value={metadata.correspondent} values={core.taxonomies.correspondents} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, correspondent: value })} onCreate={(name) => createTaxonomy('correspondent', name)} />
                             </InlineField>
                             {recognizedCorrespondent ? <div className="intake-field-suggestions"><span>Read from check: {recognizedCorrespondent}</span></div> : null}
-                            <SuggestionLinks field="correspondent" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                            <SuggestionLinks field="correspondent" suggestions={visibleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                           </div>
                         </div>
                         <details className="intake-storage-path">
@@ -456,7 +501,7 @@ export default function DocumentDetailsFields({
                           <InlineField label="Storage path" value={nameFor(core.taxonomies.storage_paths, metadata.storage_path)} disabled={!core.write_enabled}>
                             <CreatableCombobox label="Storage path" value={metadata.storage_path} values={core.taxonomies.storage_paths} disabled={!core.write_enabled} onChange={(value) => setMetadata({ ...metadata, storage_path: value })} onCreate={(name) => createTaxonomy('storage_path', name)} />
                           </InlineField>
-                          <SuggestionLinks field="storage_path" suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                          <SuggestionLinks field="storage_path" suggestions={visibleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                         </details>
 
                         <InlineField label="Tags" value={metadata.tags.map((id) => nameFor(core.taxonomies.tags, id)).filter(Boolean).join(', ')} disabled={!core.write_enabled}
@@ -469,8 +514,8 @@ export default function DocumentDetailsFields({
                           </section>
                         </InlineField>
                         <SuggestionLinks field="tags" suggestions={correspondentChanged
-                          ? suggestions.filter((item) => item.source !== 'correspondent_category') : suggestions}
-                          busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} />
+                          ? visibleSuggestions.filter((item) => item.source !== 'correspondent_category') : visibleSuggestions}
+                          busy={!core.write_enabled || busyKey.startsWith('suggestion-')} onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                         {metadata.correspondent && correspondentChanged && !historicalTags
                           ? <p role="status" className="text-muted">Checking common tags…</p> : null}
                         {historicalTags?.error ? <p role="alert">Common tags unavailable: {historicalTags.error}{' '}
@@ -482,12 +527,16 @@ export default function DocumentDetailsFields({
                               const tag = core.taxonomies.tags.find((value) => value.id === item.id)!;
                               const count = item.same_type_count || item.count;
                               const context = item.same_type_count ? 'of this type' : 'for this correspondent';
-                              return <button type="button" key={item.id} disabled={!core.write_enabled}
+                              return <span className="intake-suggestion" key={item.id}><button type="button" disabled={!core.write_enabled}
                                 title={`Used on ${count} ${count === 1 ? 'document' : 'documents'} ${context}`}
                                 onClick={() => setMetadata((current) => current
                                   ? { ...current, tags: Array.from(new Set([...current.tags, String(item.id)])) } : current)}>
                                 {tag.name} ({count})
-                              </button>;
+                              </button>{onDismissSuggestions ? <button type="button" className="intake-dismiss-suggestion" disabled={dismissalDisabled}
+                                aria-label={`Dismiss ${tag.name} suggestion for tags`}
+                                onClick={() => onDismissSuggestions([suggestionKey({ field: 'tags', source: 'correspondent_category', id: item.id, name: tag.name })])}>
+                                <X size={14} aria-hidden="true" />
+                              </button> : null}</span>;
                             })}
                           </div>
                         ) : null}
@@ -606,8 +655,8 @@ export default function DocumentDetailsFields({
                               )}
                               </InlineField>
                               <SuggestionLinks field="custom_fields" customFieldId={field.field}
-                                suggestions={suggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')}
-                                onApply={(suggestion) => void applySuggestion(suggestion)} />
+                                suggestions={visibleSuggestions} busy={!core.write_enabled || busyKey.startsWith('suggestion-')}
+                                onApply={(suggestion) => void applySuggestion(suggestion)} onDismiss={onDismissSuggestions} dismissalDisabled={dismissalDisabled} />
                               </div>
                             ) : (
                               <div className="intake-readonly-field" key={field.field}>

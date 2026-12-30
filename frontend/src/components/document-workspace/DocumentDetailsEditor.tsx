@@ -33,6 +33,9 @@ export default function DocumentDetailsEditor({
   const [baseline, setBaseline] = useState<MetadataDraft | null>(null);
   const [accountClass, setAccountClass] = useState<AccountIdentifierClass>('service_account');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
+  const [undoDismissal, setUndoDismissal] = useState<string[]>([]);
+  const [dismissalError, setDismissalError] = useState('');
   const [sources, setSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [cached, setCached] = useState(false);
   const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
@@ -68,6 +71,8 @@ export default function DocumentDetailsEditor({
   const [trustCheckExtractionRouteOnConfirm, setTrustCheckExtractionRouteOnConfirm] = useState(false);
   const extractionController = useRef<AbortController | null>(null);
   const extractionGeneration = useRef(0);
+  const activeDocumentId = useRef(documentId);
+  activeDocumentId.current = documentId;
   const hasSavedCheck = useRef(false);
   const saveAndNext = useRef(false);
 
@@ -116,27 +121,44 @@ export default function DocumentDetailsEditor({
       const response = await endpoints.intake.documentSuggestions(documentId, refresh);
       const result = response as {
         suggestions: Suggestion[];
+        dismissed_suggestions: string[];
         suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
         cached: boolean;
         has_snapshot: boolean;
         stale: boolean;
       };
+      if (activeDocumentId.current !== documentId) return false;
+      if (!Array.isArray(result.dismissed_suggestions)) {
+        throw new Error('The saved suggestion dismissals were not returned.');
+      }
+      const paperlessSources = Object.entries(result.suggestion_sources)
+        .filter(([source]) => source === 'paperless_ml' || source === 'paperless_ai');
+      if (refresh && paperlessSources.length
+        && !paperlessSources.some(([, source]) => source.available)) {
+        throw new Error('All suggestion services are unavailable. Existing dismissals were kept.');
+      }
       setSuggestions(result.suggestions);
+      setDismissedSuggestions(result.dismissed_suggestions);
+      setUndoDismissal([]);
+      setDismissalError('');
       setSources(result.suggestion_sources);
       setCached(result.cached);
       setSuggestionsAvailable(result.has_snapshot);
       setSuggestionsStale(result.stale);
       return true;
     } catch (suggestionsError) {
-      setSuggestionError(errorMessage(suggestionsError));
+      if (activeDocumentId.current === documentId) setSuggestionError(errorMessage(suggestionsError));
       return false;
     } finally {
-      setLoadingSuggestions(false);
+      if (activeDocumentId.current === documentId) setLoadingSuggestions(false);
     }
   }, [documentId]);
 
   useEffect(() => {
     setCheckExtraction(null);
+    setDismissedSuggestions([]);
+    setUndoDismissal([]);
+    setDismissalError('');
     setCheckError('');
     setConfirmExtraction(false);
     setBusy('');
@@ -262,13 +284,21 @@ export default function DocumentDetailsEditor({
       setBusy('refresh');
       try {
         if (await loadSuggestions(true)) {
+          const result = await endpoints.intake.changeSuggestionDismissals(documentId, { clear: true });
+          if (activeDocumentId.current !== documentId) return;
+          setDismissedSuggestions(result.dismissed_suggestions);
+          setUndoDismissal([]);
           setMetadataCheckFeedback({
             text: 'Paperless metadata checked. Review suggestions below; no metadata changes were saved.',
             error: false,
           });
         }
+      } catch (dismissError) {
+        if (activeDocumentId.current === documentId) {
+          setDismissalError(`Suggestions were checked, but dismissed suggestions could not be reset: ${errorMessage(dismissError)}`);
+        }
       } finally {
-        setBusy('');
+        if (activeDocumentId.current === documentId) setBusy('');
       }
       return;
     }
@@ -283,12 +313,15 @@ export default function DocumentDetailsEditor({
     setCheckExtraction(null);
     setCheckError('');
     setMessage('');
+    let analysisRefreshed = false;
     try {
       const response = await endpoints.intake.refresh(documentId, core.document.modified, check === 'both') as {
         core: IntakeCore;
         suggestions?: Suggestion[];
         suggestion_sources?: Record<string, { available: boolean; error?: string | null }>;
       };
+      if (activeDocumentId.current !== documentId) return;
+      analysisRefreshed = true;
       setCore(response.core);
       setMetadata(initialMetadata(response.core));
       setBaseline(initialMetadata(response.core, true));
@@ -305,6 +338,11 @@ export default function DocumentDetailsEditor({
       } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
         await loadSuggestions();
       }
+      const dismissalResult = await endpoints.intake.changeSuggestionDismissals(documentId, { clear: true });
+      if (activeDocumentId.current !== documentId) return;
+      setDismissedSuggestions(dismissalResult.dismissed_suggestions);
+      setUndoDismissal([]);
+      setDismissalError('');
       const nextMetadata = initialMetadata(response.core);
       setMetadataCheckFeedback({
         text: JSON.stringify(nextMetadata) === JSON.stringify(initialMetadata(response.core, true))
@@ -314,9 +352,16 @@ export default function DocumentDetailsEditor({
       });
       onSaved();
     } catch (refreshError) {
-      setMetadataCheckFeedback({ text: `Could not check metadata: ${errorMessage(refreshError)}`, error: true });
+      if (activeDocumentId.current === documentId) {
+        setMetadataCheckFeedback({
+          text: analysisRefreshed
+            ? `Metadata was checked, but dismissed suggestions could not be reset: ${errorMessage(refreshError)}`
+            : `Could not check metadata: ${errorMessage(refreshError)}`,
+          error: true,
+        });
+      }
     } finally {
-      setBusy('');
+      if (activeDocumentId.current === documentId) setBusy('');
     }
   };
 
@@ -349,6 +394,27 @@ export default function DocumentDetailsEditor({
       return;
     }
     setMetadata((current) => current ? applyMetadataSuggestion(current, suggestion) : current);
+  };
+
+  const changeDismissals = async (keys: string[], undo = false) => {
+    const changed = undo ? keys : keys.filter((key) => !dismissedSuggestions.includes(key));
+    if (!changed.length) return;
+    setBusy('suggestion-dismiss');
+    setDismissalError('');
+    try {
+      const result = await endpoints.intake.changeSuggestionDismissals(
+        documentId, undo ? { remove: changed } : { add: changed },
+      );
+      if (activeDocumentId.current !== documentId) return;
+      setDismissedSuggestions(result.dismissed_suggestions);
+      setUndoDismissal(undo ? [] : result.added_suggestions);
+    } catch (dismissError) {
+      if (activeDocumentId.current === documentId) {
+        setDismissalError(`Could not ${undo ? 'undo dismissal' : 'dismiss suggestions'}: ${errorMessage(dismissError)}`);
+      }
+    } finally {
+      if (activeDocumentId.current === documentId) setBusy('');
+    }
   };
 
   const performSave = async (payload: IntakeSavePayload) => {
@@ -507,6 +573,10 @@ export default function DocumentDetailsEditor({
       {checkExtraction?.warnings.map((warning) => (
         <p className="intake-inline-state" role="status" key={warning}>{warning}</p>
       ))}
+      {dismissalError ? <p role="alert" className="intake-inline-error">{dismissalError}</p> : null}
+      {undoDismissal.length ? <p role="status">Suggestions dismissed. Stored values were not changed.{' '}
+        <button type="button" disabled={Boolean(busy)} onClick={() => void changeDismissals(undoDismissal, true)}>Undo</button>
+      </p> : null}
       <DocumentDetailsFields
         core={{ ...core, write_enabled: core.write_enabled && !busy }} metadata={metadata} setMetadata={setMetadata}
         detailLayout={detailLayout} additionalFields={additionalFields}
@@ -517,6 +587,9 @@ export default function DocumentDetailsEditor({
         suggestions={[...suggestions, ...(checkExtraction?.suggestions || [])]} suggestionSources={sources} suggestionsCached={cached}
         suggestionsAvailable={suggestionsAvailable} suggestionsStale={suggestionsStale}
         loadingSuggestions={loadingSuggestions} suggestionError={suggestionError} busyKey={busy}
+        dismissedSuggestions={dismissedSuggestions}
+        dismissalDisabled={loadingSuggestions || loadingSavedCheck || savedCheckLoadFailed || Boolean(suggestionError) || Boolean(busy)}
+        onDismissSuggestions={(keys) => void changeDismissals(keys)}
         metadataCheckNotice={<>
           {pendingRecoveredFields.length ? <p role="status">
             Recovered from document text, not yet saved: {pendingRecoveredFields.map((field) => field.name).join(', ')}.
