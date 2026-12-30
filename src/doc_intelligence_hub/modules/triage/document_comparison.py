@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
+from doc_intelligence_hub.core.extractors.statement_amounts import CREDIT_CARD_AMOUNT_INSTRUCTION
 from doc_intelligence_hub.core.llm import get_llm_client, get_llm_settings
 from doc_intelligence_hub.core.paperless import mask_account_identifier
 from doc_intelligence_hub.modules.ocr_quality.region_inspection import render_page_image
@@ -23,7 +24,7 @@ from doc_intelligence_hub.modules.ocr_quality.region_inspection import render_pa
 MAX_BYTES = 20 * 1024 * 1024
 MAX_PAGES = 3
 # Bump when the prompt or extracted fields change so saved analyses are re-run.
-PROMPT_VERSION = "4"
+PROMPT_VERSION = "5"
 
 
 def compare_ocr_text(first: str, second: str) -> str:
@@ -209,9 +210,12 @@ async def compare_previews(first: bytes, second: bytes) -> tuple[VisualCompariso
                                 "and the supplied page counts match, "
                                 "different if you see a difference, or uncertain if you cannot tell. This is "
                                 "a visual judgment, not a pixel-by-pixel verification. "
-                                "For each document extract the visible current total amount due, not a prior "
-                                "balance, previous payment, subtotal, or unrelated line item; use null if "
-                                "the meaning is ambiguous. Matching amounts alone do not establish that "
+                                "For each document determine its type independently from its visible content. "
+                                "For non-credit-card documents, extract the visible current total amount due, "
+                                "not a prior balance, previous payment, subtotal, or unrelated line item; "
+                                "use null if the meaning is ambiguous. "
+                                + CREDIT_CARD_AMOUNT_INSTRUCTION
+                                + " Matching amounts alone do not establish that "
                                 "documents are duplicates. Extract the amount "
                                 "(digits only, no currency symbol), document date, payment due date (both "
                                 "YYYY-MM-DD), account number and invoice number, or null if not explicitly "
