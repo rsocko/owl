@@ -22,9 +22,9 @@ from doc_intelligence_hub.modules.triage.database import (
     PaperlessImportSync,
     PaperlessImportTask,
     TriageQueueItem,
+    clear_paperless_import_deferrals,
     get_session,
     init_db,
-    reflag_expired_paperless_imports,
 )
 
 router = APIRouter(prefix="/api/imports", tags=["imports"])
@@ -87,7 +87,7 @@ async def list_imports(
     offset: int = Query(default=0, ge=0),
 ) -> dict:
     init_db()
-    reflag_expired_paperless_imports()
+    clear_paperless_import_deferrals()
     deployment = deployment_for_request(request)
     with get_session() as db:
         state = db.get(PaperlessImportSync, deployment) if deployment else None
@@ -106,11 +106,12 @@ async def list_imports(
             }
         )
         if status:
-            items = [
-                item
-                for item in items
-                if (item["status"] == status if status == "open" else item["owl_status"] == status)
-            ]
+            if status in {"open", "pending"}:
+                items = [item for item in items if item["status"] == "open"]
+            elif status in {"resolved", "dismissed"}:
+                items = [item for item in items if item["status"] == "resolved"]
+            else:
+                items = []
         if kind:
             if kind == "trashed":
                 items = [
@@ -181,7 +182,7 @@ async def imports_status(request: Request) -> dict:
 @router.get("/{item_id}")
 async def get_import(item_id: str, request: Request) -> dict:
     init_db()
-    reflag_expired_paperless_imports()
+    clear_paperless_import_deferrals()
     deployment = deployment_for_request(request)
     with get_session() as db:
         result = service.item_dict(
@@ -214,44 +215,11 @@ async def perform_action(
         with get_session() as db:
             item = _item(db, item_id, deployment)
             if action == "reopen":
-                if item.status == "pending":
-                    raise_api_error(409, "import_already_open", "This import is already open.")
-                deferred = item.status == "deferred"
-                duplicate = service._meta(item).get("duplicate_of")
-                if duplicate and not deferred:
-                    others = (
-                        db.query(TriageQueueItem)
-                        .filter(
-                            TriageQueueItem.item_type == "paperless_import",
-                            TriageQueueItem.status.in_(("pending", "deferred")),
-                        )
-                        .all()
-                    )
-                    if any(
-                        service._meta(other).get("deployment_id") == deployment
-                        and service._meta(other).get("duplicate_of") == duplicate
-                        for other in others
-                    ):
-                        raise_api_error(
-                            409,
-                            "duplicate_already_open",
-                            "Another review for this document is already open.",
-                        )
-                item.status = "pending"
-                item.resolved_at = None
-                item.resolved_action = None
-                item.deferred_until = None
-                db.add(
-                    PaperlessImportEvent(
-                        item_id=item_id,
-                        action="review_now" if deferred else "reopened",
-                        created_at=service._now(),
-                    )
+                raise_api_error(
+                    409,
+                    "paperless_reopen_unsupported",
+                    "Paperless does not support reopening acknowledged tasks.",
                 )
-                db.commit()
-                return service.item_dict(db, item, db.get(PaperlessImportSync, deployment))
-            if action != "restore" and item.status not in {"pending", "deferred"}:
-                raise_api_error(409, "import_already_resolved", "This import is already resolved.")
             duplicate = service._meta(item).get("duplicate_of")
         if not request.app.state.hub_settings.write_to_paperless:
             raise_api_error(409, "paperless_writes_disabled", "Paperless writes are disabled.")
@@ -291,7 +259,20 @@ async def perform_action(
                     .filter_by(deployment=deployment, item_id=item_id)
                     .all()
                 )
-                ids = [row.task_id for row in task_rows]
+                ids = [
+                    row.task_id
+                    for row in task_rows
+                    if not json.loads(row.record_json)["acknowledged"]
+                ]
+                if action == "dismiss" and not ids:
+                    return service.item_dict(db, item, db.get(PaperlessImportSync, deployment))
+                if ids and meta.get("unavailable_task_count"):
+                    raise_api_error(
+                        409,
+                        "paperless_tasks_unavailable",
+                        "Some tasks are no longer available in Paperless; their status cannot "
+                        "be confirmed. Check Paperless permissions or task history.",
+                    )
                 if action == "restore":
                     if not meta.get("duplicate_of") or meta.get("document_state") != "trash":
                         raise_api_error(
@@ -329,7 +310,8 @@ async def perform_action(
                     )
                     db.commit()
                 try:
-                    await client.acknowledge_import_tasks(ids)
+                    if ids:
+                        await client.acknowledge_import_tasks(ids)
                 except Exception:
                     raise_api_error(
                         502,

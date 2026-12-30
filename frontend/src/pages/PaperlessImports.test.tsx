@@ -7,11 +7,11 @@ import { ApiError } from '../lib/api';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), detail: vi.fn(), sync: vi.fn(), dismiss: vi.fn(),
-  restore: vi.fn(), reopen: vi.fn(), defer: vi.fn(),
+  restore: vi.fn(),
 }));
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, endpoints: { imports: mocks, triage: { defer: mocks.defer } } };
+  return { ...actual, endpoints: { imports: mocks } };
 });
 
 const item: PaperlessImport = {
@@ -44,7 +44,6 @@ describe('Paperless imports', () => {
     mocks.detail.mockResolvedValue(item);
     mocks.sync.mockResolvedValue({});
     mocks.restore.mockResolvedValue({ ...item, document_state: 'live' });
-    mocks.reopen.mockResolvedValue(item);
   });
 
   it('filters history and drills into a resolved item without dismissing it', async () => {
@@ -62,7 +61,9 @@ describe('Paperless imports', () => {
     expect(screen.getByText(/based on Paperless's 14-day retention setting/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore document' })).toBeEnabled();
     expect(screen.getByRole('link', { name: 'View in Paperless Trash' })).toHaveAttribute('href', 'https://paperless.example/trash');
-    expect(screen.getByRole('button', { name: 'Reopen in OWL' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /reopen|dismiss|review later/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Paperless last reported this notice was cleared/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh status' })).toBeEnabled();
     expect(mocks.dismiss).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Full task record'));
     expect(screen.getByText(/"duplicate_in_trash": true/)).toBeInTheDocument();
@@ -70,25 +71,26 @@ describe('Paperless imports', () => {
 
   it('shows complete failure messages for every grouped task', async () => {
     const text = 'A long import error: ' + 'detail '.repeat(30);
-    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', kind: 'failure', duplicate_of: null, document_state: 'unknown', tasks: [{ ...item.tasks[0], result_data: { error_message: text } }] });
+    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, kind: 'failure', duplicate_of: null, document_state: 'unknown', tasks: [{ ...item.tasks[0], acknowledged: false, result_data: { error_message: text } }] });
     show('/imports/group-1');
     expect(await screen.findByText(text.trim())).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
   });
 
   it('shows a non-import task with its type and full error', async () => {
-    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', kind: 'failure', duplicate_of: null, document_state: 'unknown', tasks: [{ id: 8, task_type: 'mail_fetch', task_type_display: 'Mail Fetch', status: 'failure', acknowledged: false, input_data: {}, result_data: { error_message: 'Mailbox unavailable' } }] });
+    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, kind: 'failure', duplicate_of: null, document_state: 'unknown', tasks: [{ id: 8, task_type: 'mail_fetch', task_type_display: 'Mail Fetch', status: 'failure', acknowledged: false, input_data: {}, result_data: { error_message: 'Mailbox unavailable' } }] });
     show('/imports/group-1');
     expect(await screen.findByRole('heading', { name: 'Mail Fetch' })).toBeInTheDocument();
     expect(screen.getByText('Mailbox unavailable')).toBeInTheDocument();
     expect(screen.getByText('Task failed')).toBeInTheDocument();
   });
 
-  it('shows when a deferred task returns to Needs Review', async () => {
-    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'deferred', deferred_until: '2027-01-01T10:00:00Z' });
+  it('offers dismissal for a task needing attention', async () => {
+    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, tasks: [{ ...item.tasks[0], acknowledged: false }] });
     show('/imports/group-1');
-    expect(await screen.findByText(/Returns to Needs Review after/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Review now' })).toBeEnabled();
+    expect(await screen.findByText('Needs attention')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /review later|reopen/i })).not.toBeInTheDocument();
   });
 
   it('does not retry an uncertain restore until status is refreshed', async () => {
@@ -114,11 +116,20 @@ describe('Paperless imports', () => {
   });
 
   it('shows unavailable Paperless data without enabling remote mutations', async () => {
-    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', available: false });
+    mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, available: false, tasks: [{ ...item.tasks[0], acknowledged: false }] });
     show('/imports/group-1');
     expect(await screen.findByText(/Paperless is unavailable/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restore document' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
     expect(within(screen.getByRole('article')).getByText('task-3')).toBeInTheDocument();
+  });
+
+  it('labels missing tasks as last known and blocks actions requiring acknowledgment', async () => {
+    mocks.detail.mockResolvedValue({ ...item, status: 'open', paperless_acknowledged: false, unavailable_task_count: 1, tasks: [{ ...item.tasks[0], acknowledged: false }] });
+    show('/imports/group-1');
+    expect(await screen.findByText('Last known: Needs attention')).toBeInTheDocument();
+    expect(screen.getByText(/Paperless no longer returned one task/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Restore document' })).toBeDisabled();
   });
 });
