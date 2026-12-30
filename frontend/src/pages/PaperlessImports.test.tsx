@@ -74,6 +74,8 @@ describe('Paperless imports', () => {
     show();
     expect(await screen.findByRole('link', { name: 'bill.pdf' })).toBeInTheDocument();
     expect(mocks.list.mock.lastCall?.[0]).toContain('sort=recent');
+    expect(mocks.list.mock.lastCall?.[0]).toContain('status=pending');
+    expect(screen.getByLabelText('Status')).toHaveValue('pending');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(mocks.list.mock.lastCall?.[0]).toContain('offset=50'));
     fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'priority' } });
