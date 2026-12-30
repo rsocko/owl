@@ -189,6 +189,34 @@ class TestPromptBuildingWithIntegerTags:
         mock_chat.assert_not_awaited()
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "document",
+        [
+            {"document_type_name": "Check - Received", "content": "Check amount: $45.00"},
+            {
+                "document_type_name": "Letter",
+                "content": "Check number 123. Please detach before depositing.",
+            },
+        ],
+    )
+    async def test_received_check_does_not_create_payment_action(self, analyzer, document):
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.analyzer.chat_json", new_callable=AsyncMock
+        ) as mock_chat:
+            result = await analyzer.analyze_document(document)
+        assert result["actions"] == []
+        assert result["document_assessment"]["requires_action"] is False
+        mock_chat.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_received_check_with_payment_request_is_reviewed(self, analyzer):
+        result = await analyzer.analyze_document(
+            {"document_type_name": "Check - Received", "content": "Balance due: $42.00"}
+        )
+        assert result["actions"][0]["action_type"] == "REVIEW"
+        assert result["document_assessment"]["overall_confidence"] == 50
+
+    @pytest.mark.asyncio
     async def test_payment_confirmation_without_receipt_metadata_skips_llm(self, analyzer):
         document = {
             "title": "Payment confirmation",

@@ -993,6 +993,79 @@ class TestPipelineErrorIsolation:
         assert stats["outcomes"]["needs_review"] == 1
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("conflict", [False, True])
+    async def test_reanalysis_demotes_inferred_pay_for_received_check(
+        self, db, monkeypatch, conflict
+    ):
+        session = get_session()
+        try:
+            session.add_all(
+                [
+                    Action(
+                        document_id=1,
+                        document_title="Check",
+                        action_type="PAY",
+                        title="Pay check",
+                        action_index=0,
+                        status="pending",
+                        action_ready=True,
+                        review_state="ready",
+                    ),
+                    Action(
+                        document_id=1,
+                        document_title="Check",
+                        action_type="PAY",
+                        title="Another payment",
+                        action_index=1,
+                        status="pending",
+                        action_ready=True,
+                        review_state="ready",
+                    ),
+                ]
+            )
+            session.commit()
+        finally:
+            session.close()
+
+        pipeline = Pipeline()
+        monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+        monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+        monkeypatch.setattr(
+            pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+        )
+        monkeypatch.setattr(
+            pipeline.paperless,
+            "list_documents",
+            AsyncMock(return_value=[{"id": 1, "title": "Check", "tag_names": ["Inbox"]}]),
+        )
+        monkeypatch.setattr(
+            pipeline.paperless,
+            "get_document_content",
+            AsyncMock(
+                return_value="Check number 123. Please detach before depositing."
+                + (" Balance due $42.00." if conflict else "")
+            ),
+        )
+        monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=False))
+
+        await pipeline.run(force=True, dry_run=False)
+
+        session = get_session()
+        try:
+            actions = session.query(Action).all()
+            assert all(
+                action.status == "not_an_action"
+                for action in actions
+                if action.action_type == "PAY"
+            )
+            if conflict:
+                assert any(action.action_type == "REVIEW" for action in actions)
+            else:
+                assert all(action.action_ready is False for action in actions)
+        finally:
+            session.close()
+
+    @pytest.mark.asyncio
     async def test_reanalysis_preserves_accepted_human_correction(self, db, monkeypatch):
         pipeline = Pipeline()
         reanalysis = {

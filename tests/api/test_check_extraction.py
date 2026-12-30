@@ -127,6 +127,21 @@ def test_received_check_suggests_payer_not_payee():
     assert correspondent["id"] is None
 
 
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [("received", 6), ("issued", 7), ("unknown", 5)],
+)
+def test_suggests_directional_check_type_only_when_direction_known(direction, expected):
+    catalog = taxonomies()
+    catalog["document_types"] += [
+        {"id": 6, "name": "Check - Received"},
+        {"id": 7, "name": "Check - Paid"},
+    ]
+    result = extraction.check_suggestions(reading(direction=direction), {}, catalog, [])
+    suggestion = next(item for item in result["suggestions"] if item["field"] == "document_type")
+    assert suggestion["id"] == expected
+
+
 def test_correspondent_reading_offers_ranked_existing_matches_without_creating_them():
     catalog = taxonomies()
     catalog["correspondents"] = [
