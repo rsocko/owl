@@ -12,7 +12,9 @@ vi.mock('@number-flow/react', async () => {
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), suggestions: vi.fn(), addMembers: vi.fn(), documents: vi.fn(), activity: vi.fn(), signals: vi.fn(), coverage: vi.fn(), get: vi.fn(), post: vi.fn(), setMetadata: vi.fn(), paperlessSettings: vi.fn(), updatePaperlessSettings: vi.fn(), getSource: vi.fn(), eligibility: vi.fn(), setDisposition: vi.fn(), reopen: vi.fn(), websiteSettings: vi.fn(), website: vi.fn(), getSeriesAnalysis: vi.fn(), sync: vi.fn() }));
 const saveRelationship = vi.hoisted(() => vi.fn());
 const desk = vi.hoisted(() => ({ get: vi.fn(), exclusions: vi.fn(), markStandalone: vi.fn(), unmarkStandalone: vi.fn(), updateAction: vi.fn(), linkDocument: vi.fn(), unlinkDocument: vi.fn(), acquisitionSources: vi.fn() }));
+const groups = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock('../lib/api', () => ({ ApiError: class extends Error { status = 500; }, endpoints: {
+  documentGroups: groups,
   correspondentDesk: { get: desk.get, exclusions: desk.exclusions, markStandalone: desk.markStandalone, unmarkStandalone: desk.unmarkStandalone },
   actionQueue: { updateAction: desk.updateAction, linkDocument: desk.linkDocument, unlinkDocument: desk.unlinkDocument },
   documents: { previewUrl: (id: number) => `/preview/${id}`, downloadUrl: (id: number) => `/download/${id}`, metadata: () => new Promise(() => {}) },
@@ -51,6 +53,7 @@ function account(id: string, display_hint: string, resolution = 'linked', series
     relationship: { signal_id: id, source_correspondent_id: sourceId, resolution, series_ids } };
 }
 beforeEach(() => {
+  groups.list.mockReset().mockResolvedValue({ groups: [], tags: [], root_tag_id: null });
   saveRelationship.mockReset().mockImplementation(async (id, body) => ({ ...body, signal_id: id }));
   desk.get.mockReset().mockResolvedValue({ standalone_document_ids: [], amount_states: {} });
   desk.exclusions.mockReset().mockResolvedValue([]);

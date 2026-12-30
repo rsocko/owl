@@ -11,6 +11,8 @@ import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
 import SeriesList from './pages/SeriesList';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
+import DocumentGroups from './pages/DocumentGroups';
+import DocumentGroupDetail from './pages/DocumentGroupDetail';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
 import TyrionRelationships from './pages/TyrionRelationships';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
@@ -60,6 +62,11 @@ function LegacySourceRedirect() {
   const { correspondentId } = useParams();
   const { search } = useLocation();
   return <Navigate to={legacySourceTarget(correspondentId, search)} replace />;
+}
+
+function DocumentGroupRoute() {
+  const { tagId } = useParams();
+  return <DocumentGroupDetail key={tagId} />;
 }
 
 function LegacyInboxRedirect() {
@@ -130,6 +137,8 @@ function AppShell() {
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
+            <Route path="/document-groups" element={<DocumentGroups />} />
+            <Route path="/document-groups/:tagId" element={<DocumentGroupRoute />} />
             <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />

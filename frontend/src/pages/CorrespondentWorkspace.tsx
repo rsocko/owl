@@ -6,6 +6,7 @@ import CorrespondentAnalysis from '../components/CorrespondentAnalysis';
 import CorrespondentActivity from '../components/CorrespondentActivity';
 import UnassignedDocuments from '../components/UnassignedDocuments';
 import CorrespondentSettings from '../components/CorrespondentSettings';
+import CorrespondentGroups from '../components/CorrespondentGroups';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { useCurrencySettings } from '../components/CurrencySettings';
 import MetadataOnlyBatchExtraction from '../components/MetadataOnlyBatchExtraction';
@@ -576,6 +577,7 @@ export default function CorrespondentWorkspace() {
               : <SeriesDesk source={source} series={series} occurrences={occurrences} coverageError={coverageError} coverageLoading={coverageLoading} documentsLoading={documentsLoading || documentsSourceId !== sourceId} documentsError={Boolean(documentsError) && documentsSourceId === sourceId} view={view} context={deskContext}
                 suggestions={seriesSuggestions} onReviewSuggestion={openAnalysis} onRead={openAmountReview} />}
           </section>
+          <CorrespondentGroups key={sourceId} correspondentId={sourceId} />
           <section className="correspondent-recent" aria-label="Loose documents" id="correspondent-loose">
             <div className="correspondent-recent-heading"><div><h2>Loose documents <span className="correspondent-subcount">{!documentsLoading && !documentsError && documentsSourceId === sourceId ? looseDocuments.length : ''}</span></h2><p>Filed here, outside every series.</p></div><Link to={`/document-views?correspondent=${sourceId}`}>View all documents</Link></div>
             {documentsLoading || documentsSourceId !== sourceId ? <LoadingSkeleton label="Loading recent documents…" variant="cards" rows={3} />

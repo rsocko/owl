@@ -30,6 +30,7 @@ from doc_intelligence_hub.api.routers import (
     covered_dates,
     dashboard,
     document_deletion,
+    document_groups,
     document_sources,
     document_types,
     document_views,
@@ -481,6 +482,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
     app.include_router(system.router)
     app.include_router(document_sources.router)
+    app.include_router(document_groups.router)
     app.include_router(correspondent_desk.router)
     app.include_router(series_tag_projection.router)
     app.include_router(statements.router, prefix="/api/statements")

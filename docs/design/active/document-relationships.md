@@ -20,6 +20,15 @@ obligation for an explainable reason.
 OWL is authoritative for relationships. Paperless receives a searchable projection, not
 an independently editable source of relationship truth.
 
+Document groups are a separate, tag-backed collection, not document relationships or
+recurring series. Registering a Paperless tag identifies an OWL group; its descendants
+contribute documents without automatically becoming groups. Paperless owns tag
+membership, including changes made outside OWL. Adding or removing group membership
+does not create or remove relationship edges. Closing a group hides it from OWL's
+default group lists but leaves tags, documents, and relationships unchanged; selected
+recognized subgroups can be closed separately. Matching can be disabled separately
+after confirmation, but Paperless workflows or other tools may still apply the tag.
+
 ## Relationship contract
 
 | Type | Direction | Meaning |

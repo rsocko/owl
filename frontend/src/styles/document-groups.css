@@ -1,0 +1,28 @@
+.document-groups-page { max-width: 1100px; margin: 0 auto; padding: 24px; }
+.document-groups-page h1 { margin-bottom: 4px; }
+.document-groups-page > p, .document-groups-section p, .document-groups-panel p { color: var(--text-muted); }
+.document-groups-section { margin: 24px 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.document-groups-check { display: inline-flex; gap: 7px; align-items: center; }
+.document-groups-stacks { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 16px; }
+.document-group-stack { display: flex; align-items: center; gap: 20px; padding: 12px; min-width: 260px; }
+.document-group-stack h3, .document-group-stack p { margin: 2px 0 6px; }
+.document-groups-panel { margin: 20px 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); }
+.document-groups-panel h2 { margin: 0; }
+.document-groups-panel label:not(.document-groups-check) { display: block; font-weight: 600; margin: 12px 0 4px; }
+.document-groups-panel select, .document-groups-panel input:not([type='checkbox']) { max-width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); }
+.document-groups-controls, .document-groups-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.document-groups-controls select, .document-groups-controls input { flex: 1; min-width: 180px; }
+.document-groups-list { list-style: none; padding: 0; }
+.document-groups-list li { display: flex; flex-direction: column; padding: 9px 0; border-top: 1px solid var(--border); }
+.document-groups-list li span { color: var(--text-muted); }
+.document-groups-panel > button { margin-top: 14px; }
+.document-groups-table { overflow-x: auto; }
+.document-groups-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.document-groups-table th, .document-groups-table td { padding: 9px; border-bottom: 1px solid var(--border); }
+.document-groups-table th { color: var(--text-muted); }
+.document-groups-panel .document-groups-check { margin: 8px 12px 8px 0; }
+@media (max-width: 35rem) {
+  .document-groups-page { padding: 16px; }
+  .document-group-stack { min-width: 0; padding: 8px 0; }
+  .document-group-stack .desk-stack { flex: 0 0 7.25rem; }
+}

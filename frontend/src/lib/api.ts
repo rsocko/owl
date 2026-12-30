@@ -206,6 +206,23 @@ export const endpoints = {
   health: () => api.get('/health'),
   status: () => api.get('/api/status'),
   stats: () => api.get('/api/stats'),
+  documentGroups: {
+    list: (correspondentId?: number) => api.get<import('./documentGroups').GroupCatalog>(
+      `/api/document-groups${correspondentId == null ? '' : `?correspondent_id=${correspondentId}`}`,
+    ),
+    settings: (rootTagId: number | null) => api.put<{ root_tag_id: number | null }>(
+      '/api/document-groups/settings', { root_tag_id: rootTagId },
+    ),
+    detail: (tagId: number) => api.get<import('./documentGroups').GroupDetail>(`/api/document-groups/${tagId}`),
+    register: (tagId: number) => api.post<import('./documentGroups').DocumentGroup>('/api/document-groups', { tag_id: tagId }),
+    create: (name: string, parentId: number | null) =>
+      api.post<import('./documentGroups').DocumentGroup>('/api/document-groups/create', { name, parent_id: parentId }),
+    status: (tagId: number, status: 'open' | 'closed', revision: number, subgroups: Array<{ tag_id: number; revision: number }> = []) =>
+      api.put(`/api/document-groups/${tagId}/status`, { status, revision, subgroups }),
+    matching: (tagId: number) => api.get<{ matching_algorithm: number; writes_enabled: boolean }>(`/api/document-groups/${tagId}/matching`),
+    disableMatching: (tagId: number, expectedAlgorithm: number) =>
+      api.put(`/api/document-groups/${tagId}/matching`, { expected_algorithm: expectedAlgorithm }),
+  },
   documentViews: {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),

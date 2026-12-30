@@ -1973,6 +1973,22 @@ class PaperlessClient:
         resp.raise_for_status()
         return resp.json()
 
+    async def create_group_tag(self, name: str, parent: int | None) -> dict:
+        """Create a group tag once; an uncertain write must not be retried blindly."""
+        resp = await self._request(
+            "POST", "/api/tags/", json={"name": name, "parent": parent}, max_attempts=1
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    async def update_tag_matching(self, tag_id: int, algorithm: int) -> dict:
+        """Change only a tag's matching algorithm."""
+        resp = await self._request(
+            "PATCH", f"/api/tags/{tag_id}/", json={"matching_algorithm": algorithm}, max_attempts=1
+        )
+        resp.raise_for_status()
+        return resp.json()
+
     async def resolve_tag_names(self, tag_ids: list[int]) -> dict[int, str]:
         """Resolve tag IDs to names. Returns {id: name} mapping."""
         tags = await self.list_tags()
