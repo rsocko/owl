@@ -266,6 +266,30 @@ function renderWorkspace(path = '/actions') {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('shows actions while TODO documents are still loading', async () => {
+    let finishTodo!: (value: { documents: Array<{ id: number; title: string; created: null }> }) => void;
+    todoDocumentsMock.mockImplementationOnce(() => new Promise((resolve) => { finishTodo = resolve; }));
+
+    renderWorkspace();
+
+    expect(await screen.findByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(screen.getByText('Loading TODO documents...')).toBeInTheDocument();
+    await act(async () => {
+      finishTodo({ documents: [{ id: 404, title: 'Unclassified TODO', created: null }] });
+    });
+    expect(await screen.findByRole('button', { name: /Unclassified TODO/ })).toBeInTheDocument();
+    expect(screen.queryByText('Loading TODO documents...')).not.toBeInTheDocument();
+  });
+
+  it('reports a TODO loading failure without hiding actions', async () => {
+    todoDocumentsMock.mockRejectedValueOnce(new Error('Paperless unavailable'));
+
+    renderWorkspace();
+
+    expect(await screen.findByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(await screen.findByText(/TODO documents unavailable: Paperless unavailable/)).toBeInTheDocument();
+  });
+
   it.each([
     ['completed', 'Resolved'],
     ['dismissed', 'Resolved'],
