@@ -1283,6 +1283,25 @@ def create_extraction_correction(
         session.close()
 
 
+def get_corrections_for_documents(document_ids: set[int]) -> dict[int, list[dict[str, Any]]]:
+    """Get extraction corrections for several documents in one query, newest first."""
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    if not document_ids:
+        return grouped
+    session = get_session()
+    try:
+        rows = (
+            session.query(ExtractionCorrection)
+            .filter(ExtractionCorrection.document_id.in_(document_ids))
+            .order_by(ExtractionCorrection.created_at.desc())
+        )
+        for row in rows:
+            grouped.setdefault(row.document_id, []).append(_correction_to_dict(row))
+        return grouped
+    finally:
+        session.close()
+
+
 def get_corrections_for_document(document_id: int) -> list[dict[str, Any]]:
     """Get all extraction corrections for a document, newest first."""
     session = get_session()
