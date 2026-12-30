@@ -98,6 +98,16 @@ function validPeriodDate(value: string) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+function earliestPeriodWindowDate(schedule?: SeriesSchedule | null) {
+  const cadence = schedule?.cadence;
+  const start = cadence?.start_date;
+  if (!start || !validPeriodDate(start) || schedule?.expectation_mode === 'one_off') return null;
+  if (cadence.frequency === 'biweekly' || ['annual_month', 'tax_year'].includes(schedule?.calendar_rule?.rule_type ?? '')) return start;
+  const earliest = new Date(`${start}T00:00:00Z`);
+  earliest.setUTCDate(earliest.getUTCDate() - (cadence.availability_delay_days || 0));
+  return earliest.toISOString().slice(0, 10);
+}
+
 function scheduledPeriodDate(periodKey: string, schedule?: SeriesSchedule | null) {
   const rule = schedule?.calendar_rule;
   if (rule?.rule_type === 'one_off' && rule.occurrence_id === periodKey) return rule.due_start ?? null;
@@ -1219,6 +1229,7 @@ export default function DocumentSeriesDetail() {
     }
   }
   const { today: evaluationDate, start: windowStart, end: windowEnd } = coverageWindow(windowOffset, yearlyPeriods);
+  const earliestPeriodDate = earliestPeriodWindowDate(series?.schedule);
   const missingSummary = (missingSummaryPeriods ?? [])
     .filter((period) => !series?.migration_review_required && period.state === 'missing')
     .sort((a, b) => a.due_start.localeCompare(b.due_start));
@@ -1456,6 +1467,10 @@ export default function DocumentSeriesDetail() {
   const updateSavedSeries = (saved: DocumentSeries) => {
     setSeries((current) => current?.id === saved.id ? withLatestMembership(saved, current) : current);
     setAllSeries((current) => current.map((item) => item.id === saved.id ? withLatestMembership(saved, item) : item));
+    if (JSON.stringify(saved.schedule) !== JSON.stringify(series?.schedule)
+      || saved.migration_review_required !== series?.migration_review_required) {
+      setPeriodRevision((value) => value + 1);
+    }
   };
 
   const rescanCoveredDates = async (documentIds: number[] = selectedMembers) => {
@@ -1752,7 +1767,7 @@ export default function DocumentSeriesDetail() {
         <div ref={timelineShellRef} className="series-timeline-shell" style={{ minHeight: timelineMinHeight || undefined }}>
           <header className="series-timeline-header">
             <div className="series-timeline-window series-timeline-window--earlier">
-              <Button size="sm" onClick={() => movePeriodWindow(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
+              <Button size="sm" disabled={Boolean(earliestPeriodDate && windowStart <= earliestPeriodDate)} onClick={() => movePeriodWindow(-1)}><ChevronLeft size={16} aria-hidden="true" /> Earlier periods</Button>
             </div>
             <div className="series-timeline-period">
               <strong>{formatPeriodWindow(windowStart, windowEnd)}</strong>

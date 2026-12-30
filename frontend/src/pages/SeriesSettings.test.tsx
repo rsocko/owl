@@ -126,6 +126,33 @@ describe('Series settings', () => {
     expect(screen.getByText(/Timing suggestions are unavailable because document history could not be loaded/)).toBeInTheDocument();
   });
 
+  it('suggests available member document dates without changing the schedule until saved', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, document_ids: [1, 2, 3] }]);
+    vi.mocked(endpoints.documentSources.documents).mockResolvedValue([
+      { id: 1, title: 'Newest', created: '2026-03-15', document_type: 'Statement', tags: [] },
+      { id: 2, title: 'Oldest', created: '2025-01-05T12:00:00Z', document_type: 'Statement', tags: [] },
+      { id: 3, title: 'Invalid', created: '2025-02-30', document_type: 'Statement', tags: [] },
+      { id: 4, title: 'Not a member', created: '2000-01-01', document_type: 'Statement', tags: [] },
+    ]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...first, cadence: { ...first.cadence!, start_date: '2025-01-05', end_date: '2026-03-15' } },
+    });
+    renderPage();
+    const earliest = await screen.findByRole('button', { name: 'Earliest document · 2025-01-05' });
+    const latest = screen.getByRole('button', { name: 'Latest document · 2026-03-15' });
+    expect(screen.getByText(/Some member dates are unavailable/)).toBeInTheDocument();
+    expect(screen.getByText(/latest document does not necessarily mean the series has ended/)).toBeInTheDocument();
+    fireEvent.click(earliest);
+    fireEvent.click(latest);
+    expect(screen.getByLabelText('Series start date')).toHaveValue('2025-01-05');
+    expect(screen.getByLabelText('Series end date')).toHaveValue('2026-03-15');
+    expect(endpoints.documentSources.updateSeriesSchedule).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
+      cadence: { ...first.cadence, start_date: '2025-01-05', end_date: '2026-03-15' },
+    }));
+  });
+
   it('shows a material timing change and requires applying and saving it explicitly', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
       ...series, schedule: { ...first, grace_period_days: 2 }, document_ids: [1, 2, 3],

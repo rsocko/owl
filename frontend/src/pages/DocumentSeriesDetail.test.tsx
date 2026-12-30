@@ -289,6 +289,50 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByRole('textbox', { name: 'Settings draft' })).toHaveValue('Keep this draft');
   });
 
+  it('refreshes coverage and stops earlier navigation after a schedule start date is saved', async () => {
+    const now = new Date();
+    const start = `${now.getFullYear()}-${String(Math.floor(now.getMonth() / 6) * 6 + 1).padStart(2, '0')}-01`;
+    let updated = false;
+    mocks.periods.mockImplementation(async () => updated ? [] : [{
+      id: 'old', period_key: '2020-01', series_name: 'Checking',
+      due_start: '2020-01-01', due_end: '2020-01-31', state: 'missing', period_document_ids: [],
+    }]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: /Jump to oldest missing/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Earlier periods' })).toBeEnabled();
+    const existing = await mocks.series();
+    updated = true;
+    mocks.series.mockResolvedValue([{ ...existing[0], schedule: {
+      ...existing[0].schedule, expectation_mode: 'recurring', cadence: { frequency: 'monthly', start_date: start },
+    } }, existing[1]]);
+    fireEvent.click(screen.getByRole('tab', { name: 'Schedule & settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings response' }));
+    await screen.findByRole('heading', { name: 'Saved series name' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
+    expect(await screen.findByText('No missing periods in the last three years.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Earlier periods' })).toBeDisabled();
+    expect(await screen.findByText(/No evaluated periods in this window/)).toBeInTheDocument();
+  });
+
+  it('allows an earlier window when a delayed expected date can fall after the start', async () => {
+    const now = new Date();
+    const start = `${now.getFullYear()}-${String(Math.floor(now.getMonth() / 6) * 6 + 1).padStart(2, '0')}-01`;
+    const existing = await mocks.series();
+    mocks.series.mockResolvedValue([{ ...existing[0], schedule: {
+      ...existing[0].schedule, expectation_mode: 'recurring',
+      cadence: { frequency: 'monthly', start_date: start, availability_delay_days: 7 },
+    } }, existing[1]]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    const earlier = await screen.findByRole('button', { name: 'Earlier periods' });
+    expect(earlier).toBeEnabled();
+    fireEvent.click(earlier);
+    await waitFor(() => expect(earlier).toBeDisabled());
+  });
+
   it('keeps calendar-only document dates on their recorded day in the series browser', async () => {
     const documents = await mocks.documents();
     mocks.documents.mockResolvedValue(documents.map((item: { id: number }) => item.id === 1 ? { ...item, created: '2026-03-01' } : item));

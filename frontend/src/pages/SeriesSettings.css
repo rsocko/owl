@@ -41,6 +41,8 @@
 .series-settings-fields label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 700; }
 .series-settings-tag-field { display: grid; gap: .35rem; align-content: start; }
 .series-settings-fields input, .series-settings-fields select, .series-settings-fields textarea { width: 100%; min-width: 0; padding: .6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); background: var(--card); font: inherit; }
+.series-settings-date-suggestion { margin-top: .35rem; color: var(--text-muted); font-size: .875rem; }
+.series-settings-date-suggestion button { padding: 0; border: 0; background: transparent; color: var(--accent); font: inherit; text-align: left; text-decoration: underline; cursor: pointer; }
 .series-paid-from-lookup { margin-top: .8rem; font-size: .875rem; overflow-wrap: anywhere; }
 .series-paid-from-lookup > div > ul { margin: .5rem 0; padding: 0; list-style: none; }
 .series-paid-from-lookup > div > ul > li { padding: .75rem 0; border-top: 1px solid var(--border); }
