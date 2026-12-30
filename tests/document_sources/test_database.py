@@ -3886,12 +3886,15 @@ def test_explicit_move_of_confirmed_primary_clears_previous_fulfillment(tmp_path
         )
         assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
         with database.connect() as conn:
-            assert conn.execute(
-                """SELECT event_type FROM coverage_schedule_match_events
+            assert (
+                conn.execute(
+                    """SELECT event_type FROM coverage_schedule_match_events
                    WHERE expectation_id = ? AND period_key = '2026-01' AND document_id = 101
                    ORDER BY created_at DESC LIMIT 1""",
-                (expectation.id,),
-            ).fetchone()["event_type"] == "unmatched"
+                    (expectation.id,),
+                ).fetchone()["event_type"]
+                == "unmatched"
+            )
     finally:
         database.close()
 
