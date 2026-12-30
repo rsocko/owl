@@ -469,6 +469,7 @@ export default function ReviewWorkflow() {
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
 
   // Filters
   const typeFilter = queryTypeFilter;
@@ -632,11 +633,28 @@ export default function ReviewWorkflow() {
   // ------------------------------------------------------------------
 
   const dataRequest = useRef(0);
-  useEffect(() => () => { dataRequest.current += 1; }, []);
-  const loadData = useCallback(async () => {
+  const statsRequest = useRef(0);
+  useEffect(() => () => { dataRequest.current += 1; statsRequest.current += 1; }, []);
+  const loadStats = useCallback(() => {
+    const requestId = ++statsRequest.current;
+    setStats(null);
+    setStatsError(null);
+    void (endpoints.triage.stats() as Promise<StatsResponse>).then(
+      (result) => {
+        if (requestId === statsRequest.current) setStats(result);
+      },
+      (err: unknown) => {
+        if (requestId === statsRequest.current) {
+          setStatsError(err instanceof Error ? err.message : 'Failed to load review counts.');
+        }
+      },
+    );
+  }, []);
+  const loadData = useCallback(async (refreshStats = true) => {
     const requestId = ++dataRequest.current;
     setLoading(true);
     setError(null);
+    if (refreshStats) loadStats();
     try {
       const params = new URLSearchParams();
       if (typeFilter !== 'all' && typeFilter !== 'source_coverage') params.set('type', typeFilter);
@@ -652,14 +670,13 @@ export default function ReviewWorkflow() {
 
       const dismissedParams = new URLSearchParams(params);
       dismissedParams.set('status', 'dismissed');
-      const [queueRes, dismissedRes, statsRes] = await Promise.all([
+      const [queueRes, dismissedRes] = await Promise.all([
         typeFilter === 'source_coverage'
           ? Promise.resolve(null)
           : endpoints.triage.queue(params.toString()) as Promise<QueueResponse>,
         statusFilter === 'resolved' && typeFilter !== 'source_coverage'
           ? endpoints.triage.queue(dismissedParams.toString()) as Promise<QueueResponse>
           : Promise.resolve(null),
-        endpoints.triage.stats() as Promise<StatsResponse>,
       ]);
 
       if (requestId !== dataRequest.current) return false;
@@ -667,23 +684,22 @@ export default function ReviewWorkflow() {
         ...(queueRes?.items ?? []),
         ...(dismissedRes?.items ?? []),
       ]);
-      setStats(statsRes ?? null);
       return true;
     } catch (err) {
       if (requestId === dataRequest.current) {
         setQueueItems([]);
-        setStats(null);
         setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
       }
       return false;
     } finally {
       if (requestId === dataRequest.current) setLoading(false);
     }
-  }, [actionType, ocrReviewStatus, query, statusFilter, typeFilter]);
+  }, [actionType, loadStats, ocrReviewStatus, query, statusFilter, typeFilter]);
 
   const initialLoad = useRef<Promise<boolean> | null>(null);
+  useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => {
-    const request = loadData();
+    const request = loadData(false);
     if (!initialLoad.current) initialLoad.current = request;
   }, [loadData]);
   const loadDataRef = useRef(loadData);
@@ -1071,6 +1087,7 @@ export default function ReviewWorkflow() {
 
   const pendingCount = (stats?.pending ?? 0) + contextItems.length;
   const contextUnavailable = Boolean(error || context.loading || context.coverageLoading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
+  const queueInitialLoading = loading && !queueItems.length;
   const statusCounts = stats?.by_status ?? {};
   const currentTypeCounts = Object.fromEntries(
     Object.entries(stats?.by_type_status ?? {}).map(([itemType, counts]) => [
@@ -1089,9 +1106,6 @@ export default function ReviewWorkflow() {
 
   return (
     <>
-      {loading && !items.length ? (
-        <SkeletonLoader variant="table" rows={8} />
-      ) : (
         <DocumentWorkspaceFrame
           collapsed={collapsed}
           className="triage-shell document-review-workspace"
@@ -1103,7 +1117,9 @@ export default function ReviewWorkflow() {
               <div className="triage-queue-header-content">
                 <div className="triage-queue-title">
                   <strong>Needs Review</strong>
-                  <span>{contextUnavailable ? 'At least ' : ''}{pendingCount} pending · {visibleItems.length} shown</span>
+                  {stats
+                    ? <span>{contextUnavailable ? 'At least ' : ''}{pendingCount} pending · {visibleItems.length} shown</span>
+                    : <span role="status">{statsError ? 'Review counts unavailable' : 'Loading review counts…'} · {visibleItems.length} shown</span>}
                 </div>
                 <button
                   type="button"
@@ -1126,12 +1142,12 @@ export default function ReviewWorkflow() {
                       value: statusFilter,
                       ariaLabel: 'Review status',
                       options: [
-                        { value: 'pending', label: 'Pending', count: (statusCounts.pending ?? 0) + contextItems.length },
-                        { value: 'deferred', label: 'Review later', count: statusCounts.deferred ?? 0 },
+                        { value: 'pending', label: 'Pending', count: stats ? (statusCounts.pending ?? 0) + contextItems.length : undefined },
+                        { value: 'deferred', label: 'Review later', count: stats ? statusCounts.deferred ?? 0 : undefined },
                         {
                           value: 'resolved',
                           label: 'Resolved',
-                          count: (statusCounts.resolved ?? 0) + (statusCounts.dismissed ?? 0),
+                          count: stats ? (statusCounts.resolved ?? 0) + (statusCounts.dismissed ?? 0) : undefined,
                         },
                       ],
                       onChange: (value) => handleStatusFilterChange(value as StatusFilter),
@@ -1144,14 +1160,14 @@ export default function ReviewWorkflow() {
                         selected: typeFilter,
                         onSelect: handleTypeFilterChange,
                         options: [
-                          { value: 'all', label: 'All', count: currentTotal },
-                          { value: 'action_classification', label: 'Actions', count: currentTypeCounts.action_classification ?? 0 },
-                          { value: 'eob_match_review', label: 'EOB', count: currentTypeCounts.eob_match_review ?? 0 },
-                          { value: 'ocr_quality_review', label: 'OCR', count: currentTypeCounts.ocr_quality_review ?? 0 },
-                          { value: 'naming_review', label: 'Titles', count: currentTypeCounts.naming_review ?? 0 },
-                          { value: 'grouping_anomaly', label: 'Groups', count: currentTypeCounts.grouping_anomaly ?? 0 },
-                          { value: 'orphan_document', label: 'Orphans', count: currentTypeCounts.orphan_document ?? 0 },
-                          { value: 'duplicate_document', label: 'Duplicates', count: currentTypeCounts.duplicate_document ?? 0 },
+                          { value: 'all', label: 'All', count: stats ? currentTotal : undefined },
+                          { value: 'action_classification', label: 'Actions', count: stats ? currentTypeCounts.action_classification ?? 0 : undefined },
+                          { value: 'eob_match_review', label: 'EOB', count: stats ? currentTypeCounts.eob_match_review ?? 0 : undefined },
+                          { value: 'ocr_quality_review', label: 'OCR', count: stats ? currentTypeCounts.ocr_quality_review ?? 0 : undefined },
+                          { value: 'naming_review', label: 'Titles', count: stats ? currentTypeCounts.naming_review ?? 0 : undefined },
+                          { value: 'grouping_anomaly', label: 'Groups', count: stats ? currentTypeCounts.grouping_anomaly ?? 0 : undefined },
+                          { value: 'orphan_document', label: 'Orphans', count: stats ? currentTypeCounts.orphan_document ?? 0 : undefined },
+                          { value: 'duplicate_document', label: 'Duplicates', count: stats ? currentTypeCounts.duplicate_document ?? 0 : undefined },
                           { value: 'source_coverage', label: 'Series & coverage', count: currentContextCount },
                         ],
                       },
@@ -1194,7 +1210,7 @@ export default function ReviewWorkflow() {
                           duplicate_document: 'Duplicates',
                           source_coverage: 'Series & coverage',
                         }[typeFilter],
-                        count: typeFilter === 'source_coverage' ? currentContextCount : currentTypeCounts[typeFilter] ?? 0,
+                        count: typeFilter === 'source_coverage' ? currentContextCount : stats ? currentTypeCounts[typeFilter] ?? 0 : undefined,
                         onRemove: () => handleTypeFilterChange('all'),
                       }] : []),
                       ...(ocrReviewStatus ? [{
@@ -1269,6 +1285,10 @@ export default function ReviewWorkflow() {
                   Document reviews could not be loaded: {error}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry document reviews</Button>
                 </div> : null}
+                {statsError ? <div className="triage-context-notice" role="alert">
+                  Review counts could not be loaded: {statsError}
+                  {' '}<Button size="sm" onClick={loadStats}>Retry review counts</Button>
+                </div> : null}
                 {context.error || context.coverageError ? <div className="triage-context-notice" role="alert">
                   Series or coverage reviews could not be fully loaded: {context.error ?? context.coverageError}
                   {' '}<Button size="sm" onClick={context.retry}>Retry</Button>
@@ -1340,7 +1360,8 @@ export default function ReviewWorkflow() {
 
                 {/* Queue list */}
                 <div className="triage-queue-list">
-                  {visibleItems.length === 0 ? (
+                  {queueInitialLoading ? <div className="document-workspace-loading"><SkeletonLoader rows={8} /></div> : null}
+                  {visibleItems.length === 0 && !queueInitialLoading ? (
                     <EmptyState
                       title="Queue is empty"
                       desc={
@@ -1964,6 +1985,8 @@ export default function ReviewWorkflow() {
                 )}
               </>
               )
+            ) : queueInitialLoading ? (
+              <div className="document-workspace-loading"><SkeletonLoader variant="detail-panel" /></div>
             ) : (
               <EmptyState
                 title="No review item selected"
@@ -1972,7 +1995,6 @@ export default function ReviewWorkflow() {
             )}
           </section>
         </DocumentWorkspaceFrame>
-      )}
 
       {/* Confirmation modal for destructive bulk actions */}
       {pendingBulkAction && (
