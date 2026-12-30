@@ -433,15 +433,17 @@ def test_sources_and_disjoint_outcomes_are_filtered_before_pagination(client, pa
 
 def test_sort_uses_latest_attempt_and_prioritizes_open_items_before_pagination(client, paperless):
     old_failures = [
-        {**task(i, acknowledged=True), "date_created": "2026-01-01T00:00:00Z"}
-        for i in range(1, 52)
+        {**task(i, acknowledged=True), "date_created": "2026-01-01T00:00:00Z"} for i in range(1, 52)
     ]
     duplicate = {**task(52, duplicate=42), "date_created": "2026-02-01T00:00:00Z"}
     later_attempt = {**task(53, duplicate=42), "date_created": "2026-04-01T00:00:00Z"}
     trashed = {**task(54, duplicate=43), "date_created": "2026-03-01T00:00:00Z"}
     undated = {**task(55), "date_created": None}
     paperless.list_import_tasks.return_value = old_failures + [
-        duplicate, later_attempt, trashed, undated,
+        duplicate,
+        later_attempt,
+        trashed,
+        undated,
     ]
     paperless.list_trash.return_value = [{"id": 43, "title": "Trashed"}]
     client.post("/api/imports/sync")
@@ -450,12 +452,13 @@ def test_sort_uses_latest_attempt_and_prioritizes_open_items_before_pagination(c
     assert recent["total"] == 54
     assert recent["items"][0]["duplicate_of"] == 42
     assert recent["items"][0]["task_count"] == 2
-    assert client.get("/api/imports?sort=recent&offset=1&limit=1").json()["items"][0][
-        "duplicate_of"
-    ] == 43
-    assert client.get("/api/imports?sort=recent&offset=53").json()["items"][0]["tasks"][0][
-        "id"
-    ] == 55
+    assert (
+        client.get("/api/imports?sort=recent&offset=1&limit=1").json()["items"][0]["duplicate_of"]
+        == 43
+    )
+    assert (
+        client.get("/api/imports?sort=recent&offset=53").json()["items"][0]["tasks"][0]["id"] == 55
+    )
 
     priority = client.get("/api/imports?sort=priority&limit=3").json()["items"]
     assert [item["tasks"][0]["id"] for item in priority] == [54, 55, 52]
