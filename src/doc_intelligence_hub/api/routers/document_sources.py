@@ -4162,6 +4162,7 @@ async def confirm_coverage_occurrence_document(
                 body.primary_document_id,
                 body.expected_primary_document_id,
                 body.expected_period_document_ids,
+                move_from_period_key=body.move_from_period_key,
                 documents=documents,
                 document_dates=document_dates,
                 reviewed_recognitions=body.reviewed_recognitions,

@@ -1137,7 +1137,7 @@ describe('DocumentSeriesDetail', () => {
       'period-1', 1, 1, null, [], expect.any(Object), expect.any(Object),
     ));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Match document to period' })).not.toBeInTheDocument());
-    expect(mocks.seriesAssignments).toHaveBeenCalledTimes(2);
+    expect(mocks.seriesAssignments).toHaveBeenCalledTimes(3);
   });
 
   it.each(['missing', 'review'])('keeps the %s coverage filter when a reviewed period no longer matches it', async (filter) => {

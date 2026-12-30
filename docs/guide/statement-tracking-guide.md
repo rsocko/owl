@@ -184,10 +184,10 @@ and the period counts only once. The same review is available in the document
 workspace. A series has at most one schedule, and membership alone never confirms
 a period.
 
-If a document is only tentatively assigned to another period (it is not that
-period's primary and you have never confirmed it), confirming a different period
-moves it there. A document already confirmed for a period, including its primary,
-is not moved.
+To move a non-primary document to another period, acknowledge that its previous
+assignment will be removed, then confirm the new period. The previous period's
+primary and other documents remain in place. A document that is primary for
+another period cannot be moved this way.
 
 For a later invoice that belongs to the same quarterly or six-month period,
 choose that original period manually. Keep both documents and choose the newer
@@ -477,10 +477,14 @@ migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**To do** shows five cards at a time, with due or missing items before
-other reviews. Sort by due date or type within each group, and expand **Preview
-evidence** on an item to inspect its documents. On-demand payee suggestions are
-under **Tyrion relationships**, separate from the attention count.
+**To do** shows five cards at a time. By default, actions and payment reviews
+come first in due-date order, with undated items last; coverage and other
+reviews follow. Urgent actions come first when dates match. Missing or due
+coverage comes before other coverage. Coverage dates describe expected periods,
+not payment deadlines.
+Sort by due date or type within each group, and expand **Preview evidence** on
+an item to inspect its documents. On-demand payee suggestions are under
+**Tyrion relationships**, separate from the attention count.
 
 Open **Documents → Tyrion relationships** to review all signals, including
 unassociated accounts and obligations. Choose an existing Paperless correspondent
