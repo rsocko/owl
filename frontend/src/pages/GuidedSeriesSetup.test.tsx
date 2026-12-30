@@ -293,6 +293,25 @@ describe('Guided series setup', () => {
     })));
   });
 
+  it('updates and saves the example when the cadence changes to annual', async () => {
+    renderSetup();
+    fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Annual statement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByText('More options: filing and retrieval'));
+    expect(screen.getByText('Example title: 2026-01 - Annual statement')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.change(screen.getByLabelText('How often?'), { target: { value: 'annual' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
+    fireEvent.click(screen.getByText('More options: filing and retrieval'));
+    expect(screen.getByText('Example title: 2026 - Annual statement')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('One expected month'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
+    await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
+      schedule: expect.objectContaining({ title_convention: expect.objectContaining({ example: '2026 - Annual statement' }) }),
+    })));
+  });
+
   it('uses the scoped account to prioritize real document evidence without selecting or activating anything', async () => {
     mocks.externalSignals.mockResolvedValue([reviewedAccount]);
     mocks.documents.mockResolvedValue([
