@@ -271,13 +271,7 @@ async def bulk_action(body: BulkActionRequest, request: Request) -> dict[str, An
                 except HTTPException as exc:
                     errors.append({"id": item_id, "error": exc.detail})
             return {"affected": affected, "errors": errors}
-        if body.action != "defer":
-            raise HTTPException(status_code=422, detail="Imports support only dismiss or defer.")
-        for item_id in body.item_ids:
-            item = get_queue_item(item_id)
-            _check_naming_visibility(item, request)
-            if item and item["status"] not in {"pending", "deferred"}:
-                raise HTTPException(status_code=409, detail="This import is already resolved.")
+        raise HTTPException(status_code=422, detail="Paperless tasks support only bulk dismiss.")
     if any(
         item_type in {"ocr_quality_review", "naming_review"} for item_type in item_types.values()
     ):
@@ -655,12 +649,8 @@ async def defer_item(
     """Defer a triage queue item."""
     current = get_queue_item(item_id)
     _check_naming_visibility(current, request)
-    if (
-        current
-        and current["item_type"] == "paperless_import"
-        and current["status"] not in {"pending", "deferred"}
-    ):
-        raise HTTPException(status_code=409, detail="This import is already resolved.")
+    if current and current["item_type"] == "paperless_import":
+        raise HTTPException(status_code=422, detail="Paperless tasks cannot be snoozed.")
     until = body.until if body else None
     item = defer_queue_item(item_id, until)
     if not item:
@@ -696,10 +686,7 @@ async def undo_item(item_id: str, request: Request) -> dict[str, Any]:
     current = get_queue_item(item_id)
     _check_naming_visibility(current, request)
     if current and current["item_type"] == "paperless_import":
-        from doc_intelligence_hub.api.routers.imports import perform_action
-
-        await perform_action(item_id, "reopen", request)
-        return get_queue_item(item_id)
+        raise HTTPException(status_code=422, detail="Paperless tasks cannot be reopened.")
     if current and current["item_type"] == "action_classification":
         from doc_intelligence_hub.modules.action_queue.database import Action
         from doc_intelligence_hub.modules.action_queue.database import (

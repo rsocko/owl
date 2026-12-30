@@ -2165,7 +2165,7 @@ export default function ReviewWorkflow() {
 
       {/* Keyboard hint bar */}
       <div className="triage-keyboard-hint">
-        {!selectedItem?.contextReview ? <><kbd>Y</kbd> Accept · <kbd>N</kbd> Reject · <kbd>D</kbd> Review later · </> : null}
+        {!selectedItem?.contextReview && selectedItem?.item_type !== 'paperless_import' ? <><kbd>Y</kbd> Accept · <kbd>N</kbd> Reject · <kbd>D</kbd> Review later · </> : null}
         <kbd>S</kbd> Skip · <kbd>↑↓</kbd> Navigate · <kbd>F</kbd> Toggle queue ·{' '}
         <button type="button" className="triage-shortcuts-link" onClick={() => setShowShortcuts(true)}>
           <kbd>?</kbd> All shortcuts

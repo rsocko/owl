@@ -303,6 +303,7 @@ export default function DocumentRelationshipsPanel({
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
   const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string } | null>(null);
+  const [periodRetry, setPeriodRetry] = useState<{ documentId: number; seriesId: string; id: string; key: string } | null>(null);
   const [comparisonDocument, setComparisonDocument] = useState<{ id: number; period?: string } | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
   const [autoReceiptError, setAutoReceiptError] = useState('');
@@ -1714,6 +1715,9 @@ export default function DocumentRelationshipsPanel({
                 </div> : null}
                 {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
                   documentDate={document.document_date || document.created} seriesId={currentSeries.id}
+                  initialPeriodId={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.id : undefined}
+                  initialPeriodKey={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.key : undefined}
+                  onConfirmed={() => setPeriodRetry(null)}
                   priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
                   dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
                   dateSuggestionCadence={currentSeries.schedule?.cadence}
@@ -1758,19 +1762,38 @@ export default function DocumentRelationshipsPanel({
                 {candidate.possible_overlap ? <p>These documents have the same invoice number and may be duplicates.</p> : null}
                 <div className="intake-related-candidate-actions">
                   <Button size="sm" aria-label={`Confirm membership in ${series.name}`} disabled={Boolean(busyKey)} onClick={() => void addToSeries(series.id, [document.id], document.id, candidate.fingerprint)}>
-                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership'}
+                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership only'}
                   </Button>
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void dismissSeriesSuggestion(series.id, candidate.fingerprint)}>Dismiss suggestion</Button>
                   <Button size="sm" onClick={() => setComparisonDocument({ id: candidate.evidence_document.id })}>Compare documents</Button>
                   {candidate.possible_overlap ? <Button size="sm" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>Check possible duplicates</Button> : null}
                 </div>
-                <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
-                  documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
-                  priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
-                  dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
-                  dateSuggestionCadence={series.schedule?.cadence}
-                  annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
-                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
+                <details>
+                  <summary>Choose a period with membership</summary>
+                  <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
+                    documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
+                    membershipBusy={Boolean(busyKey)}
+                    priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
+                    dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
+                    dateSuggestionCadence={series.schedule?.cadence}
+                    annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
+                    onConfirmMembership={() => endpoints.documentSources.confirmSeriesSuggestion(document.id, series.id, candidate.fingerprint)}
+                    onMembershipBusy={(busy) => {
+                      if (mounted.current && currentDocumentId.current === document.id) setBusyKey(busy ? `series-${document.id}` : '');
+                    }}
+                    onMembershipFinished={(updated, period, failure) => {
+                      if (!mounted.current || currentDocumentId.current !== document.id) return;
+                      setSeriesContext((current) => current && ({
+                        ...current, series: current.series.map((item) => item.id === updated.id ? updated : item),
+                      }));
+                      setRecentSeriesReload((value) => value + 1);
+                      seriesReview.refresh();
+                      setTitleReviewSeries({ documentId: document.id, id: updated.id, name: updated.name, message: updated.title_addition?.message ?? 'Titles were not changed.' });
+                      setPeriodRetry(failure ? { documentId: document.id, seriesId: updated.id, ...period } : null);
+                      onToast(failure ? `Membership saved, but the period confirmation could not be verified. Review the current period before retrying. ${failure}` : `Added to ${updated.name} and confirmed period ${period.key}.`, failure ? 'error' : 'success');
+                    }}
+                    onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
+                </details>
               </div>;
             }) : null}
             <details className="intake-series-manage">

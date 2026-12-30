@@ -270,6 +270,13 @@ and select **Re-check metadata** to request them. Saved results are marked
 potentially out of date after six hours or when the Paperless document changes.
 Re-checking explicitly replaces them with new results.
 
+In **Document → Details**, use the dismiss button beside a suggestion or
+**Dismiss all suggestions** to hide Paperless and OWL suggestions for that
+document. Dismissal persists across visits and does not change stored document
+values. **Undo** restores the suggestions dismissed by the last action. A
+successful **Re-check metadata** resets dismissals so its suggestions can be
+reviewed again.
+
 Durable review fields such as Document Amount, Document Due Date, and Account
 Identifier are editable in the metadata panel. Account Identifier shows the
 exact Paperless value in this trusted review flow and requires an identifier
@@ -384,6 +391,7 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
 | `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true` requests new Paperless suggestions |
+| `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |
 | `GET /api/intake/documents/{id}/ocr` | Load current searchable text (legacy quality fields remain compatibility-only) |
 | `GET /api/ocr-quality/documents/{id}` | Load the authoritative multidimensional OCR assessment |

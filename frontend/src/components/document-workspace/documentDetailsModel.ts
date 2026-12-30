@@ -35,6 +35,16 @@ export interface Suggestion {
   label?: string;
 }
 
+export function suggestionKey(suggestion: Suggestion): string {
+  if (suggestion.field === 'custom_fields') {
+    return JSON.stringify([suggestion.field, suggestion.id, suggestion.value]);
+  }
+  if (suggestion.field === 'title' || suggestion.field === 'created') {
+    return JSON.stringify([suggestion.field, suggestion.value || suggestion.name]);
+  }
+  return JSON.stringify([suggestion.field, suggestion.id ?? suggestion.name.trim().toLowerCase()]);
+}
+
 export interface CheckExtractionResult {
   document_id: number;
   source_modified: string;

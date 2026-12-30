@@ -47,6 +47,10 @@ The Related view suggests membership only when a different-period candidate poin
 unambiguously to one reviewed series; a matching invoice number prevents this
 suggestion. Recent members load independently from Paperless for preview, and
 confirming a suggestion is required before changing membership.
+The document review banner links directly to the Related view. A suggested
+member can be confirmed alone, or with an explicitly selected coverage period.
+These are separate saves: if the period confirmation cannot be verified,
+membership remains confirmed and the selected period is available for review.
 
 Every active relationship stores source and target Paperless IDs, type, provenance
 (`automatic`, `user`, or `imported`), confidence, deterministic reason codes, priority

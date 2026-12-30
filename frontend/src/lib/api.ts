@@ -210,7 +210,6 @@ export const endpoints = {
     sync: () => api.post('/api/imports/sync'),
     dismiss: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/dismiss`),
     restore: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/restore`),
-    reopen: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/reopen`),
   },
   health: () => api.get('/health'),
   status: () => api.get('/api/status'),
@@ -806,6 +805,8 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    changeSuggestionDismissals: (id: string | number, change: { add?: string[]; remove?: string[]; clear?: boolean }) =>
+      api.post<{ dismissed_suggestions: string[]; added_suggestions: string[] }>(`/api/intake/documents/${id}/suggestion-dismissals`, change),
     correspondentCommonTags: (correspondentId: string, documentId: number, documentTypeId: string) => {
       const params = new URLSearchParams({ document_id: String(documentId) });
       if (documentTypeId) params.set('document_type_id', documentTypeId);
