@@ -85,6 +85,29 @@ CREATE TABLE IF NOT EXISTS document_sources (
 CREATE INDEX IF NOT EXISTS idx_document_sources_queue
     ON document_sources(deployment_id, review_state, disposition, lifecycle);
 
+CREATE TABLE IF NOT EXISTS document_groups (
+    deployment_id TEXT NOT NULL,
+    tag_id INTEGER NOT NULL CHECK (tag_id > 0),
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_group_settings (
+    deployment_id TEXT PRIMARY KEY,
+    root_tag_id INTEGER CHECK (root_tag_id IS NULL OR root_tag_id > 0)
+);
+
+CREATE TABLE IF NOT EXISTS document_group_events (
+    id TEXT PRIMARY KEY,
+    deployment_id TEXT NOT NULL,
+    tag_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS document_source_events (
     id TEXT PRIMARY KEY,
     deployment_id TEXT NOT NULL,
