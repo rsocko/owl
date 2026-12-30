@@ -6,11 +6,12 @@ import AnnualPeriodTiming, { type AnnualPeriodTimingValue } from '../components/
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
+import SeriesTitlePlaceholderFields from '../components/SeriesTitlePlaceholderFields';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
-import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesSetupTitleError, seriesTitleExample } from '../lib/seriesTitleExample';
 import { isRejectedSeriesSetup } from '../lib/seriesSetupRecovery';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
@@ -109,6 +110,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [acquisition, setAcquisition] = useState<SeriesAcquisition | null>(null);
   const [legacyAcquisitionId, setLegacyAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [enableSource, setEnableSource] = useState(false);
   const [pending, setPending] = useState<PendingRequest | null>(null);
@@ -220,6 +222,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
   const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name, mode === 'recurring' && frequency === 'annual');
   const exampleTooLong = mode !== 'none' && titleTemplate.trim() !== '' && example.length > 128;
+  const titleError = mode === 'none' ? null : seriesSetupTitleError(titleTemplate);
   const timingDocuments = currentProposal
     ? documents.filter((document) => currentProposal.documentIds.includes(document.id))
     : selectedDocuments;
@@ -320,6 +323,19 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     }
   };
 
+  const cancelRecovery = async (request: PendingRequest) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await endpoints.documentSources.cancelSeriesSetup(request.requestId);
+      restoreRejected(request, new ApiError('The pending request was canceled', 409));
+    } catch (cancelError) {
+      setError(`Could not cancel the pending request: ${errorMessage(cancelError)}. Check the saved result before starting another setup.`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const submit = async (request: PendingRequest & { body: object }) => {
     setSaving(true);
     setError(null);
@@ -352,7 +368,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       setError('The selected documents exceed the 5,000-document limit or are no longer eligible. Return to matches and review the selection.');
       return;
     }
-    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || exampleTooLong || saving
+    if (!source || !targetName || (proposals && (!currentProposal || !currentProposal.reviewed || !targetDocuments.length)) || !validTiming || !validAnchor || exampleTooLong || titleError || saving
       || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')) return;
     if (typeof crypto.randomUUID !== 'function') {
       setError('A secure browser connection is required to save this series safely.');
@@ -426,8 +442,9 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             <h2>Check the setup result</h2>
             <p>The save may have completed. Check its result before creating another series.</p>
             <p>The submitted request is retained in this browser tab for safe retry until its result is known.</p>
+            <p>You can cancel an unsaved request and return to editing. If it was already saved, OWL will keep recovery open.</p>
             {unverifiedResultId ? <Link to={`/coverage/series/${encodeURIComponent(unverifiedResultId)}`}>Inspect the saved series</Link> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <Button variant="primary" disabled={saving} onClick={() => void submit({ ...pending, body: pending.body! })}>Retry the same request</Button> : null}</div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => void checkRecovery()}>Check saved result</Button>{pending.body ? <><Button disabled={saving} onClick={() => void cancelRecovery(pending)}>Cancel request and edit</Button><Button variant="primary" disabled={saving} onClick={() => void submit({ ...pending, body: pending.body! })}>Retry the same request</Button></> : null}</div>
           </> : step === 0 ? <>
             <h2>What are you looking for?</h2>
             <p>Start with the context you already have. A linked account does not determine what to expect.</p>
@@ -495,12 +512,19 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             {mode === 'recurring' && frequency !== 'semi_annual' ? <p className="guided-series-hint">OWL can suggest a period from the document date. Review each suggestion before confirming; the expected window is separate.</p> : null}
             {monitoring && source.lifecycle !== 'active' ? <p className="guided-series-warning">This correspondent is not active. Monitoring cannot be enabled until it is active.</p> : null}
             {needsSourceConfirmation && source.lifecycle === 'active' ? <label className="guided-series-check"><input type="checkbox" checked={enableSource} onChange={(event) => setEnableSource(event.target.checked)} /> Enable expectations for this correspondent. This may also enable its other confirmed schedules.</label> : null}
-            {mode !== 'none' ? <details><summary>More options: filing and retrieval</summary>
+            {mode !== 'none' ? <details open={moreOptionsOpen || Boolean(titleError)} onToggle={(event) => setMoreOptionsOpen(event.currentTarget.open)}><summary>More options: filing and retrieval</summary>
               {frequency === 'monthly' && mode === 'recurring' ? <><CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
               <p className="guided-series-hint">Optional: for a monthly range such as January 12–February 11, use the start to suggest January or the end to suggest February. This does not change document-date suggestions.</p></> : null}
               <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
-              <label>Paperless title convention<input maxLength={256} value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} /></label>
+              <label>Paperless title convention<input maxLength={256} value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} aria-invalid={Boolean(titleError)} aria-describedby={titleError ? 'guided-title-error' : undefined} /></label>
               {titleTemplate.trim() ? <p className="guided-series-hint">Example title: {example}</p> : null}
+              {titleError ? <p id="guided-title-error" className="guided-series-warning" role="alert">{titleError}</p> : null}
+              <details className="guided-series-title-fields">
+                <summary>Available placeholders</summary>
+                <SeriesTitlePlaceholderFields />
+                <p>Missing or ambiguous values require review. Invoice number is not supported as a title placeholder.</p>
+                <p>Tag-derived placeholders can be configured later in series settings.</p>
+              </details>
               {exampleTooLong ? <p className="guided-series-warning" role="alert">The example title exceeds 128 characters. Shorten the convention or series name.</p> : null}
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
               <SeriesAcquisitionFields acquisition={acquisition} notes={acquisitionNotes} onChange={(next, notes) => { if (next !== acquisition) setLegacyAcquisitionId(''); setAcquisition(next); setAcquisitionNotes(notes); }} />
@@ -508,7 +532,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             </details> : null}
             {!validTiming ? <p className="guided-series-warning">Enter a valid availability window or a day from 1 to 31 and grace period from 0 to 90 days.</p> : null}
             {!validAnchor ? <p className="guided-series-warning">Choose an expected month to confirm this schedule.</p> : null}
-            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || exampleTooLong || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
+            <div className="guided-series-actions"><Button disabled={saving} onClick={() => setStep(currentProposal ? 3 : 1)}>Back</Button><Button variant="primary" disabled={saving || !validTiming || !validAnchor || exampleTooLong || Boolean(titleError) || (needsSourceConfirmation && !enableSource) || (monitoring && source.lifecycle !== 'active')} onClick={() => void save()}>{saving ? 'Saving…' : 'Create series'}</Button></div>
             <p className="guided-series-hint">Choices stay while this setup is open. Leaving discards unfinished choices.</p>
           </> : null}
         </section>

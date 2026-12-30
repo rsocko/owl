@@ -441,10 +441,15 @@ variation after a successful review. You can reopen it for review later; changes
 to relevant evidence, convention, title, or membership can also invalidate
 the acceptance. By default, adding a series member does not rename it.
 
-In Series settings, add, edit or remove a schedule's convention and expand
-**Available placeholders** to see the fields the current renderer supports.
+In series setup and Series settings, expand **Available placeholders** to see
+the fields the current renderer supports. Invoice number is not currently a
+supported title placeholder. In Series settings, add, edit or remove a
+schedule's convention.
 New conventions default to `{period} - {series}`. The illustrative example
 updates as you edit the template; you can also edit the example in settings.
+If a series setup save has an unknown result, check the result or cancel the
+pending request to return to editing. Cancellation cannot discard a completed
+setup, and prevents a delayed request from creating a series.
 Saving settings does not rename documents. You can explicitly opt in to
 automatic title updates when newly confirmed members join a series. OWL only
 updates titles with complete, unambiguous evidence and Paperless writes enabled;
