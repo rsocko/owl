@@ -69,7 +69,6 @@ it('shows one distinct series decision across tabs, even for multiple candidate 
   render(<DocumentWorkspaceDocumentView document={{ id: 1, title: 'Bill' }} activeTab="actions"
     tabs={tabs} onTabChange={changeTab} showCounts countActions={[]} />);
   expect(await screen.findByRole('tab', { name: 'Related, 2 linked documents, 1 series decision to review' })).toBeInTheDocument();
-  fireEvent.click(screen.getByText('1 series decision to review'));
   fireEvent.click(screen.getByRole('button', { name: 'Review series suggestion' }));
   expect(changeTab).toHaveBeenCalledWith('related');
 });

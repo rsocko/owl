@@ -2511,15 +2511,22 @@
 }
 
 .document-workspace-review-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
   padding: .5rem 1rem;
   background: var(--warning-bg);
   color: var(--text);
   font-size: .875rem;
 }
 
-.document-workspace-review-summary summary {
-  cursor: pointer;
-  font-weight: 600;
+.document-workspace-review-details {
+  flex-basis: 100%;
+}
+
+.document-workspace-review-details:empty {
+  display: none;
 }
 
 .document-workspace-review-summary p {

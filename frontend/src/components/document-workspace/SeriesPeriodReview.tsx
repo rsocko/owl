@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { endpoints } from '../../lib/api';
 import { documentDatePeriod } from '../../lib/documentDatePeriod';
-import { formatDate, humanize, type CadenceFrequency, type CoveragePeriodReview, type RecognitionConflict, type RecognitionReview, type SeriesDocumentAssignment, type SourceDocument } from '../../lib/documentSources';
+import { formatDate, humanize, type CadenceFrequency, type CoveragePeriodReview, type DocumentSeries, type RecognitionConflict, type RecognitionReview, type SeriesDocumentAssignment, type SourceDocument } from '../../lib/documentSources';
 import { type IntakeCore, type IntakeMetadataPatch, type IntakeSavePayload } from './documentDetailsModel';
 import { TagList } from '../tags/TagPill';
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
@@ -88,7 +88,7 @@ function maskedAccount(core?: IntakeCore): string | null {
   return match ? `ending ${match[1]}` : null;
 }
 
-export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, dateSuggestionFrequency = null, dateSuggestionCadence, priorMonthOnFirst = false, annualStartMonth, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare }: {
+export default function SeriesPeriodReview({ documentId, documentDate, sourceDocument, relatedDocuments, onPreview, seriesId, isMember = true, initialPeriodId, initialPeriodKey, showDateSuggestion = true, dateSuggestionFrequency = null, dateSuggestionCadence, priorMonthOnFirst = false, annualStartMonth, suggestedPeriodKey, suggestionSource, preselectSuggestion = false, dismissedPeriods, onConfirmed, onDismissed, onCheckDuplicates, onCompare, onConfirmMembership, onMembershipFinished, onMembershipBusy, membershipBusy = false }: {
   documentId: number;
   documentDate?: string | null;
   sourceDocument?: SourceDocument;
@@ -111,6 +111,10 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   onDismissed?: () => void;
   onCheckDuplicates?: () => void;
   onCompare: (otherId: number, periodKey: string) => void;
+  onConfirmMembership?: () => Promise<DocumentSeries>;
+  onMembershipFinished?: (series: DocumentSeries, period: { id: string; key: string }, error?: string) => void;
+  onMembershipBusy?: (busy: boolean) => void;
+  membershipBusy?: boolean;
 }) {
   const [periods, setPeriods] = useState<CoveragePeriodReview[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
@@ -322,19 +326,35 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   }, [documentId, selectedId, selected?.period_document_ids, coreRevision]);
 
   const confirm = async () => {
-    if (!selected || loading || metadataBusy || !assignment || primaryId === null || !currentReviews
+    if (!selected || saving || membershipBusy || loading || metadataBusy || (!assignment && (isMember || !onConfirmMembership)) || primaryId === null || !currentReviews
       || (moving && !moveAcknowledged) || reviewIds.some((id) =>
       !currentReviews[id] || (currentReviews[id].conflicts.length > 0 && !overrides[id])
     )) return;
     setSaving(true);
+    if (!isMember) onMembershipBusy?.(true);
     setError('');
     setMessage('');
+    let addedSeries: DocumentSeries | undefined;
     try {
+      if (!isMember && onConfirmMembership) {
+        addedSeries = await onConfirmMembership();
+        if (!mounted.current) return;
+        const assignments = await endpoints.documentSources.seriesAssignments(seriesId);
+        if (!mounted.current) return;
+        const added = assignments.find((item) => item.document_id === documentId && item.is_member);
+        if (!added || added.legacy_period || added.confirmed.length || added.candidates.length || added.pending.length) {
+          throw new Error('Membership or period assignments changed. Review the current assignments before retrying.');
+        }
+      }
       const acknowledged = Object.fromEntries(reviewIds.map((id) => [id, currentReviews[id].conflicts]));
       const args = [selected.id, documentId, primaryId, existingPrimary, selected.period_document_ids, currentReviews, acknowledged] as const;
       const updated = moving && assignedKey
         ? await endpoints.coverage.confirmPeriod(...args, assignedKey)
         : await endpoints.coverage.confirmPeriod(...args);
+      if (addedSeries) {
+        onMembershipFinished?.(addedSeries, { id: selected.id, key: selected.period_key });
+        return;
+      }
       if (mounted.current) {
         setPeriods((current) => current?.map((period) => period.id === updated.id
           ? { ...updated, period_document_ids: [...new Set([...period.period_document_ids, documentId])].sort((a, b) => a - b) }
@@ -351,10 +371,16 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         onConfirmed?.();
       }
     } catch (reason) {
+      if (addedSeries) {
+        onMembershipFinished?.(addedSeries, { id: selected.id, key: selected.period_key },
+          reason instanceof Error ? reason.message : 'The period match could not be saved.');
+        return;
+      }
       if (mounted.current) {
-        setError(`Period match was not saved. ${reason instanceof Error ? reason.message : ''}`.trim());
+        setError(`${isMember ? 'Period match could not be confirmed.' : 'Membership could not be confirmed; refresh before retrying.'} ${reason instanceof Error ? reason.message : ''}`.trim());
       }
     } finally {
+      if (!isMember) onMembershipBusy?.(false);
       if (mounted.current) setSaving(false);
     }
   };
@@ -480,7 +506,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           {accountDisplay ? `Account ${accountDisplay}${accountSource}` : sourceDocument || sourceCore ? 'Account unresolved' : 'Account unavailable'}
         </span>
       </div>
-    </div> : <p>Confirm series membership before assigning a coverage period.</p>}
+    </div> : <p>{onConfirmMembership ? 'Optionally choose a period to confirm with membership.' : 'Confirm series membership before assigning a coverage period.'}</p>}
     {error && !showActions ? <p role="alert">{error}</p> : null}
     {dismissalError ? <p role="alert">Could not load period assignments and suggestion decisions: {dismissalError} <Button size="sm" onClick={() => setDismissalRevision((value) => value + 1)}>Retry</Button></p> : null}
     {message ? <p role="status">{message}</p> : null}
@@ -489,7 +515,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     {!date ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
     {periods?.length ? <>
-      {isMember ? <p className="period-next-step" aria-live="polite"><strong>Next:</strong>{' '}
+      {isMember || onConfirmMembership ? <p className="period-next-step" aria-live="polite"><strong>Next:</strong>{' '}
         {!selected ? 'Choose a period below.'
           : otherDocuments.length > 0 && primaryId === null ? 'Choose the primary document below.'
             : reviewLoading ? 'Loading checks before confirmation.'
@@ -514,7 +540,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         <strong>{!comparison ? 'Expected window unavailable' : comparison.state === 'within' ? 'Within expected window' : comparison.state === 'far' ? 'Far outside expected window' : 'Outside expected window'}</strong>
         {comparison ? <> · {formatDate(comparison.start)} – {formatDate(comparison.end)}</> : null}
       </p> : null}
-      <fieldset className="intake-period-timeline" disabled={saving || loading || metadataBusy}>
+      <fieldset className="intake-period-timeline" disabled={saving || membershipBusy || loading || metadataBusy}>
         <legend>Choose a coverage period · {periods[0].series_name}</legend>
         <div className={`intake-period-list columns-${windowSize}`}>
           {visiblePeriods.map((period) => {
@@ -526,7 +552,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
               {annualStartMonth && displayRange(period.period_key) ? <small>{displayRange(period.period_key)}</small> : null}
               <small className="intake-period-status">{status}</small></span>;
             return <div className="intake-period-cell" key={period.id}>
-              {isMember ? <label className={`intake-period-option ${period.state}`}>
+              {isMember || onConfirmMembership ? <label className={`intake-period-option ${period.state}`}>
                 <input type="radio" name={`period-${seriesId}-${documentId}`} checked={selectedId === period.id}
                   aria-describedby={suggestedPeriod?.id === period.id ? hintId : undefined} onChange={() => {
                     attemptedRecovery.current = false;
@@ -624,8 +650,8 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           : ` The confirmed document for ${assignedKey} will remain.`}
       </label> : null}
       {showActions ? <div className="period-review-actions">
-        {selected && currentReviews ? <Button variant="primary" disabled={saving || loading || metadataBusy || !assignment || (moving && !moveAcknowledged) || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
-          {saving ? 'Confirming…' : 'Confirm period match'}
+        {selected && currentReviews ? <Button variant="primary" disabled={saving || membershipBusy || loading || metadataBusy || (isMember && !assignment) || (moving && !moveAcknowledged) || reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])} onClick={() => void confirm()}>
+          {saving ? 'Confirming…' : isMember ? 'Confirm period match' : 'Confirm membership and period'}
         </Button> : null}
         {isMember && suggestedPeriod ? <Button disabled={saving || loading || metadataBusy} onClick={() => void dismissSuggestion()}>
           {saving ? 'Saving…' : `Dismiss ${periodName(suggestedPeriod.period_key)} suggestion`}

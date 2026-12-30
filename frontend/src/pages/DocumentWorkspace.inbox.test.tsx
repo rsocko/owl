@@ -49,6 +49,8 @@ const {
   confirmSeriesSuggestionMock,
   recentSeriesDocumentsMock,
   seriesPeriodsMock,
+  periodRecognitionMock,
+  confirmPeriodMock,
   addSeriesMembersMock,
   dismissRelationshipMock,
   restoreRelationshipMock,
@@ -81,6 +83,8 @@ const {
   confirmSeriesSuggestionMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   seriesPeriodsMock: vi.fn().mockResolvedValue([]),
+  periodRecognitionMock: vi.fn().mockResolvedValue({ conflicts: [], unverified: [] }),
+  confirmPeriodMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
   restoreRelationshipMock: vi.fn(),
@@ -104,7 +108,7 @@ vi.mock('../lib/api', () => ({
       detail_default: [], detail_default_configured: false, detail_document_types: [],
     }) },
     documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, dismissSeriesSuggestion: vi.fn(), seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
-    coverage: { seriesPeriods: seriesPeriodsMock },
+    coverage: { seriesPeriods: seriesPeriodsMock, recognitionWithDocumentDate: periodRecognitionMock, confirmPeriod: confirmPeriodMock },
     intake: {
       documents: documentsMock,
       documentCore: documentCoreMock,
@@ -289,6 +293,8 @@ describe('DocumentWorkspace inbox mode', () => {
     seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([]);
     seriesPeriodsMock.mockResolvedValue([]);
+    periodRecognitionMock.mockResolvedValue({ conflicts: [], unverified: [] });
+    confirmPeriodMock.mockReset();
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
     saveDocumentMock.mockResolvedValue({ filed: false });
@@ -1072,8 +1078,10 @@ describe('DocumentWorkspace inbox mode', () => {
 
     const suggestion = (await screen.findByText(/Possible series:/)).closest('.intake-series-suggestion') as HTMLElement;
     expect(suggestion).toHaveTextContent('Monthly utility');
-    expect(await within(suggestion).findByText('Date suggestion')).toBeInTheDocument();
     expect(within(suggestion).queryByRole('radio')).not.toBeInTheDocument();
+    fireEvent.click(within(suggestion).getByText('Choose a period with membership'));
+    expect(await within(suggestion).findByText('Date suggestion')).toBeInTheDocument();
+    expect(within(suggestion).getByRole('radio', { name: /2026-10/ })).not.toBeChecked();
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).getByRole('button', { name: /September utility statement/ })).toBeInTheDocument();
     expect(screen.getByLabelText('Relationship type for September utility statement')).toBeInTheDocument();
@@ -1187,6 +1195,36 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(confirmSeriesSuggestionMock).toHaveBeenCalledWith(1, 's1', 'f'));
     expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
     expect(createRelationshipMock).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])('confirms membership and period and preserves retry when period fails: %s', async (failPeriod) => {
+    const series = { id: 's1', name: 'Monthly utility', document_ids: [7] };
+    const period = { id: 'oct', period_key: '2026-10', series_id: 's1', series_name: series.name,
+      due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 's1', fingerprint: 'f', reasons: ['Same type'],
+      evidence_document: { id: 7, title: 'Prior bill', created: '2026-09-14' } }], limited: false });
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    seriesPeriodsMock.mockResolvedValue([period]);
+    if (failPeriod) confirmPeriodMock.mockRejectedValueOnce(new Error('Period changed.'));
+    else confirmPeriodMock.mockResolvedValueOnce(period);
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByText('Choose a period with membership'));
+    fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm membership and period' }));
+    await waitFor(() => expect(confirmPeriodMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
+    expect(confirmSeriesSuggestionMock).toHaveBeenCalledTimes(1);
+    if (failPeriod) {
+      expect(await screen.findByText(/Membership saved, but the period confirmation could not be verified/)).toHaveTextContent('Period changed.');
+      expect(await screen.findByRole('radio', { name: /2026-10/ })).toBeChecked();
+      confirmPeriodMock.mockResolvedValueOnce(period);
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
+      await waitFor(() => expect(confirmPeriodMock).toHaveBeenCalledTimes(2));
+      expect(confirmSeriesSuggestionMock).toHaveBeenCalledTimes(1);
+    } else {
+      expect(await screen.findByText(/confirmed period 2026-10/)).toBeInTheDocument();
+    }
   });
 
   it('surfaces and retries recent series history failures', async () => {
