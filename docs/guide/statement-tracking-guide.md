@@ -121,6 +121,13 @@ and the range does not imply continuous coverage. An incomplete range means
 some members or their dates were unavailable. Coverage indicators reflect the
 past 12 months; schedule start and end dates are not the stored date range.
 
+In series settings, Monitoring suggests the earliest and latest available
+member document dates for the schedule bounds. Select a suggestion and save to
+use it; document dates are not confirmed boundaries, and the latest document
+does not mean the series has ended. A start or end date filters occurrences by
+when their expected window starts. For a biweekly schedule, the first expected
+payday also anchors its two-week cycle.
+
 The Series list summarizes distinct obligations linked to its member documents.
 Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish

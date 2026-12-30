@@ -12,6 +12,7 @@ import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
+import { memberDocumentDates } from '../lib/seriesDocumentDates';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 import TagSelect from '../components/tags/TagSelect';
@@ -638,6 +639,9 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     setErrors((current) => Object.fromEntries(Object.entries(current).filter(([section]) => !affected.includes(section as ScheduleSection))));
   };
   const cadence = draft.cadence;
+  const memberDates = documentHistoryLoading || documentHistoryUnavailable ? [] : memberDocumentDates(series.document_ids, documents);
+  const earliestDate = memberDates[0];
+  const latestDate = memberDates.at(-1);
   const timingSuggestion = cadence
     ? suggestSeriesTiming(documents.filter((document) => series.document_ids.includes(document.id)), cadence.frequency)
     : null;
@@ -806,8 +810,14 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             {cadence.frequency === 'semi_monthly' ? cadence.expected_days?.map((day, index) => <label key={index}>Expected payday {index + 1}<input type="number" min="1" max="31" value={day} onChange={(event) => update({
               cadence: { ...cadence, expected_days: cadence.expected_days?.map((current, dayIndex) => dayIndex === index ? event.target.valueAsNumber : current) as [number, number] },
             })} /></label>) : null}
-            <label>{cadence.frequency === 'biweekly' ? 'First expected payday' : 'Series start date'}<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
+            <div className="series-settings-date-field">
+              <label>{cadence.frequency === 'biweekly' ? 'First expected payday' : 'Series start date'}<input type="date" max={cadence.end_date ?? undefined} value={cadence.start_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, start_date: event.target.value || null } })} /></label>
+              {earliestDate ? <div className="series-settings-date-suggestion">Suggested: <button type="button" onClick={() => update({ cadence: { ...cadence, start_date: earliestDate } })}>Earliest document · {earliestDate}</button></div> : null}
+            </div>
+            <div className="series-settings-date-field">
               <label>Series end date<input type="date" min={cadence.start_date ?? undefined} value={cadence.end_date ?? ''} onChange={(event) => update({ cadence: { ...cadence, end_date: event.target.value || null } })} /></label>
+              {latestDate ? <div className="series-settings-date-suggestion">Suggested: <button type="button" onClick={() => update({ cadence: { ...cadence, end_date: latestDate } })}>Latest document · {latestDate}</button></div> : null}
+            </div>
               {showAnchor ? <label>One expected month<select value={cadence.anchor?.month ?? ''} onChange={(event) => update({
                 cadence: { ...cadence, anchor: event.target.value ? { version: 1, month: Number(event.target.value) } : null },
               })}>
@@ -829,6 +839,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
               <label>Tax year offset<input type="number" min="-10" max="10" required value={calendar.tax_year_offset ?? ''} onChange={(event) => updateCalendar({ tax_year_offset: event.target.valueAsNumber })} /></label>
             ) : null}
           </div>
+          {cadence && earliestDate ? <p>These are document dates, not confirmed series boundaries. The latest document does not necessarily mean the series has ended.{memberDates.length < series.document_ids.length ? ' Some member dates are unavailable; suggestions use available dates only.' : ''}{cadence.frequency === 'biweekly' ? ' The first expected payday also anchors the two-week schedule.' : ''}</p> : null}
           {timingMateriallyChanged && timingSuggestion && cadence ? <SeriesTimingSuggestion
             key={`${cadence.frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
             suggestion={timingSuggestion}
