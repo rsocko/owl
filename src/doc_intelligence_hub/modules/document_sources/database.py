@@ -154,6 +154,12 @@ CREATE TABLE IF NOT EXISTS guided_series_setup_tombstones (
     PRIMARY KEY (deployment_id, request_id)
 );
 
+CREATE TABLE IF NOT EXISTS guided_series_setup_cancellations (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
+
 CREATE TABLE IF NOT EXISTS covered_date_series_queue (
     deployment_id TEXT NOT NULL,
     document_id INTEGER NOT NULL,
@@ -4241,6 +4247,16 @@ class SourceDatabase:
         if (
             self.connect()
             .execute(
+                """SELECT 1 FROM guided_series_setup_cancellations
+               WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        ):
+            raise ValueError("This setup request was canceled. Start a new setup.")
+        if (
+            self.connect()
+            .execute(
                 """SELECT 1 FROM guided_series_setup_tombstones
                WHERE deployment_id = ? AND request_id = ?""",
                 (self.deployment_id, request_id),
@@ -4250,6 +4266,30 @@ class SourceDatabase:
             raise ValueError(
                 "This setup request belongs to a deleted series. "
                 "Start a new setup to create a new series."
+            )
+
+    def cancel_guided_setup(self, request_id: str) -> None:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                """SELECT 1 FROM guided_series_setup_requests
+                   WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            ).fetchone():
+                raise ValueError("This setup was already saved. Check its result instead.")
+            if self._guided_setup_rejection(request_id):
+                raise ValueError("This setup was rejected. Check its result instead.")
+            if conn.execute(
+                """SELECT 1 FROM guided_series_setup_tombstones
+                   WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            ).fetchone():
+                raise ValueError("This setup belongs to a deleted series.")
+            conn.execute(
+                """INSERT OR IGNORE INTO guided_series_setup_cancellations
+                   (deployment_id, request_id) VALUES (?, ?)""",
+                (self.deployment_id, request_id),
             )
 
     def create_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult:

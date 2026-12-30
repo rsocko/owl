@@ -984,6 +984,43 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     assert empty.json()["series"]["document_ids"] == []
 
 
+def test_cancel_guided_setup_blocks_late_writes_and_preserves_saved_results(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "cancel-me",
+        "series": {"source_correspondent_id": 42, "name": "Invoices", "kind": "invoice"},
+    }
+
+    invalid = {
+        **body,
+        "schedule": {
+            "expectation_mode": "irregular",
+            "title_convention": {
+                "template": "{invoice_number}",
+                "date_basis": "period",
+                "example": "INV-1",
+            },
+            "evidence": {"source": "user"},
+        },
+    }
+    assert client.post("/api/series/setup", json=invalid).status_code == 422
+    assert client.post("/api/series/setup-requests/cancel-me/check", json=invalid).status_code == 422
+    cancel_url = "/api/series/setup-requests/cancel-me/cancel"
+    assert client.post(cancel_url).status_code == 204
+    assert client.post(cancel_url).status_code == 204
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    assert client.get("/api/series?correspondent_id=42").json() == []
+
+    created = client.post("/api/series/setup", json={**body, "request_id": "saved"})
+    assert created.status_code == 201, created.text
+    assert client.post("/api/series/setup-requests/saved/cancel").status_code == 409
+    assert client.get("/api/series/setup-requests/saved").json() == created.json()
+
+
 def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_paperless, tmp_path):
     database_path = _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]

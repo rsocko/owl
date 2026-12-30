@@ -6,7 +6,7 @@ import GuidedSeriesSetup from './GuidedSeriesSetup';
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(), series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), createAcquisitionSource: vi.fn(), setupSeries: vi.fn(), getSeriesSetup: vi.fn(), checkSeriesSetup: vi.fn(),
-  externalSignals: vi.fn(), expectations: vi.fn(),
+  externalSignals: vi.fn(), expectations: vi.fn(), cancelSeriesSetup: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({
   ApiError: class ApiError extends Error {
@@ -44,6 +44,7 @@ beforeEach(() => {
   ]);
   mocks.acquisitionSources.mockResolvedValue([]);
   mocks.expectations.mockResolvedValue([]);
+  mocks.cancelSeriesSetup.mockResolvedValue(undefined);
   mocks.setupSeries.mockResolvedValue({ series: { id: 'new-series' } });
 });
 
@@ -100,6 +101,40 @@ describe('Guided series setup', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
     expect(screen.getByRole('checkbox', { name: /I reviewed the selected documents/ })).toBeChecked();
     expect(sessionStorage.getItem('guided-series-request:41')).toBeNull();
+  });
+
+  it('cancels a stranded invalid request and restores the draft for editing', async () => {
+    const body = {
+      request_id: 'invalid-title', series: { source_correspondent_id: 41, name: 'Invoices', kind: 'invoice', document_ids: [] },
+      schedule: { expectation_mode: 'recurring', title_convention: { template: '{invoice_number}' } },
+    };
+    sessionStorage.setItem('guided-series-request:41', JSON.stringify({ requestId: 'invalid-title', body }));
+    mocks.checkSeriesSetup.mockRejectedValueOnce(new ApiError('Invalid request payload.', 422, { error: { code: 'validation_error' } }));
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved result' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid request payload');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel request and edit' }));
+    expect(await screen.findByLabelText('Paperless title convention')).toHaveValue('{invoice_number}');
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
+    expect(mocks.cancelSeriesSetup).toHaveBeenCalledWith('invalid-title');
+    expect(sessionStorage.getItem('guided-series-request:41')).toBeNull();
+    const options = screen.getByText('More options: filing and retrieval').closest('details');
+    await waitFor(() => expect(options).toHaveAttribute('open'));
+    await new Promise((resolve) => setTimeout(resolve));
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{period} - {series}' } });
+    expect(options).toHaveAttribute('open');
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeEnabled();
+  });
+
+  it('keeps recovery open if the pending request was already saved', async () => {
+    const body = { request_id: 'saved', series: { source_correspondent_id: 41, name: 'Invoices', kind: 'invoice', document_ids: [] } };
+    sessionStorage.setItem('guided-series-request:41', JSON.stringify({ requestId: 'saved', body }));
+    mocks.cancelSeriesSetup.mockRejectedValueOnce(new ApiError('This setup was already saved.', 409));
+    renderSetup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel request and edit' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('already saved');
+    expect(sessionStorage.getItem('guided-series-request:41')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Check saved result' })).toBeInTheDocument();
   });
 
   it.each([
@@ -281,6 +316,15 @@ describe('Guided series setup', () => {
     const template = screen.getByLabelText('Paperless title convention');
     expect(template).toHaveValue('{period} - {series}');
     expect(screen.getByText('Example title: 2026-01 - Checking')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Available placeholders'));
+    for (const field of ['period', 'series', 'correspondent', 'kind', 'document_type', 'document_date', 'subject']) {
+      expect(screen.getByText(`{${field}}`)).toBeVisible();
+    }
+    expect(screen.getByText(/Invoice number is not supported/)).toBeVisible();
+    expect(screen.getByText(/Tag-derived placeholders can be configured later/)).toBeVisible();
+    fireEvent.change(template, { target: { value: '{invoice_number}' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Unsupported placeholder: {invoice_number}');
+    expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
     fireEvent.change(template, { target: { value: '{correspondent}: {series} ({document_date})' } });
     expect(screen.getByText('Example title: Harbor Bank: Checking (2026-01-31)')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
