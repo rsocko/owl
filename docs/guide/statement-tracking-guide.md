@@ -162,9 +162,11 @@ subscription, choose **A year starting in the expected month** instead. A
 July 2026 invoice is then suggested for the period July 2026–June 2027, labeled
 2026. These month-level ranges are not exact subscription renewal dates. The
 expected document date and missing alert remain separate from the covered dates.
-Existing annual schedules retain their previous behavior. Changing the timing
-or a subscription's expected month is blocked while existing period assignments
-or dismissed suggestions could be reinterpreted.
+Existing annual schedules retain their previous behavior. When changing the timing
+or a subscription's expected month, review the counts and confirm clearing existing
+period assignments and dismissed suggestions. Documents remain in the series and
+need to be assigned again. Resolve any skipped periods, grace extensions, pending
+recognition or standalone attachments first.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
 
