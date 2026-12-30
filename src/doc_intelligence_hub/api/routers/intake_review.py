@@ -150,9 +150,13 @@ class SuggestionDismissalChange(BaseModel):
 def _dismissed_suggestion_keys(document_id: int) -> list[str]:
     init_db()
     with get_session() as db:
-        return list(db.scalars(select(IntakeSuggestionDismissal.suggestion_key).where(
-            IntakeSuggestionDismissal.document_id == document_id
-        )))
+        return list(
+            db.scalars(
+                select(IntakeSuggestionDismissal.suggestion_key).where(
+                    IntakeSuggestionDismissal.document_id == document_id
+                )
+            )
+        )
 
 
 _TAXONOMY_METHODS = {
@@ -3464,23 +3468,36 @@ async def change_suggestion_dismissals(
         with get_session() as db:
             added: list[str] = []
             if body.clear:
-                db.execute(delete(IntakeSuggestionDismissal).where(
-                    IntakeSuggestionDismissal.document_id == document_id
-                ))
+                db.execute(
+                    delete(IntakeSuggestionDismissal).where(
+                        IntakeSuggestionDismissal.document_id == document_id
+                    )
+                )
             if body.remove:
-                db.execute(delete(IntakeSuggestionDismissal).where(
-                    IntakeSuggestionDismissal.document_id == document_id,
-                    IntakeSuggestionDismissal.suggestion_key.in_(body.remove),
-                ))
+                db.execute(
+                    delete(IntakeSuggestionDismissal).where(
+                        IntakeSuggestionDismissal.document_id == document_id,
+                        IntakeSuggestionDismissal.suggestion_key.in_(body.remove),
+                    )
+                )
             for key in body.add:
-                result = db.execute(sqlite_insert(IntakeSuggestionDismissal).values(
-                    document_id=document_id, suggestion_key=key,
-                ).on_conflict_do_nothing())
+                result = db.execute(
+                    sqlite_insert(IntakeSuggestionDismissal)
+                    .values(
+                        document_id=document_id,
+                        suggestion_key=key,
+                    )
+                    .on_conflict_do_nothing()
+                )
                 if result.rowcount:
                     added.append(key)
-            keys = list(db.scalars(select(IntakeSuggestionDismissal.suggestion_key).where(
-                IntakeSuggestionDismissal.document_id == document_id
-            )))
+            keys = list(
+                db.scalars(
+                    select(IntakeSuggestionDismissal.suggestion_key).where(
+                        IntakeSuggestionDismissal.document_id == document_id
+                    )
+                )
+            )
             db.commit()
         return {"dismissed_suggestions": keys, "added_suggestions": added}
     finally:

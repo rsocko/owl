@@ -54,7 +54,9 @@ def _document(**overrides):
     }
 
 
-def test_suggestion_dismissals_persist_per_document_and_do_not_change_metadata(client, mock_paperless):
+def test_suggestion_dismissals_persist_per_document_and_do_not_change_metadata(
+    client, mock_paperless
+):
     mock_paperless.get_document.return_value = _document()
     url = "/api/intake/documents/42/suggestion-dismissals"
     first = '["title","Suggested title"]'
@@ -64,7 +66,9 @@ def test_suggestion_dismissals_persist_per_document_and_do_not_change_metadata(c
     assert set(response.json()["dismissed_suggestions"]) == {first, second}
     assert set(response.json()["added_suggestions"]) == {first, second}
     assert client.post(url, json={"add": [first]}).json()["added_suggestions"] == []
-    assert set(client.get("/api/intake/documents/42/suggestions").json()["dismissed_suggestions"]) == {first, second}
+    assert set(
+        client.get("/api/intake/documents/42/suggestions").json()["dismissed_suggestions"]
+    ) == {first, second}
     assert client.get("/api/intake/documents/43/suggestions").json()["dismissed_suggestions"] == []
     assert client.post(url, json={"remove": [first]}).json()["dismissed_suggestions"] == [second]
     assert client.post(url, json={"clear": True}).json()["dismissed_suggestions"] == []
