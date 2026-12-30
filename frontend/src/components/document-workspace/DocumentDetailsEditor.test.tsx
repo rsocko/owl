@@ -588,16 +588,25 @@ describe('check extraction in Details', () => {
       vi.mocked(endpoints.intake.documentCore).mockResolvedValue({
         ...core, taxonomies: { ...core.taxonomies, tags: [
           { id: 2, name: 'Medical' }, { id: 3, name: 'Inbox' },
+          { id: 4, name: 'Insurance' }, { id: 5, name: 'Claims' },
         ] },
       });
       vi.mocked(endpoints.intake.correspondentCommonTags).mockResolvedValue({
-        tags: [{ id: 2, same_type_count: 2, count: 3 }, { id: 3, same_type_count: 2, count: 3 }],
+        tags: [
+          { id: 2, same_type_count: 2, count: 30 }, { id: 3, same_type_count: 10, count: 10 },
+          { id: 4, same_type_count: 5, count: 6 }, { id: 5, same_type_count: 0, count: 3 },
+        ],
       });
       await openAndExtract();
       fireEvent.click(within(screen.getByLabelText('Suggestions for correspondent')).getByRole('button', { name: 'Example Clinic' }));
-      const tag = await screen.findByRole('button', { name: 'Medical' });
-      expect(screen.getByText('Used on 2 documents of this type:')).toBeVisible();
-      expect(screen.queryByRole('button', { name: 'Inbox' })).not.toBeInTheDocument();
+      const tag = await screen.findByRole('button', { name: 'Medical (2)' });
+      const commonTags = screen.getByLabelText('Common tag suggestions');
+      expect(within(commonTags).getAllByRole('button').map((button) => button.textContent))
+        .toEqual(['Insurance (5)', 'Claims (3)', 'Medical (2)']);
+      expect(tag).toHaveAttribute('title', 'Used on 2 documents of this type');
+      expect(within(commonTags).getByRole('button', { name: 'Claims (3)' }))
+        .toHaveAttribute('title', 'Used on 3 documents for this correspondent');
+      expect(screen.queryByRole('button', { name: /Inbox/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Edit Tags: Not set' })).toBeVisible();
       fireEvent.click(tag);
       expect(screen.getByRole('button', { name: 'Edit Tags: Medical' })).toBeVisible();
@@ -636,10 +645,10 @@ describe('check extraction in Details', () => {
     await waitFor(() => expect(endpoints.intake.correspondentCommonTags).toHaveBeenCalledTimes(1));
     fireEvent.change(screen.getByRole('combobox', { name: 'Correspondent' }), { target: { value: 'Other Clinic' } });
     fireEvent.click(screen.getByRole('option', { name: 'Other Clinic' }));
-    expect(await screen.findByRole('button', { name: 'New tag' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'New tag (1)' })).toBeVisible();
     await act(async () => { resolveOld({ tags: [{ id: 2, same_type_count: 1, count: 1 }] }); });
-    expect(screen.queryByRole('button', { name: 'Old tag' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New tag' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Old tag (1)' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New tag (1)' })).toBeVisible();
   });
 
   it('requires confirmation and leaves metadata unchanged until suggestions are chosen and saved', async () => {

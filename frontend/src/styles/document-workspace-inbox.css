@@ -1577,6 +1577,14 @@
   font-size: 0.64rem;
 }
 
+.intake-tag-suggestions {
+  width: 100%;
+}
+
+.intake-tag-suggestions button {
+  overflow-wrap: anywhere;
+}
+
 .intake-field-suggestions button {
   border: 0;
   border-bottom: 1px dashed currentColor;
