@@ -350,6 +350,7 @@ export default function ActionsWorkflow() {
   const [actions, setActions] = useState<ActionItem[]>([]);
   const [todoDocuments, setTodoDocuments] = useState<TodoDocument[]>([]);
   const [todoError, setTodoError] = useState('');
+  const [todoLoading, setTodoLoading] = useState(true);
   const [selectedTodoId, setSelectedTodoId] = useState<number | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -388,6 +389,7 @@ export default function ActionsWorkflow() {
     document?: LiveDocumentCore['document'];
   } | null>(null);
   const metadataRequest = useRef(0);
+  const loadRequest = useRef(0);
   const refreshedActionVersions = useRef<Record<string, number>>({});
   const actionVersion = (actionId: number, version?: number | null) => {
     const refreshed = refreshedActionVersions.current[String(actionId)];
@@ -395,27 +397,41 @@ export default function ActionsWorkflow() {
   };
 
   const loadData = useCallback(async (silent = false) => {
+    const requestId = ++loadRequest.current;
     if (!silent) setLoading(true);
     setError(null);
     setTodoError('');
+    setTodoLoading(true);
+    void endpoints.actionQueue.todoDocuments().then(
+      (result) => {
+        if (requestId !== loadRequest.current) return;
+        setTodoDocuments(result.documents);
+        setTodoLoading(false);
+      },
+      (loadError: unknown) => {
+        if (requestId !== loadRequest.current) return;
+        setTodoDocuments([]);
+        setTodoError(loadError instanceof Error ? loadError.message : 'Could not load TODO documents.');
+        setTodoLoading(false);
+      },
+    );
     try {
-      const [statusResponse, firstPage, todoResult] = await Promise.all([
+      const [statusResponse, firstPage] = await Promise.all([
         endpoints.actionQueue.status() as Promise<QueueStatus>,
         endpoints.actionQueue.actions('limit=200&offset=0&include_resolved_no_action=true') as Promise<ActionListResponse>,
-        endpoints.actionQueue.todoDocuments().then(
-          (result) => ({ documents: result.documents, error: '' }),
-          (loadError: unknown) => ({ documents: [] as TodoDocument[], error: loadError instanceof Error ? loadError.message : 'Could not load TODO documents.' }),
-        ),
       ]);
+      if (requestId !== loadRequest.current) return;
       const loaded = firstPage.actions ?? [];
       const total = firstPage.total ?? loaded.length;
       for (let offset = loaded.length; offset < total; offset += 200) {
         const page = await endpoints.actionQueue.actions(
           `limit=200&offset=${offset}&include_resolved_no_action=true`,
         ) as ActionListResponse;
+        if (requestId !== loadRequest.current) return;
         loaded.push(...(page.actions ?? []));
         if (!(page.actions ?? []).length) break;
       }
+      if (requestId !== loadRequest.current) return;
       const supported = loaded.filter((action) => !['FILE', 'ARCHIVE'].includes((action.action_type || '').toUpperCase()));
       if (initialLinkedActionId.current !== null) {
         const linkedAction = supported.find((action) => action.id === initialLinkedActionId.current && action.document_id != null);
@@ -425,21 +441,22 @@ export default function ActionsWorkflow() {
       }
       setQueueStatus(statusResponse);
       setActions(supported);
-      setTodoDocuments(todoResult.documents);
-      setTodoError(todoResult.error);
       setSelectedActionId((current) => {
         if (current && supported.some((action) => action.id === current)) return current;
         return supported.find((action) => statusMatches(action, 'pending'))?.id ?? supported[0]?.id ?? null;
       });
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Failed to load actions.');
+      if (requestId === loadRequest.current) {
+        setError(loadError instanceof Error ? loadError.message : 'Failed to load actions.');
+      }
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === loadRequest.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadData();
+    return () => { loadRequest.current += 1; };
   }, [loadData]);
 
   useEffect(() => {
@@ -533,9 +550,14 @@ export default function ActionsWorkflow() {
     },
     [actionSort, actions, groupByCorrespondent, matchingActions, paymentPriority, refreshedDocuments, today],
   );
-  const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
-    !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
-   )), [actions, todoDocuments]);
+  const todoWithoutActiveActions = useMemo(() => {
+    const activeDocumentIds = new Set(
+      actions
+        .filter((action) => !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
+        .map((action) => action.document_id),
+    );
+    return todoDocuments.filter((document) => !activeDocumentIds.has(document.id));
+  }, [actions, todoDocuments]);
   const matchingTodoDocuments = useMemo(() => {
     const matching = todoWithoutActiveActions.filter((document) => {
       const refreshed = refreshedDocuments[document.id];
@@ -1089,6 +1111,7 @@ export default function ActionsWorkflow() {
               />
             </div>
             <div className={`document-workspace-queue${groupByCorrespondent ? ' action-queue-grouped' : ''}`}>
+              {showTodos && todoLoading ? <p role="status">Loading TODO documents...</p> : null}
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
               {queueRows.map((row, index) => {
                 const heading = groupByCorrespondent && (index === 0 || queueRows[index - 1].correspondent !== row.correspondent)
@@ -1211,7 +1234,7 @@ export default function ActionsWorkflow() {
                   </Fragment>
                 );
               })}
-              {!queueRows.length ? (
+              {!queueRows.length && !(showTodos && todoLoading) ? (
                 <EmptyState title="No matching documents" desc="Try another status, due-window, type, correspondent, or search filter." />
               ) : null}
             </div>

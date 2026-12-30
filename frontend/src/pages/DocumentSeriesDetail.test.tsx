@@ -219,6 +219,34 @@ describe('DocumentSeriesDetail', () => {
     expect(header).not.toHaveTextContent('1999');
   });
 
+  it('groups unscheduled series members by Paperless document month without implying coverage', async () => {
+    const [checking, savings] = await mocks.series();
+    const now = new Date();
+    const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    mocks.series.mockResolvedValue([
+      { ...checking, schedule: null, document_ids: [1, 2, 3] },
+      savings,
+    ]);
+    mocks.documents.mockResolvedValue([
+      { id: 1, title: 'First document', created: `${month}-05`, tags: [] },
+      { id: 2, title: 'Second document', created: `${month}-20`, tags: [] },
+      { id: 3, title: 'Undated document', created: '', tags: [] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByRole('heading', { name: 'Timeline' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: `${month}: 2 documents, grouped by document date` })).toBeInTheDocument();
+    const groups = screen.getByRole('list', { name: 'Documents grouped by assumed month' });
+    expect(within(groups).getByText('First document')).toBeInTheDocument();
+    expect(within(groups).getByText('Second document')).toBeInTheDocument();
+    expect(within(groups).getByText('Multiple documents share this assumed month. This grouping does not identify duplicates.')).toBeInTheDocument();
+    expect(within(groups).getByText('Undated document')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Coverage periods' })).not.toBeInTheDocument();
+    expect(screen.getByText(/not a coverage match or a missing-document check/)).toBeInTheDocument();
+  });
+
   it('marks incomplete member dates and reports document loading failures', async () => {
     mocks.documents.mockResolvedValueOnce([
       { id: 1, title: 'First', created: '2021-05-01', tags: [] },
@@ -287,7 +315,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Schedule & settings' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save settings response' }));
     await screen.findByRole('heading', { name: 'Saved series name', level: 1 });
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     expect(await screen.findByRole('link', { name: 'Review 2 members' })).toBeInTheDocument();
   });
 
@@ -316,7 +344,7 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Add documents' }));
     expect(screen.getByRole('tab', { name: /Add from/ })).toHaveAttribute('aria-selected', 'true');
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add documents to this series' }));
     expect(screen.getByRole('tab', { name: /Add from/ })).toHaveAttribute('aria-selected', 'true');
     expect(mocks.addSeriesMembers).not.toHaveBeenCalled();
@@ -836,7 +864,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Add from correspondent' }));
     expect(await screen.findByText(/Correspondent documents could not be loaded: Paperless offline/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Retry document details' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     expect(await within(screen.getByRole('list', { name: 'Period details' })).findByText('January checking statement')).toBeInTheDocument();
     expect(screen.queryByText(/Document details could not be loaded/)).not.toBeInTheDocument();
     expect(mocks.documents).toHaveBeenCalledTimes(2);
@@ -1123,7 +1151,7 @@ describe('DocumentSeriesDetail', () => {
     const members = await openSeriesDocuments('review');
     expect(members).toHaveTextContent('Possible 2026-01 period based on the document date; not assigned.');
     expect(within(members).getByRole('button', { name: 'Preview January checking statement' }).querySelector('img')).toHaveAttribute('src', '/thumb/1');
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     rows = screen.getByRole('list', { name: 'Period details' });
     fireEvent.change(screen.getByLabelText('Show periods'), { target: { value: 'review' } });
     expect(within(rows).getByText('Possible match · not assigned · #1')).toBeInTheDocument();
@@ -1675,7 +1703,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Manage selected' }));
     expect(screen.getByRole('button', { name: 'Split selected' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Manage selected' }));
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     const link = screen.getByRole('link', { name: 'Review 0 members' });
     expect(fireEvent.click(link)).toBe(false);
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Series documents' })).toHaveFocus());
@@ -1738,7 +1766,7 @@ describe('DocumentSeriesDetail', () => {
     expect(await screen.findByText('1 matching · 26 total')).toBeInTheDocument();
     expect(screen.getByText('25 selected · 25 on other pages or outside filters')).toBeInTheDocument();
     expect(screen.getByText('Unavailable', { selector: '.coverage-status' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Series documents' }));
     expect(await screen.findByText(/25 selected/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Re-scan selected covered dates' }));
@@ -1754,7 +1782,7 @@ describe('DocumentSeriesDetail', () => {
     const migration = await screen.findByRole('region', { name: 'Migration review' });
     expect(migration.querySelector('details')).not.toHaveAttribute('open');
     expect(within(screen.getByRole('group', { name: 'Document titles' })).getByText('Review paused')).toBeInTheDocument();
-    for (const name of ['Series documents', 'Add from', 'Schedule & settings', 'Coverage']) {
+    for (const name of ['Series documents', 'Add from', 'Schedule & settings', 'Timeline']) {
       fireEvent.click(screen.getByRole('tab', { name: name === 'Add from' ? /Add from/ : name }));
       const status = screen.getByRole('region', { name: 'Series review actions' });
       const tabs = screen.getByRole('tablist', { name: 'Series workspace' });
@@ -1991,7 +2019,7 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     fireEvent.click(await screen.findByRole('tab', { name: 'Series documents' }));
     await waitFor(() => expect(mocks.browseSeriesDocuments).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole('tab', { name: 'Coverage' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mark migration review complete' }));
     await screen.findByText(/membership revision 5/);
     await act(async () => finishOldBrowse({

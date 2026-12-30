@@ -812,6 +812,72 @@ class TestListActions:
         assert "status" in action
         assert "preview_url" in action
 
+    def test_list_batches_siblings_and_history_without_changing_details(self, client, seed_actions):
+        from unittest.mock import patch
+
+        from sqlalchemy import event
+        from sqlalchemy.orm import Session
+
+        from doc_intelligence_hub.modules.action_queue.database import (
+            Action,
+            ActionLifecycleEvent,
+            get_session,
+        )
+
+        db = get_session()
+        db.add_all(
+            [
+                Action(
+                    document_id=1,
+                    document_title="Electric Bill",
+                    action_type="SIGN",
+                    title="Sign",
+                    status="pending",
+                    action_index=2,
+                ),
+                ActionLifecycleEvent(
+                    action_id=1, event_type="created", action_version=1, actor="user"
+                ),
+                ActionLifecycleEvent(
+                    action_id=1, event_type="updated", action_version=2, actor="user"
+                ),
+            ]
+        )
+        db.commit()
+        engine = db.get_bind()
+        db.close()
+        history_queries = []
+
+        def capture_history_queries(_conn, _cursor, statement, _parameters, _context, _many):
+            if "FROM action_lifecycle_events" in statement:
+                history_queries.append(statement)
+
+        event.listen(engine, "before_cursor_execute", capture_history_queries)
+        try:
+            with patch(
+                "doc_intelligence_hub.api.routers.action_queue.get_session",
+                side_effect=lambda: Session(engine),
+            ):
+                response = client.get("/api/queue/actions?status=pending")
+        finally:
+            event.remove(engine, "before_cursor_execute", capture_history_queries)
+
+        assert response.status_code == 200
+        listed = response.json()["actions"]
+        assert len(listed) == 2
+        assert len(history_queries) == 1
+        for action in listed:
+            detail = client.get(f"/api/queue/actions/{action['id']}").json()
+            for key in ("sibling_count", "sibling_action_ids", "action_position", "history"):
+                assert action[key] == detail[key]
+            assert action["sibling_count"] == 2
+        assert [
+            event["event_type"] for event in next(a for a in listed if a["id"] == 1)["history"]
+        ] == [
+            "created",
+            "updated",
+        ]
+
 
 class TestUpdateAction:
     """Tests for PATCH /api/queue/actions/{id}."""
