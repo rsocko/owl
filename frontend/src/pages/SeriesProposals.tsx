@@ -3,7 +3,7 @@ import { Button } from '../components/ui';
 import { humanize, type DocumentKind, type SourceDocument } from '../lib/documentSources';
 import type { SeriesProposal } from './seriesProposalGrouping';
 
-const kinds: DocumentKind[] = ['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'];
+const kinds: DocumentKind[] = ['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'paycheck', 'other'];
 
 export default function SeriesProposals({ documents, groups, onChange, onReview, onBack }: {
   documents: SourceDocument[];

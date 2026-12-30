@@ -42,6 +42,7 @@ DocumentKind = Literal[
     "invoice",
     "bill",
     "receipt",
+    "paycheck",
     "tax_document",
     "renewal",
     "record",

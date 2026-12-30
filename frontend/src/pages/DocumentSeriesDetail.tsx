@@ -12,7 +12,7 @@ import SeriesTitlePreview from '../components/SeriesTitlePreview';
 import SeriesCoveredDateAnalysis from '../components/SeriesCoveredDateAnalysis';
 import type { PeriodEvidence } from '../components/PeriodEvidenceDetails';
 import { SeriesIcon } from '../components/SeriesIcon';
-import type { SeriesSchedule } from '../lib/documentSources';
+import type { CadenceFrequency, SeriesSchedule } from '../lib/documentSources';
 import DocumentBrowser from '../components/DocumentBrowser';
 import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -136,6 +136,9 @@ function periodStatusLabel(period: CoveragePeriodReview, migrationReviewRequired
 }
 
 function periodMonth(periodKey: string) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(periodKey)) {
+    return new Date(`${periodKey}T00:00:00Z`).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  }
   const [year, month] = periodKey.split('-').map(Number);
   return Number.isFinite(year) && Number.isFinite(month)
     ? new Date(year, month - 1, 1).toLocaleDateString(undefined, { month: 'short' })
@@ -145,13 +148,13 @@ function periodMonth(periodKey: string) {
 function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocumentAssignment, series: DocumentSeries, evidence?: PeriodEvidence | null): { month: string; source: 'covered dates' | 'document date' } | null {
   const cadence = series.schedule?.cadence;
   if (series.migration_review_required || series.schedule_review_required || series.schedule?.status !== 'confirmed' || series.schedule.monitoring_mode === 'none'
-      || !cadence || (cadence.frequency !== 'monthly' && !anchoredSuggestionFrequency(series.schedule))
+      || !cadence || !anchoredSuggestionFrequency(series.schedule)
       || assignment.legacy_period || assignment.confirmed.length || assignment.candidates.length || assignment.pending.length) return null;
   const candidate = evidence && evidence.stale === false && evidence.status === 'conclusive' ? evidence.candidates[0] : null;
   const covered = candidate?.start_date && candidate.end_date
     ? suggestCoveredPeriod(series.schedule, candidate.start_date, candidate.end_date) : null;
   const period = covered ?? documentDatePeriod(document.created, cadence.frequency, series.kind === 'statement',
-    cadence.annual_period_timing === 'start' ? cadence.anchor?.month : undefined);
+    cadence.annual_period_timing === 'start' ? cadence.anchor?.month : undefined, cadence);
   return period && !assignment.dismissed_period_suggestions?.includes(period)
     ? { month: period, source: covered ? 'covered dates' : 'document date' } : null;
 }
@@ -522,14 +525,15 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
   correspondentId: number;
   period?: { id: string; key: string };
   suggestion: { month: string; source: 'covered dates' | 'document date' } | null;
-  dateSuggestionFrequency: 'quarterly' | 'annual' | null;
+  dateSuggestionFrequency: CadenceFrequency | null;
+  dateSuggestionCadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null;
   priorMonthOnFirst: boolean;
   annualStartMonth?: number;
   dismissedPeriods: string[];
@@ -560,7 +564,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, cor
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
         showDateSuggestion={Boolean(initialSuggestion)} suggestedPeriodKey={initialSuggestion?.month ?? null} suggestionSource={initialSuggestion?.source}
-        dateSuggestionFrequency={dateSuggestionFrequency} priorMonthOnFirst={priorMonthOnFirst} annualStartMonth={annualStartMonth} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+        dateSuggestionFrequency={dateSuggestionFrequency} dateSuggestionCadence={dateSuggestionCadence} priorMonthOnFirst={priorMonthOnFirst} annualStartMonth={annualStartMonth} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
       {sourceDocument.correspondent_id === undefined || sourceDocument.correspondent_id === correspondentId
         ? <SeriesCoveredDateAnalysis correspondentId={correspondentId}
           selected={[sourceDocument.id]} documents={documents} onEvidence={onEvidence} />
@@ -2093,6 +2097,7 @@ export default function DocumentSeriesDetail() {
       {reviewDocument ? <MemberPeriodDialog key={`${reviewDocument.document.id}:${reviewDocument.period?.id ?? ''}`} document={reviewDocument.document} documents={detailDocuments} seriesId={seriesId}
         correspondentId={series.source_correspondent_id} period={reviewDocument.period}
         dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
+        dateSuggestionCadence={series.schedule?.cadence}
         priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
         annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
         suggestion={dateSuggestions.find((item) => item.document.id === reviewDocument.document.id) ?? null}

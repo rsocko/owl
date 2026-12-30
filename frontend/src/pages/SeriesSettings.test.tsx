@@ -553,6 +553,23 @@ describe('Series settings', () => {
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
   });
 
+  it('switches between annual subscription and twice-monthly timing without mixing their fields', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{
+      ...series,
+      schedule: { ...second, cadence: { ...second.cadence!, anchor: { version: 1, month: 8 }, annual_period_timing: 'start' } },
+    }]);
+    renderPage();
+    const frequency = await screen.findByLabelText('Frequency');
+    fireEvent.change(frequency, { target: { value: 'semi_monthly' } });
+    expect(screen.getByLabelText('Expected payday 1')).toHaveValue(1);
+    expect(screen.getByLabelText('Expected payday 2')).toHaveValue(15);
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at,
+      { cadence: { ...second.cadence, frequency: 'semi_monthly', expected_days: [1, 15] } },
+    ));
+  });
+
   it('does not offer anchor confirmation for a legacy quarter rule', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([
       { ...series, schedule: { ...second, calendar_rule: { rule_type: 'quarter' } }, schedule_review_required: true },
@@ -604,6 +621,31 @@ describe('Series settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
     await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
       cadence: expect.objectContaining({ frequency, anchor: { version: 1, month: Number(anchor) } }),
+    })));
+  });
+
+  it('creates twice-monthly schedules with two pay days', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'semi_monthly' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 1'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Expected payday 2'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency: 'semi_monthly', expected_days: [1, 15] }),
+    })));
+  });
+
+  it('creates biweekly schedules from a selected first payday', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([series]);
+    vi.mocked(endpoints.documentSources.createSeriesSchedule).mockResolvedValue({ ...series, schedule: first });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('Frequency'), { target: { value: 'biweekly' } });
+    fireEvent.change(screen.getByLabelText('First expected payday'), { target: { value: '2026-01-02' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.createSeriesSchedule).toHaveBeenCalledWith('series-1', expect.objectContaining({
+      cadence: expect.objectContaining({ frequency: 'biweekly', start_date: '2026-01-02' }),
     })));
   });
 

@@ -16,6 +16,7 @@ import { accountSuffix, matchingAccountSuffix, relationshipContext, relationship
 import SeriesProposals from './SeriesProposals';
 import { proposeSeries, type SeriesProposal } from './seriesProposalGrouping';
 import {
+  type CadenceFrequency,
   CALENDAR_MONTHS,
   humanize,
   type SeriesAcquisition,
@@ -28,10 +29,11 @@ import {
 import './guided-series-setup.css';
 
 type Mode = 'recurring' | 'one_off' | 'irregular' | 'none';
-type Frequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
+type Frequency = CadenceFrequency;
 type ProposalContext = { groups: SeriesProposal[]; groupId: string; selected: number[]; sourceActivated: boolean };
 type SetupDraft = {
   name: string; kind: DocumentKind; mode: Mode; frequency: Frequency; anchorMonth: string;
+  expectedDays: [string, string]; firstPayday: string;
   annualPeriodTiming?: AnnualPeriodTimingValue;
   periodConvention: 'start_date' | 'end_date' | 'ask_me' | ''; selected: number[]; reviewed: boolean;
   monitor: boolean; day: string; grace: string; dueStart: string; dueEnd: string;
@@ -47,7 +49,7 @@ type LegacySetupBody = {
   series?: { name?: string; kind?: DocumentKind; document_ids?: number[] };
   schedule?: {
     expectation_mode?: Mode; covered_period_convention?: SetupDraft['periodConvention'];
-    cadence?: { frequency?: Frequency; expected_day?: number; anchor?: { month?: number }; annual_period_timing?: AnnualPeriodTimingValue } | null;
+    cadence?: { frequency?: Frequency; expected_day?: number; expected_days?: [number, number]; start_date?: string; anchor?: { month?: number }; annual_period_timing?: AnnualPeriodTimingValue } | null;
     monitoring_mode?: string; grace_period_days?: number; importance?: SetupDraft['importance'];
     calendar_rule?: { due_start?: string; due_end?: string } | null;
     title_convention?: { template?: string } | null;
@@ -90,6 +92,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [mode, setMode] = useState<Mode>('recurring');
   const [frequency, setFrequency] = useState<Frequency>('monthly');
   const [anchorMonth, setAnchorMonth] = useState('');
+  const [expectedDays, setExpectedDays] = useState<[string, string]>(['1', '15']);
+  const [firstPayday, setFirstPayday] = useState('');
   const [annualPeriodTiming, setAnnualPeriodTiming] = useState<AnnualPeriodTimingValue>('after');
   const [periodConvention, setPeriodConvention] = useState<'start_date' | 'end_date' | 'ask_me' | ''>('');
   const [selected, setSelected] = useState<number[]>([]);
@@ -196,13 +200,20 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const schedule = mode === 'none' ? 'No schedule yet'
     : mode === 'irregular' ? 'Irregular, without missing-document alerts'
       : mode === 'one_off' ? `One document${dueEnd ? ` due by ${dueEnd}` : ''}`
-        : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : frequency === 'semi_annual' ? '6 months' : 'year'}`;
+        : frequency === 'semi_monthly' ? 'Twice a month'
+          : frequency === 'biweekly' ? 'Every 2 weeks'
+            : `Every ${frequency === 'monthly' ? 'month' : frequency === 'quarterly' ? 'quarter' : frequency === 'semi_annual' ? '6 months' : 'year'}`;
   const validTiming = mode === 'none' || mode === 'irregular' || (
     Number.isInteger(Number(grace)) && grace.trim() !== '' && Number(grace) >= 0 && Number(grace) <= 90
     && (mode === 'one_off' ? Boolean(dueStart && dueEnd && dueStart <= dueEnd)
-      : day.trim() !== '' && Number.isInteger(Number(day)) && Number(day) >= 1 && Number(day) <= 31)
+      : frequency === 'semi_monthly'
+        ? expectedDays.every((value) => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 31)
+          && Number(expectedDays[0]) !== Number(expectedDays[1])
+        : frequency === 'biweekly'
+          ? /^\d{4}-\d{2}-\d{2}$/.test(firstPayday)
+          : day.trim() !== '' && Number.isInteger(Number(day)) && Number(day) >= 1 && Number(day) <= 31)
   );
-  const validAnchor = mode !== 'recurring' || frequency === 'monthly'
+  const validAnchor = mode !== 'recurring' || !['quarterly', 'semi_annual', 'annual'].includes(frequency)
     || (Number.isInteger(Number(anchorMonth)) && Number(anchorMonth) >= 1 && Number(anchorMonth) <= 12);
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
@@ -240,6 +251,9 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         setMode(schedule?.expectation_mode ?? 'none');
         setFrequency(schedule?.cadence?.frequency ?? 'monthly');
         setAnchorMonth(schedule?.cadence?.anchor?.month?.toString() ?? '');
+        const savedPayDays = schedule?.cadence?.expected_days;
+        setExpectedDays(savedPayDays ? [String(savedPayDays[0]), String(savedPayDays[1])] : ['1', '15']);
+        setFirstPayday(schedule?.cadence?.start_date ?? '');
         setAnnualPeriodTiming(schedule?.cadence?.annual_period_timing ?? 'after');
         setPeriodConvention(schedule?.covered_period_convention ?? '');
         setMonitor(schedule?.monitoring_mode !== 'none' && Boolean(schedule?.monitoring_mode));
@@ -261,7 +275,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       }
     } else {
       setName(draft.name); setKind(draft.kind); setMode(draft.mode); setFrequency(draft.frequency);
-      setAnchorMonth(draft.anchorMonth); setPeriodConvention(draft.periodConvention);
+      setAnchorMonth(draft.anchorMonth); setExpectedDays(draft.expectedDays ?? ['1', '15']); setFirstPayday(draft.firstPayday ?? ''); setPeriodConvention(draft.periodConvention);
       setAnnualPeriodTiming(draft.annualPeriodTiming ?? 'after');
       setSelected(draft.selected); setReviewed(draft.reviewed); setMonitor(draft.monitor);
       setDay(draft.day); setGrace(draft.grace); setDueStart(draft.dueStart); setDueEnd(draft.dueEnd);
@@ -349,9 +363,12 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       covered_period_convention: periodConvention || null,
       status: 'confirmed',
       cadence: mode === 'recurring' ? {
-        frequency, expected_day: Number(day), availability_delay_days: 0, grace_period_days: 0,
+        frequency, availability_delay_days: 0, grace_period_days: 0,
+        ...(frequency === 'semi_monthly' ? { expected_days: expectedDays.map(Number) } : {}),
+        ...(frequency === 'biweekly' ? { start_date: firstPayday } : {}),
+        ...(frequency === 'semi_monthly' || frequency === 'biweekly' ? {} : { expected_day: Number(day) }),
+        ...(['quarterly', 'semi_annual', 'annual'].includes(frequency) ? { anchor: { version: 1, month: Number(anchorMonth) } } : {}),
         ...(frequency === 'annual' ? { annual_period_timing: annualPeriodTiming } : {}),
-        ...(frequency === 'monthly' ? {} : { anchor: { version: 1, month: Number(anchorMonth) } }),
       } : null,
       monitoring_mode: monitoring ? (mode === 'one_off' ? 'deadline' : 'presence') : 'none',
       calendar_rule: mode === 'one_off' ? {
@@ -380,6 +397,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
     };
     const draft: SetupDraft = {
       name, kind, mode, frequency, anchorMonth, annualPeriodTiming, periodConvention, selected, reviewed, monitor,
+      expectedDays, firstPayday,
       day, grace, dueStart, dueEnd, importance, titleTemplate, acquisition, acquisitionId: legacyAcquisitionId, acquisitionNotes,
       enableSource, proposals, activeProposal,
     };
@@ -417,10 +435,15 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             <label>What document do you expect?<input maxLength={200} value={name} onChange={(event) => setName(event.target.value)} aria-describedby="series-name-tip" /></label>
             <p id="series-name-tip" className="guided-series-hint">This becomes the series name. Try “Credit card” or “Checking · 4821”; the correspondent is shown separately. OWL does not search by meaning.</p>
             <div className="guided-series-fields">
-              <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
+              <label>Document kind<select value={kind} onChange={(event) => setKind(event.target.value as DocumentKind)}>{['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'paycheck', 'other'].map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
               <label>What should happen?<select value={mode} onChange={(event) => setMode(event.target.value as Mode)}><option value="recurring">Expect a recurring document</option><option value="one_off">Expect one document by a deadline</option><option value="irregular">Keep an irregular series, without alerts</option><option value="none">Create a series without a schedule</option></select></label>
             </div>
-            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { const next = event.target.value as Frequency; setFrequency(next); setAnchorMonth(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}><option value="monthly">Every month</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
+            {mode === 'recurring' ? <label>How often?<select value={frequency} onChange={(event) => { const next = event.target.value as Frequency; setFrequency(next); setAnchorMonth(next === 'quarterly' ? '3' : next === 'semi_annual' ? '6' : ''); }}><option value="monthly">Every month</option><option value="semi_monthly">Twice a month</option><option value="biweekly">Every 2 weeks</option><option value="quarterly">Every quarter</option><option value="semi_annual">Every 6 months</option><option value="annual">Every year</option></select></label> : null}
+            {mode === 'recurring' && frequency === 'semi_monthly' ? <div className="guided-series-fields">
+              {expectedDays.map((value, index) => <label key={index}>Expected payday {index + 1}<input type="number" min="1" max="31" required value={value} onChange={(event) => setExpectedDays((current) => current.map((day, dayIndex) => dayIndex === index ? event.target.value : day) as [string, string])} /></label>)}
+              <p className="guided-series-hint">Choose two calendar days. Days beyond a month’s last day fall on its final day.</p>
+            </div> : null}
+            {mode === 'recurring' && frequency === 'biweekly' ? <label>First expected payday<input type="date" required value={firstPayday} onChange={(event) => setFirstPayday(event.target.value)} /></label> : null}
             <div className="guided-series-actions"><Button disabled={!name.trim()} onClick={() => { setSelected([]); setReviewed(false); setSelectionError(null); setStep(2); }}>Continue without history</Button><Button variant="primary" disabled={!name.trim()} onClick={() => setStep(1)}>Find possible matches</Button></div>
           </> : null}
           {!pending && step === 1 ? <>
@@ -447,7 +470,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
             {currentProposal ? <p>These settings apply only to this series. Other proposals must be reviewed and confirmed separately.</p> : null}
             {mode !== 'irregular' && mode !== 'none' ? <label className="guided-series-check"><input type="checkbox" checked={monitor} onChange={(event) => setMonitor(event.target.checked)} /> Monitor for a missing document</label> : <p>No missing-document alerts will be created.</p>}
             {mode !== 'none' ? <p className="guided-series-hint">This schedule requires document kind{monitoring ? ' and covered-period' : ''} recognition. OWL cannot currently verify {monitoring ? 'either requirement' : 'document kind'} from authoritative metadata. A proposed period match remains unverified and open for review, not fulfilled or missing, unless you explicitly confirm it was received.</p> : null}
-            {mode === 'recurring' ? <div className="guided-series-fields"><label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label><label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
+            {mode === 'recurring' ? <div className="guided-series-fields">{!['semi_monthly', 'biweekly'].includes(frequency) ? <label>Expected near day of the month<input type="number" min="1" max="31" value={day} onChange={(event) => setDay(event.target.value)} /></label> : null}<label>Extra days before alert<input type="number" min="0" max="90" value={grace} onChange={(event) => setGrace(event.target.value)} /></label></div> : null}
             {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
               key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
               suggestion={timingSuggestion}
@@ -456,7 +479,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
                 setGrace(String(timingSuggestion.graceDays));
               }}
             /> : null}
-            {mode === 'recurring' && frequency !== 'monthly' ? <div>
+            {mode === 'recurring' && ['quarterly', 'semi_annual', 'annual'].includes(frequency) ? <div>
               <label>One expected month<select value={anchorMonth} onChange={(event) => setAnchorMonth(event.target.value)}>
                 <option value="">Choose a month</option>
                 {CALENDAR_MONTHS.map((month, index) => <option key={month} value={index + 1}>{month}</option>)}
