@@ -1382,17 +1382,31 @@ export default function DocumentSeriesDetail() {
     {ocrIndicators.attention.has(id) ? <Link to={`/ocr-quality/documents/${id}`} aria-label={`Review OCR for ${title}`}><ScanText aria-hidden="true" /> OCR</Link> : null}
   </>;
 
+  // Documents owned by another series move one source series at a time, each with its own review.
+  const prepareMoveHere = async (ids: number[]) => {
+    const source = otherSeries.find((item) => item.document_ids.some((id) => ids.includes(id)));
+    if (!source) return;
+    await prepareCorrection({ operation: 'move', document_ids: ids.filter((id) => source.document_ids.includes(id)), target_series_id: seriesId }, source.id);
+  };
+
   const addDocuments = async () => {
     if (!adding.length) return;
+    const owned = new Set(otherSeries.flatMap((item) => item.document_ids));
+    const toMove = adding.filter((id) => owned.has(id));
+    const toAdd = adding.filter((id) => !owned.has(id));
     setBusy(true);
     setError(null);
+    setCorrectionPreview(null);
     try {
-      const updated = await endpoints.documentSources.addSeriesMembers(seriesId, adding);
-      setAdding([]);
-      setOfferTitleReview(true);
-      setToast(`Selected documents added. ${updated?.title_addition?.message ?? 'Titles were not changed.'}`);
-      await load();
-      setPeriodRevision((value) => value + 1);
+      if (toAdd.length) {
+        const updated = await endpoints.documentSources.addSeriesMembers(seriesId, toAdd);
+        setAdding(toMove);
+        setOfferTitleReview(true);
+        setToast(`Selected documents added. ${updated?.title_addition?.message ?? 'Titles were not changed.'}`);
+        await load();
+        setPeriodRevision((value) => value + 1);
+      }
+      await prepareMoveHere(toMove);
     } catch (requestError) {
       setError(message(requestError));
     } finally {
@@ -1500,12 +1514,12 @@ export default function DocumentSeriesDetail() {
     }
   };
 
-  const prepareCorrection = async (correction: Correction) => {
+  const prepareCorrection = async (correction: Correction, sourceId = seriesId) => {
     setBusy(true);
     setError(null);
     setCorrectionPreview(null);
     try {
-      const result = await endpoints.documentSources.previewSeriesCorrection(seriesId, correction) as CorrectionPreview;
+      const result = await endpoints.documentSources.previewSeriesCorrection(sourceId, correction) as CorrectionPreview;
       setCorrectionPreview(result);
       setResolutions({});
     } catch (requestError) {
@@ -1520,7 +1534,8 @@ export default function DocumentSeriesDetail() {
     setBusy(true);
     setError(null);
     try {
-      await endpoints.documentSources.applySeriesCorrection(seriesId, {
+      const movedHere = correctionPreview.source.id !== seriesId;
+      await endpoints.documentSources.applySeriesCorrection(correctionPreview.source.id, {
         correction: correctionPreview.correction,
         preview: correctionPreview,
         resolutions: [...correctionPreview.affected_matches.map((item) => ({
@@ -1534,8 +1549,14 @@ export default function DocumentSeriesDetail() {
       setNewName('');
       setSelected([]);
       setToast('Membership updated. Unaffected period matches and monitoring policies were preserved.');
+      const remaining = adding.filter((id) => !correctionPreview.correction.document_ids.includes(id));
+      if (movedHere) {
+        setAdding(remaining);
+        setOfferTitleReview(true);
+      }
       await load();
       setPeriodRevision((value) => value + 1);
+      if (movedHere) await prepareMoveHere(remaining);
     } catch (requestError) {
       setError(message(requestError));
     } finally {

@@ -278,7 +278,15 @@ export function SeriesDocumentBrowser({
   }, [boundedPage, pageNumber, pageQuery, pagination]);
   const pageRows = pagination ? matchedRows : matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const visibleSelectable = pageRows.filter((row) => !row.owner || mode === 'members').map((row) => row.id);
+  // Moving is only possible between series of the same source and document kind.
+  const canSelect = (row: ContextualRow) => mode === 'members' || !row.owner
+    || (row.owner.source_correspondent_id === series.source_correspondent_id && row.owner.kind === series.kind);
+  const selectedCandidates = mode === 'add' ? candidateRows.filter((row) => selectedSet.has(row.id) && canSelect(row)) : [];
+  const moveCount = selectedCandidates.filter((row) => row.owner).length;
+  const addCount = selectedCandidates.length - moveCount;
+  const addLabel = !moveCount ? `Add ${selectedIds.length || ''} selected`
+    : addCount ? `Add ${addCount} and move ${moveCount} selected` : `Move ${moveCount} selected here`;
+  const visibleSelectable = pageRows.filter(canSelect).map((row) => row.id);
   const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((id) => selectedSet.has(id));
   const matchedIds = new Set(matchedRows.map((row) => row.id));
   const selectedOutsideFilter = selectedIds.filter((id) => !matchedIds.has(id)).length;
@@ -314,8 +322,8 @@ export function SeriesDocumentBrowser({
           ? 'Complete stored membership, including unavailable IDs. Paperless metadata can change while document pages are loading.'
           : `Choose documents from this correspondent to add to ${series.name}. Membership does not assign a period.`}</p>
       </div>
-      {mode === 'add' ? <Button variant="primary" disabled={adding || !selectedIds.some((id) => candidateRows.some((row) => row.id === id && !row.owner))}
-        onClick={onAddSelected}>{adding ? 'Adding selected…' : `Add ${selectedIds.length || ''} selected`}</Button> : null}
+      {mode === 'add' ? <Button variant="primary" disabled={adding || !selectedCandidates.length}
+        onClick={onAddSelected}>{adding ? 'Adding selected…' : addLabel}</Button> : null}
     </header>
     {mode === 'members' ? <div className="series-document-browser-filters">
       <label>Period review<select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
@@ -329,7 +337,7 @@ export function SeriesDocumentBrowser({
       </select></label>
     </div> : <div className="series-document-browser-filters series-document-browser-filters--add">
       <label className="series-document-browser-assigned"><input type="checkbox" checked={!showAssigned} onChange={(event) => { setShowAssigned(!event.target.checked); setPageNumber(1); }} />
-        Hide documents assigned to other series{showAssigned && assignedElsewhereCount ? ` (${assignedElsewhereCount} visible, disabled)` : ''}
+        Hide documents assigned to other series{showAssigned && assignedElsewhereCount ? ` (${assignedElsewhereCount} shown)` : ''}
       </label>
       <label>Document type<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPageNumber(1); }}>
         <option value="">All types</option>{typeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
@@ -383,7 +391,7 @@ export function SeriesDocumentBrowser({
     <div className={`browser-documents ${layout} series-document-browser-list`} aria-live="polite">
       {pageRows.map((row) => {
         const document = row.document;
-        const disabled = mode === 'add' && Boolean(row.owner);
+        const disabled = !canSelect(row);
         const assignment = row.assignment;
         const state = seriesDocumentAssignmentState(assignment, series.schedule?.status === 'confirmed');
         const titleState = titleReviewState === 'error' ? 'Review unavailable'
@@ -416,7 +424,7 @@ export function SeriesDocumentBrowser({
                 Covered dates: {coveredDateState(evidence, coveredStatus, coveredDateStatusError)}
               </span> : null}
             </div> : row.owner ? <div className="series-document-browser-owner">
-              Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · unavailable for Add
+              Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · {disabled ? 'cannot move here (different source or document kind)' : 'select to move here'}
             </div> : <small>Account evidence is advisory and does not establish identity.</small>}
             {mode === 'members' ? renderAssignmentDetails?.(document, assignment) : null}
           {mode === 'members' && document ? <div className="series-document-browser-actions">
@@ -441,7 +449,7 @@ export function SeriesDocumentBrowser({
         label={mode === 'members' ? 'Series document pages' : 'Add document pages'} />
     </div>
     {mode === 'add' ? <p className="series-document-browser-note">
-      Filters only help find documents; they do not become membership rules. Documents assigned elsewhere stay disabled here. Use Move in their owning series. Adding does not confirm a period.
+      Filters only help find documents; they do not become membership rules. Selecting a document assigned to another series moves it here after you review the change. Adding or moving does not confirm a period.
     </p> : null}
   </section>;
 }
