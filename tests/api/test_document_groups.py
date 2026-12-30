@@ -8,7 +8,9 @@ from doc_intelligence_hub.modules.document_sources.database import SourceDatabas
 @pytest.fixture
 def group_catalog(monkeypatch, tmp_path, mock_paperless):
     monkeypatch.setattr(
-        document_sources, "_database", lambda request: SourceDatabase(tmp_path / "groups.db", "test")
+        document_sources,
+        "_database",
+        lambda request: SourceDatabase(tmp_path / "groups.db", "test"),
     )
     mock_paperless.list_tags.return_value = [
         {"id": 1, "name": "Groups", "parent": None},
@@ -62,7 +64,12 @@ def test_close_selected_subgroups_atomically_and_reopen_parent_only(client, grou
     detail = client.get("/api/document-groups/3").json()
     assert detail["status"] == "closed"
     assert detail["subgroups"][0]["status"] == "closed"
-    assert client.put("/api/document-groups/3/status", json={"status": "open", "revision": 2}).status_code == 200
+    assert (
+        client.put(
+            "/api/document-groups/3/status", json={"status": "open", "revision": 2}
+        ).status_code
+        == 200
+    )
     detail = client.get("/api/document-groups/3").json()
     assert detail["status"] == "open"
     assert detail["subgroups"][0]["status"] == "closed"
@@ -106,12 +113,21 @@ def test_matching_requires_closed_group_and_expected_current_value(client, app, 
     app.state.hub_settings.write_to_paperless = True
     group_catalog.list_tags.return_value[2]["matching_algorithm"] = 6
     client.post("/api/document-groups", json={"tag_id": 3})
-    assert client.put("/api/document-groups/3/matching", json={"expected_algorithm": 6}).status_code == 409
+    assert (
+        client.put("/api/document-groups/3/matching", json={"expected_algorithm": 6}).status_code
+        == 409
+    )
     client.put("/api/document-groups/3/status", json={"status": "closed", "revision": 1})
-    assert client.put("/api/document-groups/3/matching", json={"expected_algorithm": 2}).status_code == 409
+    assert (
+        client.put("/api/document-groups/3/matching", json={"expected_algorithm": 2}).status_code
+        == 409
+    )
     group_catalog.update_tag_matching.assert_not_awaited()
     group_catalog.update_tag_matching.return_value = {"matching_algorithm": 0}
-    assert client.put("/api/document-groups/3/matching", json={"expected_algorithm": 6}).status_code == 200
+    assert (
+        client.put("/api/document-groups/3/matching", json={"expected_algorithm": 6}).status_code
+        == 200
+    )
     group_catalog.update_tag_matching.assert_awaited_once_with(3, 0)
 
 
@@ -122,13 +138,20 @@ def test_detail_queries_large_tag_trees_in_chunks(client, group_catalog):
     ]
     client.post("/api/document-groups", json={"tag_id": 3})
     assert client.get("/api/document-groups/3").status_code == 200
-    assert [len(call.args[0]) for call in group_catalog.list_documents_by_tag_ids.await_args_list] == [100, 2]
+    assert [
+        len(call.args[0]) for call in group_catalog.list_documents_by_tag_ids.await_args_list
+    ] == [100, 2]
 
 
 def test_invalid_ids_and_conflicts_have_actionable_errors(client, group_catalog):
     assert client.get("/api/document-groups/0").status_code == 422
-    assert client.get("/api/document-groups/9").json()["error"]["message"] == "Document group not found."
+    assert (
+        client.get("/api/document-groups/9").json()["error"]["message"]
+        == "Document group not found."
+    )
     client.post("/api/document-groups", json={"tag_id": 3})
-    conflict = client.put("/api/document-groups/3/status", json={"status": "closed", "revision": 99})
+    conflict = client.put(
+        "/api/document-groups/3/status", json={"status": "closed", "revision": 99}
+    )
     assert conflict.status_code == 409
     assert "Refresh" in conflict.json()["error"]["message"]
