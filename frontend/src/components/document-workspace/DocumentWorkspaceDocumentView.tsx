@@ -228,18 +228,22 @@ export default function DocumentWorkspaceDocumentView({
         }}
       /> : null}
       {showCounts && ((hasRelatedTab && (seriesNeedsReview || seriesReview.status === 'unavailable' || seriesReview.result?.limited)) || paymentItems.length > 0 || paymentReview.error) ? (
-        <details className="document-workspace-review-summary">
-          <summary>{reviewSummary}</summary>
+        <div className="document-workspace-review-summary">
+          <strong>{reviewSummary}</strong>
           {seriesNeedsReview ? <button type="button" className="btn ghost" onClick={() => onTabChange('related')}>Review series suggestion</button> : null}
+          <div className="document-workspace-review-details">
           {seriesReview.status === 'unavailable' ? <p role="status">Series suggestions unavailable. <button type="button" className="intake-series-link" onClick={seriesReview.refresh}>Retry</button></p> : null}
           {seriesReview.result?.limited ? <p role="status">The series check was limited; other matches may exist.</p> : null}
+          {paymentItems.length || paymentReview.error ? <details><summary>Payment review details</summary>
           {paymentItems.map((item) => <p key={item.actionId ?? 'document'}>
             <button type="button" className="intake-series-link" onClick={() => onReviewPayment?.(item.actionId)}>
               {item.needsReview ? 'Review payment' : 'Open payment status'}: {item.title}
             </button>{' · '}{item.state === 'source_unavailable' ? 'Payment source unavailable' : item.state === 'stale' ? 'Results stale' : item.state.replaceAll('_', ' ')}
           </p>)}
           {paymentReview.error ? <p role="status">Payment review status unavailable. <button type="button" className="intake-series-link" onClick={paymentReview.retry}>Retry</button></p> : null}
-        </details>
+          </details> : null}
+          </div>
+        </div>
       ) : null}
       <DocumentWorkspaceBody
         className={bodyClassName}

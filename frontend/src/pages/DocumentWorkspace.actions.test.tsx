@@ -489,7 +489,6 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Letter to review/ }));
     expect(await screen.findByText('1 series decision to review')).toBeInTheDocument();
     expect(confirmSeriesSuggestionMock).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('1 series decision to review'));
     fireEvent.click(screen.getByRole('button', { name: 'Review series suggestion' }));
     expect(await screen.findByRole('link', { name: 'Monthly letters' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm membership in Monthly letters' }));

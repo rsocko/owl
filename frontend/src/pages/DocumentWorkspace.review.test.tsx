@@ -482,7 +482,6 @@ describe('Needs Review actions', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('1 series decision to review')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('1 series decision to review'));
     fireEvent.click(screen.getByRole('button', { name: 'Review series suggestion' }));
     expect(screen.getByText('Related document 777')).toBeInTheDocument();
   });
