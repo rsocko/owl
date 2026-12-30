@@ -16,6 +16,7 @@ function ImportHistory() {
   const [kind, setKind] = useState('');
   const [source, setSource] = useState('');
   const [status, setStatus] = useState('');
+  const [sort, setSort] = useState('recent');
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,7 @@ function ImportHistory() {
     const request = ++generation.current;
     setLoading(true);
     setError('');
-    const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+    const params = new URLSearchParams({ limit: String(limit), offset: String(offset), sort });
     if (search.trim()) params.set('search', search.trim());
     if (kind) params.set('kind', kind);
     if (source) params.set('source', source);
@@ -45,7 +46,7 @@ function ImportHistory() {
     } finally {
       if (request === generation.current) setLoading(false);
     }
-  }, [kind, offset, search, source, status]);
+  }, [kind, offset, search, source, status, sort]);
 
   useEffect(() => {
     void load();
@@ -81,6 +82,9 @@ function ImportHistory() {
       </select></label>
       <label>Status<select value={status} onChange={(event) => { setOffset(0); setStatus(event.target.value); }}>
         <option value="">All statuses</option><option value="pending">Needs attention</option><option value="resolved">Cleared in Paperless</option>
+      </select></label>
+      <label>Sort by<select value={sort} onChange={(event) => { setOffset(0); setSort(event.target.value); }}>
+        <option value="recent">Newest attempt</option><option value="priority">Priority</option>
       </select></label>
       {page?.last_synced_at ? <span className="imports-muted">Last synced {importDate(page.last_synced_at)}</span> : null}
     </div>

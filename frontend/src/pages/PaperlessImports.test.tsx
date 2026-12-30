@@ -69,6 +69,20 @@ describe('Paperless imports', () => {
     expect(screen.getByText(/"duplicate_in_trash": true/)).toBeInTheDocument();
   });
 
+  it('sorts by newest attempt by default and resets pagination when priority is selected', async () => {
+    mocks.list.mockResolvedValue({ items: [item], total: 100, limit: 50, offset: 0, available: true, sources: [] });
+    show();
+    expect(await screen.findByRole('link', { name: 'bill.pdf' })).toBeInTheDocument();
+    expect(mocks.list.mock.lastCall?.[0]).toContain('sort=recent');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(mocks.list.mock.lastCall?.[0]).toContain('offset=50'));
+    fireEvent.change(screen.getByLabelText('Sort by'), { target: { value: 'priority' } });
+    await waitFor(() => {
+      expect(mocks.list.mock.lastCall?.[0]).toContain('sort=priority');
+      expect(mocks.list.mock.lastCall?.[0]).toContain('offset=0');
+    });
+  });
+
   it('shows complete failure messages for every grouped task', async () => {
     const text = 'A long import error: ' + 'detail '.repeat(30);
     mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, kind: 'failure', duplicate_of: null, document_state: 'unknown', tasks: [{ ...item.tasks[0], acknowledged: false, result_data: { error_message: text } }] });

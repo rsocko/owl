@@ -83,6 +83,7 @@ async def list_imports(
     kind: Literal["trashed", "duplicate", "failure", "revoked"] | None = None,
     source: str | None = Query(default=None, max_length=200),
     search: str | None = Query(default=None, max_length=200),
+    sort: Literal["priority", "recent"] = "priority",
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ) -> dict:
@@ -144,13 +145,21 @@ async def list_imports(
                     ensure_ascii=False,
                 ).casefold()
             ]
-        items.sort(
-            key=lambda i: (
-                0 if i["document_state"] == "trash" else 1 if i["kind"] != "duplicate" else 2,
-                i["created_at"] or "",
-                i["id"],
+        def sort_key(item: dict) -> tuple:
+            latest = max(
+                (service._task_order(task)[0] for task in item["tasks"]),
+                default=float("-inf"),
             )
-        )
+            priority = (
+                0 if item["document_state"] == "trash" else 1 if item["kind"] != "duplicate" else 2
+            )
+            return (
+                *((0 if item["status"] == "open" else 1, priority) if sort == "priority" else ()),
+                -latest,
+                item["id"],
+            )
+
+        items.sort(key=sort_key)
         return {
             "items": items[offset : offset + limit],
             "sources": sources,
