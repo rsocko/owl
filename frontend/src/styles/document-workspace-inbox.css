@@ -514,7 +514,7 @@
 
 .intake-related-filters {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: 0.5rem;
   margin-top: 0.7rem;
 }
@@ -540,6 +540,14 @@
 .intake-related-filters input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.intake-related-filters .related-select__placeholder {
+  color: var(--text-muted) !important;
+}
+
+[data-theme='dark'] .intake-related-filters input[type='date'] {
+  color-scheme: dark;
 }
 
 .intake-related-search-hint {

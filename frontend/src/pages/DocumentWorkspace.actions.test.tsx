@@ -144,6 +144,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipSearchOptions: vi.fn().mockResolvedValue({ correspondents: [], document_types: [], series: [] }),
       relationshipMetadata: relationshipMetadataMock,
       relationshipDismissals: relationshipDismissalsMock,
       duplicateSuggestions: vi.fn().mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false, last_check_failed: false }),
@@ -2184,14 +2185,14 @@ describe('DocumentWorkspace actions mode', () => {
     await screen.findByRole('heading', { name: 'Utility bill' });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
+    expect(await screen.findByLabelText('Search by correspondent')).toHaveValue('');
     expect(screen.getByLabelText('Amount')).toHaveValue(null);
     expect(screen.getByLabelText('On or after')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: '404' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('Receipt 404')).toBeInTheDocument();
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
-      correspondent: '', documentType: '', amount: '', createdAfter: '',
+      correspondentId: '', documentTypeId: '', seriesId: '', amount: '', createdAfter: '', createdBefore: '',
     }, { signal: expect.any(AbortSignal) });
     expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' }).closest('.related-relationship-select')).toHaveTextContent('Payment receipt / evidence');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);

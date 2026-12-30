@@ -652,6 +652,8 @@ class PaperlessClient:
         correspondent: str | None = None,
         correspondent_id: int | None = None,
         document_type: str | None = None,
+        document_type_id: int | None = None,
+        document_ids: list[int] | None = None,
         created_after: str | None = None,
         created_before: str | None = None,
         added_after: str | None = None,
@@ -692,6 +694,8 @@ class PaperlessClient:
                     correspondent,
                     correspondent_id,
                     document_type,
+                    document_type_id,
+                    document_ids,
                     created_after,
                     created_before,
                     added_after,
@@ -746,7 +750,18 @@ class PaperlessClient:
                 raise PaperlessError("correspondent_id must be positive")
             params["correspondent__id"] = correspondent_id
 
-        if document_type:
+        if document_ids is not None:
+            if not document_ids or any(item <= 0 for item in document_ids):
+                raise PaperlessError("document_ids must contain positive IDs")
+            params["id__in"] = ",".join(str(item) for item in sorted(set(document_ids)))
+
+        if document_type and document_type_id is not None:
+            raise PaperlessError("document_type and document_type_id cannot be combined")
+        if document_type_id is not None:
+            if document_type_id <= 0:
+                raise PaperlessError("document_type_id must be positive")
+            params["document_type__id"] = document_type_id
+        elif document_type:
             type_id = await self._resolve_document_type_id(client, document_type)
             if type_id:
                 params["document_type__id"] = type_id
