@@ -273,6 +273,11 @@ version changes; **Re-run** forces a new analysis. Values
 found on the page that are missing from a document are marked **Not saved** and can be
 saved to Paperless. A saved value that differs from the page is kept unless you choose
 **Use page value**, and values a person cleared are not refilled unless you select them.
+For credit card statements, the AI is instructed to use the labeled new or statement
+balance, not the minimum payment. Review the suggested amount against the page before
+saving; the model can still make mistakes. Separate metadata extraction only suggests
+a credit card amount when its text evidence matches an unambiguous labeled balance;
+it can therefore leave the amount blank when the text cannot be reliably read.
 **Auto-analyze** is off by default and can be changed in the comparison view or under
 **Settings → Documents & automation → Document comparison**. **Stop waiting** cancels the
 OWL request, but the gateway or provider may continue processing it.
