@@ -494,6 +494,81 @@ class PaperlessClient:
     async def __aexit__(self, *exc_info: object) -> None:
         await self.aclose()
 
+    async def _import_pages(self, path: str, params: dict[str, Any] | None = None) -> list[dict]:
+        results: list[dict] = []
+        page = 1
+        expected_count: int | None = None
+        while True:
+            response = await self._request(
+                "GET",
+                path,
+                params={**(params or {}), "page": page, "page_size": 100},
+                headers={"Accept": "application/json; version=10"},
+            )
+            response.raise_for_status()
+            data = response.json()
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("results"), list)
+                or type(data.get("count")) is not int
+            ):
+                raise PaperlessError("Unexpected Paperless paginated response")
+            if expected_count is None:
+                expected_count = data["count"]
+            elif data["count"] != expected_count:
+                raise PaperlessError("Paperless results changed during pagination")
+            results.extend(data["results"])
+            if not data.get("next"):
+                if len(results) != expected_count:
+                    raise PaperlessError("Incomplete Paperless paginated response")
+                return results
+            if not data["results"]:
+                raise PaperlessError("Paperless returned an empty page with a continuation")
+            page += 1
+
+    async def list_import_tasks(self) -> list[dict]:
+        tasks = []
+        for status in ("failure", "revoked"):
+            tasks.extend(await self._import_pages("/api/tasks/", {"status": status}))
+        return tasks
+
+    async def list_trash(self) -> list[dict]:
+        return await self._import_pages("/api/trash/")
+
+    async def get_trash_delay(self) -> int:
+        response = await self._request("GET", "/api/ui_settings/")
+        response.raise_for_status()
+        settings = response.json().get("settings")
+        delay = settings.get("trash_delay") if isinstance(settings, dict) else None
+        if type(delay) is not int or delay < 0:
+            raise PaperlessError("Paperless did not provide a valid trash retention delay")
+        return delay
+
+    async def acknowledge_import_tasks(self, ids: list[int]) -> None:
+        response = await self._request(
+            "POST",
+            "/api/tasks/acknowledge/",
+            json={"tasks": ids},
+            headers={"Accept": "application/json; version=10"},
+            max_attempts=1,
+        )
+        response.raise_for_status()
+        if response.json().get("result") != len(ids):
+            raise PaperlessError("Paperless did not confirm all acknowledgements")
+
+    async def restore_trash_document(self, document_id: int) -> None:
+        response = await self._request(
+            "POST",
+            "/api/trash/",
+            json={"documents": [document_id], "action": "restore"},
+            headers={"Accept": "application/json; version=10"},
+            max_attempts=1,
+        )
+        response.raise_for_status()
+        data = response.json()
+        if data.get("result") != "OK" or document_id not in data.get("doc_ids", []):
+            raise PaperlessError("Paperless did not confirm document restore")
+
     # ------------------------------------------------------------------
     # Resilient HTTP request helper
     # ------------------------------------------------------------------

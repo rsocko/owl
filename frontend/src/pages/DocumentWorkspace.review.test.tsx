@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
 import { endpoints } from '../lib/api';
 
-const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock } = vi.hoisted(() => ({
+const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   statsMock: vi.fn(),
   resolveMock: vi.fn(),
@@ -22,10 +22,13 @@ const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, und
   allAssignmentsMock: vi.fn(),
   expectationsMock: vi.fn(),
   coverageMock: vi.fn(),
+  importDetailMock: vi.fn(),
+  importStatusMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    imports: { detail: importDetailMock, status: importStatusMock },
     documentSources: { seriesSuggestions: seriesSuggestionsMock, list: sourcesMock, series: seriesMock, allSeriesAssignments: allAssignmentsMock, expectations: expectationsMock },
     coverage: { list: coverageMock },
     triage: {
@@ -98,6 +101,8 @@ beforeEach(() => {
   allAssignmentsMock.mockReset().mockResolvedValue([]);
   expectationsMock.mockReset().mockResolvedValue([]);
   coverageMock.mockReset().mockResolvedValue([]);
+  importDetailMock.mockReset();
+  importStatusMock.mockReset().mockResolvedValue({ configured: true, available: true, last_synced_at: null });
   seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
   relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
@@ -140,6 +145,67 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('orders Imports by risk by default and warns if Paperless sync is unavailable', async () => {
+    const makeImport = (id: string, priority: number, created_at: string) => ({
+      id, item_type: 'paperless_import', priority, status: 'pending', source: 'paperless',
+      target_type: 'paperless_import', target_id: id, reason: id,
+      metadata: { latest_filename: id }, created_at,
+    });
+    queueMock.mockResolvedValue({ items: [
+      makeImport('routine.pdf', 60, '2026-01-01T00:00:00Z'),
+      makeImport('failure.pdf', 70, '2026-02-01T00:00:00Z'),
+      makeImport('trash.pdf', 90, '2026-03-01T00:00:00Z'),
+    ], count: 3, total: 3, offset: 0, limit: 200 });
+    importStatusMock.mockResolvedValue({ configured: true, available: false, last_synced_at: null });
+    importDetailMock.mockResolvedValue({ id: 'trash.pdf', status: 'open', owl_status: 'pending', kind: 'failure', duplicate_of: null, document_state: 'unknown', task_count: 1, paperless_acknowledged: false, available: false, history: [], tasks: [] });
+    const { container } = render(<MemoryRouter initialEntries={['/needs-review?type=paperless_import']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findByText('Paperless task sync is unavailable. No successful sync has been recorded.', { exact: false });
+    await screen.findAllByText('trash.pdf');
+    expect([...container.querySelectorAll('.triage-item-title')].map((node) => node.textContent)).toEqual([
+      'trash.pdf', 'failure.pdf', 'routine.pdf',
+    ]);
+  });
+
+  it('shows Paperless import details without offering generic resolve actions', async () => {
+    queueMock.mockResolvedValue({
+      items: [{ id: 'import-1', item_type: 'paperless_import', priority: 90, status: 'pending', source: 'paperless', target_type: 'paperless_import', target_id: 'import-1', reason: 'Duplicate', metadata: { latest_filename: 'bill.pdf' }, created_at: null }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    importDetailMock.mockResolvedValue({
+      id: 'import-1', status: 'open', owl_status: 'pending', kind: 'duplicate', duplicate_of: 42,
+      document_title: 'Water bill', document_state: 'trash', task_count: 1, paperless_acknowledged: false,
+      available: true, history: [], tasks: [{ id: 1, task_id: 'task-1', status: 'failure', acknowledged: false, input_data: { filename: 'bill.pdf' }, result_data: { duplicate_of: 42, duplicate_in_trash: true } }],
+    });
+    render(<MemoryRouter initialEntries={['/needs-review?type=paperless_import']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('What Paperless reported')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restore document' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'y' });
+    expect(resolveMock).not.toHaveBeenCalled();
+  });
+
+  it('bulk-dismisses only shown duplicates confirmed in the library', async () => {
+    const makeImport = (id: string, metadata: Record<string, unknown>) => ({
+      id, item_type: 'paperless_import', priority: 60, status: 'pending', source: 'paperless',
+      target_type: 'paperless_import', target_id: id, reason: 'Import', metadata, created_at: null,
+    });
+    queueMock.mockResolvedValue({
+      items: [
+        makeImport('live', { kind: 'duplicate', document_state: 'live' }),
+        makeImport('trash', { kind: 'duplicate', document_state: 'trash' }),
+        makeImport('unknown', { kind: 'duplicate', document_state: 'unknown' }),
+      ], count: 3, total: 3, offset: 0, limit: 200,
+    });
+    importDetailMock.mockResolvedValue({
+      id: 'live', status: 'open', owl_status: 'pending', kind: 'duplicate', duplicate_of: 42,
+      document_title: 'Document', document_state: 'live', task_count: 1, paperless_acknowledged: false,
+      available: true, history: [], tasks: [{ id: 1, status: 'failure', acknowledged: false, input_data: { filename: 'bill.pdf' }, result_data: { duplicate_of: 42 } }],
+    });
+    bulkMock.mockResolvedValue({ affected: 1, errors: [] });
+    render(<MemoryRouter initialEntries={['/needs-review?type=paperless_import']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss 1 shown routine duplicate' }));
+    await waitFor(() => expect(bulkMock).toHaveBeenCalledWith({ action: 'dismiss', item_ids: ['live'], payload: { routine_only: true } }));
+  });
+
   it('renders the workspace immediately and displays reviews without waiting for counts', async () => {
     let finishStats!: (value: unknown) => void;
     statsMock.mockReturnValue(new Promise((resolve) => { finishStats = resolve; }));

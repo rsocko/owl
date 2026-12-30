@@ -20,7 +20,7 @@ import '../styles/document-workspace-inbox.css';
 import '../styles/mobile-triage.css';
 
 type Filter = 'related' | 'payment' | 'inbox' | 'action' | 'review';
-type ReviewType = 'all' | 'action_classification' | 'eob_match_review' | 'ocr_quality_review' | 'naming_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'source_coverage';
+type ReviewType = 'all' | 'action_classification' | 'eob_match_review' | 'ocr_quality_review' | 'naming_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'source_coverage' | 'paperless_import';
 type Sort = 'priority' | 'due' | 'newest';
 type CompletionOffer = { action_id: number; action_title: string; action_version: number; reason: string };
 type Preview = { id: number; title: string };
@@ -48,6 +48,7 @@ const REVIEW_LOOKS: Record<ReviewType, Look> = {
   orphan_document: { label: 'Orphans', Icon: FileQuestion, tone: 'slate' },
   duplicate_document: { label: 'Duplicates', Icon: Copy, tone: 'violet' },
   source_coverage: { label: 'Series & coverage', Icon: Repeat2, tone: 'teal' },
+  paperless_import: { label: 'Imports', Icon: Inbox, tone: 'blue' },
 };
 const REVIEW_TYPES = Object.entries(REVIEW_LOOKS) as Array<[ReviewType, Look]>;
 const OPEN_ACTION_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
@@ -562,6 +563,7 @@ function DecisionBar({ children }: { children: ReactNode }) {
 function reviewTitle(item: TriageReviewCandidate) {
   const metadata = item.metadata ?? {};
   if (item.item_type === 'naming_review') return `Titles: ${String(metadata.name ?? item.target_id)}`;
+  if (item.item_type === 'paperless_import') return String(metadata.latest_filename ?? item.reason ?? 'Paperless import');
   if (item.item_type === 'action_classification') return String(metadata.title ?? metadata.document_title ?? `Action #${metadata.action_id ?? item.target_id}`);
   return item.reason || `${item.item_type.replaceAll('_', ' ')} · ${item.target_id}`;
 }

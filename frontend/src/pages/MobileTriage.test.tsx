@@ -128,6 +128,20 @@ describe('mobile triage', () => {
     await waitFor(() => expect(mocks.reviewQueue).toHaveBeenCalledWith('status=pending&limit=200&offset=0&type=action_classification'));
   });
 
+  it('offers Paperless imports as a review subtype', async () => {
+    mocks.reviewStats.mockResolvedValue({ pending: 1, by_type_status: { paperless_import: { pending: 1 } } });
+    mocks.reviewQueue.mockResolvedValue({
+      items: [{ id: 'import-1', item_type: 'paperless_import', priority: 50, status: 'pending', target_type: 'import', target_id: '1', reason: 'Duplicate', metadata: { latest_filename: 'bill.pdf' }, created_at: null }],
+      total: 1,
+    });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Needs Review/ })).toHaveTextContent('1 in queue'));
+    fireEvent.click(screen.getByRole('button', { name: /Needs Review/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Imports/ }));
+    expect(await screen.findByRole('heading', { name: 'bill.pdf' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open review' })).toHaveAttribute('href', '/needs-review?type=paperless_import&item=import-1');
+  });
+
   it('keeps categories accessible and allows retry when a count cannot be loaded', async () => {
     mocks.reviewStats.mockRejectedValueOnce(new Error('Service unavailable'))
       .mockResolvedValue({ pending: 0, by_type_status: {} });

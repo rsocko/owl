@@ -203,6 +203,15 @@ export const api = {
 
 // ---- Known endpoint helpers (see backend routers under api/routers/) ----
 export const endpoints = {
+  imports: {
+    status: () => api.get<{ configured: boolean; available: boolean; last_synced_at: string | null }>('/api/imports/status'),
+    list: (params = '') => api.get<import('./paperlessImports').PaperlessImportsPage>(`/api/imports${params ? `?${params}` : ''}`),
+    detail: (id: string) => api.get<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}`),
+    sync: () => api.post('/api/imports/sync'),
+    dismiss: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/dismiss`),
+    restore: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/restore`),
+    reopen: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/reopen`),
+  },
   health: () => api.get('/health'),
   status: () => api.get('/api/status'),
   stats: () => api.get('/api/stats'),

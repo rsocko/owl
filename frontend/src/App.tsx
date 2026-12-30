@@ -34,6 +34,7 @@ import NotFound from './pages/NotFound';
 import DocumentViews from './pages/DocumentViews';
 import BrowseDocumentDetail from './pages/BrowseDocumentDetail';
 import SearchResults from './pages/SearchResults';
+import PaperlessImports from './pages/PaperlessImports';
 import OcrQualityDashboard from './pages/OcrQualityDashboard';
 import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
@@ -128,6 +129,8 @@ function AppShell() {
             <Route path="/document-views" element={<DocumentViews />} />
             <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
             <Route path="/search" element={<SearchResults />} />
+            <Route path="/imports" element={<PaperlessImports />} />
+            <Route path="/imports/:importId" element={<PaperlessImports />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
             <Route path="/series" element={<SeriesList />} />

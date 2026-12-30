@@ -136,6 +136,12 @@ One web app with sidebar navigation, combining all feature modules into a single
 ## Shared Core
 
 ### Paperless API Client
+
+The Imports and Paperless task-attention workflow requires **Paperless-ngx 3.0
+or later** (task API v10). This requirement applies to that workflow; other OWL
+integrations may support older releases. See
+[`docs/guide/paperless-imports.md`](docs/guide/paperless-imports.md) for
+permissions and deployment details.
 ```
 core/paperless/
 ├── client.py          # HTTP client, auth, retry, rate limiting
