@@ -262,7 +262,9 @@ async def bulk_action(body: BulkActionRequest, request: Request) -> dict[str, An
             for item_id in dict.fromkeys(body.item_ids):
                 try:
                     await perform_action(
-                        item_id, "dismiss", request,
+                        item_id,
+                        "dismiss",
+                        request,
                         routine_only=(body.payload or {}).get("routine_only") is True,
                     )
                     affected += 1
@@ -653,9 +655,11 @@ async def defer_item(
     """Defer a triage queue item."""
     current = get_queue_item(item_id)
     _check_naming_visibility(current, request)
-    if current and current["item_type"] == "paperless_import" and current["status"] not in {
-        "pending", "deferred"
-    }:
+    if (
+        current
+        and current["item_type"] == "paperless_import"
+        and current["status"] not in {"pending", "deferred"}
+    ):
         raise HTTPException(status_code=409, detail="This import is already resolved.")
     until = body.until if body else None
     item = defer_queue_item(item_id, until)

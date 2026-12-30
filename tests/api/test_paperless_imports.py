@@ -126,8 +126,13 @@ def test_external_acknowledgement_new_attempt_and_purged_state(client, paperless
 
 
 def test_non_import_attention_and_newly_observed_acknowledged_tasks(client, paperless):
-    mail = {**task(1), "task_type": "mail_fetch", "task_type_display": "Mail Fetch",
-            "input_data": {}, "result_data": {"error_message": "Mailbox unavailable"}}
+    mail = {
+        **task(1),
+        "task_type": "mail_fetch",
+        "task_type_display": "Mail Fetch",
+        "input_data": {},
+        "result_data": {"error_message": "Mailbox unavailable"},
+    }
     system = {**task(2, status="revoked"), "task_type": "sanity_check", "input_data": {}}
     paperless.list_import_tasks.return_value = [mail, system]
     assert client.post("/api/imports/sync").status_code == 200
@@ -153,15 +158,22 @@ def test_expired_import_deferral_resurfaces_without_paperless(client, paperless)
     for item in items:
         client.post(f"/api/triage/queue/{item['id']}/defer")
     with get_session() as db:
-        db.get(TriageQueueItem, items[0]["id"]).deferred_until = datetime.now(UTC) - timedelta(days=1)
-        db.get(TriageQueueItem, items[1]["id"]).deferred_until = datetime.now(UTC) + timedelta(days=1)
+        db.get(TriageQueueItem, items[0]["id"]).deferred_until = datetime.now(UTC) - timedelta(
+            days=1
+        )
+        db.get(TriageQueueItem, items[1]["id"]).deferred_until = datetime.now(UTC) + timedelta(
+            days=1
+        )
         db.commit()
     paperless.list_import_tasks.side_effect = RuntimeError("offline")
     assert client.post("/api/imports/sync").status_code == 502
     assert client.get("/api/triage/stats").json()["by_type_status"]["paperless_import"] == {
-        "pending": 1, "deferred": 1
+        "pending": 1,
+        "deferred": 1,
     }
-    assert client.get(f"/api/imports/{items[0]['id']}").json()["history"][-1]["action"] == "review_due"
+    assert (
+        client.get(f"/api/imports/{items[0]['id']}").json()["history"][-1]["action"] == "review_due"
+    )
 
 
 def test_trash_retention_is_taken_from_paperless(client, paperless):

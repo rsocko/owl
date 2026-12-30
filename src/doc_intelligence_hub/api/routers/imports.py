@@ -173,7 +173,8 @@ async def imports_status(request: Request) -> dict:
             "configured": bool(deployment),
             "available": bool(state and state.available),
             "last_synced_at": state.last_synced_at.isoformat() + "Z"
-            if state and state.last_synced_at else None,
+            if state and state.last_synced_at
+            else None,
         }
 
 
@@ -188,12 +189,16 @@ async def get_import(item_id: str, request: Request) -> dict:
         )
         settings = request.app.state.hub_settings
         config = get_loaded_statement_config(request)
-        base = settings.paperless_browser_url or settings.paperless_url or (
-            config.source.paperless_url if config else None
+        base = (
+            settings.paperless_browser_url
+            or settings.paperless_url
+            or (config.source.paperless_url if config else None)
         )
         parsed = urlsplit(base or "")
         result["trash_url"] = (
-            f"{base.rstrip('/')}/trash" if parsed.scheme in {"http", "https"} and parsed.netloc else None
+            f"{base.rstrip('/')}/trash"
+            if parsed.scheme in {"http", "https"} and parsed.netloc
+            else None
         )
         return result
 

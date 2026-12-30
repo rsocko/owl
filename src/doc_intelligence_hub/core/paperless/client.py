@@ -507,8 +507,11 @@ class PaperlessClient:
             )
             response.raise_for_status()
             data = response.json()
-            if (not isinstance(data, dict) or not isinstance(data.get("results"), list)
-                    or type(data.get("count")) is not int):
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("results"), list)
+                or type(data.get("count")) is not int
+            ):
                 raise PaperlessError("Unexpected Paperless paginated response")
             if expected_count is None:
                 expected_count = data["count"]
@@ -526,9 +529,7 @@ class PaperlessClient:
     async def list_import_tasks(self) -> list[dict]:
         tasks = []
         for status in ("failure", "revoked"):
-            tasks.extend(await self._import_pages(
-                "/api/tasks/", {"status": status}
-            ))
+            tasks.extend(await self._import_pages("/api/tasks/", {"status": status}))
         return tasks
 
     async def list_trash(self) -> list[dict]:
@@ -545,8 +546,11 @@ class PaperlessClient:
 
     async def acknowledge_import_tasks(self, ids: list[int]) -> None:
         response = await self._request(
-            "POST", "/api/tasks/acknowledge/", json={"tasks": ids},
-            headers={"Accept": "application/json; version=10"}, max_attempts=1,
+            "POST",
+            "/api/tasks/acknowledge/",
+            json={"tasks": ids},
+            headers={"Accept": "application/json; version=10"},
+            max_attempts=1,
         )
         response.raise_for_status()
         if response.json().get("result") != len(ids):
@@ -554,8 +558,11 @@ class PaperlessClient:
 
     async def restore_trash_document(self, document_id: int) -> None:
         response = await self._request(
-            "POST", "/api/trash/", json={"documents": [document_id], "action": "restore"},
-            headers={"Accept": "application/json; version=10"}, max_attempts=1,
+            "POST",
+            "/api/trash/",
+            json={"documents": [document_id], "action": "restore"},
+            headers={"Accept": "application/json; version=10"},
+            max_attempts=1,
         )
         response.raise_for_status()
         data = response.json()

@@ -34,7 +34,9 @@ def _meta(item: TriageQueueItem) -> dict:
 
 
 def _kind(task: dict) -> str:
-    if task.get("task_type") == "consume_file" and (task.get("result_data") or {}).get("duplicate_of"):
+    if task.get("task_type") == "consume_file" and (task.get("result_data") or {}).get(
+        "duplicate_of"
+    ):
         return "duplicate"
     return "revoked" if task["status"] == "revoked" else "failure"
 
@@ -51,7 +53,11 @@ def _validate(task: Any) -> None:
         or not isinstance(task.get("input_data") or {}, dict)
     ):
         raise ValueError("Invalid Paperless v10 task")
-    duplicate = (task.get("result_data") or {}).get("duplicate_of") if task["task_type"] == "consume_file" else None
+    duplicate = (
+        (task.get("result_data") or {}).get("duplicate_of")
+        if task["task_type"] == "consume_file"
+        else None
+    )
     if duplicate is not None and (type(duplicate) is not int or duplicate <= 0):
         raise ValueError("Invalid duplicate document ID")
 
@@ -123,7 +129,9 @@ def _update_review_metadata(item: TriageQueueItem, tasks: list[dict]) -> None:
     item.metadata_json = json.dumps(meta)
 
 
-async def document_states(client: Any, ids: set[int]) -> dict[int, tuple[str, str | None, str | None]]:
+async def document_states(
+    client: Any, ids: set[int]
+) -> dict[int, tuple[str, str | None, str | None]]:
     if not ids:
         return {}
     try:
@@ -161,7 +169,11 @@ async def sync(client: Any, deployment: str) -> dict:
             _validate(task)
         if len({t["id"] for t in tasks}) != len(tasks):
             raise ValueError("Duplicate task IDs in Paperless response")
-        ids = {(t.get("result_data") or {}).get("duplicate_of") for t in tasks if _kind(t) == "duplicate"}
+        ids = {
+            (t.get("result_data") or {}).get("duplicate_of")
+            for t in tasks
+            if _kind(t) == "duplicate"
+        }
         with get_session() as db:
             for row in db.query(PaperlessImportTask).filter_by(deployment=deployment):
                 stored = json.loads(row.record_json)
@@ -207,7 +219,9 @@ async def sync(client: Any, deployment: str) -> dict:
                 row.record_json = json.dumps(task)
                 continue
             kind = _kind(task)
-            duplicate = (task.get("result_data") or {}).get("duplicate_of") if kind == "duplicate" else None
+            duplicate = (
+                (task.get("result_data") or {}).get("duplicate_of") if kind == "duplicate" else None
+            )
             resolved = task["acknowledged"]
             item = groups.get(duplicate) if duplicate and not resolved else None
             if item is None:
@@ -264,7 +278,9 @@ async def sync(client: Any, deployment: str) -> dict:
                 doc_state, title, deleted_at = states[duplicate]
                 meta["document_state"] = doc_state
                 meta["deleted_at"] = deleted_at
-                meta["trash_delay"] = trash_delay if doc_state == "trash" and type(trash_delay) is int else None
+                meta["trash_delay"] = (
+                    trash_delay if doc_state == "trash" and type(trash_delay) is int else None
+                )
                 if title:
                     meta["document_title"] = title
                 item.priority = 90 if doc_state == "trash" else 60 if doc_state == "live" else 65
