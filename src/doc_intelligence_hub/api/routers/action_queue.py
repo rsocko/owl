@@ -618,21 +618,38 @@ def _serialize_action(a: Action) -> dict[str, Any]:
     return payload
 
 
-def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, Any]:
+def _serialize_action_with_siblings(
+    db: Session,
+    action: Action,
+    *,
+    sibling_ids: list[int] | None = None,
+    history: list[ActionLifecycleEvent] | None = None,
+) -> dict[str, Any]:
     serialized = _serialize_action(action)
-    siblings = (
-        db.query(Action)
-        .filter(
-            Action.document_id == action.document_id,
-            Action.superseded_by_action_id.is_(None),
+    if sibling_ids is None:
+        sibling_ids = [
+            sibling.id
+            for sibling in (
+                db.query(Action)
+                .filter(
+                    Action.document_id == action.document_id,
+                    Action.superseded_by_action_id.is_(None),
+                )
+                .order_by(Action.action_index.asc(), Action.id.asc())
+                .all()
+            )
+        ]
+    if history is None:
+        history = (
+            db.query(ActionLifecycleEvent)
+            .filter_by(action_id=action.id)
+            .order_by(ActionLifecycleEvent.id.asc())
+            .all()
         )
-        .order_by(Action.action_index.asc(), Action.id.asc())
-        .all()
-    )
-    serialized["sibling_count"] = len(siblings)
-    serialized["sibling_action_ids"] = [sibling.id for sibling in siblings]
+    serialized["sibling_count"] = len(sibling_ids)
+    serialized["sibling_action_ids"] = sibling_ids
     serialized["action_position"] = next(
-        (index for index, sibling in enumerate(siblings, start=1) if sibling.id == action.id),
+        (index for index, sibling_id in enumerate(sibling_ids, start=1) if sibling_id == action.id),
         None,
     )
     serialized["history"] = [
@@ -646,12 +663,7 @@ def _serialize_action_with_siblings(db: Session, action: Action) -> dict[str, An
             "details": event.details or {},
             "created_at": event.created_at.isoformat() if event.created_at else None,
         }
-        for event in (
-            db.query(ActionLifecycleEvent)
-            .filter_by(action_id=action.id)
-            .order_by(ActionLifecycleEvent.id.asc())
-            .all()
-        )
+        for event in history
     ]
     documents = linked_documents(db, action)
     serialized["obligation_id"] = action.obligation_id
@@ -1379,8 +1391,38 @@ async def list_actions(
         total = query.count()
         actions = query.offset(offset).limit(limit).all()
 
+        siblings_by_document: dict[int | None, list[int]] = {}
+        history_by_action: dict[int, list[ActionLifecycleEvent]] = {}
+        if actions:
+            document_ids = {action.document_id for action in actions}
+            sibling_filter = Action.document_id.in_(
+                [document_id for document_id in document_ids if document_id is not None]
+            )
+            if None in document_ids:
+                sibling_filter = or_(sibling_filter, Action.document_id.is_(None))
+            for document_id, sibling_id in (
+                db.query(Action.document_id, Action.id)
+                .filter(sibling_filter, Action.superseded_by_action_id.is_(None))
+                .order_by(Action.action_index.asc(), Action.id.asc())
+            ):
+                siblings_by_document.setdefault(document_id, []).append(sibling_id)
+            for event in (
+                db.query(ActionLifecycleEvent)
+                .filter(ActionLifecycleEvent.action_id.in_([action.id for action in actions]))
+                .order_by(ActionLifecycleEvent.id.asc())
+            ):
+                history_by_action.setdefault(event.action_id, []).append(event)
+
         return {
-            "actions": [_serialize_action_with_siblings(db, a) for a in actions],
+            "actions": [
+                _serialize_action_with_siblings(
+                    db,
+                    action,
+                    sibling_ids=siblings_by_document.get(action.document_id, []),
+                    history=history_by_action.get(action.id, []),
+                )
+                for action in actions
+            ],
             "total": total,
             "limit": limit,
             "offset": offset,
