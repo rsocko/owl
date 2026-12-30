@@ -1008,7 +1008,9 @@ def test_cancel_guided_setup_blocks_late_writes_and_preserves_saved_results(
         },
     }
     assert client.post("/api/series/setup", json=invalid).status_code == 422
-    assert client.post("/api/series/setup-requests/cancel-me/check", json=invalid).status_code == 422
+    assert (
+        client.post("/api/series/setup-requests/cancel-me/check", json=invalid).status_code == 422
+    )
     cancel_url = "/api/series/setup-requests/cancel-me/cancel"
     assert client.post(cancel_url).status_code == 204
     assert client.post(cancel_url).status_code == 204
