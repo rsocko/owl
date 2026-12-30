@@ -2,7 +2,10 @@
 
 Open **Browse > Imports** to search and filter failed or cancelled Paperless
 tasks of any type, including imports and cleared tasks. Select a row to see each
-attempt's full Paperless task record. **Needs Review > Imports** contains
+attempt's full Paperless task record. The list defaults to newest attempt first;
+choose **Sort by > Priority** to put items needing attention first, ordered by
+Trash matches, other failures or cancellations, then routine duplicates.
+Use **Status > Needs attention** to hide cleared history. **Needs Review > Imports** contains
 unacknowledged items. Opening a document in OWL does not dismiss a notice;
 opening it from a Paperless task can acknowledge it. Use **Dismiss** to
 acknowledge a notice or restore a matching document from Trash. Paperless does
@@ -35,7 +38,11 @@ process-local; run a single OWL API worker.
 across the deployment before filters or pagination. Optional filters are
 `status` (`open` or `resolved`), `kind` (`trashed`,
 `duplicate`, `failure`, or `revoked`), `source` (exact Paperless trigger
-source), and `search`; pagination uses `limit` (1–200) and `offset`.
+source), `search`, and `sort` (`priority`, the API default, or `recent`).
+Both sort modes use the most recent Paperless attempt as their date, with
+missing dates last. Priority puts open items before resolved items, then orders
+each status by Trash matches, other failures or cancellations, and duplicates.
+Pagination uses `limit` (1–200) and `offset`.
 `trashed` selects duplicates whose last
 observed document state is trash; `duplicate` excludes those items. Both retain
 `kind: "duplicate"` in item responses.
