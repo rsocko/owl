@@ -426,10 +426,13 @@ export const endpoints = {
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     updateSeriesSchedule: (seriesId: string, body: unknown) =>
       api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
-    updateSeriesScheduleGuarded: (seriesId: string, expectedUpdatedAt: string, update: import('./documentSources').DocumentExpectationUpdate) =>
+    annualPeriodResetPreview: (seriesId: string) =>
+      api.get<{ revision: string; schedule_assignments: number; legacy_assignments: number; dismissed_suggestions: number; period_selections: number; blocked: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/annual-reset-preview`),
+    updateSeriesScheduleGuarded: (seriesId: string, expectedUpdatedAt: string, update: import('./documentSources').DocumentExpectationUpdate, annualResetRevision?: string) =>
       api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule/guarded`, {
         expected_updated_at: expectedUpdatedAt,
         update,
+        ...(annualResetRevision ? { annual_reset_revision: annualResetRevision } : {}),
       }),
     seriesScheduleCoverageEligibility: (seriesId: string) =>
       api.get<{ eligible: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/coverage-eligibility`),

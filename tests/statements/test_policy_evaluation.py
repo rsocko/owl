@@ -76,6 +76,18 @@ def test_title_only_preview_never_assumes_other_policy_repairs() -> None:
     assert finding.proposed.document_type_id == 4
 
 
+def test_title_only_preview_uses_confirmed_annual_year() -> None:
+    preview = evaluate_expectation_titles(
+        _expectation(cadence=Cadence(frequency="annual")),
+        "Example Bank",
+        [_document()],
+        tag_names={},
+        document_type_names={},
+        confirmed_periods={101: "2025"},
+    )
+    assert preview.findings[0].operation.patch.title == "Checking - Statement - 2025"
+
+
 def test_title_only_uses_the_current_paperless_document_type() -> None:
     expectation = _expectation(
         title_convention=TitleConvention(

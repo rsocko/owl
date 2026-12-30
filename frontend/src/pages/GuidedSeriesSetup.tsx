@@ -218,7 +218,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const monitoring = monitor && mode !== 'none' && mode !== 'irregular';
   const needsSourceConfirmation = monitoring && source?.disposition !== 'expectations_configured';
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
-  const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name);
+  const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name, mode === 'recurring' && frequency === 'annual');
   const exampleTooLong = mode !== 'none' && titleTemplate.trim() !== '' && example.length > 128;
   const timingDocuments = currentProposal
     ? documents.filter((document) => currentProposal.documentIds.includes(document.id))

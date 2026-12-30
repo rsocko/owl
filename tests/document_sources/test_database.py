@@ -2221,6 +2221,88 @@ def test_annual_period_change_blocks_dismissed_suggestions(tmp_path) -> None:
         database.close()
 
 
+def test_annual_period_reset_requires_current_preview_and_preserves_members(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 7, 5), "2025")
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = next(
+            p
+            for p in database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+            if p.expectation_id == expectation.id
+        )
+        _confirm_period(database, period.id, 101, date(2026, 7, 5), 101, None, [])
+        database.dismiss_period_suggestion(series.id, 102, "2024")
+        preview = database.annual_period_reset_preview(series.id)
+        assert (
+            preview["schedule_assignments"],
+            preview["legacy_assignments"],
+            preview["dismissed_suggestions"],
+        ) == (1, 1, 1)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        update = DocumentExpectationUpdate(cadence=cadence)
+        database.dismiss_period_suggestion(series.id, 102, "2023")
+        with pytest.raises(ValueError, match="Period history changed"):
+            database.update_expectation(
+                expectation.id, update, annual_reset_revision=preview["revision"]
+            )
+        assert database.series_assignments(series.id)[0]["confirmed"]
+        preview = database.annual_period_reset_preview(series.id)
+        database.update_expectation(
+            expectation.id, update, annual_reset_revision=preview["revision"]
+        )
+        assignments = database.series_assignments(series.id)
+        assert database.get_series(series.id).document_ids == [101, 102]
+        assert all(
+            not item["confirmed"]
+            and not item["legacy_period"]
+            and not item["dismissed_period_suggestions"]
+            for item in assignments
+        )
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "start"
+        assert (
+            database.connect()
+            .execute(
+                "SELECT count(*) FROM coverage_human_confirmations WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            .fetchone()[0]
+            == 0
+        )
+    finally:
+        database.close()
+
+
+def test_annual_period_reset_does_not_reinterpret_skipped_periods(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))[0]
+        with database.connect() as conn:
+            conn.execute(
+                "INSERT INTO coverage_occurrence_skips (occurrence_id, skipped_at) VALUES (?, ?)",
+                (period.id, "2026-12-01"),
+            )
+        preview = database.annual_period_reset_preview(series.id)
+        assert preview["blocked"]
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Resolve skipped periods"):
+            database.update_expectation(
+                expectation.id,
+                DocumentExpectationUpdate(cadence=cadence),
+                annual_reset_revision=preview["revision"],
+            )
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "after"
+    finally:
+        database.close()
+
+
 def test_quarter_end_schedule_uses_last_day_of_q3(tmp_path) -> None:
     database = _database(tmp_path)
     try:

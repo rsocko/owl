@@ -8,7 +8,7 @@ import { TagCatalogContext } from '../components/tags/tagCatalog';
 import { pickTag } from '../components/tags/testUtils';
 
 vi.mock('../lib/api', () => ({
-  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), annualPeriodResetPreview: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -50,11 +50,47 @@ beforeEach(() => {
     endpoints.documentSources.updateSeriesSchedule(_seriesId, update));
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first }]);
   vi.mocked(endpoints.documentSources.documents).mockResolvedValue([]);
+  vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({ revision: 'r', schedule_assignments: 0, legacy_assignments: 0, dismissed_suggestions: 0, period_selections: 0, blocked: false });
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'account-1', active: true, kind: 'accountStatementCandidate', account_name: 'Checking', account_last_four: '1234' }]);
 });
 
 describe('Series settings', () => {
+  it('shows impact counts before clearing period history and saving annual timing', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({
+      revision: 'impact-revision', schedule_assignments: 2, legacy_assignments: 1, dismissed_suggestions: 3, period_selections: 1, blocked: false,
+    });
+    vi.mocked(endpoints.documentSources.updateSeriesScheduleGuarded).mockResolvedValue({
+      ...series, schedule: { ...second, cadence: { ...cadence, annual_period_timing: 'start' } },
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    expect(await screen.findByText(/2 schedule assignments, 1 legacy period assignment, 1 primary selection, and 3 dismissed suggestions/)).toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear assignments and save schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledWith(
+      'series-1', series.schedule_updated_at, { cadence: { ...cadence, annual_period_timing: 'start' } }, 'impact-revision',
+    ));
+  });
+
+  it('lets the operator cancel an annual reset without saving', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({
+      revision: 'r', schedule_assignments: 1, legacy_assignments: 0, dismissed_suggestions: 0, period_selections: 0, blocked: false,
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('button', { name: 'Clear assignments and save schedule' })).not.toBeInTheDocument();
+    expect(endpoints.documentSources.updateSeriesScheduleGuarded).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('What year does the annual document cover?')).toHaveValue('start');
+  });
+
   it('saves an annual subscription timing choice for an existing schedule', async () => {
     const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
@@ -787,6 +823,16 @@ describe('Series settings', () => {
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       title_convention: { template: '{kind} - {period}', date_basis: 'period', example: 'My example' },
     }));
+  });
+
+  it('uses the year when adding and editing an annual title convention', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: second }]);
+    renderPage();
+    await openSettingsSection('Naming & filing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    expect(screen.getByLabelText('Example title')).toHaveValue('2026 - Checking');
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
+    expect(screen.getByLabelText('Example title')).toHaveValue('Statement - 2026');
   });
 
   it('blocks an oversized generated example until corrected', async () => {

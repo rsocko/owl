@@ -281,6 +281,23 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.queryByText('Loading TODO documents...')).not.toBeInTheDocument();
   });
 
+  it('renders the page while actions load, without waiting for status', async () => {
+    let finishActions!: (value: { actions: typeof actions; total: number }) => void;
+    actionsMock.mockImplementationOnce(() => new Promise((resolve) => { finishActions = resolve; }));
+    statusMock.mockImplementationOnce(() => new Promise(() => {}));
+
+    renderWorkspace();
+
+    expect(screen.getByText('Loading actions...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Action status' })).toBeInTheDocument();
+    expect(screen.queryByText(/0 documents/)).not.toBeInTheDocument();
+    await act(async () => {
+      finishActions({ actions, total: actions.length });
+    });
+    expect(await screen.findByRole('button', { name: /Utility bill/ })).toBeInTheDocument();
+    expect(screen.queryByText('Loading actions...')).not.toBeInTheDocument();
+  });
+
   it('reports a TODO loading failure without hiding actions', async () => {
     todoDocumentsMock.mockRejectedValueOnce(new Error('Paperless unavailable'));
 
