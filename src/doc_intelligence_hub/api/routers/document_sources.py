@@ -2661,11 +2661,26 @@ async def update_series_schedule_guarded(
             if schedule is None:
                 raise KeyError("document_expectation_not_found")
             database.update_expectation(
-                schedule.id, body.update, expected_updated_at=body.expected_updated_at
+                schedule.id,
+                body.update,
+                expected_updated_at=body.expected_updated_at,
+                annual_reset_revision=body.annual_reset_revision,
             )
             result = database.get_series(series_id)
             assert result is not None
             return result
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/schedule/annual-reset-preview")
+async def annual_period_reset_preview(request: Request, series_id: str) -> dict:
+    database = _database(request)
+    try:
+        try:
+            return database.annual_period_reset_preview(series_id)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)
     finally:

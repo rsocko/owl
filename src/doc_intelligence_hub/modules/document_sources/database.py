@@ -4337,6 +4337,7 @@ class SourceDatabase:
         update: DocumentExpectationUpdate,
         *,
         expected_updated_at: datetime | None = None,
+        annual_reset_revision: str | None = None,
     ) -> DocumentExpectation:
         current = self.get_expectation(expectation_id)
         if current is None:
@@ -4393,20 +4394,21 @@ class SourceDatabase:
             changes_annual_periods = old_start != new_start or (
                 old_start and new_start and old_cadence.anchor != new_cadence.anchor
             )
-            if changes_annual_periods and (
-                conn.execute(
-                    "SELECT 1 FROM coverage_schedule_documents WHERE expectation_id = ? LIMIT 1",
-                    (expectation_id,),
-                ).fetchone()
-                or conn.execute(
-                    "SELECT 1 FROM document_series_members_v2 WHERE series_id = ? AND period_key IS NOT NULL LIMIT 1",
-                    (current.series_id,),
-                ).fetchone()
-                or conn.execute(
-                    "SELECT 1 FROM document_series_period_suggestion_dismissals WHERE series_id = ? LIMIT 1",
-                    (current.series_id,),
-                ).fetchone()
-            ):
+            annual_preview = (
+                self._annual_period_reset_preview_locked(current.series_id)
+                if changes_annual_periods
+                else None
+            )
+            has_annual_history = annual_preview and any(
+                annual_preview[key]
+                for key in (
+                    "schedule_assignments",
+                    "legacy_assignments",
+                    "dismissed_suggestions",
+                    "period_selections",
+                )
+            )
+            if has_annual_history and annual_reset_revision is None:
                 raise ValueError(
                     "Existing period assignments or dismissed suggestions must be reviewed before "
                     "changing annual period timing. This change cannot safely reinterpret them."
@@ -4427,6 +4429,51 @@ class SourceDatabase:
             ):
                 raise ValueError(
                     "Resolve the pending recognition review before changing the schedule periods."
+                )
+            if annual_preview and annual_preview["blocked"]:
+                raise ValueError(
+                    "Resolve skipped periods, grace extensions, pending recognition, or standalone "
+                    "attachments before changing annual period timing."
+                )
+            if annual_reset_revision is not None:
+                if not changes_annual_periods:
+                    raise ValueError(
+                        "The annual period timing has not changed. Refresh and try again."
+                    )
+                preview = annual_preview
+                assert preview is not None
+                if preview["revision"] != annual_reset_revision:
+                    raise ValueError(
+                        "Period history changed. Review the updated counts before saving."
+                    )
+                if preview["blocked"]:
+                    raise ValueError(
+                        "Resolve skipped periods, grace extensions, pending recognition, or standalone "
+                        "attachments before changing annual period timing."
+                    )
+                now = _now()
+                matches = conn.execute(
+                    "SELECT * FROM coverage_schedule_documents WHERE expectation_id = ?",
+                    (expectation_id,),
+                ).fetchall()
+                for match in matches:
+                    self._unmatch_schedule_document_locked(match, now)
+                for match in conn.execute(
+                    "SELECT * FROM coverage_schedule_matches WHERE expectation_id = ?",
+                    (expectation_id,),
+                ).fetchall():
+                    self._unmatch_schedule_document_locked(match, now)
+                conn.execute(
+                    "DELETE FROM coverage_period_primaries WHERE deployment_id = ? AND expectation_id = ?",
+                    (self.deployment_id, expectation_id),
+                )
+                conn.execute(
+                    "UPDATE document_series_members_v2 SET period_key = NULL WHERE series_id = ?",
+                    (current.series_id,),
+                )
+                conn.execute(
+                    "DELETE FROM document_series_period_suggestion_dismissals WHERE series_id = ?",
+                    (current.series_id,),
                 )
             updated_at = _now()
             schedule = validated.model_dump(mode="json")
@@ -4457,6 +4504,79 @@ class SourceDatabase:
         result = self.get_expectation(expectation_id)
         assert result is not None
         return result
+
+    def annual_period_reset_preview(self, series_id: str) -> dict:
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            return self._annual_period_reset_preview_locked(series_id)
+
+    def _annual_period_reset_preview_locked(self, series_id: str) -> dict:
+        series = self.get_series(series_id)
+        if series is None:
+            raise KeyError("document_series_not_found")
+        conn = self.connect()
+        queries = {
+            "legacy_assignments": (
+                "document_series_members_v2",
+                "series_id = ? AND period_key IS NOT NULL",
+            ),
+            "schedule_assignments": ("coverage_schedule_documents", "expectation_id = ?"),
+            "matches": ("coverage_schedule_matches", "expectation_id = ?"),
+            "confirmations": ("coverage_human_confirmations", "expectation_id = ?"),
+            "primaries": ("coverage_period_primaries", "expectation_id = ?"),
+            "dismissed_suggestions": (
+                "document_series_period_suggestion_dismissals",
+                "series_id = ?",
+            ),
+            "recognition_pending": (
+                "coverage_recognition_pending",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "skips": (
+                "coverage_occurrence_skips",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "overrides": (
+                "coverage_occurrence_overrides",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "attachments": (
+                "standalone_occurrence_attachments",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+        }
+        snapshot = {
+            key: sorted(
+                (
+                    dict(row)
+                    for row in conn.execute(f'SELECT * FROM "{table}" WHERE {where}', (series_id,))
+                ),
+                key=lambda row: json.dumps(row, sort_keys=True, default=str),
+            )
+            for key, (table, where) in queries.items()
+        }
+        return {
+            "revision": stable_digest(
+                {
+                    "series_id": series_id,
+                    "schedule_updated_at": series.schedule_updated_at,
+                    "rows": snapshot,
+                }
+            ),
+            "schedule_assignments": len(
+                {
+                    (row["period_key"], row["document_id"])
+                    for row in snapshot["schedule_assignments"] + snapshot["matches"]
+                }
+            ),
+            "legacy_assignments": len(snapshot["legacy_assignments"]),
+            "dismissed_suggestions": len(snapshot["dismissed_suggestions"]),
+            "period_selections": len(snapshot["primaries"]),
+            "blocked": any(
+                snapshot[key]
+                for key in ("recognition_pending", "skips", "overrides", "attachments")
+            ),
+        }
 
     def _acquisition_source_exists(self, source_id: str) -> bool:
         conn = self.connect()

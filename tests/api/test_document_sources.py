@@ -1330,6 +1330,55 @@ def test_guarded_series_schedule_api_rejects_stale_subsection_save(
     assert client.get("/api/series").json()[0]["schedule"]["acquisition_notes"] is None
 
 
+def test_annual_period_reset_requires_confirmation_and_fresh_preview(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "A", "kind": "record", "document_ids": [1]},
+    ).json()
+    created = _post_series_schedule(
+        client,
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "kind": "record",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "annual", "anchor": {"version": 1, "month": 7}},
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    base = f"/api/series/{series['id']}"
+    assert client.post(f"{base}/members/1/period-suggestions/2025/dismiss").status_code == 200
+    update = {"cadence": {**created["schedule"]["cadence"], "annual_period_timing": "start"}}
+    payload = {"expected_updated_at": created["schedule_updated_at"], "update": update}
+    assert client.patch(f"{base}/schedule/guarded", json=payload).status_code == 409
+    preview = client.get(f"{base}/schedule/annual-reset-preview").json()
+    assert preview["dismissed_suggestions"] == 1
+    assert client.post(f"{base}/members/1/period-suggestions/2024/dismiss").status_code == 200
+    assert (
+        client.patch(
+            f"{base}/schedule/guarded",
+            json={**payload, "annual_reset_revision": preview["revision"]},
+        ).status_code
+        == 409
+    )
+    preview = client.get(f"{base}/schedule/annual-reset-preview").json()
+    assert preview["dismissed_suggestions"] == 2
+    result = client.patch(
+        f"{base}/schedule/guarded", json={**payload, "annual_reset_revision": preview["revision"]}
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["schedule"]["cadence"]["annual_period_timing"] == "start"
+    assert result.json()["document_ids"] == [1]
+    assert client.get(f"{base}/assignments").json()[0]["dismissed_period_suggestions"] == []
+
+
 def test_standalone_attachment_endpoint_is_removed(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
