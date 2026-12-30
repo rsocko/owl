@@ -151,6 +151,15 @@ If receipt metadata conflicts with text indicating a remaining balance or paymen
 request, OWL creates a low-confidence `REVIEW` action and routes it to Needs Review
 instead of suppressing it or creating a new `PAY` action.
 
+OWL does not create a `PAY` action for a document typed **Check - Received** or for
+a check identified by OCR with recognizable detach-before-depositing or deposit-this-check
+instructions. Deposit status is
+unknown, so OWL does not assume a deposit is still needed. If the same document
+also contains outstanding-payment language, OWL routes it for review. Re-analysis
+updates unreviewed inferred actions; human-corrected classifications are preserved.
+The optional **Extract check details** feature can suggest an existing directional
+check type when it identifies the direction; suggestions require user review.
+
 ### Find related documents
 
 The **Related** tab in Action Review and Inbox Review shows suggested and linked
