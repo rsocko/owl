@@ -654,6 +654,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   ));
   const rule = draft.fulfillment_rule;
   const calendar = draft.calendar_rule as CalendarRule | null | undefined;
+  const annualTitlePeriod = cadence?.frequency === 'annual' || calendar?.rule_type === 'annual_month' || calendar?.rule_type === 'tax_year';
   const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
   const showAnchor = Boolean(cadence && ['quarterly', 'semi_annual', 'annual'].includes(cadence.frequency) && !specialCalendar);
   const removedQuarterRule = baseSchedule.calendar_rule?.rule_type === 'quarter' && !calendar;
@@ -974,7 +975,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
         <fieldset disabled={savingSection !== null}>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
-              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind) } })} /></label>
+              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind, undefined, annualTitlePeriod) } })} /></label>
               <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
               <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
                 <option value="period">Covered period</option><option value="document_date">Document date</option>
@@ -1023,7 +1024,7 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
             <label><input type="checkbox" checked={draft.title_convention.queue_enabled ?? true} onChange={(event) => update({ title_convention: { ...draft.title_convention!, queue_enabled: event.target.checked } })} /> Show title findings in Needs Review</label>
             <Button type="button" onClick={() => update({ title_convention: null })}>Remove title convention</Button>
           </> : <><p>No title convention is recorded.</p>
-            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind) } })}>Add title convention</Button></>}
+            <Button type="button" onClick={() => update({ title_convention: { template: DEFAULT_SERIES_TITLE_TEMPLATE, date_basis: 'period', example: seriesTitleExample(DEFAULT_SERIES_TITLE_TEMPLATE, series.name, series.kind, undefined, annualTitlePeriod) } })}>Add title convention</Button></>}
           <p><Link to={`/coverage/series/${encodeURIComponent(series.id)}?titleReview=1`}>Review proposed document titles</Link></p>
           {filingError ? <p className="series-settings-error" role="alert">Could not save naming and filing settings: {filingError} Your edits are still here.</p> : null}
           {recoveryControl('filing')}

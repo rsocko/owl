@@ -10,4 +10,9 @@ describe('seriesTitleExample', () => {
   it('keeps unknown fields visible', () => {
     expect(seriesTitleExample('{period} - {unknown}', 'Checking', 'statement')).toBe('2026-01 - {unknown}');
   });
+
+  it('uses a year for an annual period without changing the document date', () => {
+    expect(seriesTitleExample('{period} - {document_date}', 'Checking', 'statement', undefined, true))
+      .toBe('2026 - 2026-01-31');
+  });
 });
