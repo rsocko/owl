@@ -578,8 +578,9 @@ Documents & automation → Correspondent categories**; an empty curated list
 offers all Paperless tags. In correspondent settings, use **Paperless category
 tag** to select an existing tag from the hierarchical picker; search also matches
 parent names. The linked tag pill shows its parent, with the full path in its
-tooltip. Selecting a tag fills the **Category** text; you can also enter an
-OWL-only category without creating a tag. **No linked tag** removes the link
+tooltip, only when that hierarchy exists in Paperless. Selecting a tag fills the
+**Category** text; you can also enter an OWL-only category without creating a tag.
+**No linked tag** removes the link
 without clearing the category text.
 For a new category, **Create in Paperless** creates the tag immediately; save
 settings to keep the link. Changing the category removes the previous link
