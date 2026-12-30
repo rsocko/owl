@@ -43,6 +43,11 @@ function renderWorkspace(path = '/correspondents-home/1') {
     <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
   </Routes></MemoryRouter>);
 }
+function typeCategory(dialog: HTMLElement, name: string) {
+  fireEvent.change(within(dialog).getByRole('combobox', { name: 'Category' }), { target: { value: name } });
+  fireEvent.click(within(dialog).getByRole('option', { name: `Use “${name}” as category` }));
+}
+
 function openSettingsDialog() {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   return screen.getByRole('dialog', { name: 'Correspondent settings' });
@@ -195,7 +200,8 @@ describe('Correspondent workspace', () => {
     const updated = { ...source, disposition: 'no_series_expected', review_state: 'resolved', updated_at: '2026-10-11T00:00:00Z' };
     mocks.setDisposition.mockResolvedValue(updated);
     mocks.setMetadata.mockResolvedValue({ ...updated, category: 'Utilities' });
-    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    await within(dialog).findByText(/Matching: Automatic/);
+    typeCategory(dialog, 'Utilities');
     fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
     fireEvent.change(within(lifecycle).getByLabelText('Review note'), { target: { value: 'No further statements' } });
     expect(mocks.setDisposition).not.toHaveBeenCalled();
@@ -237,13 +243,14 @@ describe('Correspondent workspace', () => {
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const dialog = openSettingsDialog();
     const lifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
-    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    await within(dialog).findByText(/Matching: Automatic/);
+    typeCategory(dialog, 'Utilities');
     fireEvent.change(within(lifecycle).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
     await within(lifecycle).findByLabelText('Decision impact preview');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('The decision was saved. OWL settings could not be confirmed');
     expect(mocks.setDisposition).toHaveBeenCalledOnce();
-    expect(within(dialog).getByLabelText('Category')).toHaveValue('Utilities');
+    expect(dialog.querySelector('.tag-select__single-value')).toHaveTextContent('Utilities');
   });
 
   it('blocks saving until the selected decision impact is loaded and valid', async () => {
@@ -326,7 +333,7 @@ describe('Correspondent workspace', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     const settings = screen.getByRole('dialog', { name: 'Correspondent settings' });
     await within(settings).findByText(/Matching: Automatic/);
-    fireEvent.change(within(settings).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory(settings, 'Utilities');
     fireEvent.change(within(settings).getByLabelText('Website'), { target: { value: 'https://example.test' } });
     fireEvent.click(within(settings).getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, { category: 'Utilities', category_tag_id: null, website_url: 'https://example.test', icon: null, expected_updated_at: source.updated_at }));
@@ -383,7 +390,7 @@ describe('Correspondent workspace', () => {
     fireEvent.click(within(summary).getByRole('button', { name: 'Edit' }));
     const dialog = screen.getByRole('dialog', { name: 'Correspondent settings' });
     await within(dialog).findByText(/Matching: Automatic/);
-    fireEvent.change(within(dialog).getByLabelText('Category'), { target: { value: 'Utilities' } });
+    typeCategory(dialog, 'Utilities');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
     expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled();
     fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }));
