@@ -825,6 +825,16 @@ describe('Series settings', () => {
     }));
   });
 
+  it('uses the year when adding and editing an annual title convention', async () => {
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: second }]);
+    renderPage();
+    await openSettingsSection('Naming & filing');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add title convention' }));
+    expect(screen.getByLabelText('Example title')).toHaveValue('2026 - Checking');
+    fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{kind} - {period}' } });
+    expect(screen.getByLabelText('Example title')).toHaveValue('Statement - 2026');
+  });
+
   it('blocks an oversized generated example until corrected', async () => {
     renderPage();
     await openSettingsSection('Naming & filing');
