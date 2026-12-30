@@ -5,6 +5,7 @@ import MobileTriage from './MobileTriage';
 import { triageItems, type MobileTriageResponse } from '../lib/mobileTriage';
 
 const mocks = vi.hoisted(() => ({
+  paymentPriority: vi.fn(),
   queue: vi.fn(),
   inbox: vi.fn(),
   dismiss: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock('../lib/api', () => ({
     actionQueue: {
       updateAction: mocks.update,
       paymentCheck: mocks.payment,
+      paymentPriority: mocks.paymentPriority,
       checkPayment: mocks.check,
       refreshPaymentTag: mocks.refreshTag,
       dismissPaymentTag: mocks.dismissTag,
@@ -329,6 +331,31 @@ describe('mobile triage', () => {
     fireEvent.change(screen.getByLabelText('Action type'), { target: { value: 'PAY' } });
     expect(screen.getByText('1 card loaded')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Acme' })).toBeInTheDocument();
+  });
+
+  it('puts the most important action first and filters by priority level', async () => {
+    const day = (offset: number) => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    mocks.queue.mockResolvedValue({
+      related: [], payments: [], actions: [
+        { ...action, id: 11, due_date: day(-400), correspondent: 'Ancient' },
+        { ...action, id: 12, due_date: day(1), correspondent: 'Urgent' },
+      ], prefetch_failures: 0,
+    });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /^Actions/ }));
+    expect(await screen.findByRole('heading', { name: 'Urgent' })).toBeInTheDocument();
+    expect(screen.getByText('Act now', { selector: 'strong' })).toBeInTheDocument();
+    expect(mocks.paymentPriority).toHaveBeenCalledWith([11, 12]);
+
+    fireEvent.change(screen.getByLabelText('Sort loaded cards'), { target: { value: 'due' } });
+    expect(screen.getByRole('heading', { name: 'Ancient' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Priority level'), { target: { value: 'act_now' } });
+    expect(screen.getByText('1 card loaded')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Urgent' })).toBeInTheDocument();
   });
 
   it('sorts loaded action cards by document date when requested', async () => {

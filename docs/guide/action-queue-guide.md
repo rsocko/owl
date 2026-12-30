@@ -44,6 +44,42 @@ Use **Refresh metadata** to check again. If the check fails, the last available 
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
+### Priority, sorting, and views
+
+Pending actions are grouped and sorted by **Priority** by default, and each row
+says why it ranks where it does.
+
+| Group | What lands there |
+| --- | --- |
+| **Act now** | 40 or more points, or due within 3 days with no possible payment |
+| **Do soon** | 20–39 points, or overdue with a possible payment to confirm |
+| **Needs details** | Documents tagged TODO that have no action yet |
+| **No rush** | Under 20 points |
+| **Backlog to clear** | Over 90 days overdue with no past-due notice; collapsed until opened or filtered |
+
+Points come from due timing, amount, past-due or final notices, and possible
+payment evidence (which lowers priority). Scores are recalculated daily and never
+complete an action. Select **How priority works** for the point table, or
+**Show score** in an open action's priority panel. The cost of ignoring an item
+and newer statements do not yet affect the score.
+
+**Sort** offers Priority, Due soonest, Highest amount, and Recently added.
+**Group by** offers Priority, Due period, Correspondent, Type, or None. Priority
+sorting and grouping apply only to Pending; other views use due dates.
+
+Quick filters cover **Overdue**, **Due this week**, and **No payment found**.
+**Filter actions** adds priority group, payment evidence, overdue age, and amount.
+
+Use **Split** to work one document at a time, or **List** to scan and select
+several. The list's bulk actions are **Check for payment**, **Mark done**,
+**Won't do**, and **Remind next Monday**, with **Undo** after a status change.
+**Check for payment** is also available for a single open PAY action. It searches
+for evidence only; you decide whether the item is done.
+
+A notice above the queue shows how many proposed actions are still waiting in
+[Needs Review](intake-review-guide.md). Those are not part of the queue or its
+priority groups until accepted.
+
 In Actions, use **Filter actions → Correspondent** to focus on one or more
 correspondents, or **Group by → Correspondent** to organize documents by
 correspondent. The selected sort order applies within each group. Documents with
@@ -646,11 +682,10 @@ for six hours. Historical suggestions remain available in the scan panel and on
 each document's Actions tab. They do not create an action, obligation, confirmed
 payment, or relationship.
 
-The **Possibly missed payments** order puts overdue and due-within-seven-days
-payments with fresh, complete checks and no known evidence first. Unknown,
-incomplete, truncated, stale, and narrowed searches do not establish absence;
-other items retain due-date ordering. This is a conservative review aid, not
-proof that a payment was missed.
+The **No payment found** filter includes only payments with fresh, complete checks
+and no known evidence. Unknown, incomplete, truncated, stale, and narrowed
+searches do not establish absence. This is a conservative review aid, not proof
+that a payment was missed.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, Tyrion transactions, and relevant evidence from directly linked documents

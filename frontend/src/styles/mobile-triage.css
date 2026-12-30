@@ -70,6 +70,7 @@
 .mobile-triage-card-heading p { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .mobile-triage-card-content { display: grid; gap: .7rem; padding: 1.1rem; }
 .mobile-triage-card-content h3, .mobile-triage-card-content p { margin: 0; }
+.mobile-triage-priority { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; font-size: .87rem; }
 .mobile-triage-card-content p { font-size: .87rem; line-height: 1.45; }
 .mobile-triage button.mobile-triage-document { display: flex; align-items: center; gap: .65rem; text-align: left; width: 100%; }
 .mobile-triage-document span { flex: 1; overflow-wrap: anywhere; }

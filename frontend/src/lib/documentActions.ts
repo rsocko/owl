@@ -18,6 +18,8 @@ export interface DocumentAction {
   reference?: string | null;
   due_date?: string | null;
   amount?: number | null;
+  document_amount?: number | null;
+  relationship_rules?: string[] | null;
   confidence?: number | null;
   status?: string | null;
   correspondent?: string | null;
