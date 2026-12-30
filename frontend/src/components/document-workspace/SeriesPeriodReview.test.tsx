@@ -68,6 +68,17 @@ it('groups dismissal with confirmation and retains the suggested period when sel
   await waitFor(() => expect(dismiss).toHaveBeenCalledWith('s1', 1, '2026-10'));
 });
 
+it('suggests the subscription year and shows its month-level coverage', async () => {
+  periods.mockResolvedValue([
+    { id: 'a', period_key: '2025', series_name: 'Subscription', due_start: '2025-07-01', due_end: '2025-07-31', state: 'missing', period_document_ids: [] },
+    { id: 'b', period_key: '2026', series_name: 'Subscription', due_start: '2026-07-01', due_end: '2026-07-31', state: 'missing', period_document_ids: [] },
+  ]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-07-10" seriesId="s1"
+    dateSuggestionFrequency="annual" annualStartMonth={7} preselectSuggestion onCompare={() => {}} />);
+  const option = await screen.findByRole('radio', { name: /2026.*July 2026.*June 2027/ });
+  await waitFor(() => expect(option).toBeChecked());
+});
+
 it('allows dismissing the suggestion when period evidence fails to load', async () => {
   recognition.mockRejectedValue(new Error('Evidence unavailable'));
   periods.mockResolvedValue([{ id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31',

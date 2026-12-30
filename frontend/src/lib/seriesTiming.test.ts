@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from './seriesTiming';
+import { annualPeriodRange, quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from './seriesTiming';
+
+it('formats annual subscription periods across the year boundary', () => {
+  expect(annualPeriodRange(2026, 7)).toBe('July 2026 – June 2027');
+  expect(annualPeriodRange(2026, 1)).toBe('January 2026 – December 2026');
+  expect(annualPeriodRange(2026, 12)).toBe('December 2026 – November 2027');
+});
 
 describe('recurringExpectedMonths', () => {
   it('shows all months in the selected cycle regardless of the chosen anchor', () => {

@@ -320,6 +320,7 @@ export interface DocumentExpectation {
   updated_at?: string;
   cadence?: {
     frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
+    annual_period_timing?: 'after' | 'start';
     expected_day?: number | null;
     availability_delay_days: number;
     grace_period_days: number;
