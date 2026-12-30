@@ -61,7 +61,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function openIconPicker() {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(
-    url.includes('simple-icons') ? ['github'] : url.includes('iconify') ? { icons: {} } : ['nextcloud'],
+    url.includes('simple-icons') ? ['github', 'discover'] : url.includes('iconify') ? { icons: {} } : ['nextcloud'],
   )));
   const trigger = screen.getByRole('button', { name: 'Choose icon' });
   trigger.focus();
@@ -131,6 +131,25 @@ describe('Correspondent settings', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ icon: 'si:github@#3b82f6' })));
+  });
+
+  it('uses the brand color in Auto and restores it after a custom color', async () => {
+    const { container } = renderSettings();
+    await edit();
+    let { dialog } = openIconPicker();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Brands' }));
+    fireEvent.change(within(dialog).getByRole('searchbox'), { target: { value: 'discover' } });
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Select si:discover' }));
+    expect(container.querySelector('.correspondent-icon-choice .correspondent-brand-icon')).toHaveStyle({ color: '#ff6000' });
+
+    ({ dialog } = openIconPicker());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Set icon color to #3b82f6' }));
+    expect(container.querySelector('.correspondent-icon-choice .correspondent-brand-icon')).toHaveStyle({ color: '#3b82f6' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use theme color' }));
+    expect(container.querySelector('.correspondent-icon-choice .correspondent-brand-icon')).toHaveStyle({ color: '#ff6000' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(mocks.metadata).toHaveBeenCalledWith(7, expect.objectContaining({ icon: 'si:discover' })));
   });
 
   it('restores the saved color and can reset it without choosing a new icon', async () => {
