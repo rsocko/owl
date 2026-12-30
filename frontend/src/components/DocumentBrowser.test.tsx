@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
+import { operations } from '../lib/operations';
 import DocumentBrowser from './DocumentBrowser';
 import { CurrencySettingsProvider } from './CurrencySettings';
 import ViewGroupSettings from './ViewGroupSettings';
@@ -48,6 +49,7 @@ vi.mock('../lib/api', () => ({
 describe('DocumentBrowser', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const notice of operations.snapshot()) operations.dismiss(notice.id);
     sessionStorage.clear();
     vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [] });
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
@@ -276,6 +278,29 @@ describe('DocumentBrowser', () => {
     const signal = calls[0][3];
     unmount();
     expect(signal?.aborted).toBe(true);
+    expect(operations.snapshot().find((item) => item.title === 'Check image analysis')).toMatchObject({
+      state: 'attention', message: expect.stringContaining('unfinished analyses were canceled'),
+    });
+  });
+
+  it('reports partial analysis failures with actual finished counts', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Receipt' }], count: 2, next_page: null,
+    });
+    let finish!: () => void;
+    vi.mocked(endpoints.intake.documentSuggestions)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({}); }))
+      .mockRejectedValueOnce(new Error('Unavailable'));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze metadata' }));
+    expect(operations.snapshot().find((item) => item.title === 'Metadata analysis')).toMatchObject({
+      state: 'running', progress: { current: 0, total: 2 },
+    });
+    await act(async () => finish());
+    await waitFor(() => expect(operations.snapshot().find((item) => item.title === 'Metadata analysis')).toMatchObject({
+      state: 'attention', progress: { current: 2, total: 2 }, message: expect.stringContaining('Could not analyze: Receipt'),
+    }));
   });
 
   it('submits a Paperless tag edit and refreshes only after task completion', async () => {
@@ -421,6 +446,23 @@ describe('DocumentBrowser', () => {
     expect(await screen.findByText(/bulk edit task task-resume failed or was revoked/)).toBeInTheDocument();
     expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledWith('task-resume');
     expect(sessionStorage.getItem('owl.document-browser.bulk-task')).toBeNull();
+  });
+
+  it('pauses Paperless task checks on navigation and resumes without resubmitting', async () => {
+    sessionStorage.setItem('owl.document-browser.bulk-task', 'task-resume');
+    vi.mocked(endpoints.documentViews.bulkEditTask)
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce({ status: 'success' });
+    const browser = render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await waitFor(() => expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledTimes(1));
+    expect(operations.get('paperless-bulk-edit')).toMatchObject({ state: 'running' });
+    browser.unmount();
+    expect(operations.get('paperless-bulk-edit')).toMatchObject({
+      state: 'attention', message: expect.stringContaining('Status checking is paused'),
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await waitFor(() => expect(operations.get('paperless-bulk-edit')).toMatchObject({ state: 'success' }));
+    expect(endpoints.documentViews.bulkEdit).not.toHaveBeenCalled();
   });
 
   it('shows and retries a task status check without resubmitting the edit', async () => {

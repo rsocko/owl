@@ -27,6 +27,15 @@ The results refresh on success. A pending task or an unconfirmed submission is
 remembered in the current browser tab. If a submission cannot be confirmed,
 check the documents and Paperless tasks before attempting it again.
 
+Bulk operations also show an app-wide notice with their status and a link back
+to the relevant workflow. Paperless tasks show indeterminate progress because
+their status does not include a completion count; status checking pauses when
+you leave Documents & Views and resumes when you return in the same tab.
+Document analysis and correspondent bulk edits show counts as items finish.
+Check image analysis cancels unfinished work when leaving the page; saved
+suggestions remain available on the affected documents. Notices do not make
+browser-side work durable across a tab close or reload.
+
 In Documents & Views, the optional Split layout keeps an Actions-style document
 queue beside the selected document's preview and details. The saved-view rail
 collapses when Split is opened and can be expanded again. The queue includes

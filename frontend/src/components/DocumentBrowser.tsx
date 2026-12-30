@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, FileTex
 import { TagList } from './tags/TagPill';
 import TagSelect from './tags/TagSelect';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
+import { operations } from '../lib/operations';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
 import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, matchesSeriesDocumentAssignmentFilter, seriesDocumentAssignmentState, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SeriesDocumentBrowserQuery, type SourceDocument } from '../lib/documentSources';
@@ -56,6 +57,7 @@ type BatchCheckItem = { id: number; title: string; status: string; done: boolean
 const EMPTY_DOCUMENTS: Document[] = [];
 const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
 const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
+const PAPERLESS_OPERATION = 'paperless-bulk-edit';
 
 function CompareSelectedDocuments({ ids, disabled = false, onDeleted }: {
   ids: number[]; disabled?: boolean; onDeleted?: (id: number) => void | Promise<void>;
@@ -636,6 +638,8 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
   const [confirmBulkChecks, setConfirmBulkChecks] = useState(false);
   const [batchChecks, setBatchChecks] = useState<BatchCheckItem[]>([]);
   const batchCheckController = useRef<AbortController | null>(null);
+  const batchCheckOperation = useRef<{ id: string; finished: number; total: number } | null>(null);
+  const browserMounted = useRef(true);
   const [bulkMessage, setBulkMessage] = useState('');
   const [bulkMethod, setBulkMethod] = useState<BulkMethod>('set_correspondent');
   const [bulkValue, setBulkValue] = useState('');
@@ -1005,7 +1009,34 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
   const nonCheckPaidCount = selectedDocuments.filter((document) =>
     names.types.get(document.document_type ?? -1)?.trim().toLowerCase() !== 'check-paid').length;
 
-  useEffect(() => () => { batchCheckController.current?.abort(); }, []);
+  useEffect(() => {
+    browserMounted.current = true;
+    return () => {
+      browserMounted.current = false;
+      if (batchCheckController.current) {
+        batchCheckController.current.abort();
+        const batch = batchCheckOperation.current;
+        if (batch) operations.update(batch.id, {
+          state: 'attention',
+          message: `Stopped on leaving Documents & Views. ${batch.finished} of ${batch.total} finished; unfinished analyses were canceled. Review saved suggestions in the documents.`,
+        });
+      }
+      if (operations.get(PAPERLESS_OPERATION)?.state === 'running') {
+        operations.update(PAPERLESS_OPERATION, {
+          state: 'attention',
+          message: 'Status checking is paused. Return to Documents & Views to check Paperless; the task may still be running.',
+        });
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (bulkUnconfirmed) operations.start({
+      title: 'Paperless bulk edit',
+      message: 'The edit may have been submitted. Check the documents and Paperless tasks before trying again.',
+      state: 'attention', detailsPath: '/document-views',
+    }, PAPERLESS_OPERATION);
+  }, [bulkUnconfirmed]);
 
   useEffect(() => {
     if (layout === 'split' || bulkSeriesCorrespondent === null || bulkSeries !== null) return undefined;
@@ -1041,6 +1072,11 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
 
   useEffect(() => {
     if (!bulkTaskId) return undefined;
+    operations.start({
+      title: 'Paperless bulk edit',
+      message: 'Queued in Paperless. Waiting for completion.',
+      state: 'running', detailsPath: '/document-views',
+    }, PAPERLESS_OPERATION);
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
@@ -1054,14 +1090,19 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
           setBulkTaskId(null);
           if (result.status === 'success') {
             setBulkMessage('Paperless completed the bulk edit.');
+            operations.update(PAPERLESS_OPERATION, { state: 'success', message: 'Paperless completed the bulk edit.' });
             setSelectedDocumentIds(new Set());
             setPageRevision((current) => current + 1);
           } else {
             setBulkMessage(`Paperless reported that bulk edit task ${bulkTaskId} failed or was revoked. Check Paperless before retrying.`);
+            operations.update(PAPERLESS_OPERATION, { state: 'attention', message: `Paperless task ${bulkTaskId} failed or was revoked. Check Paperless before retrying.` });
           }
         }
       } catch (error) {
-        if (active) setBulkTaskError(`Could not check the Paperless task: ${message(error)}`);
+        if (active) {
+          setBulkTaskError(`Could not check the Paperless task: ${message(error)}`);
+          operations.update(PAPERLESS_OPERATION, { state: 'attention', message: `Could not check the Paperless task: ${message(error)}. Return to check again.` });
+        }
       }
     };
     setBulkTaskError('');
@@ -1085,6 +1126,10 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
     }
     setBulkBusy('paperless');
     setBulkMessage('');
+    operations.start({
+      title: 'Paperless bulk edit', message: 'Submitting to Paperless.',
+      state: 'running', detailsPath: '/document-views',
+    }, PAPERLESS_OPERATION);
     sessionStorage.setItem(BULK_UNCONFIRMED_KEY, 'true');
     try {
       const result = await endpoints.documentViews.bulkEdit(request);
@@ -1092,8 +1137,13 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
         sessionStorage.setItem(BULK_TASK_KEY, result.task_id);
         setBulkTaskId(result.task_id);
         setBulkMessage('');
+        if (!browserMounted.current) operations.update(PAPERLESS_OPERATION, {
+          state: 'attention',
+          message: 'Queued in Paperless. Return to Documents & Views to check its status.',
+        });
       } else {
         setBulkMessage('Paperless completed the bulk edit.');
+        operations.update(PAPERLESS_OPERATION, { state: 'success', message: 'Paperless completed the bulk edit.' });
         setSelectedDocumentIds(new Set());
         setPageRevision((current) => current + 1);
       }
@@ -1104,9 +1154,11 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
       if (!(error instanceof ApiError) || (error.status >= 500 && errorCode !== 'custom_field_catalog_unavailable')) {
         setBulkUnconfirmed(true);
         setBulkMessage('The bulk edit may have been submitted. Check the documents and Paperless tasks before trying again.');
+        operations.update(PAPERLESS_OPERATION, { state: 'attention', message: 'The edit may have been submitted. Check the documents and Paperless tasks before trying again.' });
       } else {
         sessionStorage.removeItem(BULK_UNCONFIRMED_KEY);
         setBulkMessage(`Paperless rejected the bulk edit: ${message(error)}`);
+        operations.update(PAPERLESS_OPERATION, { state: 'attention', message: `Paperless rejected the bulk edit: ${message(error)}` });
       }
     } finally {
       setBulkBusy(null);
@@ -1118,7 +1170,13 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
     if (!documents.length || bulkBusy) return;
     setBulkBusy(kind);
     setBulkMessage('');
+    const title = kind === 'metadata' ? 'Metadata analysis' : 'Action analysis';
+    const operationId = operations.start({
+      title, message: `0 of ${documents.length} documents processed. Keep this tab open.`,
+      state: 'running', detailsPath: '/document-views', progress: { current: 0, total: documents.length },
+    });
     let completed = 0;
+    let processed = 0;
     const failures: string[] = [];
     for (const document of documents) {
       try {
@@ -1132,10 +1190,17 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
       } catch {
         failures.push(document.title);
       }
+      processed += 1;
+      operations.update(operationId, {
+        message: `${processed} of ${documents.length} documents processed. Keep this tab open.`,
+        progress: { current: processed, total: documents.length },
+      });
     }
-    setBulkMessage(failures.length
+    const resultMessage = failures.length
       ? `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} of ${documents.length} documents. Could not analyze: ${failures.join(', ')}.${kind === 'metadata' ? ' Review suggestions to apply; no metadata was changed.' : ''}`
-      : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`);
+      : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`;
+    setBulkMessage(resultMessage);
+    operations.update(operationId, { state: failures.length ? 'attention' : 'success', message: resultMessage });
     if (kind === 'actions') setIndicatorRevision((current) => current + 1);
     setBulkBusy(null);
   };
@@ -1147,9 +1212,15 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
     setBulkBusy('checks');
     setBulkMessage('');
     setBatchChecks(documents.map(({ id, title }) => ({ id, title, status: 'Waiting', done: false, success: false })));
+    const operationId = operations.start({
+      title: 'Check image analysis', message: `0 of ${documents.length} finished. Leaving this page cancels unfinished analyses.`,
+      state: 'running', detailsPath: '/document-views', progress: { current: 0, total: documents.length },
+    });
+    batchCheckOperation.current = { id: operationId, finished: 0, total: documents.length };
     const controller = new AbortController();
     batchCheckController.current = controller;
     let next = 0;
+    const failures: string[] = [];
     const update = (id: number, patch: Partial<BatchCheckItem>) => {
       if (!controller.signal.aborted) {
         setBatchChecks((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
@@ -1170,14 +1241,30 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
           }
           update(document.id, { status: 'Ready to review', done: true, success: true });
         } catch (error) {
+          if (!controller.signal.aborted) failures.push(`${document.title}: ${message(error)}`);
           update(document.id, { status: message(error), done: true, success: false });
+        }
+        if (!controller.signal.aborted && batchCheckOperation.current) {
+          const batch = batchCheckOperation.current;
+          batch.finished += 1;
+          operations.update(operationId, {
+            message: `${batch.finished} of ${batch.total} finished. Leaving this page cancels unfinished analyses.`,
+            progress: { current: batch.finished, total: batch.total },
+          });
         }
       }
     };
     await Promise.all(Array.from({ length: Math.min(2, documents.length) }, () => worker()));
     if (!controller.signal.aborted) {
       batchCheckController.current = null;
+      batchCheckOperation.current = null;
       setBulkBusy(null);
+      operations.update(operationId, {
+        state: failures.length ? 'attention' : 'success',
+        message: failures.length
+          ? `${documents.length - failures.length} of ${documents.length} analyses completed. Failed: ${failures.join('; ')}.`
+          : `${documents.length} ${documents.length === 1 ? 'analysis' : 'analyses'} completed. Review saved suggestions in the documents.`,
+      });
     }
   };
 
@@ -1186,14 +1273,20 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
     const documents = selectedDocuments;
     setBulkBusy('series');
     setBulkMessage('');
+    const operationId = operations.start({
+      title: 'Assign documents to series', message: 'Assigning selected documents. Keep this tab open.',
+      state: 'running', detailsPath: '/document-views',
+    });
     try {
       await endpoints.documentSources.addSeriesMembers(bulkSeriesId, documents.map((item) => item.id));
       setBulkMessage(`Added ${documents.length} ${documents.length === 1 ? 'document' : 'documents'} to ${eligibleBulkSeries.find((item) => item.id === bulkSeriesId)?.name ?? 'the series'}.`);
+      operations.update(operationId, { state: 'success', message: `Added ${documents.length} ${documents.length === 1 ? 'document' : 'documents'} to the series.` });
       setSelectedDocumentIds(new Set());
       setBulkSeriesId('');
       setPageRevision((current) => current + 1);
     } catch (error) {
       setBulkMessage(`Could not assign documents to the series: ${message(error)}`);
+      operations.update(operationId, { state: 'attention', message: `Could not assign documents to the series: ${message(error)}` });
     } finally {
       setBulkBusy(null);
     }
@@ -1654,7 +1747,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
           {bulkTaskError ? <p role="alert">{bulkTaskError} <button type="button" className="btn"
             onClick={() => setBulkTaskRevision((current) => current + 1)}>Check task again</button></p> : null}
           {bulkUnconfirmed && !bulkMessage ? <p role="alert">A Paperless bulk edit may have been submitted. Check Paperless tasks before trying again.</p> : null}
-          {bulkUnconfirmed ? <button type="button" className="btn" onClick={() => { sessionStorage.removeItem(BULK_UNCONFIRMED_KEY); setBulkUnconfirmed(false); setBulkMessage(''); }}>
+          {bulkUnconfirmed ? <button type="button" className="btn" onClick={() => { sessionStorage.removeItem(BULK_UNCONFIRMED_KEY); setBulkUnconfirmed(false); setBulkMessage(''); operations.dismiss(PAPERLESS_OPERATION); }}>
             I checked Paperless
           </button> : null}
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
