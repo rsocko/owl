@@ -843,6 +843,29 @@
   font-size: .62rem;
 }
 
+.triage-import-select {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.triage-import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-top: .5rem;
+}
+
+.triage-item-content > .import-error {
+  margin-top: .5rem;
+}
+
 .document-review-workspace .triage-list-toolbar,
 .document-review-workspace .triage-bulk-bar {
   padding: .55rem .75rem;
