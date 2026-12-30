@@ -147,10 +147,17 @@ when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored
 quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels
 use calendar quarters (Q1 is January–March), independently of the due month.
-Each annual period covers one calendar year, and the expected month follows it:
+By default, each annual period covers one calendar year, and the expected month follows it:
 January–November means that month after the year ends (a January schedule expects
 the 2025 document in January 2026); December means December of that year. OWL
-suggests annual periods from the document date the same way.
+suggests annual periods from the document date the same way. For an annual
+subscription, choose **A year starting in the expected month** instead. A
+July 2026 invoice is then suggested for the period July 2026–June 2027, labeled
+2026. These month-level ranges are not exact subscription renewal dates. The
+expected document date and missing alert remain separate from the covered dates.
+Existing annual schedules retain their previous behavior. Changing the timing
+or a subscription's expected month is blocked while existing period assignments
+or dismissed suggestions could be reinterpreted.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
 
@@ -171,6 +178,13 @@ covered-period convention; otherwise the date hint remains advisory. The review
 shows possible overlaps and gaps among loaded, conclusive ranges and warns when
 other members suggest or already cover the same month. Other documents may fill
 an apparent gap, and an overlap does not establish a duplicate.
+
+The optional covered-range labeling setting is for monthly periods: a range
+January 12–February 11 can suggest January using its start or February using its
+end. It does not choose whether an invoice is paid in advance and does not
+change annual period suggestions. OWL can extract explicit covered dates from
+recognized Paperless date fields or document OCR, with optional AI assistance.
+Evidence may be absent, ambiguous, or stale and never confirms a match by itself.
 
 The timeline counts documents assigned or suggested for a period. Review each
 suggestion and compare its date, amount and type with another document when

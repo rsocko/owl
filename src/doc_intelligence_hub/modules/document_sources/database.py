@@ -3694,7 +3694,9 @@ class SourceDatabase:
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
         if not (
-            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2]))", period_key)
+            re.fullmatch(
+                r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2])))?", period_key
+            )
             and period_key[:4] != "0000"
         ):
             raise ValueError("Invalid period key.")
@@ -4377,6 +4379,38 @@ class SourceDatabase:
                 raise ValueError("The schedule changed. Refresh and try again.")
             if expected_updated_at is not None and current.updated_at != expected_updated_at:
                 raise ValueError("The schedule changed. Refresh and try again.")
+            old_cadence, new_cadence = current.cadence, validated.cadence
+            old_start = bool(
+                old_cadence
+                and old_cadence.frequency == "annual"
+                and old_cadence.annual_period_timing == "start"
+            )
+            new_start = bool(
+                new_cadence
+                and new_cadence.frequency == "annual"
+                and new_cadence.annual_period_timing == "start"
+            )
+            changes_annual_periods = old_start != new_start or (
+                old_start and new_start and old_cadence.anchor != new_cadence.anchor
+            )
+            if changes_annual_periods and (
+                conn.execute(
+                    "SELECT 1 FROM coverage_schedule_documents WHERE expectation_id = ? LIMIT 1",
+                    (expectation_id,),
+                ).fetchone()
+                or conn.execute(
+                    "SELECT 1 FROM document_series_members_v2 WHERE series_id = ? AND period_key IS NOT NULL LIMIT 1",
+                    (current.series_id,),
+                ).fetchone()
+                or conn.execute(
+                    "SELECT 1 FROM document_series_period_suggestion_dismissals WHERE series_id = ? LIMIT 1",
+                    (current.series_id,),
+                ).fetchone()
+            ):
+                raise ValueError(
+                    "Existing period assignments or dismissed suggestions must be reviewed before "
+                    "changing annual period timing. This change cannot safely reinterpret them."
+                )
             changes_periods = (
                 validated.expectation_mode != current.expectation_mode
                 or validated.cadence != current.cadence
@@ -4860,11 +4894,12 @@ class SourceDatabase:
             elif cadence.frequency == "semi_annual":
                 period_key = f"{cursor.year:04d}-H{1 if cursor.month <= 6 else 2}"
             else:
-                # An annual period covers one year and its document follows that year;
-                # a December expectation closes its own year.
+                # Legacy annual periods follow the calendar year except in December.
                 follows_year = (
-                    cadence.anchor and not (rule and rule.rule_type == "quarter")
-                ) and cursor.month != 12
+                    cadence.annual_period_timing != "start"
+                    and (cadence.anchor and not (rule and rule.rule_type == "quarter"))
+                    and cursor.month != 12
+                )
                 period_key = f"{cursor.year - int(bool(follows_year)):04d}"
             periods.append((period_key, due_start, due_end))
             month_index = cursor.year * 12 + cursor.month - 1 + step

@@ -18,6 +18,7 @@ import { SeriesSettingsPanel } from './SeriesSettings';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import { api, ApiError, endpoints } from '../lib/api';
 import { anchoredSuggestionFrequency, documentDatePeriod } from '../lib/documentDatePeriod';
+import { annualPeriodRange } from '../lib/seriesTiming';
 import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
@@ -149,7 +150,8 @@ function possibleDocumentMonth(document: SourceDocument, assignment: SeriesDocum
   const candidate = evidence && evidence.stale === false && evidence.status === 'conclusive' ? evidence.candidates[0] : null;
   const covered = candidate?.start_date && candidate.end_date
     ? suggestCoveredPeriod(series.schedule, candidate.start_date, candidate.end_date) : null;
-  const period = covered ?? documentDatePeriod(document.created, cadence.frequency, series.kind === 'statement');
+  const period = covered ?? documentDatePeriod(document.created, cadence.frequency, series.kind === 'statement',
+    cadence.annual_period_timing === 'start' ? cadence.anchor?.month : undefined);
   return period && !assignment.dismissed_period_suggestions?.includes(period)
     ? { month: period, source: covered ? 'covered dates' : 'document date' } : null;
 }
@@ -422,7 +424,7 @@ function PeriodDetailsDialog({
   );
 }
 
-function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, priorMonthOnFirst, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
+function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, correspondentId, period, suggestion, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dismissedPeriods, onClose, onConfirmed, onDismissed, onCompare, onEvidence }: {
   document: SourceDocument;
   documents: SourceDocument[];
   seriesId: string;
@@ -431,6 +433,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, cor
   suggestion: { month: string; source: 'covered dates' | 'document date' } | null;
   dateSuggestionFrequency: 'quarterly' | 'annual' | null;
   priorMonthOnFirst: boolean;
+  annualStartMonth?: number;
   dismissedPeriods: string[];
   onEvidence: (results: Record<number, PeriodEvidence | null>) => void;
   onClose: () => void;
@@ -459,7 +462,7 @@ function MemberPeriodDialog({ document: sourceDocument, documents, seriesId, cor
       <SeriesPeriodReview documentId={sourceDocument.id} documentDate={sourceDocument.created} sourceDocument={sourceDocument} relatedDocuments={documents}
         onPreview={() => setPreviewOpen(true)} seriesId={seriesId} initialPeriodId={period?.id} initialPeriodKey={period?.key}
         showDateSuggestion={Boolean(initialSuggestion)} suggestedPeriodKey={initialSuggestion?.month ?? null} suggestionSource={initialSuggestion?.source}
-        dateSuggestionFrequency={dateSuggestionFrequency} priorMonthOnFirst={priorMonthOnFirst} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
+        dateSuggestionFrequency={dateSuggestionFrequency} priorMonthOnFirst={priorMonthOnFirst} annualStartMonth={annualStartMonth} preselectSuggestion={Boolean(initialSuggestion)} dismissedPeriods={dismissedPeriods} onConfirmed={onConfirmed} onDismissed={onDismissed} onCompare={onCompare} />
       {sourceDocument.correspondent_id === undefined || sourceDocument.correspondent_id === correspondentId
         ? <SeriesCoveredDateAnalysis correspondentId={correspondentId}
           selected={[sourceDocument.id]} documents={documents} onEvidence={onEvidence} />
@@ -1733,6 +1736,8 @@ export default function DocumentSeriesDetail() {
                     return <li id={`series-period-${encodeURIComponent(period.id)}`} tabIndex={-1} key={period.id}>
                       <div className="series-period-title">
                         <strong>{period.period_key}</strong>
+                        {series.schedule?.cadence?.annual_period_timing === 'start' && series.schedule.cadence.anchor?.month && /^\d{4}$/.test(period.period_key)
+                          ? <small>{annualPeriodRange(Number(period.period_key), series.schedule.cadence.anchor.month)}</small> : null}
                         <span className={`coverage-status ${period.state}`}>{periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}</span>
                         {review ? <span className="coverage-status due_soon">Needs review</span> : null}
                         <small>Expected {formatExpectedWindow(period.due_start, period.due_end, period.period_key)}</small>
@@ -1985,6 +1990,7 @@ export default function DocumentSeriesDetail() {
         correspondentId={series.source_correspondent_id} period={reviewDocument.period}
         dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
         priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
+        annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
         suggestion={dateSuggestions.find((item) => item.document.id === reviewDocument.document.id) ?? null}
         dismissedPeriods={assignments?.find((assignment) => assignment.document_id === reviewDocument.document.id)?.dismissed_period_suggestions ?? []}
         onClose={() => setReviewDocument(null)}

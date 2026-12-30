@@ -9,7 +9,7 @@ export function anchoredSuggestionFrequency(
   return cadence.frequency === 'quarterly' || cadence.frequency === 'annual' ? cadence.frequency : null;
 }
 
-export function documentDatePeriod(value: string | null | undefined, frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual', priorMonthOnFirst = false): string | null {
+export function documentDatePeriod(value: string | null | undefined, frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual', priorMonthOnFirst = false, annualStartMonth?: number): string | null {
   const date = value?.slice(0, 10);
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date.startsWith('0000-')) return null;
   const parsed = new Date(`${date}T00:00:00Z`);
@@ -20,8 +20,12 @@ export function documentDatePeriod(value: string | null | undefined, frequency: 
     return parsed.toISOString().slice(0, 7);
   }
   if (frequency === 'monthly') return date.slice(0, 7);
-  // An annual document follows the year it covers; December closes its own year.
-  if (frequency === 'annual') return String(Number(date.slice(0, 4)) - (date.slice(5, 7) === '12' ? 0 : 1)).padStart(4, '0');
+  if (frequency === 'annual') {
+    const month = parsed.getUTCMonth() + 1;
+    const offset = annualStartMonth ? Number(month < annualStartMonth) : Number(month !== 12);
+    const year = parsed.getUTCFullYear() - offset;
+    return year < 1 ? null : String(year).padStart(4, '0');
+  }
   if (frequency === 'quarterly') return `${date.slice(0, 4)}-Q${Math.floor(parsed.getUTCMonth() / 3) + 1}`;
   return `${date.slice(0, 4)}-H${parsed.getUTCMonth() < 6 ? 1 : 2}`;
 }

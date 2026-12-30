@@ -733,6 +733,15 @@ class DocumentExpectationPolicy(ContractModel):
 
     @model_validator(mode="after")
     def validate_policy(self) -> DocumentExpectationPolicy:
+        if (
+            self.cadence
+            and self.cadence.frequency == "annual"
+            and self.cadence.annual_period_timing == "start"
+        ):
+            if self.cadence.anchor is None or self.calendar_rule is not None:
+                raise ValueError(
+                    "annual periods starting in the expected month require an anchored schedule without a calendar rule"
+                )
         if self.expectation_mode in {"irregular", "not_expected"}:
             if self.monitoring_mode != "none":
                 raise ValueError(f"{self.expectation_mode} expectations cannot enable monitoring")

@@ -2085,6 +2085,77 @@ def test_anchored_occurrence_keys_follow_due_cycle_across_years(
         database.close()
 
 
+def test_annual_subscription_periods_start_in_expected_month(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        periods = database.evaluate_coverage(date(2027, 12, 31), horizon_start=date(2026, 1, 1))
+        assert [
+            (p.period_key, p.due_start) for p in periods if p.expectation_id == expectation.id
+        ] == [
+            ("2026", date(2026, 7, 5)),
+            ("2027", date(2027, 7, 5)),
+        ]
+    finally:
+        database.close()
+
+
+def test_annual_period_change_does_not_reinterpret_existing_assignments(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 7, 5), "2025")
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Existing period assignments"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "after"
+    finally:
+        database.close()
+
+
+def test_annual_period_change_blocks_confirmed_schedule_match(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = next(
+            p
+            for p in database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+            if p.expectation_id == expectation.id
+        )
+        _confirm_period(database, period.id, 101, date(2026, 7, 5), 101, None, [])
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Existing period assignments"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.series_assignments(series.id)[0]["confirmed"][0]["period_key"] == "2025"
+    finally:
+        database.close()
+
+
+def test_annual_period_change_blocks_dismissed_suggestions(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.dismiss_period_suggestion(series.id, 101, "2025")
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="dismissed suggestions"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.series_assignments(series.id)[0]["dismissed_period_suggestions"] == ["2025"]
+    finally:
+        database.close()
+
+
 def test_quarter_end_schedule_uses_last_day_of_q3(tmp_path) -> None:
     database = _database(tmp_path)
     try:

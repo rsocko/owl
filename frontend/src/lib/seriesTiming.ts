@@ -2,6 +2,12 @@ import { CALENDAR_MONTHS } from './documentSources';
 
 export type TimingFrequency = 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
 
+export function annualPeriodRange(year: number, month: number): string {
+  const endMonth = month === 1 ? 12 : month - 1;
+  const endYear = month === 1 ? year : year + 1;
+  return `${CALENDAR_MONTHS[month - 1]} ${year} – ${CALENDAR_MONTHS[endMonth - 1]} ${endYear}`;
+}
+
 export type TimingEvidence = {
   created: string;
 };
