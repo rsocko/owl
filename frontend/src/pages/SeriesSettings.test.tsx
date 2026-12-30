@@ -55,6 +55,21 @@ beforeEach(() => {
 });
 
 describe('Series settings', () => {
+  it('saves an annual subscription timing choice for an existing schedule', async () => {
+    const cadence = { ...second.cadence!, anchor: { version: 1 as const, month: 7 } };
+    vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: { ...second, cadence } }]);
+    vi.mocked(endpoints.documentSources.updateSeriesSchedule).mockResolvedValue({
+      ...series, schedule: { ...second, cadence: { ...cadence, annual_period_timing: 'start' } },
+    });
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('What year does the annual document cover?'), { target: { value: 'start' } });
+    expect(screen.getByText(/July 2026 – June 2027/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith(
+      'series-1', { cadence: { ...cadence, annual_period_timing: 'start' } },
+    ));
+  });
+
   it('focuses the migration review when opened from period matching', async () => {
     vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first, migration_review_required: true }]);
     renderPage('/settings/series-1#series-migration-review');

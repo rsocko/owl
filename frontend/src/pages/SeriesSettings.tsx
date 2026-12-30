@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import CoveredPeriodConventionSelect from '../components/CoveredPeriodConventionSelect';
+import AnnualPeriodTiming, { type AnnualPeriodTimingValue } from '../components/AnnualPeriodTiming';
 import SeriesIconSettings from '../components/SeriesIconSettings';
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
@@ -302,6 +303,7 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
   const [day, setDay] = useState('1');
   const [grace, setGrace] = useState('0');
   const [anchor, setAnchor] = useState('');
+  const [annualPeriodTiming, setAnnualPeriodTiming] = useState<AnnualPeriodTimingValue>('after');
   const [dueStart, setDueStart] = useState('');
   const [dueEnd, setDueEnd] = useState('');
   const [saving, setSaving] = useState(false);
@@ -326,6 +328,7 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
         ...(mode === 'recurring' ? {
           cadence: {
             frequency, expected_day: Number(day), grace_period_days: 0,
+            ...(frequency === 'annual' ? { annual_period_timing: annualPeriodTiming } : {}),
             ...(frequency === 'monthly' ? {} : { anchor: { version: 1, month: Number(anchor) } }),
           },
         } : mode === 'one_off' ? {
@@ -346,6 +349,7 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
     setDay('1');
     setGrace('0');
     setAnchor('');
+    setAnnualPeriodTiming('after');
     setDueStart('');
     setDueEnd('');
     setError('');
@@ -372,6 +376,7 @@ function CreateSchedule({ series, documents, onSaved, onDraftChange }: {
       </> : null}
     </div>
     {mode === 'recurring' && frequency !== 'monthly' ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {anchor ? `Expected months: ${recurringExpectedMonths(frequency, Number(anchor))}.` : ''} {frequency === 'quarterly' ? quarterlyTimingExample(Number(anchor), Number(day)) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window.</p> : null}
+    {mode === 'recurring' && frequency === 'annual' ? <AnnualPeriodTiming value={annualPeriodTiming} month={anchor ? Number(anchor) : null} onChange={(value) => { setAnnualPeriodTiming(value); setTouched(true); }} /> : null}
     {mode === 'recurring' && (frequency === 'quarterly' || frequency === 'semi_annual') ? <p>{frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
     {mode === 'recurring' && timingSuggestion ? <SeriesTimingSuggestion
       key={`${frequency}-${timingSuggestion.expectedDay}-${timingSuggestion.graceDays}-${timingSuggestion.periodCount}-${timingSuggestion.observedTo}`}
@@ -632,7 +637,8 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   const specialCalendar = Boolean(calendar && ['annual_month', 'tax_year', 'quarter'].includes(calendar.rule_type));
   const showAnchor = Boolean(cadence && cadence.frequency !== 'monthly' && !specialCalendar);
   const removedQuarterRule = baseSchedule.calendar_rule?.rule_type === 'quarter' && !calendar;
-  const needsAnchor = Boolean(showAnchor && (cadence?.frequency !== baseSchedule.cadence?.frequency || removedQuarterRule) && !cadence?.anchor);
+  const needsAnchor = Boolean(showAnchor && (cadence?.frequency !== baseSchedule.cadence?.frequency
+    || removedQuarterRule || cadence?.annual_period_timing === 'start') && !cadence?.anchor);
   const needsTiming = draft.status === 'confirmed' && (
     (['recurring', 'periodic'].includes(draft.expectation_mode) && !cadence)
     || (draft.expectation_mode === 'one_off' && calendar?.rule_type !== 'one_off')
@@ -767,7 +773,10 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
               <label>Frequency<select value={cadence.frequency} onChange={(event) => {
                 const next = { ...cadence, frequency: event.target.value as typeof cadence.frequency };
                 delete next.anchor;
+                if (next.frequency !== 'annual') delete next.annual_period_timing;
                 if (next.frequency === baseSchedule.cadence?.frequency && baseSchedule.cadence.anchor !== undefined) next.anchor = baseSchedule.cadence.anchor;
+                if (next.frequency === 'annual' && next.frequency === baseSchedule.cadence?.frequency
+                    && baseSchedule.cadence.annual_period_timing !== undefined) next.annual_period_timing = baseSchedule.cadence.annual_period_timing;
                 update({ cadence: next });
               }}>
                 <option value="monthly">Monthly</option><option value="quarterly" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'quarterly'}>Quarterly</option><option value="semi_annual" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'semi_annual'}>Every 6 months</option><option value="annual" disabled={specialCalendar && baseSchedule.cadence?.frequency !== 'annual'}>Annual</option>
@@ -823,7 +832,8 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
           </p> : null}
           {needsAnchor && removedQuarterRule ? <p>Choose an expected month before saving.</p> : null}
           {showAnchor && cadence ? <p>Choose a month when documents are expected, often the month on the document date, not a payment due date. {cadence.anchor ? `Expected months: ${recurringExpectedMonths(cadence.frequency, cadence.anchor.month)}.` : ''} {cadence.frequency === 'quarterly' ? quarterlyTimingExample(cadence.anchor?.month ?? 0, cadence.expected_day, cadence.availability_delay_days) : null} OWL compares document dates with this window and uses it for monitoring. Schedule grace delays the alert; it does not extend the window. Unconfirmed legacy schedules retain their existing timing until you choose and save a month.</p> : null}
-          {showAnchor && cadence?.frequency === 'annual' ? <p>Each annual period covers one calendar year. January–November means that month after the year ends; December means the end of that year.</p> : null}
+          {showAnchor && cadence?.frequency === 'annual' ? <><AnnualPeriodTiming value={cadence.annual_period_timing ?? 'after'} month={cadence.anchor?.month ?? null} onChange={(value) => update({ cadence: { ...cadence, annual_period_timing: value } })} />
+            <p>Changing this setting or a subscription's expected month is blocked if existing period assignments or dismissed suggestions would be reinterpreted.</p></> : null}
           {showAnchor && (cadence?.frequency === 'quarterly' || cadence?.frequency === 'semi_annual') ? <p>{cadence.frequency === 'quarterly' ? 'Calendar quarters end in March, June, September and December.' : 'Calendar half-years end in June and December.'} Choose a different month if the document dates differ. This choice does not determine the covered period.</p> : null}
           {cadence && cadence.grace_period_days > 0 ? <p>
             The stored cadence grace is {cadence.grace_period_days} days; the schedule grace is {draft.grace_period_days} days.
@@ -852,10 +862,10 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
       <form id="schedule-recognition" className="series-settings-schedule" onSubmit={(event) => void save('recognition', event)}>
         <header><h2>Recognition and covered period</h2></header>
         <fieldset disabled={savingSection !== null}>
-          <div className="series-settings-fields">
+          {cadence?.frequency === 'monthly' || draft.covered_period_convention ? <><div className="series-settings-fields">
             <CoveredPeriodConventionSelect value={draft.covered_period_convention ?? ''} onChange={(value) => update({ covered_period_convention: value })} />
           </div>
-          <p>This optional choice applies only to a separately entered covered date range, not the document date. For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. Suggestions never confirm a match.</p>
+          <p>This optional choice applies only to a separately entered covered date range, not the document date. For a monthly schedule, January 12–February 11 can be labeled January by its start or February by its end. It does not affect annual periods. Suggestions never confirm a match.</p></> : null}
           <p>Period confirmation checks this schedule’s recognition requirements. Known tag or document-type conflicts need an explicit override. A document must already belong to this series before its period can be confirmed, regardless of the series matching setting.</p>
           {rule ? <div className="series-settings-checks">
             <label><input type="checkbox" checked={rule.match_series} onChange={(event) => update({ fulfillment_rule: { ...rule, match_series: event.target.checked } })} /> Record series recognition requirement</label>

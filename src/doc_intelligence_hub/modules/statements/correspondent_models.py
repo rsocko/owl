@@ -429,6 +429,7 @@ class CadenceAnchor(PolicyModel):
 
 class Cadence(PolicyModel):
     frequency: CadenceFrequency
+    annual_period_timing: Literal["after", "start"] = "after"
     expected_day: int | None = Field(default=None, ge=1, le=31)
     availability_delay_days: int = Field(default=0, ge=0, le=365)
     grace_period_days: int = Field(default=5, ge=0, le=90)
@@ -440,6 +441,8 @@ class Cadence(PolicyModel):
     def validate_cadence(self) -> Cadence:
         if self.frequency == "monthly" and self.anchor is not None:
             raise ValueError("monthly cadence does not use a schedule anchor")
+        if self.frequency != "annual" and self.annual_period_timing == "start":
+            raise ValueError("annual period timing requires an annual cadence")
         if self.start_date and self.end_date and self.start_date > self.end_date:
             raise ValueError("cadence start date must be on or before its end date")
         return self
