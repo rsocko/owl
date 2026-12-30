@@ -669,6 +669,11 @@ describe('DocumentSeriesDetail', () => {
     </Routes></MemoryRouter>);
     const markers = await screen.findByRole('list', { name: 'Coverage periods' });
     expect(within(markers).getAllByRole('button').map((button) => button.querySelector('strong')?.textContent)).toEqual(['Jan', 'Feb']);
+    const rows = await screen.findByRole('list', { name: 'Period details' });
+    fireEvent.click(within(rows).getByRole('button', { name: 'Move January checking statement to another period' }));
+    const moveDialog = await screen.findByRole('dialog', { name: 'Match document to period' });
+    expect(moveDialog).toHaveTextContent('January checking statement');
+    fireEvent.click(within(moveDialog).getByRole('button', { name: 'Close' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inspect period 2026-02' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Period 2026-02');
     fireEvent.click(screen.getByText('Other period actions and evidence'));
