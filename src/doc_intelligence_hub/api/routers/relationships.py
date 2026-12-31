@@ -273,6 +273,12 @@ async def create_payment_evidence_relationship(
     right = enrich(right, right_content)
     left_role = classify_document_role(left)
     right_role = classify_document_role(right)
+    left_is_statement = bool(
+        re.search(r"\bstatement\b", str(left.get("document_type_name") or ""), re.I)
+    )
+    right_is_statement = bool(
+        re.search(r"\bstatement\b", str(right.get("document_type_name") or ""), re.I)
+    )
     if body.existing_relationship_only:
         existing = list_document_relationships(body.left_document_id)
         if not any(
@@ -300,28 +306,32 @@ async def create_payment_evidence_relationship(
                     "completion_offer": None,
                     "projection": None,
                 }
-        receipt, invoice = right, left
+        receipt, payment_document = right, left
     elif str(
         left.get("document_type_name") or ""
     ).strip().casefold() == "check - paid" and right_role not in {"receipt", "received_check"}:
-        receipt, invoice = left, right
+        receipt, payment_document = left, right
     elif str(
         right.get("document_type_name") or ""
     ).strip().casefold() == "check - paid" and left_role not in {"receipt", "received_check"}:
-        receipt, invoice = right, left
-    elif {left_role, right_role} != {"invoice", "receipt"}:
+        receipt, payment_document = right, left
+    elif not (
+        {left_role, right_role} == {"invoice", "receipt"}
+        or (left_role == "receipt" and right_is_statement)
+        or (right_role == "receipt" and left_is_statement)
+    ):
         raise HTTPException(
             status_code=409,
             detail=(
-                "Choose one invoice or bill and one receipt, paid check, or payment confirmation "
-                "to record payment evidence."
+                "Choose one invoice, bill, or statement and one receipt, paid check, or payment "
+                "confirmation to record payment evidence."
             ),
         )
     else:
         receipt = left if left_role == "receipt" else right
-        invoice = left if left_role == "invoice" else right
+        payment_document = right if left_role == "receipt" else left
     receipt_id = int(receipt["id"])
-    invoice_id = int(invoice["id"])
+    payment_document_id = int(payment_document["id"])
 
     init_action_queue_db()
     db = get_action_queue_session()
@@ -331,7 +341,7 @@ async def create_payment_evidence_relationship(
         action = (
             db.query(Action)
             .filter(
-                Action.document_id == invoice_id,
+                Action.document_id == payment_document_id,
                 Action.action_type == "PAY",
                 Action.status != "source_deleted",
             )
@@ -341,7 +351,7 @@ async def create_payment_evidence_relationship(
         if action is None:
             linked = (
                 db.query(ObligationDocument)
-                .filter_by(document_id=invoice_id, excluded=False)
+                .filter_by(document_id=payment_document_id, excluded=False)
                 .order_by(ObligationDocument.created_at.asc())
                 .first()
             )
@@ -350,7 +360,7 @@ async def create_payment_evidence_relationship(
         if action is None or action.action_type != "PAY":
             fallback_relationship, fallback_created = create_document_relationship(
                 source_document_id=receipt_id,
-                target_document_id=invoice_id,
+                target_document_id=payment_document_id,
                 relationship_type="supports",
                 provenance="user",
                 reason_codes=["payment_evidence"],
@@ -418,7 +428,8 @@ async def create_payment_evidence_relationship(
         (
             item
             for item in list_document_relationships(receipt_id, direction="outgoing")
-            if item["relationship_type"] == "supports" and item["target_document_id"] == invoice_id
+            if item["relationship_type"] == "supports"
+            and item["target_document_id"] == payment_document_id
         ),
         None,
     )
