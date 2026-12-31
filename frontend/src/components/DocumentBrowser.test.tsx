@@ -164,8 +164,13 @@ describe('DocumentBrowser', () => {
 
   it('selects in grid and preserves the selection when switching to list', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select Bill' });
+    const grid = checkbox.closest('.browser-documents.grid');
+    expect(grid).toBeInTheDocument();
+    expect(grid).not.toHaveClass('has-selection');
+    fireEvent.click(checkbox);
     expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    expect(grid).toHaveClass('has-selection');
     fireEvent.click(screen.getByRole('button', { name: 'List view' }));
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();

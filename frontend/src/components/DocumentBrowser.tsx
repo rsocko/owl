@@ -390,7 +390,7 @@ export function SeriesDocumentBrowser({
     {mode === 'members' && rescanError ? <p className="series-document-browser-error" role="alert">{rescanError}</p> : null}
     <BrowserPagination pageNumber={pageNumber} totalPages={totalPages} onChange={setPageNumber} numbered top
       label={mode === 'members' ? 'Series document pages, top' : 'Add document pages, top'} />
-    <div className={`browser-documents ${layout} series-document-browser-list`} aria-live="polite">
+    <div className={`browser-documents ${layout} series-document-browser-list${selectedIds.length ? ' has-selection' : ''}`} aria-live="polite">
       {pageRows.map((row) => {
         const document = row.document;
         const disabled = !canSelect(row);
@@ -1761,7 +1761,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
           {layout !== 'split' && loading ? <LoadingSkeleton label="Loading documents…" variant={layout === 'grid' ? 'cards' : 'documents'} /> : null}
           {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
-          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
+          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}${selectedDocumentIds.size ? ' has-selection' : ''}`}>
             {groupedDocuments.map((group) => <Fragment key={group.key}>
               {activeGroupBy !== 'none' ? <h3 className="browser-group-heading">
                 <button type="button" aria-expanded={!groupCollapsed(group.key)}
