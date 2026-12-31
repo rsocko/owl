@@ -22,6 +22,7 @@ import { annualPeriodRange } from '../lib/seriesTiming';
 import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, matchesSeriesDocumentAssignmentFilter, seriesScheduleViews, type SeriesAcquisition, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
 import '../styles/document-workspace-inbox.css';
@@ -606,6 +607,7 @@ type CorrectionPreview = {
 };
 
 export default function DocumentSeriesDetail() {
+  const selectPeriodRange = useDocumentRangeSelection<string>();
   const { seriesId = '' } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1369,8 +1371,30 @@ export default function DocumentSeriesDetail() {
     }
     return () => { active = false; };
   }, [titleScheduleId, series?.migration_review_required, series?.membership_revision, indicatorRevision]);
-  const toggleSelected = (id: number) => setSelected((current) =>
-    current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const periodSelectionRows = timelineGroups.flatMap((group) => {
+    if (group.kind === 'gap' || !series) return [];
+    const period = group.period;
+    return [
+      ...periodDocumentIds(period).filter((id) => series.document_ids.includes(id))
+        .map((id) => ({ id, key: `${period.id}:linked:${id}` })),
+      ...(period.pending_document_id != null && series.document_ids.includes(period.pending_document_id)
+        ? [{ id: period.pending_document_id, key: `${period.id}:pending:${period.pending_document_id}` }] : []),
+      ...dateSuggestions.filter((item) => item.month === period.period_key)
+        .map((item) => ({ id: item.document.id, key: `${period.id}:suggested:${item.document.id}` })),
+    ];
+  });
+  const selectPeriodDocument = (key: string, checked: boolean, event: { shiftKey: boolean }) => {
+    const selectedIds = new Set(selected);
+    const selectedRows = new Set(periodSelectionRows.filter((row) => selectedIds.has(row.id)).map((row) => row.key));
+    const nextRows = selectPeriodRange(key, checked, event, periodSelectionRows.map((row) => row.key), selectedRows);
+    periodSelectionRows.forEach((row) => {
+      if (selectedRows.has(row.key) !== nextRows.has(row.key)) {
+        if (checked) selectedIds.add(row.id);
+        else selectedIds.delete(row.id);
+      }
+    });
+    setSelected([...selectedIds]);
+  };
   const selectedMembers = selected.filter((id) => series?.document_ids.includes(id));
   const selectMemberIds = (ids: number[]) => setSelected((current) => [
     ...current.filter((id) => !series?.document_ids.includes(id)),
@@ -1897,7 +1921,7 @@ export default function DocumentSeriesDetail() {
                             : period.fulfilled_document_id != null ? 'Also assigned · not primary' : 'Associated · not confirmed as coverage';
                           return <article className="series-period-evidence" key={id}>
                             {series.document_ids.includes(id) ? <input type="checkbox" aria-label={`Select ${title}, document ${id}`}
-                              checked={selected.includes(id)} onChange={() => toggleSelected(id)} /> : null}
+                              checked={selected.includes(id)} onChange={(event) => selectPeriodDocument(`${period.id}:linked:${id}`, event.target.checked, event.nativeEvent as globalThis.MouseEvent)} /> : null}
                             {sourceDocument ? <button type="button" className="series-period-thumb" aria-label={`Preview ${title}`}
                               onClick={() => setPreview(sourceDocument)}>
                               <img src={endpoints.statements.documentThumb(String(id))} alt="" loading="lazy" />
@@ -1923,7 +1947,7 @@ export default function DocumentSeriesDetail() {
                             <img src={endpoints.statements.documentThumb(String(potentialId))} alt="" loading="lazy" />
                           </button> : documentsLoading ? <DocumentThumbnailPlaceholder /> : null}
                           {potentialId != null && series.document_ids.includes(potentialId) ? <input type="checkbox" aria-label={`Select ${potentialDocument?.title ?? `document ${potentialId}`}, document ${potentialId}`}
-                            checked={selected.includes(potentialId)} onChange={() => toggleSelected(potentialId)} /> : null}
+                            checked={selected.includes(potentialId)} onChange={(event) => selectPeriodDocument(`${period.id}:pending:${potentialId}`, event.target.checked, event.nativeEvent as globalThis.MouseEvent)} /> : null}
                           <div>{potentialId != null ? <DocumentTitle document={potentialDocument ?? undefined} id={potentialId} loading={documentsLoading} failed={documentsError !== null} /> : null}
                             <small>Potential match · not confirmed · #{potentialId}</small>
                             {potentialDocument ? <><DocumentDateEvidence document={potentialDocument} period={period} />
@@ -1934,7 +1958,7 @@ export default function DocumentSeriesDetail() {
                         </article> : null}
                         {suggestedMembers.map(({ document }) => <article className="series-period-evidence" key={`suggested:${document.id}`}>
                           <input type="checkbox" aria-label={`Select ${document.title}, document ${document.id}`}
-                            checked={selected.includes(document.id)} onChange={() => toggleSelected(document.id)} />
+                            checked={selected.includes(document.id)} onChange={(event) => selectPeriodDocument(`${period.id}:suggested:${document.id}`, event.target.checked, event.nativeEvent as globalThis.MouseEvent)} />
                           <button type="button" className="series-period-thumb" aria-label={`Preview ${document.title}`} onClick={() => setPreview(document)}>
                             <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
                           </button>

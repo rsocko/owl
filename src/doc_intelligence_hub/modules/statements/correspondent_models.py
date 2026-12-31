@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import date, datetime
-from string import Formatter
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -316,11 +315,58 @@ class TitleTagBinding(PolicyModel):
     mode: Literal["leaf", "full_path"] = "leaf"
 
 
+class TitleCustomFieldBinding(PolicyModel):
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    field_id: int = Field(gt=0)
+
+
+TITLE_VALUE_UNAVAILABLE = object()
+
+
+def title_parts(template: str) -> list[tuple[str, str | None]]:
+    parts: list[tuple[str, str | None]] = []
+    literal = ""
+    index = 0
+    while index < len(template):
+        char = template[index]
+        if char in "{}" and template[index : index + 2] == char * 2:
+            literal += char
+            index += 2
+        elif char == "{":
+            end = template.find("}", index + 1)
+            if end < 0 or "{" in template[index + 1 : end]:
+                raise ValueError("Unmatched title placeholder braces")
+            parts.append((literal, template[index + 1 : end]))
+            literal = ""
+            index = end + 1
+        elif char == "}":
+            raise ValueError("Unmatched title placeholder braces")
+        else:
+            literal += char
+            index += 1
+    parts.append((literal, None))
+    return parts
+
+
+def title_fields(template: str) -> list[tuple[str, str | None]]:
+    fields = []
+    for _, field in title_parts(template):
+        if field is not None:
+            name, separator, optional_format = field.partition("|")
+            if separator and (optional_format.count("%s") != 1 or "|" in optional_format):
+                raise ValueError("Optional title fields need exactly one %s value marker")
+            fields.append((name, optional_format if separator else None))
+    return fields
+
+
 class TitleConvention(PolicyModel):
     template: str = Field(min_length=1, max_length=256)
     date_basis: Literal["period", "document_date"]
     example: str = Field(min_length=1, max_length=128)
     tag_bindings: list[TitleTagBinding] = Field(default_factory=list, max_length=4)
+    custom_field_bindings: list[TitleCustomFieldBinding] = Field(
+        default_factory=list, max_length=20
+    )
     on_add: Literal["review", "automatic"] = "review"
     queue_enabled: bool = True
 
@@ -329,16 +375,11 @@ class TitleConvention(PolicyModel):
     def validate_template(cls, value: str) -> str:
         fields: set[str] = set()
         try:
-            parsed = Formatter().parse(value)
-            for _, field_name, format_spec, conversion in parsed:
-                if field_name is None:
-                    continue
+            for field_name, _ in title_fields(value):
                 if field_name not in TITLE_FIELDS and not re.fullmatch(
-                    r"tag_[a-z][a-z0-9_]{0,31}", field_name
+                    r"(?:tag|custom)_[a-z][a-z0-9_]{0,31}", field_name
                 ):
                     raise ValueError(f"Unsupported title field: {field_name}")
-                if format_spec or conversion:
-                    raise ValueError("Title fields do not support formatting or conversion")
                 fields.add(field_name)
         except ValueError:
             raise
@@ -353,29 +394,55 @@ class TitleConvention(PolicyModel):
             raise ValueError("Tag placeholder names must be unique")
         used = {
             field_name.removeprefix("tag_")
-            for _, field_name, _, _ in Formatter().parse(self.template)
-            if field_name is not None and field_name.startswith("tag_")
+            for field_name, _ in title_fields(self.template)
+            if field_name.startswith("tag_")
         }
         missing = used - set(names)
         if missing:
             raise ValueError(f"Configure tag placeholders: {', '.join(sorted(missing))}")
+        custom_names = [binding.name for binding in self.custom_field_bindings]
+        if len(set(custom_names)) != len(custom_names):
+            raise ValueError("Custom field placeholder names must be unique")
+        used_custom = {
+            field.removeprefix("custom_")
+            for field, _ in title_fields(self.template)
+            if field.startswith("custom_")
+        }
+        missing_custom = used_custom - set(custom_names)
+        if missing_custom:
+            raise ValueError(
+                f"Configure custom field placeholders: {', '.join(sorted(missing_custom))}"
+            )
         return self
 
-    def render(self, values: dict[str, str | date | None]) -> str:
-        required = {
-            field_name
-            for _, field_name, _, _ in Formatter().parse(self.template)
-            if field_name is not None
-        }
-        missing = sorted(field for field in required if values.get(field) in (None, ""))
-        if missing:
-            raise ValueError(f"Missing required title fields: {', '.join(missing)}")
-        rendered = self.template.format(
-            **{
-                field: value.isoformat() if isinstance(value, date) else value
-                for field, value in values.items()
+    def missing_fields(self, values: dict[str, object]) -> list[str]:
+        return sorted(
+            {
+                field
+                for field, optional in title_fields(self.template)
+                if values.get(field) is TITLE_VALUE_UNAVAILABLE
+                or (optional is None and values.get(field) in (None, ""))
             }
         )
+
+    def render(self, values: dict[str, object]) -> str:
+        missing = self.missing_fields(values)
+        if missing:
+            raise ValueError(f"Missing required title fields: {', '.join(missing)}")
+        parts = []
+        for literal, field in title_parts(self.template):
+            parts.append(literal)
+            if field is None:
+                continue
+            name, separator, optional = field.partition("|")
+            value = values.get(name)
+            if value is None or value == "":
+                continue
+            text = value.isoformat() if isinstance(value, date) else str(value)
+            parts.append(optional.replace("%s", text) if separator else text)
+        rendered = "".join(parts)
+        if not rendered.strip():
+            raise ValueError("Rendered title cannot be empty")
         if len(rendered) > 128:
             raise ValueError("Rendered title exceeds Paperless's 128-character limit")
         return rendered

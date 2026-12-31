@@ -48,6 +48,9 @@ from doc_intelligence_hub.core.paperless import (
     get_metadata_field_spec,
     resolve_metadata_schema,
 )
+from doc_intelligence_hub.core.paperless.metadata import (
+    ordinary_select_options as _ordinary_select_options,
+)
 from doc_intelligence_hub.core.paperless.writeback import (
     audit_paperless_write,
     build_write_conflicts,
@@ -672,28 +675,6 @@ def _custom_field_editable(definition: dict[str, Any]) -> bool:
     if definition.get("data_type") == "select":
         return bool(_ordinary_select_options(definition))
     return definition.get("data_type") in _ORDINARY_CUSTOM_FIELD_TYPES
-
-
-def _ordinary_select_options(definition: dict[str, Any]) -> list[dict[str, Any]]:
-    extra = definition.get("extra_data")
-    options = extra.get("select_options") if isinstance(extra, dict) else None
-    if not isinstance(options, list) or not options:
-        return []
-    result = []
-    for option in options:
-        if not isinstance(option, dict):
-            return []
-        option_id, label = option.get("id"), option.get("label")
-        if (
-            isinstance(option_id, bool)
-            or not isinstance(option_id, (int, str))
-            or not str(option_id).strip()
-        ):
-            return []
-        if not isinstance(label, str) or not label.strip():
-            return []
-        result.append({"id": option_id, "label": label})
-    return result if len({str(item["id"]) for item in result}) == len(result) else []
 
 
 def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> Any:

@@ -25,6 +25,7 @@ vi.mock('./document-workspace/DocumentPreviewPane', () => ({
 const documents: SourceDocument[] = [
   { id: 1, title: 'First', created: '2026-01-01', document_type: 'Statement', tags: [] },
   { id: 2, title: 'Second', created: '2026-02-01', document_type: 'Statement', tags: [] },
+  { id: 3, title: 'Third', created: '2026-03-01', document_type: 'Statement', tags: [] },
 ];
 
 function Example() {
@@ -39,6 +40,39 @@ function Example() {
 }
 
 describe('Source document preview', () => {
+  it('selects from the row without treating preview or links as selection', () => {
+    const preview = vi.fn();
+    const toggle = vi.fn();
+    render(<SourceDocumentList documents={[documents[0]]} selected={[]} onToggle={toggle}
+      onPreview={preview} selectOnRowClick renderTags={() => <a href="#details">Details</a>} />);
+
+    const checkbox = screen.getByRole('checkbox', { name: 'Select First' });
+    const row = checkbox.closest('.source-document-row')!;
+    fireEvent.click(screen.getByText('First'));
+    fireEvent.click(row);
+    fireEvent.click(checkbox.closest('label')!);
+    expect(toggle).toHaveBeenCalledTimes(3);
+    expect(toggle).toHaveBeenCalledWith(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'View First' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View document: First' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Details' }));
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(toggle).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not toggle disabled or non-opted-in rows', () => {
+    const toggle = vi.fn();
+    const { rerender } = render(<fieldset disabled><SourceDocumentList documents={[documents[0]]}
+      onToggle={toggle} onPreview={vi.fn()} selectOnRowClick /></fieldset>);
+    fireEvent.click(screen.getByText('First'));
+    expect(toggle).not.toHaveBeenCalled();
+
+    rerender(<SourceDocumentList documents={[documents[0]]} onToggle={toggle} onPreview={vi.fn()} />);
+    fireEvent.click(screen.getByText('First'));
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
   it('opens the shared viewer, navigates within its supplied scope, and retains side-by-side selection', () => {
     render(<MemoryRouter><Example /></MemoryRouter>);
     const trigger = screen.getByRole('button', { name: 'View document: First' });
@@ -52,7 +86,7 @@ describe('Source document preview', () => {
     expect(within(dialog).getByRole('link', { name: 'Open in OWL here (leaves this page)' })).not.toHaveAttribute('target');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(within(dialog).queryByText(/Monarch/)).not.toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Preview navigation')).toHaveTextContent('1 of 2');
+    expect(within(dialog).getByLabelText('Preview navigation')).toHaveTextContent('1 of 3');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('dialog', { name: 'Second' })).toBeInTheDocument();
     expect(screen.getByTestId('pdf-preview')).toHaveTextContent('/preview/2');
@@ -64,5 +98,15 @@ describe('Source document preview', () => {
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.getByRole('checkbox', { name: 'Select First' })).toBeChecked();
     expect(trigger).toHaveFocus();
+  });
+
+  it('selects a range using checkboxes and modifier-clicked previews', () => {
+    render(<MemoryRouter><Example /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'View First' }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Third' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select First' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Second' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Third' })).toBeChecked();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

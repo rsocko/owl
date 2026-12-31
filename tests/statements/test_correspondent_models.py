@@ -85,6 +85,34 @@ def test_title_convention_rejects_unconfigured_or_ambiguous_tag_bindings() -> No
         )
 
 
+def test_optional_custom_fields_render_without_stray_punctuation() -> None:
+    convention = TitleConvention(
+        template="{document_date}{custom_invoice| - Invoice: %s}",
+        date_basis="document_date",
+        example="2026-01-01 - Invoice: 123",
+        custom_field_bindings=[{"name": "invoice", "field_id": 12}],
+    )
+    assert convention.render({"document_date": "2026-01-01", "custom_invoice": "123"}) == (
+        "2026-01-01 - Invoice: 123"
+    )
+    assert (
+        convention.render({"document_date": "2026-01-01", "custom_invoice": None}) == "2026-01-01"
+    )
+    assert (
+        TitleConvention(
+            template="{{{series}}}{custom_invoice|%s:}",
+            date_basis="period",
+            example="{Series}123:",
+            custom_field_bindings=[{"name": "invoice", "field_id": 12}],
+        ).render({"series": "Series", "custom_invoice": "123"})
+        == "{Series}123:"
+    )
+    with pytest.raises(ValidationError, match="exactly one"):
+        TitleConvention(template="{series| - }", date_basis="period", example="Series")
+    with pytest.raises(ValidationError, match="Configure custom"):
+        TitleConvention(template="{custom_invoice}", date_basis="period", example="123")
+
+
 def test_metadata_any_of_requires_a_child_tag() -> None:
     policy = MetadataPolicy(any_of=[11, 12], none_of=[99])
 

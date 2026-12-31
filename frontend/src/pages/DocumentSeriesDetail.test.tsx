@@ -722,7 +722,16 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByTitle('Preview of March checking statement')).toHaveAttribute('src', '/preview/4');
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.queryByTitle('Preview of March checking statement')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select March checking statement' }));
+    fireEvent.click(screen.getByText('March checking statement'));
+    expect(screen.getByRole('checkbox', { name: 'Select March checking statement' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview March checking statement' }));
+    expect(screen.getByTitle('Preview of March checking statement')).toBeInTheDocument();
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.getByRole('checkbox', { name: 'Select March checking statement' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    fireEvent.click(screen.getByText('March checking statement'));
+    expect(screen.getByRole('checkbox', { name: 'Select March checking statement' })).not.toBeChecked();
+    fireEvent.click(screen.getByText('March checking statement'));
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('series-a', [4]));
     const reviewTitles = await screen.findByRole('button', { name: 'Review titles in this series' });
@@ -752,6 +761,18 @@ describe('DocumentSeriesDetail', () => {
     expect(await screen.findByRole('button', { name: /Inspect near matches/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Open full period review in Coverage' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open this series in Documents' })).toHaveAttribute('href', '/document-views?series=series-a');
+  });
+
+  it('supports shift selection in coverage period details', async () => {
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-02', series_name: 'Monthly checking', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1, 2] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select January checking statement, document 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select February checking statement, document 2' }), { shiftKey: true });
+    expect(screen.getByText('2 members selected')).toBeInTheDocument();
   });
 
   it('counts missing periods across history and jumps to the oldest one', async () => {

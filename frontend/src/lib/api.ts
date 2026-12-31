@@ -483,7 +483,7 @@ export const endpoints = {
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     previewTitleReview: (seriesId: string) =>
-      api.post(`/api/series/${encodeURIComponent(seriesId)}/title-review`),
+      api.post<import('./documentSources').SeriesTitleReview>(`/api/series/${encodeURIComponent(seriesId)}/title-review`),
     applyTitleReview: (seriesId: string, body: unknown) =>
       api.post(`/api/series/${encodeURIComponent(seriesId)}/title-apply`, body),
     reopenTitleException: (seriesId: string, documentId: number) =>

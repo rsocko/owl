@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PaperlessImports from './PaperlessImports';
 import type { PaperlessImport } from '../lib/paperlessImports';
 import { ApiError } from '../lib/api';
+import { importOperations } from '../lib/importOperations';
+import { operations } from '../lib/operations';
 
 const mocks = vi.hoisted(() => ({
   list: vi.fn(), detail: vi.fn(), sync: vi.fn(), dismiss: vi.fn(),
@@ -40,6 +42,8 @@ function show(path = '/imports') {
 describe('Paperless imports', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    importOperations.reset();
+    mocks.dismiss.mockResolvedValue({});
     mocks.list.mockResolvedValue({ items: [item], total: 1, limit: 50, offset: 0, available: true, last_synced_at: item.last_synced_at, sources: ['mail', 'api'] });
     mocks.detail.mockResolvedValue(item);
     mocks.sync.mockResolvedValue({});
@@ -154,6 +158,22 @@ describe('Paperless imports', () => {
     await waitFor(() => expect(mocks.list.mock.lastCall?.[0]).toContain('offset=50'));
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
     await waitFor(() => expect(mocks.list.mock.lastCall?.[0]).toContain('offset=0'));
+  });
+
+  it('removes a dismissed row immediately and reports a failure after the user has left', async () => {
+    let fail!: (reason: Error) => void;
+    mocks.dismiss.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    mocks.list.mockResolvedValue({ items: [{ ...item, paperless_acknowledged: false }], total: 1, available: true, sources: [] });
+    const view = show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByRole('link', { name: 'bill.pdf' })).not.toBeInTheDocument();
+    expect(screen.getByText('0 items')).toBeInTheDocument();
+    view.unmount();
+    fail(new Error('Connection lost'));
+    await waitFor(() => expect(operations.snapshot()[0]).toMatchObject({ state: 'attention', detailsPath: '/imports/group-1' }));
+    show();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
   });
 
   it('shows complete failure messages for every grouped task', async () => {

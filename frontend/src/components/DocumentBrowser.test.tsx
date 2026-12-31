@@ -164,11 +164,35 @@ describe('DocumentBrowser', () => {
 
   it('selects in grid and preserves the selection when switching to list', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select Bill' });
+    const grid = checkbox.closest('.browser-documents.grid');
+    expect(grid).toBeInTheDocument();
+    expect(grid).not.toHaveClass('has-selection');
+    fireEvent.click(checkbox);
     expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    expect(grid).toHaveClass('has-selection');
     fireEvent.click(screen.getByRole('button', { name: 'List view' }));
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
+  });
+
+  it.each(['Grid', 'List'])('selects a visible range and toggles individual thumbnails in %s view', async (layout) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],
+      count: 3, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Open Bill in document review' });
+    if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Open Bill in document review' }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select Letter using thumbnail' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }), { metaKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Letter' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
   });
 
   it('compares selected documents and retains the selection after closing', async () => {

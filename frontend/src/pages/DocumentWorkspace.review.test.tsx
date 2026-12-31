@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
 import { endpoints } from '../lib/api';
+import { importOperations } from '../lib/importOperations';
 
 const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
@@ -82,6 +83,7 @@ class ResizeObserverStub {
 }
 
 beforeEach(() => {
+  importOperations.reset();
   vi.stubGlobal('fetch', vi.fn().mockImplementation(() => Promise.resolve(
     new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
   )));
@@ -247,11 +249,12 @@ describe('Needs Review actions', () => {
     const row = (await screen.findByRole('button', { name: 'bill.pdf' })).closest('article')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Dismiss' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Dismissal could not be confirmed: Connection lost');
-    expect(within(row).getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    const failedRow = screen.getByRole('button', { name: 'bill.pdf' }).closest('article')!;
+    expect(within(failedRow).getByRole('button', { name: 'Dismiss' })).toBeDisabled();
     expect(screen.getAllByRole('button', { name: 'Dismiss' }).every((button) => button.hasAttribute('disabled'))).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh status' }));
     await waitFor(() => expect(importSyncMock).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(within(row).getByRole('button', { name: 'Dismiss' })).toBeEnabled());
+    await waitFor(() => expect(within(failedRow).getByRole('button', { name: 'Dismiss' })).toBeEnabled());
     expect(importDismissMock).toHaveBeenCalledTimes(1);
   });
 
@@ -267,10 +270,12 @@ describe('Needs Review actions', () => {
     });
     importDismissMock.mockRejectedValue(new Error('Connection lost'));
     render(<MemoryRouter initialEntries={['/needs-review?type=paperless_import']}><DocumentWorkspace mode="review" /></MemoryRouter>);
-    const row = (await screen.findByRole('button', { name: 'bill.pdf' })).closest('article')!;
-    const detail = (await screen.findByText('What Paperless reported')).closest('article')!;
+    await screen.findByText('What Paperless reported');
+    const detail = screen.getByText('What Paperless reported').closest('article')!;
     fireEvent.click(within(detail).getByRole('button', { name: 'Dismiss' }));
-    await waitFor(() => expect(within(row).getByRole('button', { name: 'Dismiss' })).toBeDisabled());
+    expect(screen.queryByRole('button', { name: 'bill.pdf' })).not.toBeInTheDocument();
+    const failedRow = (await screen.findByRole('button', { name: 'bill.pdf' })).closest('article')!;
+    expect(within(failedRow).getByRole('button', { name: 'Dismiss' })).toBeDisabled();
     expect(importDismissMock).toHaveBeenCalledTimes(1);
   });
 

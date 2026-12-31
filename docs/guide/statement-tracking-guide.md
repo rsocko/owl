@@ -133,6 +133,10 @@ Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
 that a document has no payment due.
 
+When choosing documents to add to a series, tap the checkbox or the document
+row to select or deselect it. The thumbnail and, where available, **View**
+open a preview without changing the selection.
+
 Adding a document to a series does not assign it to a period. On the series
 page, **Period review** opens **Series documents** with its review filter applied.
 Choose **Assign period** beside a member needing period review, or
@@ -252,6 +256,8 @@ The Series page opens on **Coverage**. **Series documents** lists complete
 stored membership, including IDs whose Paperless metadata is unavailable. Use
 search, sorting, period-review, title-review, and availability filters, then
 select a page or keep a selection while moving between pages and filters.
+Shift-click selects or deselects a range on the current page; Ctrl-click
+(Command-click on macOS) a thumbnail toggles one document without previewing it.
 Counts describe the full matching set. Adding a member does not assign a
 covered period or confirm a match.
 In **Series documents** and **Add from correspondent**, use **Compare
@@ -442,10 +448,13 @@ An edited title, including the current title, is recorded as an accepted
 variation after a successful review. You can reopen it for review later; changes
 to relevant evidence, convention, title, or membership can also invalidate
 the acceptance. By default, adding a series member does not rename it.
+When you confirm or choose a series from a document's Related tab, OWL shows
+the document's proposed series title when its confirmed convention has enough
+evidence. Follow the title review link to apply it; missing information, such as
+an unconfirmed period, must be resolved first.
 
 In series setup and Series settings, expand **Available placeholders** to see
-the fields the current renderer supports. Invoice number is not currently a
-supported title placeholder. In Series settings, add, edit or remove a
+the fields the current renderer supports. In Series settings, add, edit or remove a
 schedule's convention.
 New conventions default to `{period} - {series}`. The illustrative example
 updates as you edit the template; you can also edit the example in settings.
@@ -462,15 +471,26 @@ Choose either the descendant's leaf name (`W-2`) or its full tag path
 (`Tax Form: W-2`). Hierarchy comes only from the parent set on each tag in
 Paperless; `:` or `/` in a tag name is never read as a path. Each binding
 requires exactly one assigned descendant tag;
-none or multiple require review. Tag names included in titles can also appear in
+none or multiple require review unless the missing value is optional. Tag names included in titles can also appear in
 downloads and storage paths.
+
+Under **Custom field placeholders**, bind a name such as `invoice` to a
+Paperless custom field, then use `{custom_invoice}` in the pattern. Field IDs
+keep bindings stable across renames. Scalar values are supported; unavailable,
+deleted, ambiguous, or complex values require review. Values in titles can
+also appear in downloads and storage paths.
+
+To make a placeholder optional, include a format containing one `%s` marker:
+`{custom_invoice| - Invoice: %s}` adds ` - Invoice: 123` when the field is
+`123`, and nothing when it is missing. This syntax works with other
+placeholders too. Unavailable or ambiguous evidence still requires review.
 
 For documents that are not in a series, use **Settings → Documents &
 automation → Document naming rules** to create a rule for a correspondent, a
 Paperless document type, tag, or a combination. All specified conditions must
 match; a tag condition can require an exact tag or any descendant under a
 selected parent (not the parent itself). Available fields are `{document_date}`,
-`{correspondent}`, `{document_type}`, and named tag placeholders. In Inbox,
+`{correspondent}`, `{document_type}`, and named tag and custom field placeholders. In Inbox,
 OWL checks the current metadata draft and offers a complete, unambiguous
 suggestion. Choosing it changes the draft only; save or file to write it.
 Manual title edits are never replaced unless you choose the suggestion.

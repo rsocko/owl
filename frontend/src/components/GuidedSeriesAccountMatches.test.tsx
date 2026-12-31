@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { SourceDocument } from '../lib/documentSources';
 import GuidedSeriesAccountMatches from './GuidedSeriesAccountMatches';
@@ -12,6 +13,21 @@ const documents = Array.from({ length: 60 }, (_, index) => ({
 })) as SourceDocument[];
 
 describe('GuidedSeriesAccountMatches', () => {
+  it('selects a range across visible account groups', () => {
+    const grouped = documents.slice(0, 3).map((document, index) => ({
+      ...document, account_identifier_display: index === 1 ? 'Other' : 'Same',
+    }));
+    function Example() {
+      const [selected, setSelected] = useState<number[]>([]);
+      return <GuidedSeriesAccountMatches documents={grouped} selected={selected}
+        onSelectionChange={setSelected} priority={() => 0} />;
+    }
+    render(<Example />);
+    fireEvent.click(screen.getByText('Document 1'));
+    fireEvent.click(screen.getByText('Document 2'), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Document 3' })).toBeChecked();
+  });
+
   it('clamps the page when candidates shrink and resets it when page size changes', () => {
     const props = { selected: [], onSelectionChange: vi.fn(), priority: () => 0 };
     const { rerender } = render(<GuidedSeriesAccountMatches {...props} documents={documents} />);
