@@ -662,7 +662,9 @@ export default function DocumentSeriesDetail() {
   const [titleIndicatorsLoaded, setTitleIndicatorsLoaded] = useState(false);
   const [resolutions, setResolutions] = useState<Record<string, 'unmatch' | 'move'>>({});
   const [documentsLoading, setDocumentsLoading] = useState(true);
+  const [documentsEnriching, setDocumentsEnriching] = useState(false);
   const [documentsError, setDocumentsError] = useState<string | null>(null);
+  const [documentsEnrichmentError, setDocumentsEnrichmentError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -742,8 +744,11 @@ export default function DocumentSeriesDetail() {
     const revision = ++loadRevision.current;
     setError(null);
     setDocumentsError(null);
+    setDocumentsEnrichmentError(null);
     setDocumentsLoading(true);
+    setDocumentsEnriching(false);
     let loadingDocuments = false;
+    let loadingEnrichment = false;
     try {
       const seriesResponse = await endpoints.documentSources.series() as DocumentSeries[];
       if (revision !== loadRevision.current) return;
@@ -755,19 +760,29 @@ export default function DocumentSeriesDetail() {
       setSeries((previous) => current ? withLatestMembership(current, previous) : current);
       if (current) {
         loadingDocuments = true;
-        const evidence = await endpoints.documentSources.documents(current.source_correspondent_id) as SourceDocument[];
+        const evidence = await endpoints.documentSources.documents(current.source_correspondent_id, false) as SourceDocument[];
         if (revision !== loadRevision.current) return;
         setDocuments(evidence);
+        setDocumentsLoading(false);
+        setDocumentsEnriching(true);
+        loadingEnrichment = true;
+        const enriched = await endpoints.documentSources.documents(current.source_correspondent_id) as SourceDocument[];
+        if (revision !== loadRevision.current) return;
+        setDocuments(enriched);
       } else {
         setError('This reviewed series no longer exists. Return to Document Sources and refresh.');
       }
     } catch (requestError) {
       if (revision === loadRevision.current) {
-        if (loadingDocuments) setDocumentsError(message(requestError));
+        if (loadingEnrichment) setDocumentsEnrichmentError(message(requestError));
+        else if (loadingDocuments) setDocumentsError(message(requestError));
         else setError(message(requestError));
       }
     } finally {
-      if (revision === loadRevision.current) setDocumentsLoading(false);
+      if (revision === loadRevision.current) {
+        setDocumentsLoading(false);
+        setDocumentsEnriching(false);
+      }
     }
   }, [seriesId]);
   useEffect(() => {
@@ -1724,6 +1739,9 @@ export default function DocumentSeriesDetail() {
         </div>
         <Button variant="primary" onClick={() => setActiveTab('add')}>Add documents</Button>
       </header>
+      {documentsEnriching ? <p role="status">Loading complete account evidence…</p> : null}
+      {documentsEnrichmentError ? <p role="alert">Complete account evidence could not be loaded: {documentsEnrichmentError}{' '}
+        <Button size="sm" onClick={() => void load()}>Retry account evidence</Button></p> : null}
       {migrationReview}
       <section className="series-review-prompts" aria-label="Series review actions">
         <div role="group" aria-label="Members needing period review" className={`series-review-prompt--${memberPromptHealth}`}>
@@ -2035,7 +2053,7 @@ export default function DocumentSeriesDetail() {
           <Button size="sm" onClick={() => setSeriesBrowseRevision((value) => value + 1)}>Retry metadata</Button>
         </p> : null}
         {documentsError ? <p role="alert">Document details could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
-        <DocumentBrowser contextual={{
+        {documentsEnriching ? <LoadingSkeleton label="Loading complete document evidence…" rows={3} /> : documentsEnrichmentError ? null : <DocumentBrowser contextual={{
           mode: 'members', series, allSeries, correspondentName, documents: detailDocuments,
           pagination: {
             query: seriesBrowseQuery, ids: showStoredMemberPage
@@ -2070,10 +2088,10 @@ export default function DocumentSeriesDetail() {
             await load();
             setPeriodRevision((value) => value + 1);
           },
-        }} />
+        }} />}
       </section> : activeTab === 'add' ? <section id="series-panel-add" role="tabpanel" aria-labelledby="series-tab-add">
         {documentsError ? <p role="alert">Correspondent documents could not be loaded: {documentsError} <Button size="sm" onClick={() => void load()}>Retry document details</Button></p> : null}
-        <DocumentBrowser contextual={{
+        {documentsEnriching ? <LoadingSkeleton label="Loading complete document evidence…" rows={3} /> : documentsEnrichmentError ? null : <DocumentBrowser contextual={{
           mode: 'add', series, allSeries, correspondentName, documents,
           selectedIds: adding, onSelectionChange: setAdding, onPreview: setPreview,
           onAddSelected: () => void addDocuments(), adding: busy,
@@ -2081,7 +2099,7 @@ export default function DocumentSeriesDetail() {
             setAdding((current) => current.filter((item) => item !== id));
             await load();
           },
-        }} />
+        }} />}
         {offerTitleReview && titleSchedules.length ? <p role="status">
           <button type="button" className="coverage-text-link" onClick={() => { setActiveTab('coverage'); setTitleDialogOpen(true); }}>Review titles in this series</button>
         </p> : null}

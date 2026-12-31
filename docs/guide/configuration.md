@@ -74,6 +74,11 @@ use bounded operation/resource labels and exclude document content, identifiers,
 URLs, SQL and parameters. Latency histograms also provide counts; SQLite
 operation results distinguish busy and locked errors.
 
+The Series page requests correspondent metadata first, then loads complete
+OCR-derived account evidence in the background. Both requests share the same
+route label, so that route's latency histogram combines the lightweight and
+full requests; it does not measure browser rendering or page-load time.
+
 SQLite coverage is **partial**: SQLAlchemy statement execution and transaction
 lifetimes are observed, as are direct connection operations in the document
 sources database. Other raw SQLite users, direct cursors, and SQL-driven or

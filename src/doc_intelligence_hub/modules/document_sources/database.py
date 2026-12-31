@@ -4857,9 +4857,13 @@ class SourceDatabase:
             source = self.get_source(expectation.source_correspondent_id)
             assert source is not None
             periods = self._periods(expectation, horizon_start, horizon_end or as_of)
-            if not periods and expectation.expectation_mode in {"irregular", "not_expected"}:
+            if not periods:
                 continue
             eligible = self.expectation_is_coverage_eligible(expectation.id)
+            if expectation.series_id is None:
+                raise ValueError("Coverage schedule has no series")
+            series = self.get_series(expectation.series_id)
+            assert series is not None
             for period_key, due_start, due_end in periods:
                 fulfilled = self._schedule_fulfillment(expectation.id, period_key)
                 occurrence_id = self._occurrence_id(expectation.id, period_key)
@@ -4928,6 +4932,7 @@ class SourceDatabase:
                     state,
                     fulfilled,
                     grace_extended_until,
+                    series_name=series.name,
                 )
                 results.append(occurrence)
         return sorted(results, key=lambda item: (item.due_end, item.series_name, item.id))
@@ -6000,12 +6005,16 @@ class SourceDatabase:
         state: str,
         fulfilled: sqlite3.Row | dict[str, Any] | None,
         grace_extended_until: date | None = None,
+        *,
+        series_name: str | None = None,
     ) -> CoverageOccurrence:
         conn = self.connect()
         if expectation.series_id is None:
             raise ValueError("Coverage schedule has no series")
-        series = self.get_series(expectation.series_id)
-        assert series is not None
+        if series_name is None:
+            series = self.get_series(expectation.series_id)
+            assert series is not None
+            series_name = series.name
         occurrence_id = self._occurrence_id(expectation.id, period_key)
         evaluated_at = _now()
         fulfilled_document_id = fulfilled["document_id"] if fulfilled else None
@@ -6041,7 +6050,7 @@ class SourceDatabase:
             series_id=expectation.series_id,
             source_correspondent_id=expectation.source_correspondent_id,
             source_name=source_name,
-            series_name=series.name,
+            series_name=series_name,
             kind=expectation.kind,
             period_key=period_key,
             due_start=due_start,

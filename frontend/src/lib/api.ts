@@ -413,7 +413,7 @@ export const endpoints = {
       api.get<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`),
     updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>
       api.put<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`, body),
-    documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
+    documents: (correspondentId: number, includeOcr = true) => api.get(`/api/sources/${correspondentId}/documents${includeOcr ? '' : '?include_ocr=false'}`),
     documentDates: (correspondentId: number, signal?: AbortSignal) =>
       api.get<Array<{ id: number; created: string | null }>>(`/api/sources/${correspondentId}/document-dates`, signal),
     activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),

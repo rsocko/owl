@@ -218,9 +218,15 @@ async def _source_documents(
     *,
     selected_ids: set[int] | None = None,
     recent_limit: int | None = None,
+    include_ocr: bool = True,
 ) -> list[_SourceEvidenceRecord]:
     correspondents, tags, document_types = await client.fetch_all_metadata()
-    raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+    if include_ocr:
+        raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+    else:
+        raw_documents = await client.list_documents(
+            correspondent_id=correspondent_id, include_content=False
+        )
     raw_documents = [
         item for item in raw_documents if item.get("correspondent") == correspondent_id
     ]
@@ -247,8 +253,14 @@ async def _source_documents(
             )[:recent_limit]
         }
         raw_documents = [item for item in raw_documents if item["id"] in recent_ids]
-    records = await _records_with_accounts(
-        client, raw_documents, correspondents, tags, document_types, schema
+    records = (
+        await _records_with_accounts(
+            client, raw_documents, correspondents, tags, document_types, schema
+        )
+        if include_ocr
+        else build_document_records(
+            raw_documents, correspondents, tags, document_types, metadata_schema=schema
+        )
     )
     raw_by_id = {item["id"]: item for item in raw_documents}
     currency_fields = {
@@ -335,14 +347,14 @@ async def _records_with_accounts(
             return document
         raw = raw_by_id[document.id]
         content = raw.get("content")
-        if content is None:
-            async with semaphore:
+        async with semaphore:
+            if content is None:
                 content = await client.get_document_content(document.id)
-        matches = [
-            match
-            for match in extract_account_numbers(content)
-            if match["pattern"] in account_patterns
-        ]
+            matches = [
+                match
+                for match in await run_in_threadpool(extract_account_numbers, content)
+                if match["pattern"] in account_patterns
+            ]
         # A full number and its masked form can agree; different suffixes cannot.
         identifiers = {
             identifier
@@ -381,7 +393,7 @@ def _document_evidence(document: _SourceEvidenceRecord) -> SourceSeriesAnalysisD
     response_model=list[SourceSeriesAnalysisDocument],
 )
 async def list_source_documents(
-    request: Request, correspondent_id: int
+    request: Request, correspondent_id: int, include_ocr: bool = True
 ) -> list[SourceSeriesAnalysisDocument]:
     database = _database(request)
     client = make_paperless_client(request, timeout=60.0)
@@ -390,7 +402,9 @@ async def list_source_documents(
             raise_api_error(404, "document_source_not_found", "Document source not found.")
         return [
             _document_evidence(document)
-            for document in await _source_documents(client, correspondent_id)
+            for document in await _source_documents(
+                client, correspondent_id, include_ocr=include_ocr
+            )
         ]
     finally:
         database.close()
@@ -1929,25 +1943,37 @@ async def series_coverage_periods(
         raise_api_error(
             422, "invalid_coverage_window", "Choose a period window of at most three years."
         )
-    database = _database(request)
-    try:
-        if database.get_series(series_id) is None:
-            raise_api_error(404, "document_series_not_found", "Document series not found.")
-        occurrences = database.evaluate_coverage(
-            evaluation_date or as_of, horizon_start, series_id=series_id, horizon_end=as_of
-        )
-        return [
-            CoveragePeriodReview(
-                **occurrence.model_dump(),
-                period_document_ids=database.series_period_documents(
-                    series_id, occurrence.expectation_id
-                ).get(occurrence.period_key, []),
+
+    def load() -> list[CoveragePeriodReview]:
+        database = _database(request)
+        try:
+            if database.get_series(series_id) is None:
+                raise_api_error(404, "document_series_not_found", "Document series not found.")
+            occurrences = database.evaluate_coverage(
+                evaluation_date or as_of, horizon_start, series_id=series_id, horizon_end=as_of
             )
-            for occurrence in occurrences
-            if occurrence.state != "unmonitored" and occurrence.state != "cancelled"
-        ]
-    finally:
-        database.close()
+            documents_by_expectation: dict[str, dict[str, list[int]]] = {}
+            result = []
+            for occurrence in occurrences:
+                if occurrence.state in {"unmonitored", "cancelled"}:
+                    continue
+                if occurrence.expectation_id not in documents_by_expectation:
+                    documents_by_expectation[occurrence.expectation_id] = (
+                        database.series_period_documents(series_id, occurrence.expectation_id)
+                    )
+                result.append(
+                    CoveragePeriodReview(
+                        **occurrence.model_dump(),
+                        period_document_ids=documents_by_expectation[occurrence.expectation_id].get(
+                            occurrence.period_key, []
+                        ),
+                    )
+                )
+            return result
+        finally:
+            database.close()
+
+    return await run_in_threadpool(load)
 
 
 @router.post(

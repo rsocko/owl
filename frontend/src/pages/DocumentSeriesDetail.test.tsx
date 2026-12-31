@@ -219,6 +219,44 @@ describe('DocumentSeriesDetail', () => {
     expect(header).not.toHaveTextContent('1999');
   });
 
+  it('shows the timeline and member dates while complete account evidence loads', async () => {
+    let finishEnrichment!: (value: unknown) => void;
+    const enrichment = new Promise((resolve) => { finishEnrichment = resolve; });
+    const lightDocuments = [
+      { id: 1, title: 'First', created: '2000-01-01', tags: [] },
+      { id: 2, title: 'Last', created: '2026-10-31', tags: [] },
+      { id: 4, title: 'Available document', created: '2026-11-01', tags: [] },
+    ];
+    mocks.documents.mockImplementation((_id: number, includeOcr?: boolean) =>
+      includeOcr === false ? Promise.resolve(lightDocuments) : enrichment);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText(/Document dates: Jan 2000 – Oct 2026/)).toBeInTheDocument();
+    expect(screen.getByText('Loading complete account evidence…')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add documents' }));
+    expect(screen.getByLabelText('Loading complete document evidence…')).toBeInTheDocument();
+    await act(async () => { finishEnrichment(lightDocuments); });
+    expect(screen.queryByText('Loading complete account evidence…')).not.toBeInTheDocument();
+    expect(await screen.findByText('Available document')).toBeInTheDocument();
+  });
+
+  it('keeps metadata visible and reports an enrichment failure without showing incomplete account filters', async () => {
+    mocks.documents.mockImplementation((_id: number, includeOcr?: boolean) =>
+      includeOcr === false
+        ? Promise.resolve([{ id: 1, title: 'First', created: '2000-01-01', tags: [] }])
+        : Promise.reject(new Error('OCR offline')));
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    expect(await screen.findByText(/Complete account evidence could not be loaded: OCR offline/)).toBeInTheDocument();
+    expect(screen.getByText(/Document dates: Jan 2000 \(incomplete\)/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add documents' }));
+    expect(screen.queryByRole('combobox', { name: /account/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry account evidence' })).toBeInTheDocument();
+  });
+
   it('groups unscheduled series members by Paperless document month without implying coverage', async () => {
     const [checking, savings] = await mocks.series();
     const now = new Date();
@@ -258,6 +296,7 @@ describe('DocumentSeriesDetail', () => {
     const header = (await screen.findByRole('heading', { name: 'Checking' })).closest('header')!;
     await waitFor(() => expect(header).toHaveTextContent('Document dates: May 2021 (incomplete)'));
     firstRender.unmount();
+    mocks.documents.mockRejectedValueOnce(new Error('Offline'));
     render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
@@ -905,7 +944,7 @@ describe('DocumentSeriesDetail', () => {
     expect(within(dialog).getByText('January checking statement')).toBeInTheDocument();
     expect(dialog.querySelectorAll('.series-period-thumb-placeholder .skeleton-line')).toHaveLength(1);
     expect(mocks.documents).toHaveBeenCalledTimes(1);
-    expect(mocks.documents).toHaveBeenCalledWith(42);
+    expect(mocks.documents).toHaveBeenCalledWith(42, false);
     await act(async () => resolveDocuments([
       { id: 1, title: 'January checking statement', created: '2026-01-31', tags: [] },
     ]));
@@ -932,7 +971,7 @@ describe('DocumentSeriesDetail', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Timeline' }));
     expect(await within(screen.getByRole('list', { name: 'Period details' })).findByText('January checking statement')).toBeInTheDocument();
     expect(screen.queryByText(/Document details could not be loaded/)).not.toBeInTheDocument();
-    expect(mocks.documents).toHaveBeenCalledTimes(2);
+    expect(mocks.documents).toHaveBeenCalledTimes(3);
   });
 
   it('distinguishes current, associated and potential documents and preserves gaps when filtering', async () => {
