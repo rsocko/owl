@@ -4207,11 +4207,15 @@ async def _covered_date_snapshot(
     document: dict | None,
 ) -> dict:
     config = load_statement_config_from_request(request)
-    store = CoveredDatesStore(config.runtime.database_path, database.deployment_id)
-    try:
-        result = store.get(document_id)
-    finally:
-        store.close()
+
+    def load_result():
+        store = CoveredDatesStore(config.runtime.database_path, database.deployment_id)
+        try:
+            return store.get(document_id)
+        finally:
+            store.close()
+
+    result = await run_in_threadpool(load_result)
     if result is None:
         return {"input_revision": None, "freshness": "not_analyzed", "candidates": []}
     snapshot = {
@@ -4243,13 +4247,16 @@ async def _covered_date_snapshot(
 async def _refresh_confirmation_evidence(
     request: Request, database: SourceDatabase, occurrences: list[CoverageOccurrence]
 ) -> bool:
-    checks = [
-        (occurrence, confirmation)
-        for occurrence in occurrences
-        if occurrence.confirmed_by_user
-        and (confirmation := database.confirmation_evidence(occurrence.id))
-        and not confirmation["review_required"]
-    ]
+    def load_checks():
+        return [
+            (occurrence, confirmation)
+            for occurrence in occurrences
+            if occurrence.confirmed_by_user
+            and (confirmation := database.confirmation_evidence(occurrence.id))
+            and not confirmation["review_required"]
+        ]
+
+    checks = await run_in_threadpool(load_checks)
     if not checks:
         return False
     client = make_paperless_client(request, timeout=30.0)
@@ -4292,14 +4299,20 @@ async def _refresh_confirmation_evidence(
             *(bounded_fetch(document_id, needs) for document_id, needs in unique.items())
         )
         documents = dict(zip(unique, results, strict=True))
-        for occurrence, confirmation in checks:
-            document, covered_dates = documents[confirmation["document_id"]]
-            database.observe_confirmation_evidence(
-                occurrence.id, confirmation, document, covered_dates
-            )
+
+        def observe_checks():
+            changed = False
+            for occurrence, confirmation in checks:
+                document, covered_dates = documents[confirmation["document_id"]]
+                needs_refresh = database.observe_confirmation_evidence(
+                    occurrence.id, confirmation, document, covered_dates
+                )
+                changed = changed or needs_refresh
+            return changed
+
+        return await run_in_threadpool(observe_checks)
     finally:
         await client.aclose()
-    return True
 
 
 @router.get(

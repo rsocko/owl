@@ -1,8 +1,33 @@
+import threading
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 
-from doc_intelligence_hub.api.routers import document_sources
+from doc_intelligence_hub.api.routers import document_groups, document_sources
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+
+
+@pytest.mark.asyncio
+async def test_group_catalog_database_reads_do_not_block_event_loop(monkeypatch):
+    event_loop_thread = threading.get_ident()
+
+    def connect():
+        assert threading.get_ident() != event_loop_thread
+        return SimpleNamespace(
+            execute=lambda *args: SimpleNamespace(fetchall=lambda: [], fetchone=lambda: None)
+        )
+
+    database = SimpleNamespace(connect=connect, deployment_id="test", close=lambda: None)
+    client = SimpleNamespace(list_tags=AsyncMock(return_value=[]), aclose=AsyncMock())
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(
+        document_sources, "make_paperless_client", lambda *args, **kwargs: client
+    )
+    assert await document_groups.list_groups(None, correspondent_id=None) == {
+        "groups": [], "tags": [], "root_tag_id": None,
+    }
 
 
 @pytest.fixture
