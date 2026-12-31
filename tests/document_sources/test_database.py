@@ -2631,6 +2631,38 @@ def test_cross_kind_coverage_evaluates_missing_fulfilled_and_unmonitored(tmp_pat
         database.close()
 
 
+def test_coverage_loads_large_series_once_per_schedule(tmp_path, monkeypatch) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Long monthly history",
+                kind="statement",
+                document_ids=list(range(1, 325)),
+            )
+        )
+        _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        original = database.get_series
+        calls = []
+
+        def get_series(series_id):
+            calls.append(series_id)
+            return original(series_id)
+
+        monkeypatch.setattr(database, "get_series", get_series)
+        periods = database.evaluate_coverage(
+            date(2026, 12, 31), date(2024, 1, 1), series_id=series.id
+        )
+        assert len(periods) == 36
+        assert all(period.series_name == "Long monthly history" for period in periods)
+        assert calls == [series.id]
+    finally:
+        database.close()
+
+
 def test_equal_grace_values_preserve_additive_legacy_semantics(tmp_path) -> None:
     database = _database(tmp_path)
     try:
