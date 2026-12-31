@@ -10,7 +10,6 @@ import sqlite3
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from string import Formatter
 from typing import Annotated, Any, Literal
 
 import httpx
@@ -138,6 +137,7 @@ from doc_intelligence_hub.modules.statements.correspondent_analysis import (
     analyze_correspondent_policy,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
+    TITLE_VALUE_UNAVAILABLE,
     AcquisitionSource,
     AcquisitionSourceCreate,
     AcquisitionSourceUpdate,
@@ -171,6 +171,7 @@ from doc_intelligence_hub.modules.statements.policy_evaluation import (
     evaluate_expectation_policy,
     evaluate_expectation_titles,
     policy_operation_id,
+    title_custom_values,
     title_tag_values,
 )
 from doc_intelligence_hub.modules.statements.utils import normalize_title
@@ -1149,6 +1150,7 @@ async def _preview_naming_rule(
     body: NamingDraft,
     metadata: tuple[dict[int, str], dict[int, str], dict[int, str]] | None = None,
     manual_rule: NamingRule | None = None,
+    custom_field_cache: dict[str, dict[int, dict[str, Any]]] | None = None,
 ) -> dict:
     database = _database(request)
     try:
@@ -1259,15 +1261,29 @@ async def _preview_naming_rule(
             rule = winners[0]
     finally:
         database.close()
+    custom_definitions = None
+    if rule.convention.custom_field_bindings:
+        cache = custom_field_cache if custom_field_cache is not None else {}
+        if "definitions" not in cache:
+            client = make_paperless_client(request, timeout=30.0)
+            try:
+                cache["definitions"] = _custom_field_definitions(await client.list_custom_fields())
+            finally:
+                await client.aclose()
+        custom_definitions = cache["definitions"]
     correspondents, tags, document_types = metadata
     values = {
-        "correspondent": correspondents.get(body.correspondent_id),
-        "document_type": document_types.get(body.document_type_id),
+        "correspondent": correspondents.get(body.correspondent_id, TITLE_VALUE_UNAVAILABLE)
+        if body.correspondent_id
+        else None,
+        "document_type": document_types.get(body.document_type_id, TITLE_VALUE_UNAVAILABLE)
+        if body.document_type_id
+        else None,
         "document_date": body.document_date,
         **title_tag_values(rule.convention, body.tag_ids, tags),
+        **title_custom_values(rule.convention, body.custom_fields, custom_definitions),
     }
-    required = {field for _, field, _, _ in Formatter().parse(rule.convention.template) if field}
-    missing = sorted(field for field in required if not values.get(field))
+    missing = rule.convention.missing_fields(values)
     if missing:
         return {
             "status": "missing",
@@ -1290,7 +1306,23 @@ def _naming_draft(document: dict[str, Any]) -> NamingDraft:
         document_type_id=document.get("document_type"),
         document_date=created[:10] if isinstance(created, str) and created else None,
         tag_ids=document.get("tags") or [],
+        custom_fields=document.get("custom_fields"),
     )
+
+
+def _custom_field_definitions(definitions: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    if not isinstance(definitions, list) or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("id"), int)
+        or isinstance(item["id"], bool)
+        or item["id"] <= 0
+        for item in definitions
+    ):
+        raise ValueError("Paperless custom field definitions are unavailable or invalid")
+    result = {item["id"]: item for item in definitions}
+    if len(result) != len(definitions):
+        raise ValueError("Paperless custom field definitions contain duplicate IDs")
+    return result
 
 
 def _naming_operation(
@@ -1348,11 +1380,16 @@ async def review_naming_rule(request: Request, rule_id: str, body: NamingRuleRev
             page_size=100, cursor=body.cursor, scope_params=scope
         )
         findings = []
+        custom_field_cache: dict[str, dict[int, dict[str, Any]]] = {}
         for document in page.results:
             try:
                 draft = _naming_draft(document)
                 resolved = await _preview_naming_rule(
-                    request, draft, metadata, manual_rule=rule if rule.mode == "manual" else None
+                    request,
+                    draft,
+                    metadata,
+                    manual_rule=rule if rule.mode == "manual" else None,
+                    custom_field_cache=custom_field_cache,
                 )
             except (KeyError, TypeError, ValidationError):
                 findings.append(
@@ -1442,12 +1479,17 @@ async def apply_naming_rule_review(
         if rule.updated_at != body.expected_updated_at:
             raise_api_error(409, "title_rule_stale", "The rule changed; refresh the review.")
         metadata = await client.fetch_all_metadata()
+        custom_field_cache: dict[str, dict[int, dict[str, Any]]] = {}
         for item in body.selections:
             try:
                 document = await client.get_document(item.document_id)
                 draft = _naming_draft(document)
                 resolved = await _preview_naming_rule(
-                    request, draft, metadata, manual_rule=rule if rule.mode == "manual" else None
+                    request,
+                    draft,
+                    metadata,
+                    manual_rule=rule if rule.mode == "manual" else None,
+                    custom_field_cache=custom_field_cache,
                 )
                 current_rule = _get_naming_rule(database, rule_id)
                 if (
@@ -3052,6 +3094,11 @@ async def preview_expectation_policy(
                 "Policy preview requires a reviewed document series.",
             )
         correspondents, tags, document_types = await client.fetch_all_metadata()
+        custom_field_definitions = (
+            _custom_field_definitions(await client.list_custom_fields())
+            if expectation.title_convention and expectation.title_convention.custom_field_bindings
+            else None
+        )
         raw_documents = await client.list_documents(
             correspondent_id=expectation.source_correspondent_id
         )
@@ -3109,10 +3156,12 @@ async def preview_expectation_policy(
                 document_type_names=document_types,
                 confirmed_periods={
                     document_id: next(iter(periods))
-                    for document_id, periods in period_options.items()
                     if len(periods) == 1
+                    else TITLE_VALUE_UNAVAILABLE
+                    for document_id, periods in period_options.items()
                 },
                 preview_signing_key=client.token,
+                custom_field_definitions=custom_field_definitions,
             )
         member_rows = (
             database.connect()
@@ -3132,6 +3181,7 @@ async def preview_expectation_policy(
             document_type_names=document_types,
             series_documents={row["document_id"]: dict(row) for row in member_rows},
             preview_signing_key=client.token,
+            custom_field_definitions=custom_field_definitions,
         )
     except (KeyError, ValueError) as exc:
         _domain_error(exc)

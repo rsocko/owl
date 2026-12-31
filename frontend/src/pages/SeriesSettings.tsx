@@ -14,9 +14,10 @@ import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentKind, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { memberDocumentDates } from '../lib/seriesDocumentDates';
-import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample, titlePlaceholderNames } from '../lib/seriesTitleExample';
 import './SeriesSettings.css';
 import TagSelect from '../components/tags/TagSelect';
+import TitleCustomFieldBindings from '../components/TitleCustomFieldBindings';
 
 type SettingsData = {
   series: DocumentSeries;
@@ -682,13 +683,19 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
   );
   const tagBindings = draft.title_convention?.tag_bindings ?? [];
   const tagNames = tagBindings.map((binding) => binding.name);
-  const referencedTags = [...(draft.title_convention?.template.matchAll(/\{tag_([a-z][a-z0-9_]{0,31})\}/g) ?? [])].map((match) => match[1]);
+  const placeholders = titlePlaceholderNames(draft.title_convention?.template ?? '');
+  const referencedTags = placeholders.filter(field => field.startsWith('tag_')).map(field => field.slice(4));
   const invalidTagBindings = tagBindings.some((binding) => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name)
     || !binding.parent.trim())
     || new Set(tagNames).size !== tagNames.length
     || referencedTags.some((name) => !tagNames.includes(name));
   const exampleTooLong = (draft.title_convention?.example?.length ?? 0) > 128;
-  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || exampleTooLong || invalidTagBindings));
+  const customBindings = draft.title_convention?.custom_field_bindings ?? [];
+  const customNames = customBindings.map(binding => binding.name);
+  const referencedCustom = placeholders.filter(field => field.startsWith('custom_')).map(field => field.slice(7));
+  const invalidCustomBindings = customBindings.some(binding => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name) || !binding.field_id)
+    || new Set(customNames).size !== customNames.length || referencedCustom.some(name => !customNames.includes(name));
+  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || exampleTooLong || invalidTagBindings || invalidCustomBindings));
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -1012,6 +1019,11 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
               </fieldset>)}
               <Button type="button" disabled={tagBindings.length >= 4} onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: [...tagBindings, { name: '', parent: '', mode: 'leaf' }] } })}>Add tag placeholder</Button>
               {invalidTagBindings ? <p role="alert">Use unique lowercase names starting with a letter, choose a parent for each, and configure every tag placeholder used in the title.</p> : null}
+            </details>
+            <details className="series-settings-title-fields">
+              <summary>Custom field placeholders</summary>
+              <TitleCustomFieldBindings bindings={customBindings} onChange={custom_field_bindings => update({ title_convention: { ...draft.title_convention!, custom_field_bindings } })} />
+              {invalidCustomBindings ? <p role="alert">Use unique lowercase names, select a field for each, and configure every custom placeholder used in the title.</p> : null}
             </details>
             <p>The example updates when the template changes and can be edited. It is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
             <label>When a document joins this series

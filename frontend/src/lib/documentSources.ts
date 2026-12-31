@@ -356,6 +356,7 @@ export interface DocumentExpectation {
     date_basis: string;
     example?: string | null;
     tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
+    custom_field_bindings?: { name: string; field_id: number }[];
     on_add?: 'review' | 'automatic';
     queue_enabled?: boolean;
   } | null;

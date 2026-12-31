@@ -629,6 +629,28 @@ def _select_options(field_definition: Mapping[str, Any]) -> tuple[dict[str, Any]
     return tuple(option for option in options if isinstance(option, dict))
 
 
+def ordinary_select_options(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
+    extra = definition.get("extra_data")
+    options = extra.get("select_options") if isinstance(extra, dict) else None
+    if not isinstance(options, list) or not options:
+        return []
+    result = []
+    for option in options:
+        if not isinstance(option, dict):
+            return []
+        option_id, label = option.get("id"), option.get("label")
+        if (
+            isinstance(option_id, bool)
+            or not isinstance(option_id, (int, str))
+            or not str(option_id).strip()
+            or not isinstance(label, str)
+            or not label.strip()
+        ):
+            return []
+        result.append({"id": option_id, "label": label})
+    return result if len({str(item["id"]) for item in result}) == len(result) else []
+
+
 def resolve_metadata_schema(
     field_definitions: Sequence[Mapping[str, Any]],
     keys: Iterable[MetadataFieldKey | str] | None = None,

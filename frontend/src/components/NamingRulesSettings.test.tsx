@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import NamingRulesSettings from './NamingRulesSettings';
-import { ApiError } from '../lib/api';
+import { ApiError, api } from '../lib/api';
 import { namingRules } from '../lib/namingRules';
 import { pickTag } from './tags/testUtils';
 
@@ -20,6 +20,26 @@ beforeEach(() => {
 });
 
 describe('naming rule settings', () => {
+  it('binds a Paperless custom field to an optional title placeholder', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({ custom_fields: [{ id: 12, name: 'Invoice number' }] });
+    vi.mocked(namingRules.create).mockImplementation(async body => ({ ...body, id: 'r', created_at: 'now', updated_at: 'now' }));
+    render(<NamingRulesSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add naming rule' }));
+    fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Invoices' } });
+    fireEvent.change(screen.getByLabelText('Document type'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Title pattern'), { target: { value: '{document_type}{custom_invoice| - %s}' } });
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'EOB - 123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add custom field placeholder' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'invoice' } });
+    await screen.findByRole('option', { name: 'Invoice number' });
+    fireEvent.change(screen.getByLabelText('Paperless field'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    await waitFor(() => expect(namingRules.create).toHaveBeenCalledWith(expect.objectContaining({
+      convention: expect.objectContaining({ custom_field_bindings: [{ name: 'invoice', field_id: 12 }] }),
+    })));
+    vi.restoreAllMocks();
+  });
+
   it('shows validation errors returned by the server', async () => {
     vi.mocked(namingRules.create).mockRejectedValue(new ApiError('Invalid rule', 422, {
       detail: [{ msg: 'Configure tag placeholders: person' }],

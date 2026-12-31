@@ -7,6 +7,8 @@ import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import SeriesTitlePlaceholderFields from '../components/SeriesTitlePlaceholderFields';
+import TitleCustomFieldBindings from '../components/TitleCustomFieldBindings';
+import type { CustomFieldBinding } from '../lib/namingRules';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
@@ -39,6 +41,7 @@ type SetupDraft = {
   periodConvention: 'start_date' | 'end_date' | 'ask_me' | ''; selected: number[]; reviewed: boolean;
   monitor: boolean; day: string; grace: string; dueStart: string; dueEnd: string;
   importance: 'routine' | 'important' | 'critical'; titleTemplate: string;
+  customFieldBindings?: CustomFieldBinding[];
   acquisition?: SeriesAcquisition | null; acquisitionId?: string; acquisitionNotes: string;
   showAcquisitionCreator?: boolean;
   acquisitionChannel?: string; acquisitionDeliveryMode?: string; acquisitionInstructions?: string;
@@ -53,7 +56,7 @@ type LegacySetupBody = {
     cadence?: { frequency?: Frequency; expected_day?: number; expected_days?: [number, number]; start_date?: string; anchor?: { month?: number }; annual_period_timing?: AnnualPeriodTimingValue } | null;
     monitoring_mode?: string; grace_period_days?: number; importance?: SetupDraft['importance'];
     calendar_rule?: { due_start?: string; due_end?: string } | null;
-    title_convention?: { template?: string } | null;
+    title_convention?: { template?: string; custom_field_bindings?: CustomFieldBinding[] } | null;
     acquisition_source_id?: string | null; acquisition_notes?: string | null;
     acquisition?: SeriesAcquisition | null;
   } | null;
@@ -107,6 +110,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [dueEnd, setDueEnd] = useState('');
   const [importance, setImportance] = useState<'routine' | 'important' | 'critical'>('routine');
   const [titleTemplate, setTitleTemplate] = useState(DEFAULT_SERIES_TITLE_TEMPLATE);
+  const [customFieldBindings, setCustomFieldBindings] = useState<CustomFieldBinding[]>([]);
   const [acquisition, setAcquisition] = useState<SeriesAcquisition | null>(null);
   const [legacyAcquisitionId, setLegacyAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
@@ -222,7 +226,12 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
   const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name, mode === 'recurring' && frequency === 'annual');
   const exampleTooLong = mode !== 'none' && titleTemplate.trim() !== '' && example.length > 128;
-  const titleError = mode === 'none' ? null : seriesSetupTitleError(titleTemplate);
+  const customNames = customFieldBindings.map(binding => binding.name);
+  const invalidCustomBindings = customFieldBindings.some(binding => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name) || !binding.field_id)
+    || new Set(customNames).size !== customNames.length;
+  const titleError = mode === 'none' ? null : invalidCustomBindings
+    ? 'Choose a unique lowercase name and a Paperless field for each custom placeholder.'
+    : seriesSetupTitleError(titleTemplate, customNames);
   const timingDocuments = currentProposal
     ? documents.filter((document) => currentProposal.documentIds.includes(document.id))
     : selectedDocuments;
@@ -266,6 +275,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         setDueEnd(schedule?.calendar_rule?.due_end ?? '');
         setImportance(schedule?.importance ?? 'routine');
         setTitleTemplate(schedule?.title_convention?.template ?? DEFAULT_SERIES_TITLE_TEMPLATE);
+        setCustomFieldBindings(schedule?.title_convention?.custom_field_bindings ?? []);
         setAcquisition(schedule?.acquisition ?? null);
         setLegacyAcquisitionId(schedule?.acquisition_source_id ?? '');
         setAcquisitionNotes(schedule?.acquisition_notes ?? '');
@@ -282,7 +292,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       setAnnualPeriodTiming(draft.annualPeriodTiming ?? 'after');
       setSelected(draft.selected); setReviewed(draft.reviewed); setMonitor(draft.monitor);
       setDay(draft.day); setGrace(draft.grace); setDueStart(draft.dueStart); setDueEnd(draft.dueEnd);
-      setImportance(draft.importance); setTitleTemplate(draft.titleTemplate);
+      setImportance(draft.importance); setTitleTemplate(draft.titleTemplate); setCustomFieldBindings(draft.customFieldBindings ?? []);
       setAcquisition(draft.acquisition ?? (draft.showAcquisitionCreator && draft.acquisitionChannel && draft.acquisitionDeliveryMode
         ? { channel: draft.acquisitionChannel, delivery_mode: draft.acquisitionDeliveryMode, instructions: draft.acquisitionInstructions || null, portal_url: draft.acquisitionPortalUrl || null }
         : null)); setLegacyAcquisitionId(draft.acquisitionId ?? '');
@@ -398,6 +408,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         template: titleTemplate.trim(),
         date_basis: 'period',
         example,
+        ...(customFieldBindings.length ? { custom_field_bindings: customFieldBindings } : {}),
       } : null,
       acquisition,
       acquisition_source_id: legacyAcquisitionId || null,
@@ -412,7 +423,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       ...(signalId !== null ? { signal_id: signalId } : {}),
     };
     const draft: SetupDraft = {
-      name, kind, mode, frequency, anchorMonth, annualPeriodTiming, periodConvention, selected, reviewed, monitor,
+      name, kind, mode, frequency, anchorMonth, annualPeriodTiming, periodConvention, selected, reviewed, monitor, customFieldBindings,
       expectedDays, firstPayday,
       day, grace, dueStart, dueEnd, importance, titleTemplate, acquisition, acquisitionId: legacyAcquisitionId, acquisitionNotes,
       enableSource, proposals, activeProposal,
@@ -522,8 +533,11 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               <details className="guided-series-title-fields">
                 <summary>Available placeholders</summary>
                 <SeriesTitlePlaceholderFields />
-                <p>Missing or ambiguous values require review. Invoice number is not supported as a title placeholder.</p>
+                <p>Missing required or ambiguous values require review.</p>
                 <p>Tag-derived placeholders can be configured later in series settings.</p>
+              </details>
+              <details><summary>Custom field placeholders</summary>
+                <TitleCustomFieldBindings bindings={customFieldBindings} onChange={setCustomFieldBindings} />
               </details>
               {exampleTooLong ? <p className="guided-series-warning" role="alert">The example title exceeds 128 characters. Shorten the convention or series name.</p> : null}
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
