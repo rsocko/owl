@@ -1010,6 +1010,18 @@ describe('Series settings', () => {
     expect(endpoints.documentSources.updateSeriesScheduleGuarded).toHaveBeenCalledTimes(1);
   });
 
+  it('allows changing the document kind after series creation', async () => {
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({ ...series, kind: 'invoice' });
+    renderPage();
+    await openSettingsSection('General');
+    fireEvent.change(screen.getByLabelText('Document kind'), { target: { value: 'invoice' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save series settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
+      name: 'Checking',
+      kind: 'invoice',
+    }));
+  });
+
   it('keeps the embedded panel free of standalone chrome and reports saved series changes', async () => {
     const onSeriesChanged = vi.fn();
     render(<MemoryRouter initialEntries={['/embedded']}><Routes>

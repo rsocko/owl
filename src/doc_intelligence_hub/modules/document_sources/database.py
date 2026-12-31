@@ -2992,6 +2992,7 @@ class SourceDatabase:
         if current is None:
             raise KeyError("document_series_not_found")
         name = current.name if update.name is None else update.name
+        kind = current.kind if update.kind is None else update.kind
         discriminator = (
             current.discriminator
             if "discriminator" not in update.model_fields_set
@@ -3023,7 +3024,7 @@ class SourceDatabase:
                 raise ValueError("The uploaded icon is unavailable; reload the series.")
             conn.execute(
                 """UPDATE document_series_v2
-                   SET name = ?, discriminator = ?, paid_from_account_id = ?,
+                   SET name = ?, kind = ?, discriminator = ?, paid_from_account_id = ?,
                        expected_payment_mode = ?, icon = CASE WHEN ? THEN ? ELSE icon END,
                        icon_image = CASE WHEN ? AND (? IS NULL OR ? != 'upload') THEN NULL ELSE icon_image END,
                        membership_revision = membership_revision + ?,
@@ -3031,6 +3032,7 @@ class SourceDatabase:
                    WHERE deployment_id = ? AND id = ?""",
                 (
                     name,
+                    kind,
                     discriminator,
                     paid_from_account_id,
                     expected_payment_mode,
@@ -3170,8 +3172,6 @@ class SourceDatabase:
                 raise ValueError("Choose a different target series.")
             if target.source_correspondent_id != source.source_correspondent_id:
                 raise ValueError("Series from different document sources cannot be combined.")
-            if target.kind != source.kind:
-                raise ValueError("Series of different document kinds cannot be combined.")
             if (
                 source.discriminator
                 and target.discriminator

@@ -1347,6 +1347,9 @@ def test_series_payment_settings_persist_without_changing_membership(tmp_path) -
         )
         assert updated.paid_from_account_id == "account-1"
         assert updated.expected_payment_mode == "not_applicable"
+        kind_updated = database.update_series(series.id, DocumentSeriesUpdate(kind="invoice"))
+        assert kind_updated.kind == "invoice"
+        assert database.get_series(series.id).kind == "invoice"
         database.close()
         database = _database(tmp_path)
         assert database.get_series(series.id).expected_payment_mode == "not_applicable"
@@ -1633,7 +1636,7 @@ def test_split_rolls_back_on_failure_and_can_be_retried(tmp_path) -> None:
         database.close()
 
 
-def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
+def test_correction_rejects_overlaps_and_cross_source_moves_but_allows_cross_kind_moves(tmp_path) -> None:
     database = _database(tmp_path)
     try:
         _sync_bank(database)
@@ -1660,6 +1663,22 @@ def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
                 source.id,
                 SeriesCorrection(operation="move", document_ids=[101], target_series_id=target.id),
             )
+        same_source_target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Tax documents",
+                kind="tax_document",
+            )
+        )
+        preview = database.preview_series_correction(
+            source.id,
+            SeriesCorrection(
+                operation="move",
+                document_ids=[101],
+                target_series_id=same_source_target.id,
+            ),
+        )
+        assert preview["can_apply"]
         assert database.get_series(source.id).document_ids == [101, 102]
     finally:
         database.close()
