@@ -178,6 +178,7 @@ describe('Correspondent settings', () => {
     const { onSaved, container } = renderSettings();
     await edit();
     typeCategory('Utilities');
+    fireEvent.click(screen.getByText('Upload a custom icon'));
     expect(screen.getByRole('button', { name: 'Upload icon now' })).toBeDisabled();
     const input = screen.getByLabelText('Custom icon') as HTMLInputElement;
     const openFileDialog = vi.spyOn(input, 'click').mockImplementation(() => {});
@@ -200,9 +201,11 @@ describe('Correspondent settings', () => {
   it('discards the selected upload on cancel', async () => {
     renderSettings();
     await edit();
+    fireEvent.click(screen.getByText('Upload a custom icon'));
     fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [new File(['image'], 'icon.png', { type: 'image/png' })] } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    fireEvent.click(screen.getByText('Upload a custom icon'));
     expect(screen.getByText('No file selected')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upload icon now' })).toBeDisabled();
   });
@@ -211,6 +214,7 @@ describe('Correspondent settings', () => {
     renderSettings();
     await edit();
     const file = new File([new Uint8Array(1024 * 1024 + 1)], 'big.png', { type: 'image/png' });
+    fireEvent.click(screen.getByText('Upload a custom icon'));
     fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('no larger than 1 MB');

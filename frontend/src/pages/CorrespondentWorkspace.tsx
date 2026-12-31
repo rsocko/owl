@@ -67,6 +67,12 @@ function SettingsDialog({ source, onSaved, onReload, onClose, onDecisionChanged,
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  function requestClose() {
+    if (busy) return;
+    if (dirty && !window.confirm('Discard unsaved correspondent settings? Uploaded icons and other immediate changes will remain saved.')) return;
+    onClose();
+  }
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
@@ -79,14 +85,13 @@ function SettingsDialog({ source, onSaved, onReload, onClose, onDecisionChanged,
     };
   }, []);
   return <dialog id="correspondent-settings-dialog" ref={dialog} className="correspondent-settings-dialog" aria-labelledby="correspondent-settings-title"
-    onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+    onCancel={(event) => { event.preventDefault(); requestClose(); }}>
     <header className="correspondent-settings-dialog-header">
       <h2 id="correspondent-settings-title">Correspondent settings</h2>
-      <Button ref={closeButton} disabled={busy} onClick={onClose}>Close</Button>
+      <Button ref={closeButton} disabled={busy} onClick={requestClose}>Close</Button>
     </header>
-    <p className="correspondent-settings-dialog-hint">Closing discards unsaved changes. Uploaded icons and website lookup changes are saved immediately.</p>
-    <CorrespondentSettings source={source} onSaved={onSaved} onReload={onReload} onBusyChange={setBusy} onDecisionChanged={onDecisionChanged} initialEditing />
     {lifecycleMessage ? <p role="status" className="correspondents-notice">{lifecycleMessage}</p> : null}
+    <CorrespondentSettings source={source} onSaved={onSaved} onReload={onReload} onBusyChange={setBusy} onDirtyChange={setDirty} onCancel={requestClose} onComplete={onClose} onDecisionChanged={onDecisionChanged} initialEditing />
   </dialog>;
 }
 

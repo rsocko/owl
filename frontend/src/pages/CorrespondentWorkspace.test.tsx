@@ -304,7 +304,7 @@ describe('Correspondent workspace', () => {
 
   it('saves and explicitly clears a historical-only correspondent decision', async () => {
     const historical = { ...source, disposition: 'historical_only', review_state: 'resolved' };
-    mocks.setDisposition.mockResolvedValue(historical);
+    mocks.setDisposition.mockImplementation(async () => { mocks.list.mockResolvedValue([historical]); return historical; });
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const dialog = openSettingsDialog();
@@ -316,8 +316,9 @@ describe('Correspondent workspace', () => {
     await waitFor(() => expect(mocks.setDisposition).toHaveBeenCalledWith(1, expect.objectContaining({
       disposition: 'historical_only', notes: 'Account closed',
     })));
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Edit settings' }));
-    const savedLifecycle = within(dialog).getByRole('region', { name: 'Correspondent decision' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument());
+    const reopenedDialog = openSettingsDialog();
+    const savedLifecycle = within(reopenedDialog).getByRole('region', { name: 'Correspondent decision' });
     fireEvent.click(within(savedLifecycle).getByRole('button', { name: 'Clear historical-only decision' }));
     expect(within(savedLifecycle).getByText(/monitoring stays off/)).toBeInTheDocument();
     fireEvent.click(within(savedLifecycle).getByRole('button', { name: 'Confirm reopen' }));
@@ -337,7 +338,7 @@ describe('Correspondent workspace', () => {
     fireEvent.change(within(settings).getByLabelText('Website'), { target: { value: 'https://example.test' } });
     fireEvent.click(within(settings).getByRole('button', { name: 'Save settings' }));
     await waitFor(() => expect(mocks.setMetadata).toHaveBeenCalledWith(1, { category: 'Utilities', category_tag_id: null, website_url: 'https://example.test', icon: null, expected_updated_at: source.updated_at }));
-    expect(await within(settings).findByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://example.test');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument());
     expect(within(screen.getByRole('region', { name: 'Correspondent settings' })).getByText('Utilities')).toBeInTheDocument();
     expect(mocks.updatePaperlessSettings).not.toHaveBeenCalled();
   });
@@ -375,10 +376,8 @@ describe('Correspondent workspace', () => {
     fireEvent.change(within(dialog).getByLabelText('Document matching'), { target: { value: '3' } });
     fireEvent.change(within(dialog).getByLabelText('Match text'), { target: { value: 'Harbor' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
-    await within(dialog).findByText('Correspondent settings saved.');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument());
     expect(mocks.updatePaperlessSettings).toHaveBeenCalledWith(1, { name: 'Harbor Bank', match: 'Harbor', matching_algorithm: 3, is_insensitive: true, expected_revision: 'revision' });
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled());
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(await within(summary).findByText('Exact')).toBeInTheDocument();
   });
 
@@ -396,8 +395,60 @@ describe('Correspondent workspace', () => {
     fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }));
     expect(screen.getByRole('dialog', { name: 'Correspondent settings' })).toBeInTheDocument();
     finish({ ...source, category: 'Utilities' });
-    await within(dialog).findByText('Correspondent settings saved.');
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeEnabled());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument());
+  });
+
+  it('protects drafts on Escape, Close and Cancel, but closes clean drafts without a prompt', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    let dialog = openSettingsDialog();
+    await within(dialog).findByText(/Matching: Automatic/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(confirm).not.toHaveBeenCalled();
+    dialog = openSettingsDialog();
+    await within(dialog).findByText(/Matching: Automatic/);
+    fireEvent.change(within(dialog).getByLabelText('Website'), { target: { value: 'https://example.test' } });
+    fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(confirm).toHaveBeenCalledTimes(3);
+    expect(within(dialog).getByLabelText('Website')).toHaveValue('https://example.test');
+    confirm.mockReturnValue(true);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it('does not silently discard a selected icon when saving', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const dialog = openSettingsDialog();
+    fireEvent.click(within(dialog).getByText('Upload a custom icon'));
+    fireEvent.change(within(dialog).getByLabelText('Custom icon'), { target: { files: [new File(['icon'], 'icon.png', { type: 'image/png' })] } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Upload or clear the selected icon');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear selected file' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save settings' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Correspondent settings' })).not.toBeInTheDocument());
+  });
+
+  it('protects a decision draft and keeps website lookup available for a clean draft', async () => {
+    mocks.list.mockResolvedValue([{ ...source, website_url: 'https://example.test' }]);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Harbor Bank' });
+    const dialog = openSettingsDialog();
+    fireEvent.click(within(dialog).getByText('Website metadata lookup and logo search'));
+    expect(await within(dialog).findByRole('button', { name: 'Look up saved website' })).toBeEnabled();
+    fireEvent.change(within(dialog).getByLabelText('Decision'), { target: { value: 'no_series_expected' } });
+    expect(within(dialog).getByRole('button', { name: 'Look up saved website' })).toBeDisabled();
+    expect(within(dialog).getByText('Save or discard your draft before using website lookup.')).toBeInTheDocument();
+    fireEvent(dialog, new Event('cancel', { bubbles: false, cancelable: true }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(within(dialog).getByLabelText('Decision')).toHaveValue('no_series_expected');
+    await within(dialog).findByLabelText('Decision impact preview');
+    confirm.mockRestore();
   });
 
   it('shows matching as unavailable without hiding the other settings', async () => {
