@@ -15,12 +15,15 @@ Endpoints:
 
 from __future__ import annotations
 
+import asyncio
 import json
-from datetime import UTC, datetime, timedelta
-from typing import Any
+import logging
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.modules.triage.database import (
     CorrectionEvent,
@@ -44,8 +47,11 @@ from doc_intelligence_hub.modules.triage.paperless_sync import (
     sync_all_pending,
     sync_correction_to_paperless,
 )
+from doc_intelligence_hub.modules.triage.review_queue import build_context_reviews, query_reviews
 
 router = APIRouter(prefix="/api/triage", tags=["triage"])
+logger = logging.getLogger(__name__)
+_REVIEW_SOURCE_TIMEOUT_SECONDS = 30
 
 # Valid enum values for input validation
 _VALID_ITEM_TYPES = {
@@ -130,6 +136,189 @@ def _check_naming_visibility(item: dict[str, Any] | None, request: Request) -> N
             raise HTTPException(status_code=404, detail="Triage item not found")
 
 
+@router.get("/review-queue")
+async def review_queue(
+    request: Request,
+    status: Literal["pending", "deferred", "resolved"] = "pending",
+    type: Annotated[list[str] | None, Query()] = None,
+    search: str = Query(default="", max_length=200),
+    quick: Annotated[list[str] | None, Query()] = None,
+    priority: Annotated[list[str] | None, Query()] = None,
+    due: Annotated[list[str] | None, Query()] = None,
+    age: Annotated[list[str] | None, Query()] = None,
+    correspondent: Annotated[list[str] | None, Query()] = None,
+    action_type: str = "",
+    ocr_review_status: str = "",
+    sort: Literal["priority", "oldest", "recent", "due", "confidence"] = "priority",
+    today: date | None = None,
+    page: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    item: str | None = Query(default=None, max_length=300),
+) -> dict[str, Any]:
+    """Query stored and contextual reviews together before pagination."""
+    from doc_intelligence_hub.api.routers import document_sources
+
+    type = type or []
+    quick = quick or []
+    priority = priority or []
+    due = due or []
+    age = age or []
+    correspondent = correspondent or []
+    if set(type) - (_VALID_ITEM_TYPES | {"source_coverage"}):
+        raise HTTPException(status_code=400, detail="Invalid review type.")
+    if action_type and action_type not in _VALID_ACTION_TYPES:
+        raise HTTPException(status_code=400, detail="Invalid action type.")
+    if ocr_review_status and ocr_review_status not in _VALID_OCR_REVIEW_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid OCR review status.")
+    if sort == "confidence" and (
+        len(type) != 1
+        or type[0]
+        not in {
+            "action_classification",
+            "eob_match_review",
+            "duplicate_document",
+        }
+    ):
+        raise HTTPException(
+            status_code=400, detail="Confidence sorting requires one compatible review type."
+        )
+    for selected, valid in (
+        (quick, {"act-now", "overdue", "exclude-ocr"}),
+        (priority, {"0", "1", "2"}),
+        (due, {"overdue", "soon", "later", "unknown", "not-applicable"}),
+        (age, {"week", "month", "older", "unknown"}),
+    ):
+        if set(selected) - valid:
+            raise HTTPException(status_code=400, detail="Invalid review filter.")
+
+    now = datetime.now(UTC)
+    coverage_today = now.date()
+    try:
+        horizon = coverage_today.replace(year=coverage_today.year - 1)
+    except ValueError:
+        horizon = date(coverage_today.year - 1, 3, 1)
+    deployment = _naming_deployment(request)
+
+    async def stored() -> tuple[list[dict[str, Any]], int]:
+        rows = await run_in_threadpool(
+            list_queue_items,
+            status=status,
+            include_dismissed=status == "resolved",
+            limit=None,
+            naming_deployment=deployment,
+        )
+        malformed = 0
+        for row in rows:
+            if row["metadata"] is not None and not isinstance(row["metadata"], dict):
+                row["metadata"] = None
+                malformed += 1
+        return rows, malformed
+
+    async def inventory() -> tuple[list[Any], list[Any]]:
+        sources = await run_in_threadpool(
+            document_sources.list_document_sources,
+            request,
+            review_state=None,
+            disposition=None,
+            search=None,
+        )
+        series = await run_in_threadpool(
+            document_sources.list_document_series,
+            request,
+            correspondent_id=None,
+        )
+        return (
+            [source.model_dump(mode="json") for source in sources],
+            [entry.model_dump(mode="json") for entry in series],
+        )
+
+    async def coverage_items() -> list[dict[str, Any]]:
+        occurrences = await document_sources.list_document_coverage(
+            request, coverage_today, horizon
+        )
+        return [entry.model_dump(mode="json") for entry in occurrences]
+
+    async def assignment_items() -> list[dict[str, Any]]:
+        histories = await document_sources.list_all_series_assignments(request)
+        return [
+            document_sources.SeriesAssignmentGroup.model_validate(entry).model_dump(mode="json")
+            for entry in histories
+        ]
+
+    tasks = await asyncio.gather(
+        asyncio.wait_for(stored(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
+        asyncio.wait_for(inventory(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
+        asyncio.wait_for(coverage_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
+        asyncio.wait_for(assignment_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
+        return_exceptions=True,
+    )
+    errors: dict[str, str] = {}
+    for name, result in zip(("triage", "inventory", "coverage", "assignments"), tasks, strict=True):
+        if isinstance(result, BaseException) and not isinstance(result, Exception):
+            raise result
+        if isinstance(result, Exception):
+            logger.error("Needs Review %s source failed", name, exc_info=result)
+            errors[name] = {
+                "triage": "Stored reviews could not be loaded.",
+                "inventory": "Correspondent and series reviews could not be loaded.",
+                "coverage": "Coverage reviews could not be loaded.",
+                "assignments": "Member assignment history could not be loaded.",
+            }[name]
+    triage, malformed = ([], 0) if isinstance(tasks[0], BaseException) else tasks[0]
+    if malformed:
+        logger.warning("Needs Review has %d stored items with malformed metadata", malformed)
+        errors["triage_metadata"] = (
+            "Some stored review details are malformed and may be incomplete."
+        )
+    inventory_result = None if isinstance(tasks[1], BaseException) else tasks[1]
+    coverage = [] if isinstance(tasks[2], BaseException) else tasks[2]
+    histories = [] if isinstance(tasks[3], BaseException) else tasks[3]
+    contextual: list[dict[str, Any]] = []
+    if inventory_result is not None:
+        sources, series = inventory_result
+        contextual, incomplete = await run_in_threadpool(
+            build_context_reviews,
+            sources,
+            series,
+            coverage,
+            histories,
+        )
+        if incomplete and "assignments" not in errors:
+            errors["assignments"] = "Some series or members were missing from assignment history."
+
+    combined = [*triage, *(contextual if status == "pending" else [])]
+    rows, correspondents = await run_in_threadpool(
+        query_reviews,
+        combined,
+        today=today or coverage_today,
+        now=now,
+        types=type,
+        search=search,
+        quick=quick,
+        priorities=priority,
+        dates=due,
+        ages=age,
+        correspondents=correspondent,
+        action_type=action_type,
+        ocr_status=ocr_review_status,
+        sort=sort,
+    )
+    if item:
+        index = next((index for index, row in enumerate(rows) if row["id"] == item), None)
+        if index is not None:
+            page = index // limit
+    page = min(page, max(0, (len(rows) - 1) // limit))
+    return {
+        "items": rows[page * limit : (page + 1) * limit],
+        "total": len(rows),
+        "page": page,
+        "limit": limit,
+        "correspondents": correspondents,
+        "context_count": len(contextual),
+        "errors": errors,
+    }
+
+
 @router.get("/queue")
 async def list_queue(
     request: Request,
@@ -139,6 +328,7 @@ async def list_queue(
         default=None, description="Filter action classifications by action type"
     ),
     status: str | None = Query(default=None, description="Filter by status"),
+    include_dismissed: bool = Query(default=False, description="Include dismissed with resolved"),
     search: str | None = Query(
         default=None, max_length=200, description="Search safe summary fields"
     ),
@@ -193,11 +383,15 @@ async def list_queue(
             ),
         )
 
+    if include_dismissed and status != "resolved":
+        raise HTTPException(status_code=400, detail="include_dismissed requires resolved status.")
     deployment = _naming_deployment(request)
-    items = list_queue_items(
+    items = await run_in_threadpool(
+        list_queue_items,
         item_type=type,
         action_type=effective_action_type,
         status=status,
+        include_dismissed=include_dismissed,
         search=search,
         ocr_review_status=effective_ocr_review_status,
         sort=sort,
@@ -210,6 +404,7 @@ async def list_queue(
         item_type=type,
         action_type=effective_action_type,
         status=effective_status,
+        include_dismissed=include_dismissed,
         search=search,
         ocr_review_status=effective_ocr_review_status,
         naming_deployment=deployment,

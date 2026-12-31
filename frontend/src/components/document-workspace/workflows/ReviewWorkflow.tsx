@@ -1,8 +1,8 @@
 import { parseApiDate } from '../../../lib/dateTime';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, List, PanelLeft } from 'lucide-react';
 import {
   Badge,
   Button,
@@ -18,9 +18,7 @@ import OrphanDetail from '../../triage/OrphanDetail';
 import DocumentPreview from '../../DocumentPreview';
 import { endpoints } from '../../../lib/api';
 import { importDate } from '../../../lib/paperlessImports';
-import { useCorrespondentData } from '../../../lib/correspondentWorkspace';
-import { buildContextReviews, incompleteAssignmentHistory, type ContextReviewItem } from '../../../lib/contextReviews';
-import { useSeriesAssignmentHistory } from '../../../lib/useSeriesAssignmentHistory';
+import type { ContextReviewItem } from '../../../lib/contextReviews';
 import { getToastDuration } from '../../../lib/toast';
 import { importOperations, isDismissed, useImportOperations } from '../../../lib/importOperations';
 import { StatementGroupingDetail } from '../../triage/StatementGroupingDetail';
@@ -65,10 +63,12 @@ interface TriageItem {
 
 interface QueueResponse {
   items: TriageItem[];
-  count: number;
   total: number;
-  offset: number;
+  page: number;
   limit: number;
+  context_count: number;
+  correspondents: string[];
+  errors: Record<string, string>;
 }
 
 interface StatsResponse {
@@ -84,7 +84,7 @@ type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
 type ActionTypeFilter = '' | typeof ACTION_TYPES[number];
 type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr' | 'related';
-type ReviewSort = 'oldest' | 'confidence' | 'priority' | 'recent';
+type ReviewSort = 'oldest' | 'confidence' | 'priority' | 'recent' | 'due';
 type ToastState = { message: string; tone?: 'success' | 'error'; undoId?: string } | null;
 type ActionCorrectionDraft = {
   action_type: string;
@@ -215,18 +215,6 @@ function typeBadgeTone(itemType: string) {
   }
 }
 
-function priorityLabel(priority: number): string {
-  if (priority >= 80) return 'High';
-  if (priority >= 50) return 'Medium';
-  return 'Low';
-}
-
-function priorityBadgeTone(priority: number) {
-  if (priority >= 80) return 'danger' as const;
-  if (priority >= 50) return 'warning' as const;
-  return 'muted' as const;
-}
-
 function itemTitle(item: TriageItem): string {
   if (item.contextReview) return item.contextReview.title;
   const meta = item.metadata || {};
@@ -291,42 +279,47 @@ function ReviewRelatedTab({ item, documentId, onToast }: {
   /></DocumentRelatedTab>;
 }
 
-function itemConfidence(item: TriageItem) {
-  const metadata = item.metadata ?? {};
-  const candidates = [
-    metadata.confidence,
-    metadata.action_confidence,
-    metadata.score_pct,
-    metadata.quality_score,
-  ];
-  const value = Number(candidates.find((candidate) => candidate != null));
-  return Number.isFinite(value) ? value : Number.POSITIVE_INFINITY;
+function inferredDueDate(item: TriageItem): string | null {
+  if (item.item_type !== 'action_classification') return null;
+  const raw = item.metadata?.due_date;
+  if (typeof raw !== 'string') return null;
+  const date = raw.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const parsed = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 }
 
-function itemCreatedAt(item: TriageItem) {
-  return parseApiDate(item.created_at ?? '').getTime() || 0;
+function localDate(offset = 0): string {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() + offset);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-function sortReviewItems(items: TriageItem[], sort: ReviewSort) {
-  return [...items].sort((left, right) => {
-    if (Boolean(left.contextReview) !== Boolean(right.contextReview)) return left.contextReview ? -1 : 1;
-    if (left.contextReview && right.contextReview) {
-      return left.contextReview.correspondent.localeCompare(right.contextReview.correspondent)
-        || left.contextReview.title.localeCompare(right.contextReview.title);
-    }
-    if (sort === 'confidence') {
-      return itemConfidence(left) - itemConfidence(right)
-        || itemCreatedAt(left) - itemCreatedAt(right);
-    }
-    if (sort === 'priority') {
-      return right.priority - left.priority
-        || itemCreatedAt(left) - itemCreatedAt(right);
-    }
-    if (sort === 'recent') {
-      return itemCreatedAt(right) - itemCreatedAt(left);
-    }
-    return itemCreatedAt(left) - itemCreatedAt(right);
-  });
+function urgency(item: TriageItem): { rank: number; reason: string } {
+  if (!['pending', 'deferred'].includes(item.status)) return { rank: 2, reason: 'Review closed' };
+  const due = inferredDueDate(item);
+  if (due && due < localDate()) return { rank: 0, reason: 'Inferred overdue · unconfirmed' };
+  if (due && due <= localDate(7)) return { rank: 1, reason: 'Inferred due within 7 days · unconfirmed' };
+  return { rank: 2, reason: 'Urgency unknown' };
+}
+
+function extraFilterLabel(key: 'priority' | 'due' | 'age' | 'correspondent', value: string): string {
+  const labels: Record<string, string> = {
+    'priority:0': 'Inferred overdue',
+    'priority:1': 'Inferred due within 7 days',
+    'priority:2': 'Other or unknown urgency',
+    'due:overdue': 'Overdue (unconfirmed)',
+    'due:soon': 'Within 7 days (unconfirmed)',
+    'due:later': 'Later (unconfirmed)',
+    'due:unknown': 'No inferred date',
+    'due:not-applicable': 'Not an action review',
+    'age:week': 'Under 7 days',
+    'age:month': '7–29 days',
+    'age:older': '30 days or more',
+    'age:unknown': 'Unknown review age',
+  };
+  return labels[`${key}:${value}`] ?? value;
 }
 
 function TriageDetailBreadcrumb({ item }: { item: TriageItem }) {
@@ -461,23 +454,49 @@ function ActionCorrectionEditor({
 
 export default function ReviewWorkflow() {
   const { defaultCurrency } = useCurrencySettings();
-  const context = useCorrespondentData();
-  const assignments = useSeriesAssignmentHistory();
   const [searchParams, setSearchParams] = useSearchParams();
-  const queryTypeFilter = itemTypeFilterFromQuery(searchParams.get('type'));
+  const typeQuery = searchParams.get('type') ?? '';
+  const selectedTypes = useMemo(() => typeQuery.split(',')
+    .map(itemTypeFilterFromQuery).filter((value): value is Exclude<ItemTypeFilter, 'all'> => value !== 'all'), [typeQuery]);
+  const queryTypeFilter = selectedTypes.length === 1 ? selectedTypes[0] : 'all';
   const queryItemId = searchParams.get('item');
   const query = searchParams.get('q') ?? '';
+  const [searchInput, setSearchInput] = useState(query);
+  const searchTimer = useRef<number | null>(null);
+  useEffect(() => {
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    setSearchInput(query);
+  }, [query]);
+  useEffect(() => () => {
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+  }, []);
   const queryStatus = searchParams.get('status');
   const queryOcrReviewStatus = searchParams.get('ocr_review_status');
   const queryActionType = searchParams.get('action_type');
 
   // Data state
   const [queueItems, setQueueItems] = useState<TriageItem[]>([]);
+  const [queueTotal, setQueueTotal] = useState(0);
+  const [contextCount, setContextCount] = useState(0);
+  const [correspondents, setCorrespondents] = useState<string[]>([]);
+  const [sourceErrors, setSourceErrors] = useState<Record<string, string>>({});
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [paperlessWarning, setPaperlessWarning] = useState('');
+  const filterQuery = new URLSearchParams(
+    ['quick', 'priority', 'due', 'age', 'correspondent'].flatMap((key) =>
+      searchParams.getAll(key).map((value) => [key, value])),
+  ).toString();
+  const extraFilters = useMemo(() => {
+    const params = new URLSearchParams(filterQuery);
+    const values = (key: string) => params.getAll(key);
+    return {
+      quick: values('quick'), priority: values('priority'), due: values('due'),
+      age: values('age'), correspondent: values('correspondent'),
+    };
+  }, [filterQuery]);
 
   // Filters
   const typeFilter = queryTypeFilter;
@@ -493,17 +512,9 @@ export default function ReviewWorkflow() {
     ? queryActionType as ActionTypeFilter
     : '';
   const imports = useImportOperations();
-  const contextItems = useMemo(() => !context.loading && !context.error && context.data ? buildContextReviews(context.data, assignments.data ?? []) : [], [assignments.data, context.data, context.error, context.loading]);
-  const incompleteAssignments = Boolean(context.data && assignments.data && incompleteAssignmentHistory(context.data, assignments.data));
-  const items = useMemo<TriageItem[]>(() => {
-    const filter = query.trim().toLowerCase();
-    const matchingContext = statusFilter === 'pending' && (typeFilter === 'all' || typeFilter === 'source_coverage')
-      ? contextItems.filter((item) => !filter || [item.contextReview.title, item.contextReview.correspondent, item.reason].some((value) => value.toLowerCase().includes(filter)))
-      : [];
-    const queued = typeFilter === 'source_coverage' ? [] : queueItems.filter((item) =>
-      statusFilter !== 'pending' || !isDismissed(imports.items[item.id]));
-    return [...queued, ...matchingContext];
-  }, [contextItems, imports.items, query, queueItems, statusFilter, typeFilter]);
+  const items = useMemo(() => queueItems.filter((item) =>
+    statusFilter !== 'pending' || !isDismissed(imports.items[item.id])),
+  [imports.items, queueItems, statusFilter]);
 
   // Selection
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -531,14 +542,22 @@ export default function ReviewWorkflow() {
 
   // UI state
   const [collapsed, setCollapsed] = useState(false);
+  const [view, setView] = useState<'split' | 'list'>(searchParams.get('view') === 'list' ? 'list' : 'split');
+  const [page, setPage] = useState(0);
+  const anchor = useRef<string | null>(queryItemId);
+  const lastAnchor = useRef<string | null>(queryItemId);
   const [toast, setToast] = useState<ToastState>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [importDetailBusy, setImportDetailBusy] = useState(false);
   const [populating, setPopulating] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [confirmReviseId, setConfirmReviseId] = useState<string | null>(null);
-  const [reviewSortOverride, setReviewSort] = useState<ReviewSort | null>(null);
-  const reviewSort = reviewSortOverride ?? (typeFilter === 'paperless_import' ? 'priority' : 'oldest');
+  const sortQuery = searchParams.get('sort');
+  const reviewSortOverride: ReviewSort | null = sortQuery === 'oldest' || sortQuery === 'confidence'
+    || sortQuery === 'priority' || sortQuery === 'recent' || sortQuery === 'due' ? sortQuery : null;
+  const reviewSort = reviewSortOverride === 'confidence'
+    && !['action_classification', 'eob_match_review', 'duplicate_document'].includes(typeFilter)
+    ? 'priority' : reviewSortOverride ?? 'priority';
 
   // Bulk confirm modal & threshold
   const [pendingBulkAction, setPendingBulkAction] = useState<{ action: string; ids: string[] } | null>(null);
@@ -551,16 +570,37 @@ export default function ReviewWorkflow() {
       return;
     }
     const nextType = itemTypeFilterFromQuery(value);
+    const nextTypes = nextType === 'all' ? [] : selectedTypes.includes(nextType)
+      ? selectedTypes.filter((type) => type !== nextType) : [...selectedTypes, nextType];
     const nextParams = new URLSearchParams(searchParams);
-    if (nextType === 'all') {
+    if (!nextTypes.length) {
       nextParams.delete('type');
     } else {
-      nextParams.set('type', nextType);
+      nextParams.set('type', nextTypes.join(','));
     }
-    if (nextType !== 'ocr_quality_review') nextParams.delete('ocr_review_status');
-    if (nextType !== 'action_classification') nextParams.delete('action_type');
+    if (nextTypes.length !== 1 || nextTypes[0] !== 'ocr_quality_review') nextParams.delete('ocr_review_status');
+    if (nextTypes.length !== 1 || nextTypes[0] !== 'action_classification') nextParams.delete('action_type');
     nextParams.delete('item');
+    anchor.current = null;
+    setPage(0);
     setSearchParams(nextParams, { replace: true });
+  };
+
+  const toggleExtraFilter = (key: keyof typeof extraFilters, value: string) => {
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete(key);
+    const selected = extraFilters[key];
+    for (const entry of selected.includes(value) ? selected.filter((item) => item !== value) : [...selected, value]) {
+      next.append(key, entry);
+    }
+    next.delete('item');
+    anchor.current = null;
+    setPage(0);
+    setSearchParams(next, { replace: true });
   };
 
   const handleStatusFilterChange = (value: StatusFilter) => {
@@ -572,6 +612,8 @@ export default function ReviewWorkflow() {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('status', value);
     nextParams.delete('item');
+    anchor.current = null;
+    setPage(0);
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -580,11 +622,21 @@ export default function ReviewWorkflow() {
       setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
       return;
     }
-    const nextParams = new URLSearchParams(searchParams);
-    if (value.trim()) nextParams.set('q', value);
-    else nextParams.delete('q');
-    nextParams.delete('item');
-    setSearchParams(nextParams, { replace: true });
+    setSearchInput(value);
+    if (searchTimer.current !== null) window.clearTimeout(searchTimer.current);
+    searchTimer.current = window.setTimeout(() => {
+      if (!value.trim()) setSearchInput('');
+      anchor.current = null;
+      setPage(0);
+      setSearchParams((previous) => {
+        const next = new URLSearchParams(previous);
+        if (value.trim()) next.set('q', value);
+        else next.delete('q');
+        next.delete('item');
+        return next;
+      }, { replace: true });
+      searchTimer.current = null;
+    }, 250);
   };
 
   const handleOcrReviewStatusChange = (value: OcrReviewStatusFilter) => {
@@ -596,6 +648,8 @@ export default function ReviewWorkflow() {
     if (value) nextParams.set('ocr_review_status', value);
     else nextParams.delete('ocr_review_status');
     nextParams.delete('item');
+    anchor.current = null;
+    setPage(0);
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -608,6 +662,8 @@ export default function ReviewWorkflow() {
     if (value) nextParams.set('action_type', value);
     else nextParams.delete('action_type');
     nextParams.delete('item');
+    anchor.current = null;
+    setPage(0);
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -622,6 +678,22 @@ export default function ReviewWorkflow() {
     else nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
   }, [actionCorrectionIsDirty, detailsDirty, selectedId, searchParams, setSearchParams]);
+
+  const changeView = (next: 'split' | 'list') => {
+    if (next !== view && (detailsDirty || actionCorrectionIsDirty)) {
+      setToast({ message: 'Save or discard edits before changing the view.', tone: 'error' });
+      return;
+    }
+    setCollapsed(false);
+    setView(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === 'list') params.set('view', 'list');
+    else params.delete('view');
+    setSearchParams(params, { replace: true });
+  };
+  useEffect(() => {
+    setView(searchParams.get('view') === 'list' ? 'list' : 'split');
+  }, [searchParams]);
 
   // Deleting dismisses every review item for the document, so skip past all of them.
   const leaveDeletedDocument = async (deletedId: number, itemId: string) => {
@@ -654,7 +726,12 @@ export default function ReviewWorkflow() {
     setStatsError(null);
     void (endpoints.triage.stats() as Promise<StatsResponse>).then(
       (result) => {
-        if (requestId === statsRequest.current) setStats(result);
+        if (requestId !== statsRequest.current) return;
+        if (typeof result?.pending !== 'number' || !result.by_status || !result.by_type_status) {
+          setStatsError('Review counts were not returned in the expected format.');
+        } else {
+          setStats(result);
+        }
       },
       (err: unknown) => {
         if (requestId === statsRequest.current) {
@@ -684,7 +761,7 @@ export default function ReviewWorkflow() {
     if (refreshStats) loadStats();
     try {
       const params = new URLSearchParams();
-      if (typeFilter !== 'all' && typeFilter !== 'source_coverage') params.set('type', typeFilter);
+      for (const type of selectedTypes) params.append('type', type);
       params.set('status', statusFilter);
       if (query.trim()) params.set('search', query.trim());
       if (typeFilter === 'ocr_quality_review' && ocrReviewStatus) {
@@ -693,45 +770,77 @@ export default function ReviewWorkflow() {
       if (typeFilter === 'action_classification' && actionType) {
         params.set('action_type', actionType);
       }
-      params.set('limit', '200');
+      for (const [key, values] of Object.entries(extraFilters)) {
+        for (const value of values) params.append(key, value);
+      }
+      params.set('sort', reviewSort);
+      params.set('today', localDate());
+      params.set('limit', '50');
+      params.set('page', String(page));
+      if (anchor.current) params.set('item', anchor.current);
 
-      const dismissedParams = new URLSearchParams(params);
-      dismissedParams.set('status', 'dismissed');
-      const [queueRes, dismissedRes] = await Promise.all([
-        typeFilter === 'source_coverage'
-          ? Promise.resolve(null)
-          : endpoints.triage.queue(params.toString()) as Promise<QueueResponse>,
-        statusFilter === 'resolved' && typeFilter !== 'source_coverage'
-          ? endpoints.triage.queue(dismissedParams.toString()) as Promise<QueueResponse>
-          : Promise.resolve(null),
-      ]);
+      const queueRes = await endpoints.triage.reviewQueue(params.toString()) as QueueResponse;
 
       if (requestId !== dataRequest.current) return false;
-      loadSequence.current = sequence;
-      setQueueItems([
-        ...(queueRes?.items ?? []),
-        ...(dismissedRes?.items ?? []),
-      ]);
+      if (!queueRes || !Array.isArray(queueRes.items)
+        || !Array.isArray(queueRes.correspondents)
+        || !queueRes.correspondents.every((value) => typeof value === 'string')
+        || !queueRes.errors || typeof queueRes.errors !== 'object' || Array.isArray(queueRes.errors)
+        || !Object.values(queueRes.errors).every((value) => typeof value === 'string')
+        || !Number.isSafeInteger(queueRes.total) || queueRes.total < 0
+        || !Number.isSafeInteger(queueRes.context_count) || queueRes.context_count < 0
+        || !Number.isSafeInteger(queueRes.page) || queueRes.page < 0
+        || queueRes.limit !== 50 || queueRes.items.length > queueRes.limit
+        || queueRes.page > Math.max(0, Math.ceil(queueRes.total / queueRes.limit) - 1)
+        || queueRes.items.length !== Math.min(queueRes.limit, Math.max(0, queueRes.total - queueRes.page * queueRes.limit))
+        || !queueRes.items.every((item) => item && typeof item.id === 'string' && typeof item.item_type === 'string')) {
+        throw new Error('Review data was not returned in the expected format.');
+      }
+      anchor.current = null;
+      if (!queueRes.errors.triage) loadSequence.current = sequence;
+      setQueueItems(queueRes.items);
+      setQueueTotal(queueRes.total);
+      setContextCount(queueRes.context_count);
+      setCorrespondents(queueRes.correspondents);
+      setSourceErrors(queueRes.errors);
+      setPage(queueRes.page);
       return true;
     } catch (err) {
-      if (requestId === dataRequest.current && !background) {
-        setQueueItems([]);
+      if (requestId === dataRequest.current) {
+        if (!background) {
+          setQueueItems([]);
+          setQueueTotal(0);
+          setContextCount(0);
+          setCorrespondents([]);
+          setSourceErrors({});
+        }
         setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
       }
       return false;
     } finally {
       if (requestId === dataRequest.current) setLoading(false);
     }
-  }, [actionType, loadStats, ocrReviewStatus, query, statusFilter, typeFilter]);
+  }, [actionType, extraFilters, loadStats, ocrReviewStatus, page, query, reviewSort, selectedTypes, statusFilter, typeFilter]);
 
   const initialLoad = useRef<Promise<boolean> | null>(null);
+  const loadDataRef = useRef(loadData);
+  useLayoutEffect(() => { loadDataRef.current = loadData; }, [loadData]);
   useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => {
     const request = loadData(false);
     if (!initialLoad.current) initialLoad.current = request;
   }, [loadData]);
-  const loadDataRef = useRef(loadData);
-  useEffect(() => { loadDataRef.current = loadData; }, [loadData]);
+  useEffect(() => {
+    if (!queryItemId) {
+      lastAnchor.current = null;
+    } else if (!loading && lastAnchor.current !== queryItemId) {
+      lastAnchor.current = queryItemId;
+      if (!queueItems.some((item) => item.id === queryItemId)) {
+        anchor.current = queryItemId;
+        void loadDataRef.current(false);
+      }
+    }
+  }, [loading, queryItemId, queueItems]);
   const seenImportRevision = useRef(imports.revision);
   useEffect(() => {
     if (seenImportRevision.current === imports.revision) return;
@@ -770,16 +879,28 @@ export default function ReviewWorkflow() {
   useEffect(() => {
     setDocumentTab(selectedItem?.item_type === 'ocr_quality_review' ? 'ocr' : 'actions');
   }, [selectedItem?.id, selectedItem?.item_type]);
-  const visibleItems = useMemo(
-    () => sortReviewItems(items, reviewSort),
-    [items, reviewSort],
-  );
+  const pageSize = 50;
+  const lastPage = Math.max(0, Math.ceil(queueTotal / pageSize) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const searchPending = searchInput !== query;
+  const visibleItems = loading || searchPending ? [] : items;
+  useEffect(() => {
+    if (!loading && !queryItemId && visibleItems.length && !visibleItems.some((item) => item.id === selectedId)) {
+      setSelectedId(visibleItems[0].id);
+    }
+  }, [loading, queryItemId, selectedId, visibleItems]);
   const bulkEligibleItems = useMemo(
     () => visibleItems.filter(
       (item) => !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(item.item_type),
     ),
     [visibleItems],
   );
+  const selectedBulkTypes = new Set(
+    items.filter((item) => checkedIds.has(item.id)).map((item) => item.item_type),
+  );
+  const hiddenBulkSelection = Array.from(checkedIds).some((id) => !visibleItems.some((item) => item.id === id));
+  const mixedBulkSelection = selectedBulkTypes.size > 1;
+  const bulkSelectionBlocked = mixedBulkSelection || hiddenBulkSelection;
   const routineImports = useMemo(() => visibleItems.filter((item) =>
     item.item_type === 'paperless_import'
       && item.status === 'pending'
@@ -812,6 +933,7 @@ export default function ReviewWorkflow() {
 
   // Keep selectedId valid when items change
   useEffect(() => {
+    if (loading) return;
     if (items.length === 0) {
       setSelectedId(null);
       return;
@@ -823,7 +945,18 @@ export default function ReviewWorkflow() {
     if (!items.some((item) => item.id === selectedId)) {
       setSelectedId(items[0]?.id ?? null);
     }
-  }, [items, queryItemId, selectedId]);
+  }, [items, loading, queryItemId, selectedId]);
+
+  const changePage = (next: number) => {
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+      return;
+    }
+    const target = Math.max(0, Math.min(lastPage, next));
+    anchor.current = null;
+    setPage(target);
+    selectItem(null);
+  };
 
   const toggleCheck = (itemId: string, shiftKey = false) => {
     setCheckedIds((prev) => {
@@ -989,6 +1122,10 @@ export default function ReviewWorkflow() {
   const handleBulkAction = async (action: 'confirm' | 'reject' | 'defer' | 'dismiss') => {
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
+    if (bulkSelectionBlocked) {
+      setToast({ message: 'Clear hidden items and select one review type at a time for bulk actions.', tone: 'error' });
+      return;
+    }
 
     // Destructive actions require confirmation
     if (action === 'reject' || action === 'dismiss') {
@@ -1137,9 +1274,10 @@ export default function ReviewWorkflow() {
   // Derived counts
   // ------------------------------------------------------------------
 
-  const pendingCount = (stats?.pending ?? 0) + contextItems.length;
-  const contextUnavailable = Boolean(error || context.loading || context.coverageLoading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
-  const queueInitialLoading = loading && !queueItems.length;
+  const pendingCount = (stats?.pending ?? 0) + contextCount;
+  const contextUnavailable = Boolean(error || loading || searchPending || Object.keys(sourceErrors).length);
+  const countsUpdating = Object.values(imports.items).some((operation) => operation.state !== 'failed');
+  const queueInitialLoading = loading || searchPending;
   const statusCounts = stats?.by_status ?? {};
   const currentTypeCounts = Object.fromEntries(
     Object.entries(stats?.by_type_status ?? {}).map(([itemType, counts]) => [
@@ -1149,7 +1287,7 @@ export default function ReviewWorkflow() {
         : counts[statusFilter] ?? 0,
     ]),
   );
-  const currentContextCount = statusFilter === 'pending' ? contextItems.length : 0;
+  const currentContextCount = statusFilter === 'pending' ? contextCount : 0;
   const currentTotal = Object.values(currentTypeCounts).reduce((sum, count) => sum + count, 0) + currentContextCount;
 
   // ------------------------------------------------------------------
@@ -1160,7 +1298,7 @@ export default function ReviewWorkflow() {
     <>
         <DocumentWorkspaceFrame
           collapsed={collapsed}
-          className="triage-shell document-review-workspace"
+          className={`triage-shell document-review-workspace${view === 'list' ? ' action-list-view' : ''}`}
           rail={(
             <>
           {/* ── Queue list panel (left) ── */}
@@ -1170,23 +1308,29 @@ export default function ReviewWorkflow() {
                 <div className="triage-queue-title">
                   <strong>Needs Review</strong>
                   {stats
-                    ? <span>{contextUnavailable ? 'At least ' : ''}{pendingCount} pending · {visibleItems.length} shown</span>
+                    ? <span>{error ? 'Review counts unavailable' : countsUpdating ? 'Updating counts…' : `${contextUnavailable ? 'At least ' : ''}${pendingCount} pending`} · {visibleItems.length} shown</span>
                     : <span role="status">{statsError ? 'Review counts unavailable' : 'Loading review counts…'} · {visibleItems.length} shown</span>}
                 </div>
+                <div className="review-header-actions">
+                  {!collapsed && <div className="action-view-toggle" role="group" aria-label="View">
+                    <button type="button" aria-pressed={view === 'split'} onClick={() => changeView('split')}><PanelLeft size={14} aria-hidden="true" /> Split</button>
+                    <button type="button" aria-pressed={view === 'list'} onClick={() => changeView('list')}><List size={14} aria-hidden="true" /> List</button>
+                  </div>}
+                  {view === 'split' && <button
+                    type="button"
+                    className="document-workspace-collapse"
+                    onClick={() => setCollapsed((current) => !current)}
+                    title="Toggle review queue (F)"
+                    aria-label={collapsed ? 'Expand review queue' : 'Collapse review queue'}
+                  >
+                    {collapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
+                  </button>}
+                </div>
                 {!collapsed && paperlessWarning ? <div className="import-warning" role="status">{paperlessWarning} <Link to="/imports">Open Imports</Link></div> : null}
-                <button
-                  type="button"
-                  className="document-workspace-collapse"
-                  onClick={() => setCollapsed((current) => !current)}
-                  title="Toggle review queue (F)"
-                  aria-label={collapsed ? 'Expand review queue' : 'Collapse review queue'}
-                >
-                  {collapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
-                </button>
                 {!collapsed ? (
                   <WorkspaceQueueControls
                     search={{
-                      value: query,
+                      value: searchInput,
                       placeholder: 'Find document, reason, or review',
                       ariaLabel: 'Search review items',
                       onChange: handleSearchChange,
@@ -1195,12 +1339,12 @@ export default function ReviewWorkflow() {
                       value: statusFilter,
                       ariaLabel: 'Review status',
                       options: [
-                        { value: 'pending', label: 'Pending', count: stats ? (statusCounts.pending ?? 0) + contextItems.length : undefined },
-                        { value: 'deferred', label: 'Review later', count: stats ? statusCounts.deferred ?? 0 : undefined },
+                        { value: 'pending', label: 'Pending', count: stats && !contextUnavailable && !countsUpdating ? (statusCounts.pending ?? 0) + contextCount : undefined },
+                        { value: 'deferred', label: 'Review later', count: stats && !countsUpdating ? statusCounts.deferred ?? 0 : undefined },
                         {
                           value: 'resolved',
                           label: 'Resolved',
-                          count: stats ? (statusCounts.resolved ?? 0) + (statusCounts.dismissed ?? 0) : undefined,
+                          count: stats && !countsUpdating ? (statusCounts.resolved ?? 0) + (statusCounts.dismissed ?? 0) : undefined,
                         },
                       ],
                       onChange: (value) => handleStatusFilterChange(value as StatusFilter),
@@ -1209,20 +1353,20 @@ export default function ReviewWorkflow() {
                     filterGroups={[
                       {
                         label: 'Review type',
-                        mode: 'single',
-                        selected: typeFilter,
+                        mode: 'multiple',
+                        selected: selectedTypes.length ? selectedTypes : ['all'],
                         onSelect: handleTypeFilterChange,
                         options: [
-                          { value: 'all', label: 'All', count: stats ? currentTotal : undefined },
-                          { value: 'action_classification', label: 'Actions', count: stats ? currentTypeCounts.action_classification ?? 0 : undefined },
-                          { value: 'eob_match_review', label: 'EOB', count: stats ? currentTypeCounts.eob_match_review ?? 0 : undefined },
-                          { value: 'ocr_quality_review', label: 'OCR', count: stats ? currentTypeCounts.ocr_quality_review ?? 0 : undefined },
-                          { value: 'naming_review', label: 'Titles', count: stats ? currentTypeCounts.naming_review ?? 0 : undefined },
-                          { value: 'grouping_anomaly', label: 'Groups', count: stats ? currentTypeCounts.grouping_anomaly ?? 0 : undefined },
-                          { value: 'orphan_document', label: 'Orphans', count: stats ? currentTypeCounts.orphan_document ?? 0 : undefined },
-                          { value: 'duplicate_document', label: 'Duplicates', count: stats ? currentTypeCounts.duplicate_document ?? 0 : undefined },
-                          { value: 'paperless_import', label: 'Imports', count: stats ? currentTypeCounts.paperless_import ?? 0 : undefined },
-                          { value: 'source_coverage', label: 'Series & coverage', count: currentContextCount },
+                          { value: 'all', label: 'All', count: stats && !contextUnavailable && !countsUpdating ? currentTotal : undefined },
+                          { value: 'action_classification', label: 'Actions', count: stats && !countsUpdating ? currentTypeCounts.action_classification ?? 0 : undefined },
+                          { value: 'eob_match_review', label: 'EOB', count: stats && !countsUpdating ? currentTypeCounts.eob_match_review ?? 0 : undefined },
+                          { value: 'ocr_quality_review', label: 'OCR', count: stats && !countsUpdating ? currentTypeCounts.ocr_quality_review ?? 0 : undefined },
+                          { value: 'naming_review', label: 'Titles', count: stats && !countsUpdating ? currentTypeCounts.naming_review ?? 0 : undefined },
+                          { value: 'grouping_anomaly', label: 'Groups', count: stats && !countsUpdating ? currentTypeCounts.grouping_anomaly ?? 0 : undefined },
+                          { value: 'orphan_document', label: 'Orphans', count: stats && !countsUpdating ? currentTypeCounts.orphan_document ?? 0 : undefined },
+                          { value: 'duplicate_document', label: 'Duplicates', count: stats && !countsUpdating ? currentTypeCounts.duplicate_document ?? 0 : undefined },
+                          { value: 'paperless_import', label: 'Imports', count: stats && !countsUpdating ? currentTypeCounts.paperless_import ?? 0 : undefined },
+                          { value: 'source_coverage', label: 'Series & coverage', count: contextUnavailable || countsUpdating ? undefined : currentContextCount },
                         ],
                       },
                       ...(typeFilter === 'ocr_quality_review' ? [{
@@ -1250,10 +1394,53 @@ export default function ReviewWorkflow() {
                           })),
                         ],
                       }] : []),
+                      {
+                        label: 'Priority',
+                        mode: 'multiple',
+                        selected: extraFilters.priority,
+                        onSelect: (value) => toggleExtraFilter('priority', value),
+                        options: [
+                          { value: '0', label: 'Inferred overdue' },
+                          { value: '1', label: 'Inferred due within 7 days' },
+                          { value: '2', label: 'Other or unknown urgency' },
+                        ],
+                      },
+                      {
+                        label: 'Inferred action due date',
+                        mode: 'multiple',
+                        selected: extraFilters.due,
+                        onSelect: (value) => toggleExtraFilter('due', value),
+                        options: [
+                          { value: 'overdue', label: 'Overdue (unconfirmed)' },
+                          { value: 'soon', label: 'Within 7 days (unconfirmed)' },
+                          { value: 'later', label: 'Later (unconfirmed)' },
+                          { value: 'unknown', label: 'No inferred date' },
+                          { value: 'not-applicable', label: 'Not an action review' },
+                        ],
+                      },
+                      {
+                        label: 'Review age',
+                        mode: 'multiple',
+                        selected: extraFilters.age,
+                        onSelect: (value) => toggleExtraFilter('age', value),
+                        options: [
+                          { value: 'week', label: 'Under 7 days' },
+                          { value: 'month', label: '7–29 days' },
+                          { value: 'older', label: '30 days or more' },
+                          { value: 'unknown', label: 'Unknown' },
+                        ],
+                      },
+                      {
+                        label: 'Correspondent',
+                        mode: 'multiple',
+                        selected: extraFilters.correspondent,
+                        onSelect: (value) => toggleExtraFilter('correspondent', value),
+                        options: correspondents.map((value) => ({ value, label: value })),
+                      },
                     ]}
                     activeFilters={[
-                      ...(typeFilter !== 'all' ? [{
-                        key: `type-${typeFilter}`,
+                      ...selectedTypes.map((selectedType) => ({
+                        key: `type-${selectedType}`,
                         label: {
                           action_classification: 'Actions',
                           eob_match_review: 'EOB',
@@ -1264,10 +1451,10 @@ export default function ReviewWorkflow() {
                           duplicate_document: 'Duplicates',
                           paperless_import: 'Imports',
                           source_coverage: 'Series & coverage',
-                        }[typeFilter],
-                        count: typeFilter === 'source_coverage' ? currentContextCount : stats ? currentTypeCounts[typeFilter] ?? 0 : undefined,
-                        onRemove: () => handleTypeFilterChange('all'),
-                      }] : []),
+                        }[selectedType],
+                        count: selectedType === 'source_coverage' ? (contextUnavailable ? undefined : currentContextCount) : stats ? currentTypeCounts[selectedType] ?? 0 : undefined,
+                        onRemove: () => handleTypeFilterChange(selectedType),
+                      })),
                       ...(ocrReviewStatus ? [{
                         key: `ocr-${ocrReviewStatus}`,
                         label: {
@@ -1282,27 +1469,62 @@ export default function ReviewWorkflow() {
                         label: actionType.charAt(0) + actionType.slice(1).toLowerCase(),
                         onRemove: () => handleActionTypeChange(''),
                       }] : []),
+                      ...(['priority', 'due', 'age', 'correspondent'] as const).flatMap((key) =>
+                        extraFilters[key].map((value) => ({
+                          key: `${key}-${value}`,
+                          label: extraFilterLabel(key, value),
+                          onRemove: () => toggleExtraFilter(key, value),
+                        }))),
                     ]}
                     onClearFilters={() => {
+                      if (detailsDirty || actionCorrectionIsDirty) {
+                        setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+                        return;
+                      }
                       const nextParams = new URLSearchParams(searchParams);
                       nextParams.delete('type');
                       nextParams.delete('ocr_review_status');
                       nextParams.delete('action_type');
                       nextParams.delete('item');
+                      anchor.current = null;
+                      for (const key of ['quick', 'priority', 'due', 'age', 'correspondent']) nextParams.delete(key);
+                      setPage(0);
                       setSearchParams(nextParams, { replace: true });
                     }}
                     sort={{
                       value: reviewSort,
                       options: [
                         { value: 'oldest', label: 'Oldest first' },
-                        { value: 'confidence', label: 'Lowest confidence first' },
                         { value: 'priority', label: 'Highest priority first' },
                         { value: 'recent', label: 'Recently added' },
+                        { value: 'due', label: 'Inferred action due date' },
+                        ...(['action_classification', 'eob_match_review', 'duplicate_document'].includes(typeFilter)
+                          ? [{ value: 'confidence', label: 'Lowest confidence first' }] : []),
                       ],
-                      onChange: (value) => setReviewSort(value as ReviewSort),
+                      onChange: (value) => {
+                        if (detailsDirty || actionCorrectionIsDirty) {
+                          setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+                          return;
+                        }
+                        const next = new URLSearchParams(searchParams);
+                        next.set('sort', value);
+                        next.delete('item');
+                        anchor.current = null;
+                        setPage(0);
+                        setSearchParams(next, { replace: true });
+                      },
                     }}
                   />
                 ) : null}
+                {!collapsed && <div className="workspace-active-filters review-quick-filters" aria-label="Quick filters">
+                  {[
+                    ['act-now', 'Act now · inferred'],
+                    ['overdue', 'Inferred overdue'],
+                    ['exclude-ocr', 'Exclude OCR'],
+                  ].map(([value, label]) => <button type="button" key={value}
+                    aria-pressed={extraFilters.quick.includes(value)}
+                    onClick={() => toggleExtraFilter('quick', value)}>{label}</button>)}
+                </div>}
 
                 {/* Auto-accept threshold */}
                 {!collapsed && statusFilter === 'pending' && typeFilter === 'eob_match_review' && (
@@ -1335,26 +1557,31 @@ export default function ReviewWorkflow() {
               </div>
             ) : (
               <>
-                {context.loading || context.coverageLoading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
                 {error ? <div className="triage-context-notice" role="alert">
-                  Document reviews could not be loaded: {error}
-                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry document reviews</Button>
+                  Reviews could not be loaded: {error}
+                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
                 </div> : null}
                 {statsError ? <div className="triage-context-notice" role="alert">
                   Review counts could not be loaded: {statsError}
                   {' '}<Button size="sm" onClick={loadStats}>Retry review counts</Button>
                 </div> : null}
-                {context.error || context.coverageError ? <div className="triage-context-notice" role="alert">
-                  Series or coverage reviews could not be fully loaded: {context.error ?? context.coverageError}
-                  {' '}<Button size="sm" onClick={context.retry}>Retry</Button>
+                {sourceErrors.triage ? <div className="triage-context-notice" role="alert">
+                  Document reviews could not be loaded: {sourceErrors.triage}
+                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
                 </div> : null}
-                {assignments.loading ? <p className="triage-context-notice" role="status">Loading member assignment history…</p> : null}
-                {assignments.error || incompleteAssignments ? <div className="triage-context-notice" role="alert">
-                  Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
-                  {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>
+                {sourceErrors.triage_metadata ? <div className="triage-context-notice" role="alert">
+                  {sourceErrors.triage_metadata}
                 </div> : null}
-                {!context.loading && !context.coverageLoading && context.data && !context.coverageError ? <p className="triage-context-notice">
-                  Series and coverage reviews appear first. Coverage includes the past 12 months. <Link to="/coverage">Browse coverage history</Link>.
+                {sourceErrors.inventory || sourceErrors.coverage ? <div className="triage-context-notice" role="alert">
+                  Series or coverage reviews could not be fully loaded: {sourceErrors.inventory ?? sourceErrors.coverage}
+                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry</Button>
+                </div> : null}
+                {sourceErrors.assignments ? <div className="triage-context-notice" role="alert">
+                  Member period reviews are incomplete: {sourceErrors.assignments}
+                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry assignment history</Button>
+                </div> : null}
+                {!loading && !error && !sourceErrors.coverage && !sourceErrors.inventory ? <p className="triage-context-notice">
+                  Coverage includes the past 12 months. <Link to="/coverage">Open coverage overview</Link>.
                 </p> : null}
                 {/* Bulk action bar — only for pending items (bulk ops target pending status) */}
                 {checkedIds.size > 0 && statusFilter === 'pending' && (
@@ -1362,24 +1589,25 @@ export default function ReviewWorkflow() {
                     <span>
                       {checkedIds.size} selected
                       {(() => {
-                        const visibleIds = new Set(items.map((i) => i.id));
+                        const visibleIds = new Set(visibleItems.map((i) => i.id));
                         const hiddenCount = Array.from(checkedIds).filter((id) => !visibleIds.has(id)).length;
                         return hiddenCount > 0 ? ` (${hiddenCount} hidden by filter)` : '';
                       })()}
                     </span>
+                    {bulkSelectionBlocked && <span role="status">Clear hidden items and select one review type at a time for bulk actions.</span>}
                     <div className="btn-group">
-                      <Button variant="success" size="sm" onClick={() => void handleBulkAction('confirm')} disabled={busyAction !== null}>
+                      <Button variant="success" size="sm" onClick={() => void handleBulkAction('confirm')} disabled={busyAction !== null || bulkSelectionBlocked}>
                         Accept
                       </Button>
-                      <Button variant="danger" size="sm" onClick={() => void handleBulkAction('reject')} disabled={busyAction !== null}>
+                      <Button variant="danger" size="sm" onClick={() => void handleBulkAction('reject')} disabled={busyAction !== null || bulkSelectionBlocked}>
                         Reject
                       </Button>
-                      <Button size="sm" onClick={() => void handleBulkAction('defer')} disabled={busyAction !== null}>
+                      <Button size="sm" onClick={() => void handleBulkAction('defer')} disabled={busyAction !== null || bulkSelectionBlocked}>
                         Review later
                       </Button>
                       <MoreActionsMenu
                         size="sm"
-                        disabled={busyAction !== null}
+                        disabled={busyAction !== null || bulkSelectionBlocked}
                         onDismiss={() => void handleBulkAction('dismiss')}
                       />
                       <Button size="sm" onClick={() => setCheckedIds(new Set())} disabled={busyAction !== null}>
@@ -1420,8 +1648,7 @@ export default function ReviewWorkflow() {
 
                 {/* Queue list */}
                 <div className="triage-queue-list">
-                  {queueInitialLoading ? <div className="document-workspace-loading"><SkeletonLoader rows={8} /></div> : null}
-                  {visibleItems.length === 0 && !queueInitialLoading ? (
+                  {queueInitialLoading ? <div className="document-workspace-loading"><SkeletonLoader rows={8} /></div> : visibleItems.length === 0 ? (
                     <EmptyState
                       title="Queue is empty"
                       desc={
@@ -1432,6 +1659,35 @@ export default function ReviewWorkflow() {
                           : `No ${statusFilter} items found.`
                       }
                     />
+                  ) : view === 'list' ? (
+                    <div className="action-list-scroll">
+                      <table className="action-list">
+                        <thead><tr><th scope="col"><span className="sr-only">Select</span></th><th scope="col">Review</th><th scope="col">Type</th><th scope="col">Reason</th><th scope="col">Added</th></tr></thead>
+                        <tbody>{visibleItems.map((item) => (
+                          <tr key={item.id}>
+                            <td>{statusFilter === 'pending' && bulkEligibleItems.some((candidate) => candidate.id === item.id) ? (
+                              <input type="checkbox" aria-label={`Select ${itemTitle(item)}`} checked={checkedIds.has(item.id)} onChange={(event) => toggleCheck(item.id, event.nativeEvent instanceof MouseEvent && event.nativeEvent.shiftKey)} />
+                            ) : null}</td>
+                            <td><button type="button" className="action-list-open" onClick={() => {
+                              if (detailsDirty || actionCorrectionIsDirty) {
+                                setToast({ message: 'Save or discard edits before opening another item.', tone: 'error' });
+                                return;
+                              }
+                              const next = new URLSearchParams(searchParams);
+                              next.set('item', item.id);
+                              next.delete('view');
+                              setSelectedId(item.id);
+                              setSearchParams(next, { replace: true });
+                              setView('split');
+                            }}>{itemTitle(item)}</button>
+                            {item.contextReview?.correspondent ? <small>{item.contextReview.correspondent}</small> : null}</td>
+                            <td>{typeLabel(item.item_type)}</td>
+                            <td><strong>{urgency(item).reason}</strong><br />{item.reason || 'Flagged for review'}</td>
+                            <td>{timeAgo(item.created_at)}</td>
+                          </tr>
+                        ))}</tbody>
+                      </table>
+                    </div>
                   ) : (
                     visibleItems.map((item) => {
                       const documentId = itemDocumentId(item);
@@ -1493,7 +1749,8 @@ export default function ReviewWorkflow() {
                             : <div className="triage-item-title">{itemTitle(item)}</div>}
                           <div className="triage-item-reason">{item.reason || 'Flagged for review'}</div>
                           <div className="triage-item-meta">
-                            {item.contextReview ? <span>{item.contextReview.correspondent}</span> : <Badge tone={priorityBadgeTone(item.priority)}>{priorityLabel(item.priority)}</Badge>}
+                            {item.contextReview ? <span>{item.contextReview.correspondent}</span> : null}
+                            <Badge tone={urgency(item).rank < 2 ? 'warning' : 'muted'}>{urgency(item).reason}</Badge>
                             {item.item_type === 'ocr_quality_review' ? (
                               <span>Candidate: {String(item.metadata?.candidate_state ?? 'none')}</span>
                             ) : null}
@@ -1512,6 +1769,11 @@ export default function ReviewWorkflow() {
                     )})
                   )}
                 </div>
+                {queueTotal > pageSize && <nav className="triage-list-toolbar" aria-label="Review pages">
+                  <Button size="sm" disabled={loading || currentPage === 0} onClick={() => changePage(currentPage - 1)}>Previous</Button>
+                  <span>Page {currentPage + 1} of {lastPage + 1} · {error ? 'Count unavailable' : countsUpdating ? 'Updating count…' : `${queueTotal} ${contextUnavailable ? 'available ' : ''}matching`}</span>
+                  <Button size="sm" disabled={loading || currentPage === lastPage} onClick={() => changePage(currentPage + 1)}>Next</Button>
+                </nav>}
               </>
             )}
           </section>
@@ -1913,7 +2175,7 @@ export default function ReviewWorkflow() {
                       {' · '}
                       Status: {selectedItem.status}
                       {' · '}
-                      Priority: {selectedItem.priority}
+                      Stored priority (type-specific): {selectedItem.priority}
                     </div>
                   </div>
                   <div className="btn-group">
@@ -1976,8 +2238,8 @@ export default function ReviewWorkflow() {
                       <strong>{typeLabel(selectedItem.item_type)}</strong>
                     </div>
                     <div className="triage-detail-row">
-                      <span>Priority</span>
-                      <strong>{selectedItem.priority} ({priorityLabel(selectedItem.priority)})</strong>
+                      <span>Stored priority (type-specific)</span>
+                      <strong>{selectedItem.priority}</strong>
                     </div>
                     <div className="triage-detail-row">
                       <span>Source</span>
