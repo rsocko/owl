@@ -70,6 +70,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   const [iconError, setIconError] = useState('');
   const [syncFailed, setSyncFailed] = useState(false);
   const [iconFile, setIconFile] = useState<File | null>(null);
+  const iconFileInput = useRef<HTMLInputElement>(null);
   const categoryMatches = (categoryTagSettings?.tags ?? []).filter(
     (tag) => tag.name.trim().toLocaleLowerCase() === local.category.trim().toLocaleLowerCase(),
   );
@@ -156,6 +157,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       setBaseline(saved);
       setLocal((current) => ({ ...current, icon: 'upload' }));
       setIconFile(null);
+      if (iconFileInput.current) iconFileInput.current.value = '';
       onSaved(saved);
       setNotice('Uploaded icon saved. Other changes still need to be saved.');
     } catch (reason) {
@@ -208,7 +210,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       || local.categoryTagId !== (baseline.category_tag_id ?? null)
       || website !== (baseline.website_url ?? '') || local.icon !== (baseline.icon ?? null);
     const remoteChanged = paperless && paperlessValue && JSON.stringify(paperlessDraft(paperless)) !== JSON.stringify(paperlessValue);
-    if (!localChanged && !remoteChanged && !decision.decision) { setEditing(false); return; }
+    if (!localChanged && !remoteChanged && !decision.decision) { setIconFile(null); setIconError(''); setEditing(false); return; }
     if (remoteChanged && !paperless?.writes_enabled) { setError('Paperless writes are disabled.'); return; }
     setBusy(true); setError(''); setNotice('');
     let currentBaseline = baseline;
@@ -277,7 +279,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         return;
       }
     }
-    setBusy(false); setEditing(false); setPickerOpen(false);
+    setBusy(false); setEditing(false); setPickerOpen(false); setIconFile(null); setIconError('');
     setNotice('Correspondent settings saved.');
   }
 
@@ -330,10 +332,17 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         : null}
       <label>Website<input type="url" value={local.website} maxLength={2048} placeholder="https://example.com" onChange={(event) => setLocal({ ...local, website: event.target.value })} /></label>
       <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button ref={pickerTrigger} type="button" aria-haspopup="dialog" onClick={() => { setPickerColor(splitIcon(local.icon).color); setPickerError(''); setPickerOpen(true); }}>Choose icon</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
-      <label>Custom icon <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
-      <p>PNG, JPEG, or WebP up to 1 MB. Uploading saves the icon immediately; other settings remain in this draft.</p>
-      <Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
-      {iconError ? <p role="alert">{iconError}</p> : null}
+      <div className="correspondent-icon-upload">
+        <span className="correspondent-icon-upload-label">Custom icon</span>
+        <div className="correspondent-icon-upload-controls">
+          <input ref={iconFileInput} type="file" aria-label="Custom icon" hidden accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} />
+          <Button type="button" onClick={() => iconFileInput.current?.click()}>Choose file</Button>
+          <span className="correspondent-icon-upload-filename" title={iconFile?.name} aria-live="polite">{iconFile?.name ?? 'No file selected'}</span>
+          <Button type="button" variant="primary" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
+        </div>
+        <p>PNG, JPEG, or WebP up to 1 MB. Upload saves immediately; other changes remain unsaved.</p>
+        {iconError ? <p role="alert">{iconError}</p> : null}
+      </div>
       </fieldset>
       <p>OWL stores the category, website, and selected icon locally.</p>
       {paperless && paperlessValue ? <fieldset disabled={busy || reopening || !paperless.writes_enabled || remoteLocked}>
@@ -351,7 +360,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       {localLocked && !syncFailed ? <Button type="button" onClick={onReload}>Reload correspondent (discard draft)</Button> : null}
       {syncFailed ? <Link to={correspondentTarget()}>Open Correspondents to sync</Link> : null}
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
-      <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || reopening || localLocked || remoteLocked} onClick={() => { decision.reset(); setEditing(false); setPickerOpen(false); setError(''); }}>Cancel</Button></div>
+      <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || reopening || localLocked || remoteLocked} onClick={() => { decision.reset(); setEditing(false); setPickerOpen(false); setIconFile(null); setIconError(''); setError(''); }}>Cancel</Button></div>
     </form> : null}
     {pickerOpen ? <dialog ref={pickerDialog} className="correspondent-icon-picker" aria-labelledby={pickerTitle} aria-describedby={pickerHint} onErrorCapture={recoverPickerBrand}
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); }}>
