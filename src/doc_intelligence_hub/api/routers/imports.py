@@ -233,37 +233,42 @@ async def perform_action(
             duplicate = service._meta(item).get("duplicate_of")
         if not request.app.state.hub_settings.write_to_paperless:
             raise_api_error(409, "paperless_writes_disabled", "Paperless writes are disabled.")
-        try:
-            await _sync(request, deployment)
-        except HTTPException as exc:
-            if action != "restore":
-                raise
-            detail = exc.detail if isinstance(exc.detail, dict) else {}
-            raise_api_error(
-                exc.status_code,
-                detail.get("code", "paperless_sync_failed"),
-                detail.get("message", "Paperless imports could not be synchronized."),
-                {
-                    "document_id": duplicate,
-                    "restore_attempted": False,
-                    "restore_confirmed": False,
-                    "acknowledgement_attempted": False,
-                    "acknowledgement_confirmed": False,
-                },
-            )
+        # Dismissal only acknowledges tasks already shown (Paperless confirms the count),
+        # so it skips the slow full sync. Restore needs current document state.
+        if action == "restore":
+            try:
+                await _sync(request, deployment)
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                raise_api_error(
+                    exc.status_code,
+                    detail.get("code", "paperless_sync_failed"),
+                    detail.get("message", "Paperless imports could not be synchronized."),
+                    {
+                        "document_id": duplicate,
+                        "restore_attempted": False,
+                        "restore_confirmed": False,
+                        "acknowledgement_attempted": False,
+                        "acknowledgement_confirmed": False,
+                    },
+                )
         client = make_paperless_client(request, timeout=30)
         try:
             with get_session() as db:
                 item = _item(db, item_id, deployment)
                 meta = service._meta(item)
-                if routine_only and (
-                    meta.get("kind") != "duplicate" or meta.get("document_state") != "live"
-                ):
-                    raise_api_error(
-                        409,
-                        "import_not_routine",
-                        "The matching document is no longer confirmed in the library.",
-                    )
+                if routine_only:
+                    state = meta.get("document_state")
+                    if meta.get("kind") == "duplicate" and state == "live":
+                        document_id = meta["duplicate_of"]
+                        states = await service.document_states(client, {document_id})
+                        state = states[document_id][0]
+                    if meta.get("kind") != "duplicate" or state != "live":
+                        raise_api_error(
+                            409,
+                            "import_not_routine",
+                            "The matching document is no longer confirmed in the library.",
+                        )
                 task_rows = (
                     db.query(PaperlessImportTask)
                     .filter_by(deployment=deployment, item_id=item_id)
