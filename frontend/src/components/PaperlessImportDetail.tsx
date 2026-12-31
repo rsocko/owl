@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, endpoints } from '../lib/api';
+import { importOperations, isDismissed, useImportOperations } from '../lib/importOperations';
 import { importDate, importFilename, importOutcome, importSource, importStatus, sortedImportTasks, taskType, trashEligibility, type PaperlessImport } from '../lib/paperlessImports';
 import { Badge, Button } from './ui';
 import '../styles/paperless-imports.css';
@@ -15,61 +16,61 @@ function restoreWasConfirmed(error: unknown): boolean {
   return response.error?.details?.restore_confirmed === true || response.detail?.details?.restore_confirmed === true;
 }
 
-export default function PaperlessImportDetail({ id, onChanged, requiresRefresh = false, onUncertain, onBusyChange, externallyBusy = false }: {
+export default function PaperlessImportDetail({ id, onChanged, onDismiss, onBusyChange, externallyBusy = false }: {
   id: string;
   onChanged?: () => void;
-  requiresRefresh?: boolean;
-  onUncertain?: (message: string) => void;
+  onDismiss?: () => void;
   onBusyChange?: (busy: boolean) => void;
   externallyBusy?: boolean;
 }) {
   const [item, setItem] = useState<PaperlessImport | null>(null);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [uncertain, setUncertain] = useState(false);
   const [revision, setRevision] = useState(0);
+  const imports = useImportOperations();
+  const operation = imports.items[id];
+
+  useEffect(() => {
+    setItem(null);
+    setError('');
+  }, [id]);
 
   useEffect(() => {
     let active = true;
-    setItem(null);
-    setError('');
-    setUncertain(false);
+    setLoadError('');
     void endpoints.imports.detail(id).then((result) => {
       if (active) setItem(result);
     }).catch((reason: unknown) => {
-      if (active) setError(`Could not load import: ${message(reason)}`);
+      if (active) setLoadError(`Could not load import: ${message(reason)}`);
     });
     return () => { active = false; };
-  }, [id, revision]);
+  }, [id, revision, imports.revision]);
 
-  const act = useCallback(async (action: 'dismiss' | 'restore') => {
+  const restore = useCallback(async () => {
     setBusy(true);
     onBusyChange?.(true);
     setError('');
     try {
-      await endpoints.imports[action](id);
+      await endpoints.imports.restore(id);
       onChanged?.();
       setRevision((value) => value + 1);
     } catch (reason) {
-      const errorMessage = action === 'restore' && restoreWasConfirmed(reason)
+      importOperations.fail(id, restoreWasConfirmed(reason)
         ? `The document was restored, but acknowledgment could not be confirmed: ${message(reason)}. Refresh status before trying again.`
-        : `${action === 'restore' ? 'Restore' : 'Dismissal'} could not be confirmed: ${message(reason)}. Refresh status before trying again.`;
-      setError(errorMessage);
-      onUncertain?.(errorMessage);
-      setUncertain(true);
+        : `Restore could not be confirmed: ${message(reason)}. Refresh status before trying again.`);
     } finally {
       setBusy(false);
       onBusyChange?.(false);
     }
-  }, [id, onBusyChange, onChanged, onUncertain]);
+  }, [id, onBusyChange, onChanged]);
 
   const refresh = async () => {
     setBusy(true);
     onBusyChange?.(true);
     setError('');
     try {
-      await endpoints.imports.sync();
-      setUncertain(false);
+      await importOperations.sync();
       setRevision((value) => value + 1);
       onChanged?.();
     } catch (reason) {
@@ -80,11 +81,16 @@ export default function PaperlessImportDetail({ id, onChanged, requiresRefresh =
     }
   };
 
-  if (!item) return <div className="import-detail">{error ? <div role="alert">{error} <Button onClick={() => setRevision((value) => value + 1)}>Retry</Button></div> : <p role="status">Loading import details…</p>}</div>;
+  if (!item || item.id !== id) return <div className="import-detail">{loadError ? <div role="alert">{loadError} <Button onClick={() => setRevision((value) => value + 1)}>Retry</Button></div> : <p role="status">Loading import details…</p>}</div>;
   const tasks = sortedImportTasks(item);
   const latest = tasks[0];
-  const open = !item.paperless_acknowledged;
-  const blocked = busy || externallyBusy || uncertain || requiresRefresh;
+  const open = !item.paperless_acknowledged && !isDismissed(operation);
+  const failed = operation?.state === 'failed';
+  const blocked = busy || externallyBusy || failed || operation?.state === 'saving';
+  const dismiss = () => {
+    onDismiss?.();
+    void importOperations.dismiss(id, importFilename(latest));
+  };
   const remoteBlocked = blocked || !item.available;
   const taskActionBlocked = remoteBlocked || Boolean(item.unavailable_task_count);
   const eligible = trashEligibility(item);
@@ -93,24 +99,25 @@ export default function PaperlessImportDetail({ id, onChanged, requiresRefresh =
   return <article className="import-detail">
     <div><Badge tone={item.document_state === 'trash' || item.kind === 'failure' ? 'danger' : 'warning'}>{importOutcome(item)}</Badge></div>
     <h2>{importFilename(latest)}</h2>
-    <p><Badge tone={open ? 'info' : 'success'}>{importStatus(item)}</Badge></p>
+    <p><Badge tone={open ? 'info' : 'success'}>{operation?.state === 'saving' ? 'Dismissing…' : operation?.state === 'saved' ? 'Cleared in Paperless' : importStatus(item)}</Badge></p>
     <p className="imports-muted">Paperless last checked {importDate(item.last_synced_at)}.</p>
     {!item.available ? <div className="import-warning" role="status">Paperless is unavailable. Showing the last synced details from {importDate(item.last_synced_at)}. Restore and dismiss are unavailable until a successful sync.</div> : null}
     {item.available && item.unavailable_task_count ? <div className="import-warning" role="status">Paperless no longer returned {item.unavailable_task_count === 1 ? 'one task' : `${item.unavailable_task_count} tasks`} in this item. Its last known status is shown; the task may have been removed or become inaccessible. Check Paperless permissions or task history{open ? ' before dismissing or restoring' : ''}.</div> : null}
-    {error ? <div className="import-error" role="alert">{error}</div> : null}
-    {requiresRefresh ? <div className="import-warning" role="status">Refresh status before trying this action again.</div> : null}
+    {error || loadError ? <div className="import-error" role="alert">{error || loadError}</div> : null}
+    {failed ? <div className="import-error" role="alert">{operation.message}</div> : null}
+    {failed ?  <div className="import-warning" role="status">Refresh status before trying this action again.</div> : null}
     {item.kind === 'duplicate' ? <div className={`import-callout ${item.document_state === 'trash' ? 'danger' : ''}`}>
       {item.document_state === 'trash' ? 'The matching document is in Paperless Trash. Restore it if you want it back.'
         : item.document_state === 'missing' || item.document_state === 'unknown' ? 'The matching document could not be located. It may have been deleted, or this Paperless account may not have permission to see it.'
             : 'Paperless already has this file. The incoming copy was not added.'}
       {item.document_state === 'trash' ? <p>{eligible ? `Eligible for automatic removal after ${importDate(eligible)}, based on Paperless's ${item.trash_delay}-day retention setting.` : 'Automatic removal timing is unavailable.'} Paperless can also empty Trash earlier.</p> : null}
     </div> : null}
-    {!open ? <p className="imports-muted">Paperless last reported this notice was cleared. Opening the document from a Paperless task can also clear its notice.</p> : null}
+    {item.paperless_acknowledged ? <p className="imports-muted">Paperless last reported this notice was cleared. Opening the document from a Paperless task can also clear its notice.</p> : null}
     <div className="import-actions">
       {item.document_state === 'live' && item.duplicate_of ? <Link className="btn primary" to={`/document-views/${item.duplicate_of}`}>Open document</Link> : null}
-      {item.document_state === 'trash' && item.duplicate_of ? <Button variant="primary" disabled={open ? taskActionBlocked : remoteBlocked} onClick={() => void act('restore')}>Restore document</Button> : null}
+      {item.document_state === 'trash' && item.duplicate_of ? <Button variant="primary" disabled={open ? taskActionBlocked : remoteBlocked} onClick={() => void restore()}>Restore document</Button> : null}
       {item.document_state === 'trash' && item.trash_url ? <a className="btn" href={item.trash_url} target="_blank" rel="noopener noreferrer">View in Paperless Trash</a> : null}
-      {open ? <Button disabled={taskActionBlocked} onClick={() => void act('dismiss')}>Dismiss</Button> : null}
+      {open ? <Button disabled={taskActionBlocked} onClick={dismiss}>Dismiss</Button> : null}
       <Button disabled={busy || externallyBusy} onClick={() => void refresh()}>Refresh status</Button>
     </div>
     <div className="import-panels">

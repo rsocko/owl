@@ -139,24 +139,23 @@ async def document_states(
     except Exception:
         logger.warning("Paperless Trash could not be loaded", exc_info=True)
         trash = None
-    states = {}
-    for doc_id in ids:
+    limit = asyncio.Semaphore(8)
+
+    async def state(doc_id: int) -> tuple[str, str | None, str | None]:
         if trash is not None and doc_id in trash:
-            states[doc_id] = ("trash", trash[doc_id].get("title"), trash[doc_id].get("deleted_at"))
-            continue
+            return ("trash", trash[doc_id].get("title"), trash[doc_id].get("deleted_at"))
         try:
-            doc = await client.get_document(doc_id)
-            states[doc_id] = ("live", doc.get("title"), None)
+            async with limit:
+                doc = await client.get_document(doc_id)
+            return ("live", doc.get("title"), None)
         except httpx.HTTPStatusError:
-            states[doc_id] = (
-                "unknown",
-                None,
-                None,
-            )
+            return ("unknown", None, None)
         except Exception:
             logger.warning("Paperless document %s could not be checked", doc_id, exc_info=True)
-            states[doc_id] = ("unknown", None, None)
-    return states
+            return ("unknown", None, None)
+
+    ordered = list(ids)
+    return dict(zip(ordered, await asyncio.gather(*map(state, ordered)), strict=True))
 
 
 async def sync(client: Any, deployment: str) -> dict:
