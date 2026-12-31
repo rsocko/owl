@@ -280,9 +280,9 @@ export function SeriesDocumentBrowser({
   }, [boundedPage, pageNumber, pageQuery, pagination]);
   const pageRows = pagination ? matchedRows : matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  // Moving is only possible between series of the same source and document kind.
+  // Moving is only possible between series of the same source.
   const canSelect = (row: ContextualRow) => mode === 'members' || !row.owner
-    || (row.owner.source_correspondent_id === series.source_correspondent_id && row.owner.kind === series.kind);
+    || row.owner.source_correspondent_id === series.source_correspondent_id;
   const selectedCandidates = mode === 'add' ? candidateRows.filter((row) => selectedSet.has(row.id) && canSelect(row)) : [];
   const moveCount = selectedCandidates.filter((row) => row.owner).length;
   const addCount = selectedCandidates.length - moveCount;
@@ -426,7 +426,7 @@ export function SeriesDocumentBrowser({
                 Covered dates: {coveredDateState(evidence, coveredStatus, coveredDateStatusError)}
               </span> : null}
             </div> : row.owner ? <div className="series-document-browser-owner">
-              Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · {disabled ? 'cannot move here (different source or document kind)' : 'select to move here'}
+              Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · {disabled ? 'cannot move here (different source)' : 'select to move here'}
             </div> : <small>Account evidence is advisory and does not establish identity.</small>}
             {mode === 'members' ? renderAssignmentDetails?.(document, assignment) : null}
           {mode === 'members' && document ? <div className="series-document-browser-actions">

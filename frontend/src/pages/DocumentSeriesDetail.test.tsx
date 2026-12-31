@@ -2005,6 +2005,11 @@ describe('DocumentSeriesDetail', () => {
   });
 
   it('adds unassigned documents and moves assigned ones after reviewing the move', async () => {
+    const original = await mocks.series();
+    mocks.series.mockResolvedValue([
+      original[0],
+      { ...original[1], kind: 'invoice' },
+    ]);
     mocks.previewSeriesCorrection.mockImplementation(async (_id, correction) => ({
       correction, source: { id: 'series-b', name: 'Savings' }, target: { id: 'series-a', name: 'Checking' },
       source_members: [{ document_id: 3, period_key: null }], target_members: [], schedules: [],

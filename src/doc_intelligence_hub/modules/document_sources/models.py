@@ -372,6 +372,7 @@ class DocumentSeriesCreate(ContractModel):
 
 class DocumentSeriesUpdate(ContractModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: DocumentKind | None = None
     discriminator: str | None = Field(default=None, max_length=200)
     icon: str | None = Field(default=None, min_length=1, max_length=120)
     document_ids: list[int] | None = Field(default=None, max_length=5000)

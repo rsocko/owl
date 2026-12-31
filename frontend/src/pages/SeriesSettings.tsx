@@ -11,7 +11,7 @@ import PaidFromLookup from '../components/PaidFromLookup';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import SeriesTitlePlaceholderFields from '../components/SeriesTitlePlaceholderFields';
 import { endpoints } from '../lib/api';
-import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentKind, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { memberDocumentDates } from '../lib/seriesDocumentDates';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
@@ -421,9 +421,11 @@ type SeriesFormProps = {
 
 function GeneralSettings({ series, saving, setSaving, onSaved, onDraftChange }: SeriesFormProps) {
   const [name, setName] = useState(series.name);
+  const [kind, setKind] = useState<DocumentKind>(series.kind);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
-  const dirty = name.trim() !== series.name;
+  const [savedKind, setSavedKind] = useState(false);
+  const dirty = name.trim() !== series.name || kind !== series.kind;
   useEffect(() => { onDraftChange?.(dirty); }, [dirty, onDraftChange]);
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -431,8 +433,13 @@ function GeneralSettings({ series, saving, setSaving, onSaved, onDraftChange }: 
     setSaving(true);
     setError('');
     try {
-      const result = await endpoints.documentSources.updateSeries(series.id, { name: name.trim() }) as DocumentSeries;
+      const patch: { name: string; kind?: DocumentKind } = { name: name.trim() };
+      const kindChanged = kind !== series.kind;
+      if (kindChanged) patch.kind = kind;
+      const result = await endpoints.documentSources.updateSeries(series.id, patch) as DocumentSeries;
       setName(result.name);
+      setKind(result.kind);
+      setSavedKind(kindChanged);
       onSaved(result);
       setSaved(true);
     } catch (failure) {
@@ -444,18 +451,21 @@ function GeneralSettings({ series, saving, setSaving, onSaved, onDraftChange }: 
   return <form id="series-general" className="series-settings-schedule series-general-settings" onSubmit={(event) => void save(event)}>
     <header><h2>General</h2></header>
     <fieldset disabled={saving}>
-      <p>Series name is a label, not a recognition rule. Renaming does not change membership, confirmed periods, or existing Paperless titles.</p>
-      <p><strong>Document kind:</strong> {humanize(series.kind)} <span className="series-settings-readonly">(read-only)</span></p>
+      <p>Series name is a label, not a recognition rule. Changing the name or document kind does not rewrite membership, confirmed periods, or existing Paperless titles.</p>
       <div className="series-settings-fields">
-        <label>Series name<input required maxLength={200} value={name} aria-describedby="series-settings-name-tip" onChange={(event) => { setName(event.target.value); setError(''); setSaved(false); }} /></label>
+        <label>Document kind<select value={kind} onChange={(event) => { setKind(event.target.value as DocumentKind); setError(''); setSaved(false); setSavedKind(false); }}>
+          {(['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'paycheck', 'other'] as DocumentKind[])
+            .map((value) => <option key={value} value={value}>{humanize(value)}</option>)}
+        </select></label>
+        <label>Series name<input required maxLength={200} value={name} aria-describedby="series-settings-name-tip" onChange={(event) => { setName(event.target.value); setError(''); setSaved(false); setSavedKind(false); }} /></label>
       </div>
       <p id="series-settings-name-tip">Try “Credit card” or “Checking · 4821”; the correspondent is shown separately. This is the name used for this series and its schedule settings.</p>
       <p>Correspondent and account relationships are managed separately in the <Link to={`/correspondents-home/${series.source_correspondent_id}`}>correspondent workspace</Link>.</p>
-      {error ? <p className="series-settings-error" role="alert">Could not rename the series: {error} Your edit is still here; try again.</p> : null}
-      {saved ? <p role="status">Series name saved.</p> : null}
+      {error ? <p className="series-settings-error" role="alert">Could not save the series settings: {error} Your edit is still here; try again.</p> : null}
+      {saved ? <p role="status">{savedKind ? 'Series document kind and name saved.' : 'Series name saved.'}</p> : null}
       <div className="series-settings-actions">
-        <Button type="submit" variant="primary" disabled={!dirty || !name.trim()}>Save series name</Button>
-        <Button type="button" disabled={!dirty} onClick={() => { setName(series.name); setError(''); setSaved(false); }}>Discard name change</Button>
+        <Button type="submit" variant="primary" disabled={!dirty || !name.trim()}>{kind !== series.kind ? 'Save series settings' : 'Save series name'}</Button>
+        <Button type="button" disabled={!dirty} onClick={() => { setName(series.name); setKind(series.kind); setError(''); setSaved(false); setSavedKind(false); }}>{kind !== series.kind ? 'Discard changes' : 'Discard name change'}</Button>
       </div>
     </fieldset>
   </form>;
