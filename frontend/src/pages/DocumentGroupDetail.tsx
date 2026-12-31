@@ -4,6 +4,7 @@ import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import type { GroupDetail } from '../lib/documentGroups';
 import { matchingAlgorithms } from '../lib/documentSources';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import '../styles/document-groups.css';
 
 type SearchDocument = { id: number; title: string; created?: string; correspondent?: number | null };
@@ -30,6 +31,7 @@ export default function DocumentGroupDetail() {
   const [results, setResults] = useState<SearchDocument[] | null>(null);
   const [searchCount, setSearchCount] = useState(0);
   const [selectedDocuments, setSelectedDocuments] = useState<SearchDocument[]>([]);
+  const selectRange = useDocumentRangeSelection<number>();
   const [allowClosed, setAllowClosed] = useState(false);
   const [pending, setPending] = useState<PendingEdit | null>(() => {
     try { return JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as PendingEdit | null; }
@@ -196,7 +198,19 @@ export default function DocumentGroupDetail() {
         {results ? <><p>{searchCount} results; showing up to 25. Refine the search to find other documents.</p><ul className="document-groups-list">{results.map((document) => <li key={document.id}>
           <label className="document-groups-check"><input type="checkbox" checked={selectedDocuments.some((item) => item.id === document.id)}
             disabled={busy || !!pending || (selectedDocuments.length >= 100 && !selectedDocuments.some((item) => item.id === document.id))}
-            onChange={(event) => setSelectedDocuments((current) => event.target.checked ? [...current, document] : current.filter((item) => item.id !== document.id))} />
+            onChange={(event) => {
+              const selectedIds = new Set(selectedDocuments.map((item) => item.id));
+              const next = selectRange(document.id, event.target.checked, event.nativeEvent as MouseEvent,
+                results.map((item) => item.id), selectedIds);
+              if (next.size > 100) {
+                setError('Select no more than 100 documents. Narrow the range and try again.');
+                return;
+              }
+              const kept = selectedDocuments.filter((item) => next.has(item.id));
+              const additions = results.filter((item) => next.has(item.id) && !selectedIds.has(item.id));
+              setError(null);
+              setSelectedDocuments([...kept, ...additions]);
+            }} />
             {document.title || `Document #${document.id}`} · {document.created || 'Unknown date'}</label></li>)}</ul></> : null}
         {selectedDocuments.length ? <><p>{selectedDocuments.length} selected across searches (maximum 100).</p><ul className="document-groups-list">{selectedDocuments.map((document) => <li key={document.id}>
           <span>{document.title || `Document #${document.id}`} <Button size="sm" disabled={busy || !!pending} onClick={() => setSelectedDocuments((current) => current.filter((item) => item.id !== document.id))}>Remove from selection</Button></span>
