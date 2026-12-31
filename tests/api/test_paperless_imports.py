@@ -85,11 +85,20 @@ def test_failed_sync_and_acknowledgement_preserve_open_items(client, paperless):
     assert response.status_code == 502 and "secret" not in response.text
     cached = client.get("/api/imports").json()
     assert cached["available"] is False and cached["total"] == 1 and cached["last_synced_at"]
-    assert client.post(f"/api/imports/{item['id']}/dismiss").status_code == 502
-    paperless.list_import_tasks.side_effect = None
     paperless.acknowledge_import_tasks.side_effect = RuntimeError("secret")
-    assert client.post(f"/api/imports/{item['id']}/dismiss").status_code == 502
+    response = client.post(f"/api/imports/{item['id']}/dismiss")
+    assert response.status_code == 502 and "secret" not in response.text
     assert client.get(f"/api/imports/{item['id']}").json()["status"] == "open"
+
+
+def test_dismiss_acknowledges_without_a_full_sync(client, paperless):
+    paperless.list_import_tasks.return_value = [task(1)]
+    client.post("/api/imports/sync")
+    item = client.get("/api/imports").json()["items"][0]
+    paperless.list_import_tasks.reset_mock()
+    assert client.post(f"/api/imports/{item['id']}/dismiss").status_code == 200
+    paperless.list_import_tasks.assert_not_awaited()
+    paperless.acknowledge_import_tasks.assert_awaited_once_with([1])
 
 
 def test_restore_ack_failure_and_recovered_live_state(client, paperless):

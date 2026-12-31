@@ -22,6 +22,7 @@ import { useCorrespondentData } from '../../../lib/correspondentWorkspace';
 import { buildContextReviews, incompleteAssignmentHistory, type ContextReviewItem } from '../../../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../../../lib/useSeriesAssignmentHistory';
 import { getToastDuration } from '../../../lib/toast';
+import { importOperations, isDismissed, useImportOperations } from '../../../lib/importOperations';
 import { StatementGroupingDetail } from '../../triage/StatementGroupingDetail';
 import DuplicateDetail from '../../../pages/DuplicateDetail';
 import OcrFocusInspector from '../../OcrFocusInspector';
@@ -491,6 +492,7 @@ export default function ReviewWorkflow() {
   const actionType: ActionTypeFilter = ACTION_TYPES.includes(queryActionType as typeof ACTION_TYPES[number])
     ? queryActionType as ActionTypeFilter
     : '';
+  const imports = useImportOperations();
   const contextItems = useMemo(() => !context.loading && !context.error && context.data ? buildContextReviews(context.data, assignments.data ?? []) : [], [assignments.data, context.data, context.error, context.loading]);
   const incompleteAssignments = Boolean(context.data && assignments.data && incompleteAssignmentHistory(context.data, assignments.data));
   const items = useMemo<TriageItem[]>(() => {
@@ -498,8 +500,10 @@ export default function ReviewWorkflow() {
     const matchingContext = statusFilter === 'pending' && (typeFilter === 'all' || typeFilter === 'source_coverage')
       ? contextItems.filter((item) => !filter || [item.contextReview.title, item.contextReview.correspondent, item.reason].some((value) => value.toLowerCase().includes(filter)))
       : [];
-    return [...(typeFilter === 'source_coverage' ? [] : queueItems), ...matchingContext];
-  }, [contextItems, query, queueItems, statusFilter, typeFilter]);
+    const queued = typeFilter === 'source_coverage' ? [] : queueItems.filter((item) =>
+      statusFilter !== 'pending' || !isDismissed(imports.items[item.id]));
+    return [...queued, ...matchingContext];
+  }, [contextItems, imports.items, query, queueItems, statusFilter, typeFilter]);
 
   // Selection
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -529,7 +533,6 @@ export default function ReviewWorkflow() {
   const [collapsed, setCollapsed] = useState(false);
   const [toast, setToast] = useState<ToastState>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [uncertainImports, setUncertainImports] = useState<Record<string, string>>({});
   const [importDetailBusy, setImportDetailBusy] = useState(false);
   const [populating, setPopulating] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -660,12 +663,14 @@ export default function ReviewWorkflow() {
       },
     );
   }, []);
-  const loadData = useCallback(async (refreshStats = true) => {
+  const loadSequence = useRef(0);
+  const loadData = useCallback(async (refreshStats = true, background = false) => {
     const requestId = ++dataRequest.current;
-    setLoading(true);
+    const sequence = importOperations.sequence();
+    if (!background) setLoading(true);
     setError(null);
     if (typeFilter === 'all' || typeFilter === 'paperless_import') {
-      setPaperlessWarning('Checking Paperless task sync status.');
+      if (!background) setPaperlessWarning('Checking Paperless task sync status.');
       void endpoints.imports.status().then((status) => {
         if (requestId !== dataRequest.current) return;
         setPaperlessWarning(!status.configured ? 'Paperless is not configured; task reviews are unavailable.'
@@ -702,13 +707,14 @@ export default function ReviewWorkflow() {
       ]);
 
       if (requestId !== dataRequest.current) return false;
+      loadSequence.current = sequence;
       setQueueItems([
         ...(queueRes?.items ?? []),
         ...(dismissedRes?.items ?? []),
       ]);
       return true;
     } catch (err) {
-      if (requestId === dataRequest.current) {
+      if (requestId === dataRequest.current && !background) {
         setQueueItems([]);
         setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
       }
@@ -726,6 +732,13 @@ export default function ReviewWorkflow() {
   }, [loadData]);
   const loadDataRef = useRef(loadData);
   useEffect(() => { loadDataRef.current = loadData; }, [loadData]);
+  const seenImportRevision = useRef(imports.revision);
+  useEffect(() => {
+    if (seenImportRevision.current === imports.revision) return;
+    seenImportRevision.current = imports.revision;
+    void loadDataRef.current(true, true);
+  }, [imports.revision]);
+  useEffect(() => { importOperations.prune(loadSequence.current); }, [queueItems]);
   const [namingScanError, setNamingScanError] = useState('');
   const [namingScanning, setNamingScanning] = useState(false);
   const scanNaming = useCallback(async (initial = false) => {
@@ -772,46 +785,17 @@ export default function ReviewWorkflow() {
       && item.status === 'pending'
       && item.metadata?.kind === 'duplicate'
       && item.metadata?.document_state === 'live'
-      && !uncertainImports[item.id],
-  ), [visibleItems, uncertainImports]);
-  const clearImportUncertainty = (id: string) => {
-    setUncertainImports((previous) => {
-      if (!previous[id]) return previous;
-      const next = { ...previous };
-      delete next[id];
-      return next;
-    });
+      && !imports.items[item.id],
+  ), [visibleItems, imports.items]);
+  // Move on before the dismissed row disappears, so a failure doesn't pull the view back to it.
+  const advancePast = (id: string) => {
+    if (id !== selectedId || statusFilter !== 'pending') return;
+    const index = visibleItems.findIndex((item) => item.id === id);
+    selectItem((visibleItems[index + 1] ?? visibleItems[index - 1])?.id ?? null);
   };
-  const dismissImport = async (id: string) => {
-    setBusyAction(`${id}-import-dismiss`);
-    try {
-      await endpoints.imports.dismiss(id);
-      setToast({ message: 'Import dismissed.', tone: 'success' });
-      await loadData();
-    } catch (reason) {
-      const detail = reason instanceof Error ? reason.message : 'Please try again.';
-      setUncertainImports((previous) => ({ ...previous, [id]: `Dismissal could not be confirmed: ${detail}. Open the item and refresh status before trying again.` }));
-    } finally {
-      setBusyAction(null);
-    }
-  };
-  const dismissRoutineImports = async () => {
-    setBusyAction('bulk-imports');
-    try {
-      const result = await endpoints.triage.bulk({ action: 'dismiss', item_ids: routineImports.map((item) => item.id), payload: { routine_only: true } }) as { affected: number; errors?: unknown[] };
-      setToast({
-        message: result.errors?.length
-          ? `Dismissed ${result.affected} imports; ${result.errors.length} could not be dismissed. Refresh Paperless and review them individually.`
-          : `Dismissed ${result.affected} imports.`,
-        tone: result.errors?.length ? 'error' : 'success',
-      });
-      await loadData();
-    } catch (reason) {
-      setToast({ message: `Bulk dismissal could not be confirmed: ${reason instanceof Error ? reason.message : 'Please refresh and review the imports.'}`, tone: 'error' });
-      await loadData();
-    } finally {
-      setBusyAction(null);
-    }
+  const dismissImport = (item: TriageItem) => {
+    advancePast(item.id);
+    void importOperations.dismiss(item.id, itemTitle(item));
   };
   const selectedReviewCanResolve = selectedItem?.item_type !== 'action_classification'
     || ['pending', 'deferred'].includes(selectedItem.status);
@@ -1408,7 +1392,7 @@ export default function ReviewWorkflow() {
                 {/* Select-all + populate */}
                 <div className="triage-list-toolbar">
                   {typeFilter === 'paperless_import' && statusFilter === 'pending' && routineImports.length > 0 ? (
-                    <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning)} onClick={() => void dismissRoutineImports()}>
+                    <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning)} onClick={() => void importOperations.dismissRoutine(routineImports.map((item) => item.id))}>
                       Dismiss {routineImports.length} shown routine duplicate{routineImports.length === 1 ? '' : 's'}
                     </Button>
                   ) : null}
@@ -1519,9 +1503,9 @@ export default function ReviewWorkflow() {
                             <div className="triage-import-actions" onClick={(event) => event.stopPropagation()}>
                               {item.metadata?.document_state === 'live' && typeof item.metadata.duplicate_of === 'number' && item.metadata.duplicate_of > 0
                                 ? <Link className="btn sm" to={`/document-views/${item.metadata.duplicate_of}`}>Open document</Link> : null}
-                              {item.status === 'pending' ? <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning) || Boolean(item.metadata?.unavailable_task_count) || Boolean(uncertainImports[item.id])} onClick={() => void dismissImport(item.id)}>Dismiss</Button> : null}
+                              {item.status === 'pending' && !isDismissed(imports.items[item.id]) ? <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning) || Boolean(item.metadata?.unavailable_task_count) || Boolean(imports.items[item.id])} onClick={() => dismissImport(item)}>Dismiss</Button> : null}
                             </div>
-                            {uncertainImports[item.id] ? <p className="import-error" role="alert">{uncertainImports[item.id]}</p> : null}
+                            {imports.items[item.id]?.state === 'failed' ? <p className="import-error" role="alert">{imports.items[item.id].message}</p> : null}
                           </> : null}
                         </div>
                       </article>
@@ -1557,11 +1541,10 @@ export default function ReviewWorkflow() {
                 </div>
               ) : selectedItem.item_type === 'paperless_import' ? (
                 <PaperlessImportDetail key={selectedItem.id} id={selectedItem.id}
-                  requiresRefresh={Boolean(uncertainImports[selectedItem.id])}
                   externallyBusy={busyAction !== null}
                   onBusyChange={setImportDetailBusy}
-                  onUncertain={(errorMessage) => setUncertainImports((previous) => ({ ...previous, [selectedItem.id]: errorMessage }))}
-                  onChanged={() => { clearImportUncertainty(selectedItem.id); void loadData(); }} />
+                  onDismiss={() => advancePast(selectedItem.id)}
+                  onChanged={() => void loadData()} />
               ) : selectedItem.item_type === 'action_classification' ? (
                 <DocumentWorkspaceDocumentView
                   className="document-review-document"

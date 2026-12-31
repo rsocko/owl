@@ -10,9 +10,16 @@ unacknowledged items. Opening a document in OWL does not dismiss a notice;
 opening it from a Paperless task can acknowledge it. Use **Dismiss** to
 acknowledge a notice or restore a matching document from Trash. Both the Imports
 list and review queue offer **Open document** for live matches and **Dismiss**
-for notices needing attention. If dismissal cannot be confirmed, sync Paperless
-from the list, or refresh the item's status in the review queue, before trying
-again. Paperless does
+for notices needing attention. Dismissal is optimistic: the item leaves the
+needs-attention list immediately and you can keep working or move to another
+page while OWL finishes. A notification reports the result. If dismissal cannot
+be confirmed, the item returns with an error; sync Paperless or refresh the
+item's status before trying again. Closing or reloading the tab loses that
+notification, so check the list afterwards.
+
+OWL checks Paperless at startup and every five minutes, or when you use **Sync
+Paperless** or **Refresh status**. An open Imports list rereads OWL's latest
+results every minute and when the window regains focus. Paperless does
 not support reopening an acknowledged notice. The Imports review filter defaults to priority:
 Trash matches, other failures/cancellations, then routine duplicates.
 
@@ -72,7 +79,9 @@ subscription to Paperless changes. A restore always rechecks state first.
 the last sync succeeded, and the last successful sync time.
 
 `POST /api/imports/{id}/dismiss` acknowledges remaining unacknowledged grouped
-tasks and updates their status after Paperless confirms acknowledgement.
+tasks and updates their status after Paperless confirms acknowledgement. It
+acts on the tasks from the last sync without syncing first; attempts that arrived
+since then appear as a new item at the next sync.
 `POST /api/imports/{id}/restore` restores a confirmed trashed document, then
 acknowledges any remaining tasks, including for previously cleared items. These are
 separate Paperless operations: if restore succeeds but acknowledgement fails,
