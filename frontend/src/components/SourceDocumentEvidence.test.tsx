@@ -25,6 +25,7 @@ vi.mock('./document-workspace/DocumentPreviewPane', () => ({
 const documents: SourceDocument[] = [
   { id: 1, title: 'First', created: '2026-01-01', document_type: 'Statement', tags: [] },
   { id: 2, title: 'Second', created: '2026-02-01', document_type: 'Statement', tags: [] },
+  { id: 3, title: 'Third', created: '2026-03-01', document_type: 'Statement', tags: [] },
 ];
 
 function Example() {
@@ -52,7 +53,7 @@ describe('Source document preview', () => {
     expect(within(dialog).getByRole('link', { name: 'Open in OWL here (leaves this page)' })).not.toHaveAttribute('target');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(within(dialog).queryByText(/Monarch/)).not.toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Preview navigation')).toHaveTextContent('1 of 2');
+    expect(within(dialog).getByLabelText('Preview navigation')).toHaveTextContent('1 of 3');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }));
     expect(screen.getByRole('dialog', { name: 'Second' })).toBeInTheDocument();
     expect(screen.getByTestId('pdf-preview')).toHaveTextContent('/preview/2');
@@ -64,5 +65,15 @@ describe('Source document preview', () => {
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.getByRole('checkbox', { name: 'Select First' })).toBeChecked();
     expect(trigger).toHaveFocus();
+  });
+
+  it('selects a range using checkboxes and modifier-clicked previews', () => {
+    render(<MemoryRouter><Example /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'View First' }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Third' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select First' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Second' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Third' })).toBeChecked();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

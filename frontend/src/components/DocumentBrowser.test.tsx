@@ -176,6 +176,25 @@ describe('DocumentBrowser', () => {
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
   });
 
+  it.each(['Grid', 'List'])('selects a visible range and toggles individual thumbnails in %s view', async (layout) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],
+      count: 3, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Open Bill in document review' });
+    if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Open Bill in document review' }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select Letter using thumbnail' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }), { metaKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Letter' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
+  });
+
   it('compares selected documents and retains the selection after closing', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],

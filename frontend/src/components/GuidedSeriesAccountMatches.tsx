@@ -3,6 +3,7 @@ import { type SourceDocument } from '../lib/documentSources';
 import { Button } from './ui';
 import BrowserPagination from './BrowserPagination';
 import { SourceDocumentInspector, SourceDocumentList } from './SourceDocumentEvidence';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import './guided-series-account-matches.css';
 
 const UNRESOLVED = 'unresolved';
@@ -32,6 +33,7 @@ export default function GuidedSeriesAccountMatches({
   const [page, setPage] = useState(1);
   const [reviewSelected, setReviewSelected] = useState(false);
   const [preview, setPreview] = useState<SourceDocument | null>(null);
+  const selectRange = useDocumentRangeSelection<number>();
 
   const accountOptions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -100,10 +102,8 @@ export default function GuidedSeriesAccountMatches({
     <p aria-live="polite"><span>{selected.length} selected · {matches.length} matching documents</span> · {matches.length ? `Showing ${(boundedPage - 1) * pageSize + 1}–${Math.min(boundedPage * pageSize, matches.length)}` : 'Showing 0'}</p>
     {[...groups.entries()].map(([groupKey, group]) => <section key={groupKey} className="guided-account-group">
       <h3>{group.priority === 0 ? 'Matching document type' : group.priority === 2 ? 'Receipts and other lower-priority documents' : 'Other document types'} · {accountLabel(group.key)}</h3>
-      <SourceDocumentList documents={group.documents} selected={selected} onToggle={(id) => {
-        const next = new Set(selected);
-        if (next.has(id)) next.delete(id); else next.add(id);
-        onSelectionChange([...next]);
+      <SourceDocumentList documents={group.documents} selected={selected} onSelect={(id, checked, event) => {
+        onSelectionChange([...selectRange(id, checked, event, visibleDocuments.map((document) => document.id), selectedIds)]);
       }} onPreview={setPreview} />
     </section>)}
     {!matches.length ? <p>{reviewSelected ? 'No selected eligible documents to review.' : 'No unassigned documents match the search and account filters. Change the filters or create an empty series and add documents later.'}</p> : null}
