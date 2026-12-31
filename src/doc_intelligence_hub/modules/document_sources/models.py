@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -11,6 +11,7 @@ from pydantic import (
     Field,
     StrictBool,
     StrictInt,
+    StringConstraints,
     field_validator,
     model_validator,
 )
@@ -165,6 +166,9 @@ class TitleReviewSelection(ContractModel):
     document_id: int = Field(gt=0)
     preview_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     title: str = Field(min_length=1, max_length=128)
+    title_choices: dict[
+        str, Annotated[str, StringConstraints(strip_whitespace=False, max_length=512)]
+    ] = Field(default_factory=dict, max_length=5)
 
 
 class NamingRuleReviewApply(ContractModel):

@@ -9,15 +9,14 @@ import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import PaidFromLookup from '../components/PaidFromLookup';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
-import SeriesTitlePlaceholderFields from '../components/SeriesTitlePlaceholderFields';
+import NamingPatternEditor from '../components/NamingPatternEditor';
 import { endpoints } from '../lib/api';
 import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentKind, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { memberDocumentDates } from '../lib/seriesDocumentDates';
-import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample, titlePlaceholderNames } from '../lib/seriesTitleExample';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
+import { inspectNamingPattern } from '../lib/namingPattern';
 import './SeriesSettings.css';
-import TagSelect from '../components/tags/TagSelect';
-import TitleCustomFieldBindings from '../components/TitleCustomFieldBindings';
 
 type SettingsData = {
   series: DocumentSeries;
@@ -682,20 +681,10 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
     || (draft.expectation_mode === 'one_off' && calendar?.rule_type !== 'one_off')
   );
   const tagBindings = draft.title_convention?.tag_bindings ?? [];
-  const tagNames = tagBindings.map((binding) => binding.name);
-  const placeholders = titlePlaceholderNames(draft.title_convention?.template ?? '');
-  const referencedTags = placeholders.filter(field => field.startsWith('tag_')).map(field => field.slice(4));
-  const invalidTagBindings = tagBindings.some((binding) => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name)
-    || !binding.parent.trim())
-    || new Set(tagNames).size !== tagNames.length
-    || referencedTags.some((name) => !tagNames.includes(name));
   const exampleTooLong = (draft.title_convention?.example?.length ?? 0) > 128;
   const customBindings = draft.title_convention?.custom_field_bindings ?? [];
-  const customNames = customBindings.map(binding => binding.name);
-  const referencedCustom = placeholders.filter(field => field.startsWith('custom_')).map(field => field.slice(7));
-  const invalidCustomBindings = customBindings.some(binding => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name) || !binding.field_id)
-    || new Set(customNames).size !== customNames.length || referencedCustom.some(name => !customNames.includes(name));
-  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.template.trim() || !draft.title_convention.example?.trim() || exampleTooLong || invalidTagBindings || invalidCustomBindings));
+  const pattern = { template: draft.title_convention?.template ?? '', tag_bindings: tagBindings, custom_field_bindings: customBindings, subject_binding: draft.title_convention?.subject_binding };
+  const invalidTitleConvention = Boolean(draft.title_convention && (!draft.title_convention.example?.trim() || exampleTooLong || inspectNamingPattern(pattern, true).error));
   const updateCalendar = (patch: Partial<CalendarRule>) => {
     if (calendar) update({ calendar_rule: { ...calendar, ...patch } });
   };
@@ -993,38 +982,19 @@ function ExistingScheduleSections({ activeSection, series, schedule, documents, 
         <fieldset disabled={savingSection !== null}>
           {draft.title_convention ? <>
             <div className="series-settings-fields">
-              <label>Paperless title convention<input required maxLength={256} value={draft.title_convention.template} onChange={(event) => update({ title_convention: { ...draft.title_convention!, template: event.target.value, example: seriesTitleExample(event.target.value, series.name, series.kind, undefined, annualTitlePeriod) } })} /></label>
+              <NamingPatternEditor id="series-title-pattern" label="Paperless title convention" allowSeries value={pattern} onChange={(next) => update({ title_convention: {
+                ...draft.title_convention!, template: next.template,
+                ...(draft.title_convention!.tag_bindings || next.tag_bindings.length ? { tag_bindings: next.tag_bindings } : {}),
+                ...(draft.title_convention!.custom_field_bindings || next.custom_field_bindings.length ? { custom_field_bindings: next.custom_field_bindings } : {}),
+                ...(draft.title_convention!.subject_binding || next.subject_binding ? { subject_binding: next.subject_binding } : {}),
+                example: next.template === pattern.template ? draft.title_convention!.example : seriesTitleExample(next.template, series.name, series.kind, undefined, annualTitlePeriod),
+              } })} />
               <label>Example title<input required maxLength={128} value={draft.title_convention.example ?? ''} onChange={(event) => update({ title_convention: { ...draft.title_convention!, example: event.target.value } })} /></label>
               <label>Date basis<select value={draft.title_convention.date_basis} onChange={(event) => update({ title_convention: { ...draft.title_convention!, date_basis: event.target.value } })}>
                 <option value="period">Covered period</option><option value="document_date">Document date</option>
               </select></label>
             </div>
             {exampleTooLong ? <p role="alert">The example title exceeds 128 characters. Shorten the convention or edit the example.</p> : null}
-            <details className="series-settings-title-fields">
-              <summary>Available placeholders</summary>
-              <SeriesTitlePlaceholderFields tagBindings={tagBindings} />
-              <p>Missing or ambiguous values require review.</p>
-            </details>
-            <details className="series-settings-title-fields">
-              <summary>Tag-derived placeholders</summary>
-              <p>Use a tag that has a Paperless parent, such as a <code>W-2</code> tag under <code>Tax Form</code>. Exactly one matching assigned tag is required. Names may appear in titles, downloads, and storage paths.</p>
-              {tagBindings.map((binding, bindingIndex) => <fieldset key={bindingIndex} className="series-settings-fields">
-                <legend>Tag placeholder {bindingIndex + 1}</legend>
-                <label>Name<input value={binding.name} maxLength={32} placeholder="form" onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, name: event.target.value } : item) } })} /></label>
-                <div className="series-settings-tag-field"><label htmlFor={`series-tag-parent-${bindingIndex}`}>Parent tag</label><TagSelect inputId={`series-tag-parent-${bindingIndex}`} valueKey="name" emptyLabel="Choose a parent tag" value={binding.parent} onChange={(parent) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, parent } : item) } })} /></div>
-                <label>Insert<select value={binding.mode} onChange={(event) => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.map((item, i) => i === bindingIndex ? { ...item, mode: event.target.value as 'leaf' | 'full_path' } : item) } })}>
-                  <option value="leaf">Leaf name (W-2)</option><option value="full_path">Full path (Tax Form: W-2)</option>
-                </select></label>
-                <Button type="button" onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: tagBindings.filter((_, i) => i !== bindingIndex) } })}>Remove tag placeholder {bindingIndex + 1}</Button>
-              </fieldset>)}
-              <Button type="button" disabled={tagBindings.length >= 4} onClick={() => update({ title_convention: { ...draft.title_convention!, tag_bindings: [...tagBindings, { name: '', parent: '', mode: 'leaf' }] } })}>Add tag placeholder</Button>
-              {invalidTagBindings ? <p role="alert">Use unique lowercase names starting with a letter, choose a parent for each, and configure every tag placeholder used in the title.</p> : null}
-            </details>
-            <details className="series-settings-title-fields">
-              <summary>Custom field placeholders</summary>
-              <TitleCustomFieldBindings bindings={customBindings} onChange={custom_field_bindings => update({ title_convention: { ...draft.title_convention!, custom_field_bindings } })} />
-              {invalidCustomBindings ? <p role="alert">Use unique lowercase names, select a field for each, and configure every custom placeholder used in the title.</p> : null}
-            </details>
             <p>The example updates when the template changes and can be edited. It is descriptive; the template determines the proposed title. Saving does not rewrite Paperless documents.</p>
             <label>When a document joins this series
               <select value={draft.title_convention.on_add ?? 'review'} onChange={(event) => {

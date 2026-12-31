@@ -1,7 +1,10 @@
 import { api } from './api';
 
-export type TagBinding = { name: string; parent: string; mode: 'leaf' | 'full_path' };
+export type MultipleMatchSettings = { multiple?: 'ask' | 'join'; separator?: string };
+export type TagBinding = { name: string; parent: string; mode: 'leaf' | 'full_path' } & MultipleMatchSettings;
 export type CustomFieldBinding = { name: string; field_id: number };
+export type SubjectBinding = { tag_ids: number[] } & MultipleMatchSettings;
+export type TitleResolution = { template: string; values: Record<string, string | null>; choices: Record<string, string[]> };
 export type NamingRuleInput = {
   name: string;
   correspondent_id: number | null;
@@ -30,14 +33,15 @@ export type NamingPreview =
   | { status: 'suggestion'; rule_id: string; rule_name: string; title: string }
   | { status: 'conflict'; reason: string; rule_names?: string[] }
   | { status: 'series'; series_id: string; series_name: string; reason: string }
-  | { status: 'missing'; rule_name: string; missing_fields?: string[]; reason?: string };
+  | { status: 'missing'; rule_name: string; missing_fields?: string[]; reason?: string; title_resolution?: TitleResolution | null };
 export type NamingReviewFinding = {
   document_id: number | null;
   current_title: string;
-  status: 'ready' | 'accepted' | 'match' | 'series' | 'conflict' | 'missing' | 'overridden' | 'none';
+  status: 'ready' | 'needs_choice' | 'accepted' | 'match' | 'series' | 'conflict' | 'missing' | 'overridden' | 'none';
   proposed_title?: string;
   preview_id?: string;
   reason?: string;
+  title_resolution?: TitleResolution | null;
 };
 export type NamingReview = {
   rule: NamingRule;
@@ -52,7 +56,7 @@ export const namingRules = {
   metadata: () => api.get<NamingMetadata>('/api/title-rules/metadata'),
   preview: (body: NamingDraft) => api.post<NamingPreview>('/api/title-rules/preview', body),
   review: (id: string, cursor: string | null) => api.post<NamingReview>(`/api/title-rules/${encodeURIComponent(id)}/title-review`, { cursor }),
-  applyReview: (rule: NamingRule, selections: { document_id: number; preview_id: string; title: string }[]) =>
+  applyReview: (rule: NamingRule, selections: { document_id: number; preview_id: string; title: string; title_choices?: Record<string, string> }[]) =>
     api.post<{ results: { document_id: number; status: 'succeeded' | 'failed'; message: string }[] }>(
       `/api/title-rules/${encodeURIComponent(rule.id)}/title-apply`,
       { expected_updated_at: rule.updated_at, selections },

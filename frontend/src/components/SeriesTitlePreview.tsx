@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './ui';
 import { endpoints } from '../lib/api';
 import type { DocumentExpectation, SeriesTitleFinding as TitleFinding, SeriesTitleReview as TitleReview, SourceDocument } from '../lib/documentSources';
+import TitleChoicePicker, { resolvedTitle } from './TitleChoicePicker';
 
 type ApplyResult = {
   results: { document_id: number; status: 'succeeded' | 'failed'; message: string }[];
@@ -28,6 +29,7 @@ export default function SeriesTitlePreview({
   const [result, setResult] = useState<TitleReview | null>(null);
   const [drafts, setDrafts] = useState<Record<number, string>>({});
   const [selected, setSelected] = useState<Record<number, boolean>>({});
+  const [titleChoices, setTitleChoices] = useState<Record<number, Record<string, string>>>({});
   const [editing, setEditing] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -35,14 +37,16 @@ export default function SeriesTitlePreview({
   const [run, setRun] = useState<ApplyRun | null>(null);
   const [applying, setApplying] = useState(false);
   const request = useRef(0);
+  const resultRef = useRef<TitleReview | null>(null);
   const selectAll = useRef<HTMLInputElement>(null);
   useEffect(() => () => { request.current += 1; }, []);
   useEffect(() => {
-    const available = result?.findings.filter((item) => !item.unresolved_violations.length
+    const available = result?.findings.filter((item) => (!item.unresolved_violations.length
+      || (item.title_resolution && resolvedTitle(item.title_resolution, titleChoices[item.operation.document_id] ?? {})))
       && !['succeeded', 'unknown'].includes(run?.statuses[item.operation.document_id]?.state ?? '')).slice(0, MAX_SELECTIONS) ?? [];
     const count = available.filter((item) => selected[item.operation.document_id]).length;
     if (selectAll.current) selectAll.current.indeterminate = count > 0 && count < available.length;
-  }, [result, selected, run]);
+  }, [result, selected, run, titleChoices]);
 
   const previewTitles = useCallback(async (preserve = false) => {
     const current = ++request.current;
@@ -51,17 +55,22 @@ export default function SeriesTitlePreview({
     try {
       const response = await endpoints.documentSources.previewTitleReview(schedule.id);
       if (request.current !== current) return;
+      const previousFindings = resultRef.current?.findings ?? [];
+      const unchanged = (item: TitleFinding) => preserve && previousFindings.some(previous =>
+        previous.operation.document_id === item.operation.document_id && previous.preview_id === item.preview_id);
+      resultRef.current = response;
       setResult(response);
+      setTitleChoices(existing => Object.fromEntries(response.findings.filter(unchanged).map(item =>
+        [item.operation.document_id, existing[item.operation.document_id] ?? {}])));
       setDrafts((existing) => Object.fromEntries(response.findings.map((item) => {
         const id = item.operation.document_id;
-        return [id, preserve && id in existing ? existing[id] : item.proposed.title];
+        return [id, unchanged(item) && id in existing ? existing[id] : item.proposed.title];
       })));
       setSelected((existing) => {
         let count = 0;
         return Object.fromEntries(response.findings.map((item) => {
           const id = item.operation.document_id;
-          const checked = !item.unresolved_violations.length
-            && (preserve ? Boolean(existing[id]) : count < MAX_SELECTIONS);
+          const checked = unchanged(item) ? Boolean(existing[id]) : !preserve && !item.unresolved_violations.length && count < MAX_SELECTIONS;
           if (checked) count += 1;
           return [id, checked];
         }));
@@ -79,7 +88,8 @@ export default function SeriesTitlePreview({
     if (autoOpen) void previewTitles();
   }, [autoOpen, previewTitles]);
   const liveIds = new Set(result?.findings.map((item) => item.operation.document_id) ?? []);
-  const canSelect = (item: TitleFinding) => liveIds.has(item.operation.document_id) && !item.unresolved_violations.length
+  const canSelect = (item: TitleFinding) => liveIds.has(item.operation.document_id)
+    && (!item.unresolved_violations.length || Boolean(item.title_resolution && resolvedTitle(item.title_resolution, titleChoices[item.operation.document_id] ?? {})))
     && !['succeeded', 'unknown'].includes(run?.statuses[item.operation.document_id]?.state ?? '');
   const chosen = result?.findings.filter((item) => selected[item.operation.document_id] && canSelect(item)) ?? [];
   const firstAvailable = result?.findings.filter(canSelect).slice(0, MAX_SELECTIONS) ?? [];
@@ -115,7 +125,7 @@ export default function SeriesTitlePreview({
           const response = await endpoints.documentSources.applyTitleReview(schedule.id, {
             expectation_updated_at: result.expectation_updated_at,
             membership_revision: result.membership_revision,
-            selections: [{ document_id: id, preview_id: item.preview_id, title: titles[id] }],
+            selections: [{ document_id: id, preview_id: item.preview_id, title: titles[id], ...(item.title_resolution ? { title_choices: titleChoices[id] } : {}) }],
           }) as ApplyResult;
           if (request.current !== current) return;
           const outcome = response.results.find((entry) => entry.document_id === id);
@@ -201,13 +211,18 @@ export default function SeriesTitlePreview({
                   return <tr key={id} className={!checked && !unresolved ? 'series-title-unselected' : undefined}>
                     <td><input type="checkbox" aria-label={`Select document ${id}`} checked={checked} disabled={loading || !canSelect(item)} onChange={(event) => { setSelected((current) => ({ ...current, [id]: event.target.checked })); setEditing(null); }} /></td>
                     <td>{currentTitle(item)}</td>
-                    <td>{unresolved ? (item.missing_title_fields.length ? `Missing: ${item.missing_title_fields.join(', ')}` : 'Suggested title exceeds the maximum length.') :
+                    <td>{item.title_resolution ? <TitleChoicePicker disabled={loading} resolution={item.title_resolution} selected={titleChoices[id] ?? {}} onChange={next => {
+                      const title = resolvedTitle(item.title_resolution!, next);
+                      setTitleChoices(current => ({ ...current, [id]: next }));
+                      setDrafts(current => ({ ...current, [id]: title ?? '' }));
+                      if (!title) setSelected(current => ({ ...current, [id]: false }));
+                    }} /> : unresolved ? (item.missing_title_fields.length ? `Missing: ${item.missing_title_fields.join(', ')}` : 'Suggested title exceeds the maximum length.') :
                       <div className="series-title-edit">{editing === id && checked ?
                         <input autoFocus aria-label={`Proposed title for document ${id}`} maxLength={128} value={draft} onChange={(event) => setDrafts((current) => ({ ...current, [id]: event.target.value }))} onBlur={() => setEditing(null)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === 'Escape') { event.preventDefault(); event.currentTarget.blur(); } }} /> :
                         <button type="button" className="series-title-label" disabled={!checked || loading} aria-label={`Edit proposed title for document ${id}: ${draft}`} onClick={() => setEditing(id)}>{draft || 'Enter a title'}</button>}
                         {checked && draft !== item.proposed.title ? <button type="button" className="series-title-undo" aria-label={`Revert proposed title for document ${id}`} onClick={() => setDrafts((current) => ({ ...current, [id]: item.proposed.title }))}><Undo2 aria-hidden="true" /></button> : null}
                       </div>}</td>
-                    <td>{status?.state === 'queued' ? 'Waiting' : status?.state === 'updating' ? 'Updating…' : status?.state === 'succeeded' ? 'Done' : status?.state === 'failed' ? `Failed: ${status.message}` : status?.state === 'unknown' ? `Outcome unknown: ${status.message}` : status?.state === 'not_attempted' ? 'Not attempted' : unresolved ? 'Needs review' : !checked ? 'Not selected — no change' : draft === item.proposed.title ? 'Ready' : 'Edited'}</td>
+                    <td>{status?.state === 'queued' ? 'Waiting' : status?.state === 'updating' ? 'Updating…' : status?.state === 'succeeded' ? 'Done' : status?.state === 'failed' ? `Failed: ${status.message}` : status?.state === 'unknown' ? `Outcome unknown: ${status.message}` : status?.state === 'not_attempted' ? 'Not attempted' : unresolved && !canSelect(item) ? 'Needs review' : !checked ? 'Not selected — no change' : item.title_resolution || draft === item.proposed.title ? 'Ready' : 'Edited'}</td>
                   </tr>;
                 })}</tbody>
               </table>

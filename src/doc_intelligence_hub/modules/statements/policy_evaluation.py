@@ -23,6 +23,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     PolicyViolationPreview,
     TitleConvention,
     title_fields,
+    title_parts,
 )
 from doc_intelligence_hub.modules.statements.models import DocumentRecord
 
@@ -159,6 +160,7 @@ def _evaluate_document(
 
     proposed_title = document.title
     missing_title_fields: list[str] = []
+    resolution = None
     if expectation.title_convention is not None:
         values = _title_values(
             expectation,
@@ -173,6 +175,20 @@ def _evaluate_document(
         )
         missing_title_fields = expectation.title_convention.missing_fields(values)
         if missing_title_fields:
+            _, choices = title_tag_matches(expectation.title_convention, proposed_tags, tag_names)
+            subject_binding = expectation.title_convention.subject_binding
+            subject_ids = subject_binding.tag_ids if subject_binding else policy.any_of
+            subject_matches = sorted(set(subject_ids) & set(proposed_tags))
+            if (
+                len(subject_matches) > 1
+                and (not subject_binding or subject_binding.multiple == "ask")
+                and all(tag_names.get(tag_id) for tag_id in subject_matches)
+            ):
+                choices["subject"] = sorted(
+                    {tag_leaf_name(tag_names, tag_id) for tag_id in subject_matches},
+                    key=lambda value: (value.casefold(), value),
+                )
+            resolution = title_resolution(expectation.title_convention, values, choices)
             violations.append("title_missing_fields")
             unresolved.append("title_missing_fields")
         else:
@@ -229,6 +245,7 @@ def _evaluate_document(
         document_id=document.id,
         expected=current,
         patch=patch,
+        title_context=resolution,
     )
     preview_id = policy_operation_id(operation, signing_key=preview_signing_key)
     return PolicyViolationPreview(
@@ -238,6 +255,7 @@ def _evaluate_document(
         violations=violations,
         unresolved_violations=unresolved,
         missing_title_fields=missing_title_fields,
+        title_resolution=resolution,
     )
 
 
@@ -253,7 +271,16 @@ def _title_values(
     custom_field_definitions: dict[int, dict] | None,
 ) -> dict[str, object]:
     period = _document_period(document, expectation, series_document)
-    subject = _subject_from_any_of(expectation.metadata_policy.any_of, proposed_tag_ids, tag_names)
+    subject_binding = (
+        expectation.title_convention.subject_binding if expectation.title_convention else None
+    )
+    subject = _subject_from_any_of(
+        subject_binding.tag_ids if subject_binding else expectation.metadata_policy.any_of,
+        proposed_tag_ids,
+        tag_names,
+        multiple=subject_binding.multiple if subject_binding else "ask",
+        separator=subject_binding.separator if subject_binding else " & ",
+    )
     values = {
         "correspondent": correspondent_name,
         "series": expectation.series_discriminator,
@@ -325,7 +352,15 @@ def title_custom_values(
 def title_tag_values(
     convention: TitleConvention, tag_ids: list[int], tag_names: dict[int, str]
 ) -> dict[str, object]:
+    values, _ = title_tag_matches(convention, tag_ids, tag_names)
+    return values
+
+
+def title_tag_matches(
+    convention: TitleConvention, tag_ids: list[int], tag_names: dict[int, str]
+) -> tuple[dict[str, object], dict[str, list[str]]]:
     values: dict[str, object] = {}
+    choices: dict[str, list[str]] = {}
     for binding in convention.tag_bindings:
         parent = binding.parent.strip().casefold()
         matches = []
@@ -342,14 +377,66 @@ def title_tag_values(
                     else tag_leaf_name(tag_names, tag_id)
                 )
         if (
-            len(matches) > 1
+            (len(matches) > 1 and binding.multiple == "ask")
             or any(tag_id not in tag_names for tag_id in tag_ids)
             or not any(name.strip().casefold() == parent for name in tag_names.values())
         ):
             values[f"tag_{binding.name}"] = TITLE_VALUE_UNAVAILABLE
+            if (
+                len(matches) > 1
+                and binding.multiple == "ask"
+                and not any(tag_id not in tag_names for tag_id in tag_ids)
+                and any(name.strip().casefold() == parent for name in tag_names.values())
+            ):
+                choices[f"tag_{binding.name}"] = sorted(
+                    set(matches), key=lambda v: (v.casefold(), v)
+                )
         else:
-            values[f"tag_{binding.name}"] = matches[0] if matches else None
-    return values
+            ordered = sorted(matches, key=lambda value: (value.casefold(), value))
+            values[f"tag_{binding.name}"] = binding.separator.join(ordered) if ordered else None
+    return values, choices
+
+
+def title_resolution(
+    convention: TitleConvention, values: dict[str, object], choices: dict[str, list[str]]
+) -> dict | None:
+    missing = convention.missing_fields(values)
+    if not missing or any(field not in choices for field in missing):
+        return None
+    used = {field for field, _ in title_fields(convention.template)}
+    return {
+        "template": convention.template,
+        "values": {
+            key: value.isoformat()
+            if isinstance(value, date)
+            else str(value)
+            if value is not None
+            else None
+            for key, value in values.items()
+            if key in used and key not in choices
+        },
+        "choices": {key: choices[key] for key in missing},
+    }
+
+
+def resolved_title(resolution: dict, selected: dict[str, str]) -> str:
+    choices = resolution["choices"]
+    if set(selected) != set(choices) or any(selected[key] not in choices[key] for key in choices):
+        raise ValueError("Choose one available value for each field")
+    values = {**resolution["values"], **selected}
+    parts = []
+    for literal, field in title_parts(resolution["template"]):
+        parts.append(literal)
+        if field is None:
+            continue
+        name, separator, optional = field.partition("|")
+        value = values.get(name)
+        if value is not None and value != "":
+            parts.append(optional.replace("%s", str(value)) if separator else str(value))
+    result = "".join(parts)
+    if not result.strip() or len(result) > 128:
+        raise ValueError("Resolved title must contain 1 to 128 characters")
+    return result
 
 
 def _document_period(
@@ -374,14 +461,25 @@ def _document_period(
 
 
 def _subject_from_any_of(
-    allowed_tag_ids: list[int], assigned_tag_ids: list[int], tag_names: dict[int, str]
+    allowed_tag_ids: list[int],
+    assigned_tag_ids: list[int],
+    tag_names: dict[int, str],
+    *,
+    multiple: str = "ask",
+    separator: str = " & ",
 ) -> object:
     matches = sorted(set(allowed_tag_ids) & set(assigned_tag_ids))
     if not matches:
         return None
-    if len(matches) != 1 or not tag_names.get(matches[0]):
+    if (len(matches) != 1 and multiple == "ask") or any(
+        not tag_names.get(tag_id) for tag_id in matches
+    ):
         return TITLE_VALUE_UNAVAILABLE
-    return tag_leaf_name(tag_names, matches[0])
+    names = sorted(
+        (tag_leaf_name(tag_names, tag_id) for tag_id in matches),
+        key=lambda value: (value.casefold(), value),
+    )
+    return separator.join(names)
 
 
 def _snapshot(

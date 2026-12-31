@@ -6,14 +6,14 @@ import AnnualPeriodTiming, { type AnnualPeriodTimingValue } from '../components/
 import SeriesTimingSuggestion from '../components/SeriesTimingSuggestion';
 import LoadingSkeleton from '../components/LoadingSkeleton';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
-import SeriesTitlePlaceholderFields from '../components/SeriesTitlePlaceholderFields';
-import TitleCustomFieldBindings from '../components/TitleCustomFieldBindings';
-import type { CustomFieldBinding } from '../lib/namingRules';
+import NamingPatternEditor from '../components/NamingPatternEditor';
+import type { CustomFieldBinding, SubjectBinding, TagBinding } from '../lib/namingRules';
+import { inspectNamingPattern } from '../lib/namingPattern';
 import { Button } from '../components/ui';
 import { ApiError, endpoints } from '../lib/api';
 import { correspondentTarget } from '../lib/routeTargets';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
-import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesSetupTitleError, seriesTitleExample } from '../lib/seriesTitleExample';
+import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
 import { isRejectedSeriesSetup } from '../lib/seriesSetupRecovery';
 import { accountSuffix, matchingAccountSuffix, relationshipContext, relationshipLabel, relationshipTarget } from '../lib/tyrionRelationships';
 import SeriesProposals from './SeriesProposals';
@@ -42,6 +42,8 @@ type SetupDraft = {
   monitor: boolean; day: string; grace: string; dueStart: string; dueEnd: string;
   importance: 'routine' | 'important' | 'critical'; titleTemplate: string;
   customFieldBindings?: CustomFieldBinding[];
+  tagBindings?: TagBinding[];
+  subjectBinding?: SubjectBinding | null;
   acquisition?: SeriesAcquisition | null; acquisitionId?: string; acquisitionNotes: string;
   showAcquisitionCreator?: boolean;
   acquisitionChannel?: string; acquisitionDeliveryMode?: string; acquisitionInstructions?: string;
@@ -56,7 +58,7 @@ type LegacySetupBody = {
     cadence?: { frequency?: Frequency; expected_day?: number; expected_days?: [number, number]; start_date?: string; anchor?: { month?: number }; annual_period_timing?: AnnualPeriodTimingValue } | null;
     monitoring_mode?: string; grace_period_days?: number; importance?: SetupDraft['importance'];
     calendar_rule?: { due_start?: string; due_end?: string } | null;
-    title_convention?: { template?: string; custom_field_bindings?: CustomFieldBinding[] } | null;
+    title_convention?: { template?: string; custom_field_bindings?: CustomFieldBinding[]; tag_bindings?: TagBinding[]; subject_binding?: SubjectBinding | null } | null;
     acquisition_source_id?: string | null; acquisition_notes?: string | null;
     acquisition?: SeriesAcquisition | null;
   } | null;
@@ -111,6 +113,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const [importance, setImportance] = useState<'routine' | 'important' | 'critical'>('routine');
   const [titleTemplate, setTitleTemplate] = useState(DEFAULT_SERIES_TITLE_TEMPLATE);
   const [customFieldBindings, setCustomFieldBindings] = useState<CustomFieldBinding[]>([]);
+  const [tagBindings, setTagBindings] = useState<TagBinding[]>([]);
+  const [subjectBinding, setSubjectBinding] = useState<SubjectBinding | null>(null);
   const [acquisition, setAcquisition] = useState<SeriesAcquisition | null>(null);
   const [legacyAcquisitionId, setLegacyAcquisitionId] = useState('');
   const [acquisitionNotes, setAcquisitionNotes] = useState('');
@@ -226,12 +230,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
   const currentProposal = proposals?.find((group) => group.id === activeProposal && !group.savedId);
   const example = seriesTitleExample(titleTemplate, (currentProposal?.name ?? name).trim(), currentProposal?.kind ?? kind, source?.current_name, mode === 'recurring' && frequency === 'annual');
   const exampleTooLong = mode !== 'none' && titleTemplate.trim() !== '' && example.length > 128;
-  const customNames = customFieldBindings.map(binding => binding.name);
-  const invalidCustomBindings = customFieldBindings.some(binding => !/^[a-z][a-z0-9_]{0,31}$/.test(binding.name) || !binding.field_id)
-    || new Set(customNames).size !== customNames.length;
-  const titleError = mode === 'none' ? null : invalidCustomBindings
-    ? 'Choose a unique lowercase name and a Paperless field for each custom placeholder.'
-    : seriesSetupTitleError(titleTemplate, customNames);
+  const titlePattern = { template: titleTemplate, tag_bindings: tagBindings, custom_field_bindings: customFieldBindings, subject_binding: subjectBinding };
+  const titleError = mode === 'none' ? null : inspectNamingPattern(titlePattern, true, true).error;
   const timingDocuments = currentProposal
     ? documents.filter((document) => currentProposal.documentIds.includes(document.id))
     : selectedDocuments;
@@ -276,6 +276,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         setImportance(schedule?.importance ?? 'routine');
         setTitleTemplate(schedule?.title_convention?.template ?? DEFAULT_SERIES_TITLE_TEMPLATE);
         setCustomFieldBindings(schedule?.title_convention?.custom_field_bindings ?? []);
+        setTagBindings(schedule?.title_convention?.tag_bindings ?? []);
+        setSubjectBinding(schedule?.title_convention?.subject_binding ?? null);
         setAcquisition(schedule?.acquisition ?? null);
         setLegacyAcquisitionId(schedule?.acquisition_source_id ?? '');
         setAcquisitionNotes(schedule?.acquisition_notes ?? '');
@@ -293,6 +295,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       setSelected(draft.selected); setReviewed(draft.reviewed); setMonitor(draft.monitor);
       setDay(draft.day); setGrace(draft.grace); setDueStart(draft.dueStart); setDueEnd(draft.dueEnd);
       setImportance(draft.importance); setTitleTemplate(draft.titleTemplate); setCustomFieldBindings(draft.customFieldBindings ?? []);
+      setTagBindings(draft.tagBindings ?? []); setSubjectBinding(draft.subjectBinding ?? null);
       setAcquisition(draft.acquisition ?? (draft.showAcquisitionCreator && draft.acquisitionChannel && draft.acquisitionDeliveryMode
         ? { channel: draft.acquisitionChannel, delivery_mode: draft.acquisitionDeliveryMode, instructions: draft.acquisitionInstructions || null, portal_url: draft.acquisitionPortalUrl || null }
         : null)); setLegacyAcquisitionId(draft.acquisitionId ?? '');
@@ -409,6 +412,8 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
         date_basis: 'period',
         example,
         ...(customFieldBindings.length ? { custom_field_bindings: customFieldBindings } : {}),
+        ...(tagBindings.length ? { tag_bindings: tagBindings } : {}),
+        ...(subjectBinding ? { subject_binding: subjectBinding } : {}),
       } : null,
       acquisition,
       acquisition_source_id: legacyAcquisitionId || null,
@@ -423,7 +428,7 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
       ...(signalId !== null ? { signal_id: signalId } : {}),
     };
     const draft: SetupDraft = {
-      name, kind, mode, frequency, anchorMonth, annualPeriodTiming, periodConvention, selected, reviewed, monitor, customFieldBindings,
+      name, kind, mode, frequency, anchorMonth, annualPeriodTiming, periodConvention, selected, reviewed, monitor, customFieldBindings, tagBindings, subjectBinding,
       expectedDays, firstPayday,
       day, grace, dueStart, dueEnd, importance, titleTemplate, acquisition, acquisitionId: legacyAcquisitionId, acquisitionNotes,
       enableSource, proposals, activeProposal,
@@ -527,18 +532,10 @@ function SeriesSetup({ sourceId, signalId }: { sourceId: number; signalId: strin
               {frequency === 'monthly' && mode === 'recurring' ? <><CoveredPeriodConventionSelect value={periodConvention} onChange={setPeriodConvention} />
               <p className="guided-series-hint">Optional: for a monthly range such as January 12–February 11, use the start to suggest January or the end to suggest February. This does not change document-date suggestions.</p></> : null}
               <label>Importance<select value={importance} onChange={(event) => setImportance(event.target.value as typeof importance)}><option value="routine">Routine</option><option value="important">Important</option><option value="critical">Critical</option></select></label>
-              <label>Paperless title convention<input maxLength={256} value={titleTemplate} onChange={(event) => setTitleTemplate(event.target.value)} aria-invalid={Boolean(titleError)} aria-describedby={titleError ? 'guided-title-error' : undefined} /></label>
+              <NamingPatternEditor id="guided-title-pattern" label="Paperless title convention" allowSeries allowEmpty value={titlePattern} onChange={next => {
+                setTitleTemplate(next.template); setTagBindings(next.tag_bindings); setCustomFieldBindings(next.custom_field_bindings); setSubjectBinding(next.subject_binding ?? null);
+              }} />
               {titleTemplate.trim() ? <p className="guided-series-hint">Example title: {example}</p> : null}
-              {titleError ? <p id="guided-title-error" className="guided-series-warning" role="alert">{titleError}</p> : null}
-              <details className="guided-series-title-fields">
-                <summary>Available placeholders</summary>
-                <SeriesTitlePlaceholderFields />
-                <p>Missing required or ambiguous values require review.</p>
-                <p>Tag-derived placeholders can be configured later in series settings.</p>
-              </details>
-              <details><summary>Custom field placeholders</summary>
-                <TitleCustomFieldBindings bindings={customFieldBindings} onChange={setCustomFieldBindings} />
-              </details>
               {exampleTooLong ? <p className="guided-series-warning" role="alert">The example title exceeds 128 characters. Shorten the convention or series name.</p> : null}
               <p className="guided-series-hint">Saving settings does not change Paperless documents.</p>
               <SeriesAcquisitionFields acquisition={acquisition} notes={acquisitionNotes} onChange={(next, notes) => { if (next !== acquisition) setLegacyAcquisitionId(''); setAcquisition(next); setAcquisitionNotes(notes); }} />

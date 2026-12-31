@@ -24,6 +24,22 @@ describe('naming rule suggestion', () => {
     expect(onApply).toHaveBeenCalledWith('January statement', draft);
   });
 
+  it('requires a choice for an ambiguous tag before updating the title draft', async () => {
+    vi.mocked(namingRules.preview).mockResolvedValue({
+      status: 'missing', rule_name: 'Statements', missing_fields: ['tag_person'],
+      title_resolution: { template: '{tag_person} - {document_date}', values: { document_date: '2026-01-01' }, choices: { tag_person: ['Avery', 'Quinn'] } },
+    });
+    const onApply = vi.fn();
+    renderSuggestion(draft, onApply);
+    const choice = await screen.findByLabelText('Choose tag person');
+    expect(screen.getByRole('button', { name: 'Use suggested title' })).toBeDisabled();
+    fireEvent.change(choice, { target: { value: 'Quinn' } });
+    expect(screen.getByText('Quinn - 2026-01-01')).toBeVisible();
+    expect(onApply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Use suggested title' }));
+    expect(onApply).toHaveBeenCalledWith('Quinn - 2026-01-01', draft);
+  });
+
   it('discards a late response when draft metadata changes', async () => {
     let resolveOld!: (value: NamingPreview) => void;
     vi.mocked(namingRules.preview)

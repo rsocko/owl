@@ -1,0 +1,848 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Naming pattern - design comparison</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #18263c;
+      background: #f3f5f9;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    button, input, select { font: inherit; color: inherit; }
+    button, select, input { border: 1px solid #cbd2de; border-radius: 6px; background: #fff; }
+    button { padding: 8px 12px; cursor: pointer; font-weight: 600; white-space: nowrap; }
+    button:hover { background: #f3f5f9; }
+    button:disabled { cursor: not-allowed; opacity: .55; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #a4c7ff; outline-offset: 2px; }
+    select, input { min-height: 38px; padding: 7px 10px; min-width: 0; }
+    select { cursor: pointer; }
+    .top { background: #fff; border-bottom: 1px solid #cbd2de; }
+    .top-inner, main { max-width: 1540px; margin: auto; padding-left: 32px; padding-right: 32px; }
+    .top-inner { min-height: 58px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 15px; font-weight: 700; }
+    .mark { color: #1f5fa9; font-size: 18px; font-weight: 800; letter-spacing: -.03em; }
+    .top-note { color: #526179; font-size: 13px; }
+    main { padding-top: 30px; padding-bottom: 48px; }
+    h1 { font-size: 24px; line-height: 1.2; margin: 0 0 7px; letter-spacing: -.02em; }
+    .intro { color: #526179; margin: 0; max-width: 72ch; }
+    .comparison { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 24px; align-items: start; }
+    .concept { background: #fff; border: 1px solid #cbd2de; border-radius: 10px; overflow: hidden; min-width: 0; }
+    .concept-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; padding: 18px 20px 14px; border-bottom: 1px solid #e1e6ee; }
+    h2 { font-size: 17px; line-height: 1.3; margin: 0 0 4px; }
+    .desc { color: #526179; margin: 0; font-size: 13px; }
+    .badge { background: #eaf2fe; color: #174d89; font-size: 12px; font-weight: 700; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+    .content { padding: 20px; }
+    .heading-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    h3 { font-size: 15px; margin: 0; line-height: 1.4; }
+    .muted { color: #526179; }
+    .subtle-link { color: #1f5fa9; font-weight: 600; text-decoration: none; }
+    .field { margin-top: 14px; }
+    .label { font-weight: 650; display: block; margin-bottom: 6px; }
+    .pattern { width: 100%; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }
+    .syntax-field { position: relative; }
+    .intel-input-row { display: flex; align-items: stretch; gap: 6px; }
+    .intel-input-row .syntax-field { flex: 1; min-width: 0; }
+    .intel-add { display: grid; place-items: center; flex: none; width: 38px; min-height: 38px; padding: 0; color: #174d89; }
+    .intel-add svg { width: 18px; height: 18px; }
+    .syntax-highlight { position: absolute; inset: 0; overflow: hidden; white-space: pre; border: 1px solid transparent; padding: 7px 10px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; pointer-events: none; }
+    .syntax-field input { position: relative; background: transparent; color: transparent; caret-color: #18263c; }
+    .syntax-field input::placeholder { color: #667388; opacity: 1; }
+    .syntax-field input::selection { background: rgba(31,95,169,.25); }
+    .syntax-document, .syntax-custom, .syntax-tag { color: #1356a1; background: #dcecff; }
+    .syntax-highlight .syntax-adjacent { color: #176356; background: #d9f1e7; }
+    .syntax-highlight .syntax-invalid { color: #8d291d; background: #ffebe8; text-decoration: underline wavy #b42318; text-underline-offset: 3px; }
+    .syntax-format { color: inherit; }
+    .pattern-issue { margin-top: 8px; padding: 8px 10px; border: 1px solid #e8aea5; border-radius: 6px; background: #fff5f3; color: #8d291d; font-size: 12px; }
+    .pattern-issue-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pattern-issue-row + .pattern-issue-row { margin-top: 6px; }
+    .pattern-issue button { padding: 3px 7px; color: #7d271d; font-size: 12px; }
+    @media (forced-colors: active) { .syntax-highlight { display: none; } .syntax-field input { color: FieldText; caret-color: auto; } }
+    .builder { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 9px; min-height: 58px; border: 1px solid #cbd2de; border-radius: 6px; background: #fff; }
+    .piece { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+    .piece-field { background: #eaf2fe; color: #174d89; padding: 4px 4px 4px 9px; border-radius: 6px; font-weight: 600; font-size: 13px; }
+    .piece-field.optional { border: 1px dashed #7b9ac3; }
+    .piece-remove { border: 0; background: transparent; padding: 0; width: 22px; min-width: 22px; height: 22px; color: #174d89; display: grid; place-items: center; }
+    .piece-remove svg { width: 13px; height: 13px; }
+    .piece-text input { width: 52px; min-height: 31px; padding: 3px 4px; text-align: center; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 13px; }
+    .piece-text button { border: 0; background: transparent; padding: 1px 3px; color: #526179; }
+    .hint { margin: 6px 0 0; font-size: 12px; color: #526179; }
+    .preview { margin-top: 14px; display: flex; gap: 12px; align-items: baseline; padding: 11px 12px; background: #f3f5f9; border-radius: 6px; overflow-wrap: anywhere; }
+    .preview-label { color: #526179; font-size: 12px; font-weight: 650; flex: none; }
+    .preview-output { font-weight: 650; min-width: 0; }
+    .preview-output.warning { color: #9c3d12; }
+    .example-choices { margin-top: 8px; padding: 10px 12px; background: #f3f5f9; border-radius: 6px; }
+    .example-choices p { margin: 0 0 4px; color: #526179; font-size: 12px; }
+    .example-choices ul { margin: 0; padding-left: 20px; }
+    .divider { border: 0; border-top: 1px solid #e1e6ee; margin: 20px 0; }
+    .insert-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+    .insert-grid label { min-width: 0; }
+    .insert-grid select { width: 100%; }
+    .primary { border-color: #1f5fa9; background: #1f5fa9; color: white; }
+    .primary:hover { background: #174d89; }
+    .options { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+    .check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
+    input[type=checkbox] { min-height: auto; width: 16px; height: 16px; accent-color: #1f5fa9; }
+    .prefix { display: inline-flex; align-items: center; gap: 6px; color: #526179; font-size: 12px; }
+    .prefix input { width: 63px; min-height: 30px; padding: 3px 6px; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .tag-settings { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+    .tag-settings select { width: 100%; }
+    .tag-example { margin: 8px 0 0; color: #526179; font-size: 12px; }
+    .sample { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid #e1e6ee; padding-top: 14px; margin-top: 20px; flex-wrap: wrap; }
+    .sample-title { font-weight: 650; }
+    .sample-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+    .sample-controls select { min-height: 31px; padding: 3px 7px; font-size: 12px; }
+    details { margin-top: 18px; }
+    summary { cursor: pointer; color: #1f5fa9; font-weight: 600; }
+    details p { margin: 8px 0 0; color: #526179; font-size: 12px; }
+    code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .94em; }
+    .footer-note { margin: 20px 0 0; color: #526179; max-width: 100ch; font-size: 13px; }
+    .text-add { margin-top: 8px; }
+    .autocomplete { position: relative; }
+    #intellisense { overflow: visible; }
+    .intel-context { position: absolute; z-index: 5; top: 100%; padding: 4px 8px; border-color: #9ab7dc; color: #174d89; font-size: 12px; }
+    .intel-panel { position: absolute; z-index: 4; left: 0; right: 0; top: calc(100% + 4px); display: grid; grid-template-columns: minmax(0, 1fr); background: #fff; border: 1px solid #cbd2de; border-radius: 6px; box-shadow: 0 8px 18px rgba(24,38,60,.13); }
+    .intel-panel.has-selection { grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+    .suggestions { margin: 0; padding: 4px; list-style: none; max-height: 220px; overflow-y: auto; min-width: 0; }
+    .suggestion { display: flex; width: 100%; justify-content: space-between; gap: 8px; border: 0; border-radius: 4px; padding: 5px 8px; text-align: left; font-size: 13px; font-weight: 600; white-space: normal; }
+    .suggestion[aria-selected="true"] { background: #eaf2fe; color: #174d89; }
+    .suggestion small { font-size: 12px; color: #526179; font-weight: 400; flex: none; }
+    .field-options { padding: 10px 12px; min-width: 0; border-left: 1px solid #e1e6ee; font-size: 13px; }
+    .field-options-title { font-weight: 650; }
+    .field-options .tag-settings { grid-template-columns: 1fr; gap: 6px; margin-top: 8px; }
+    .field-options #intel-multiple-settings:has(#intel-separator-wrap:not([hidden])) { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
+    .field-options .label { margin-bottom: 3px; }
+    .field-options select { min-height: 30px; padding: 4px 6px; }
+    .field-options button { padding: 5px 8px; }
+    .field-options .tag-example { margin-top: 4px; }
+    .field-options .options { margin-top: 8px; }
+    .field-options-actions { display: flex; gap: 8px; margin-top: 8px; }
+    .autocomplete-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+    .autocomplete:has(.intel-context:not([hidden])) { margin-bottom: 32px; }
+    .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
+    [hidden] { display: none !important; }
+    @media (max-width: 1200px) {
+      .comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 950px) {
+      .comparison { grid-template-columns: 1fr; }
+      .top-inner, main { padding-left: 18px; padding-right: 18px; }
+    }
+    @media (max-width: 480px) {
+      .top-note { display: none; }
+      .content { padding: 16px; }
+      .concept-head { padding: 16px; }
+      .tag-settings { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div class="brand"><span class="mark">OWL</span><span>Series settings / Naming and filing</span></div>
+      <span class="top-note">Interactive design comparison · Sample data only</span>
+    </div>
+  </header>
+  <main>
+    <h1>Build a document title</h1>
+    <p class="intro">Three ways to bring the pattern, field picker, and example together. Try inserting a field or changing the sample data.</p>
+    <div class="comparison">
+      <section class="concept" id="hybrid" aria-labelledby="hybrid-title">
+        <div class="concept-head">
+          <div><h2 id="hybrid-title">Editable pattern</h2><p class="desc">Type directly, or insert a field at the cursor.</p></div>
+          <span class="badge">A</span>
+        </div>
+        <div class="content">
+          <div class="heading-row"><h3>Title pattern</h3><span class="muted">Paperless title</span></div>
+          <div class="field">
+            <label class="sr" for="pattern">Title pattern</label>
+            <input id="pattern" class="pattern" value="{document_date} - {correspondent}{custom_invoice_number| - %s}" spellcheck="false">
+            <p class="hint">Place the cursor where you want to insert a field.</p>
+          </div>
+          <div class="preview"><span class="preview-label">Example</span><output id="hybrid-preview" class="preview-output" aria-live="polite"></output></div>
+          <hr class="divider">
+          <div class="insert-grid">
+            <label><span class="label">Insert a field</span><select id="hybrid-field"></select></label>
+            <button type="button" class="primary" id="hybrid-insert">Insert field</button>
+          </div>
+          <div class="tag-settings" id="hybrid-tag-settings" hidden>
+            <label><span class="label">Under parent tag</span><select id="hybrid-parent"><option value="Apartment">Apartment</option><option value="Tax Form">Tax Form</option></select></label>
+            <label><span class="label">Use in title</span><select id="hybrid-mode"><option value="leaf">Tag name only</option><option value="full">Full tag path</option></select></label>
+          </div>
+          <p class="tag-example" id="hybrid-tag-example" hidden></p>
+          <div class="options">
+            <label class="check"><input type="checkbox" id="hybrid-optional"> Include only when present</label>
+            <label class="prefix" id="hybrid-prefix-wrap" hidden>Text before <input id="hybrid-prefix" value=" - " aria-label="Text before optional field"></label>
+          </div>
+          <div class="sample">
+            <span class="sample-title">Try sample data</span>
+            <div class="sample-controls">
+              <label class="check"><input type="checkbox" id="hybrid-missing"> Invoice missing</label>
+              <label>Tag matches <select id="hybrid-count"><option value="one">One</option><option value="none">None</option><option value="multiple">Multiple</option></select></label>
+            </div>
+          </div>
+          <details><summary>Pattern syntax</summary><p><code>{custom_invoice_number| - %s}</code> adds the separator only when a value exists. Required fields without values need review.</p></details>
+        </div>
+      </section>
+      <section class="concept" id="visual" aria-labelledby="visual-title">
+        <div class="concept-head">
+          <div><h2 id="visual-title">Visual parts</h2><p class="desc">Build the title from fields and editable text.</p></div>
+          <span class="badge">B</span>
+        </div>
+        <div class="content">
+          <div class="heading-row"><h3>Title pattern</h3><span class="muted">Paperless title</span></div>
+          <div class="field">
+            <div id="parts" class="builder" aria-label="Title parts"></div>
+            <div class="text-add"><button type="button" id="add-text">Add text</button></div>
+            <p class="hint">Edit separators directly. Dashed fields are optional.</p>
+          </div>
+          <div class="preview"><span class="preview-label">Example</span><output id="visual-preview" class="preview-output" aria-live="polite"></output></div>
+          <hr class="divider">
+          <div class="insert-grid">
+            <label><span class="label">Add a field</span><select id="visual-field"></select></label>
+            <button type="button" class="primary" id="visual-insert">Add field</button>
+          </div>
+          <div class="tag-settings" id="visual-tag-settings" hidden>
+            <label><span class="label">Under parent tag</span><select id="visual-parent"><option value="Apartment">Apartment</option><option value="Tax Form">Tax Form</option></select></label>
+            <label><span class="label">Use in title</span><select id="visual-mode"><option value="leaf">Tag name only</option><option value="full">Full tag path</option></select></label>
+          </div>
+          <p class="tag-example" id="visual-tag-example" hidden></p>
+          <div class="options">
+            <label class="check"><input type="checkbox" id="visual-optional"> Include only when present</label>
+            <label class="prefix" id="visual-prefix-wrap" hidden>Text before <input id="visual-prefix" value=" - " aria-label="Text before optional field"></label>
+          </div>
+          <div class="sample">
+            <span class="sample-title">Try sample data</span>
+            <div class="sample-controls">
+              <label class="check"><input type="checkbox" id="visual-missing"> Invoice missing</label>
+              <label>Tag matches <select id="visual-count"><option value="one">One</option><option value="none">None</option><option value="multiple">Multiple</option></select></label>
+            </div>
+          </div>
+          <details><summary>Advanced pattern</summary><p><code id="visual-code"></code></p><p>In a full editor this could remain editable for existing patterns.</p></details>
+        </div>
+      </section>
+      <section class="concept" id="intellisense" aria-labelledby="intellisense-title">
+        <div class="concept-head">
+          <div><h2 id="intellisense-title">Autocomplete</h2><p class="desc">Type <code>{</code> to find and insert a field.</p></div>
+          <span class="badge">C</span>
+        </div>
+        <div class="content">
+          <div class="heading-row"><h3>Title pattern</h3><span class="muted">Paperless title</span></div>
+          <div class="field autocomplete">
+            <label class="sr" for="intel-pattern">Title pattern with autocomplete</label>
+            <div class="intel-input-row">
+              <div class="syntax-field">
+                <div id="intel-highlight" class="syntax-highlight" aria-hidden="true"></div>
+                <input id="intel-pattern" class="pattern" value="{document_date} - {correspondent}{custom_invoice_number| - %s}{tag_apartment| - %s}" placeholder="Type { or use + to insert a field" title="Type { or press Ctrl+Space to insert a field" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="intel-suggestions" aria-describedby="intel-help intel-issues" autocomplete="off">
+              </div>
+              <button type="button" class="intel-add" id="intel-open" aria-label="Insert field" title="Insert field"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg></button>
+            </div>
+            <span id="intel-help" class="sr">Type an opening brace or press Control plus Space to insert a field. Place the cursor inside a field to edit its settings.</span>
+            <button type="button" class="intel-context" id="intel-edit" hidden>Edit field</button>
+            <div id="intel-panel" class="intel-panel" hidden>
+              <ul id="intel-suggestions" class="suggestions" role="listbox" aria-label="Available fields"></ul>
+              <form id="intel-field-options" class="field-options" aria-label="Field insertion options" hidden>
+                <div class="field-options-title" id="intel-selected-field"></div>
+                <p class="hint" id="intel-edit-note" hidden></p>
+                <div class="tag-settings" id="intel-tag-settings" hidden>
+                  <p class="hint">Uses the document's assigned tag below this parent.</p>
+                  <label><span class="label">Under parent tag</span><select id="intel-parent"><option value="Apartment">Apartment</option><option value="Tax Form">Tax Form</option></select></label>
+                  <label><span class="label">Use in title</span><select id="intel-mode"><option value="leaf">Tag name only</option><option value="full">Full tag path</option></select></label>
+                </div>
+                <p class="tag-example" id="intel-tag-example" hidden></p>
+                <div class="tag-settings" id="intel-custom-settings" hidden>
+                  <label><span class="label">Custom field</span><select id="intel-custom"><option value="invoice">Invoice Number</option><option value="account">Account Number</option></select></label>
+                </div>
+                <p class="hint" id="intel-subject-help" hidden>Uses the series any-of tag group (sample).</p>
+                <div class="tag-settings" id="intel-multiple-settings" hidden>
+                  <label><span class="label">When multiple match</span><select id="intel-multiple"><option value="ask">Ask me</option><option value="join">Join all</option></select></label>
+                  <label id="intel-separator-wrap" hidden><span class="label">Separator</span><select id="intel-separator"><option value=" &amp; "> &amp; </option><option value=", ">Comma</option><option value=" and ">and</option></select></label>
+                </div>
+                <div class="options">
+                  <label class="check"><input type="checkbox" id="intel-optional"> Only include when present</label>
+                  <label class="prefix" id="intel-prefix-wrap" hidden>Text before <input id="intel-prefix" value=" - " aria-label="Text before optional field"></label>
+                </div>
+                <div class="field-options-actions">
+                  <button type="submit" class="primary" id="intel-insert">Insert field</button>
+                  <button type="button" id="intel-cancel">Cancel</button>
+                </div>
+              </form>
+            </div>
+          </div>
+          <div id="intel-issues" class="pattern-issue" role="status" hidden></div>
+          <div class="preview"><span class="preview-label">Example</span><output id="intel-preview" class="preview-output" aria-live="polite"></output></div>
+          <div class="example-choices" id="intel-choices" hidden><p>Example choices in document review</p><ul id="intel-choice-list"></ul></div>
+          <div class="autocomplete-actions"><button type="button" class="primary" id="intel-save">Save pattern</button><span class="hint" id="intel-save-result" role="status">Prototype only; nothing is saved.</span></div>
+          <div class="sample">
+            <span class="sample-title">Try sample data</span>
+            <div class="sample-controls">
+              <label class="check"><input type="checkbox" id="intel-missing"> Invoice missing</label>
+              <label>Tag / subject matches <select id="intel-count"><option value="one">One</option><option value="none">None</option><option value="multiple">Multiple</option></select></label>
+            </div>
+          </div>
+          <details><summary>Field details</summary><p>Choose a tag parent and whether to insert its name or full path when adding a tag. Field names are suggested automatically.</p></details>
+        </div>
+      </section>
+    </div>
+    <p class="footer-note">These are independent prototypes, not saved settings. Join and multiple-match suggestions are proposed behavior. The existing rename-on-add and review options would remain below this editor.</p>
+  </main>
+  <script>
+    const $ = id => document.getElementById(id);
+    const fields = [
+      { group: 'Document', key: 'document_date', label: 'Document date', value: '2026-07-03' },
+      { group: 'Document', key: 'correspondent', label: 'Correspondent', value: 'Harbor Bank' },
+      { group: 'Document', key: 'document_type', label: 'Document type', value: 'Invoice' },
+      { group: 'Document', key: 'series', label: 'Series', value: 'Apartment' },
+      { group: 'Series', key: 'subject', label: 'Subject', value: 'Quinn' },
+      { group: 'Custom fields', key: 'custom_invoice_number', label: 'Invoice Number', value: 'INV-1042' },
+      { group: 'Tags', key: 'tag_apartment', label: 'Tag', value: '4B' },
+    ];
+    const fieldMap = Object.fromEntries(fields.map(field => [field.key, field]));
+    const choices = fields.reduce((groups, field) => {
+      (groups[field.group] ||= []).push(field);
+      return groups;
+    }, {});
+    for (const id of ['hybrid-field', 'visual-field']) {
+      const select = $(id);
+      for (const [label, group] of Object.entries(choices)) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = label;
+        group.forEach(field => optgroup.append(new Option(field.label, field.key)));
+        select.append(optgroup);
+      }
+      select.value = 'custom_invoice_number';
+    }
+    let visualParts = [
+      { type: 'field', key: 'document_date', optional: false },
+      { type: 'text', value: ' - ' },
+      { type: 'field', key: 'correspondent', optional: false },
+      { type: 'field', key: 'custom_invoice_number', optional: true, prefix: ' - ' },
+    ];
+    const tagSettings = { hybrid: {}, visual: {}, intel: { tag_apartment: { parent: 'Apartment', mode: 'leaf', multiple: 'ask', separator: ' & ' } } };
+    const intelCustomBindings = { custom_invoice_number: 'invoice' };
+    const customSamples = { invoice: 'INV-1042', account: 'ACCT-204' };
+    const closeIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+
+    function updateOptions(side) {
+      const isTag = $(side + '-field').value === 'tag_apartment';
+      $(side + '-tag-settings').hidden = !isTag;
+      $(side + '-tag-example').hidden = !isTag;
+      $(side + '-prefix-wrap').hidden = !$(side + '-optional').checked;
+      updateTagExample(side);
+    }
+    function updateTagExample(side) {
+      const parent = $(side + '-parent').value;
+      const child = parent === 'Apartment' ? '4B' : 'W-2';
+      const example = $(side + '-mode').value === 'full' ? parent + ': ' + child : child;
+      $(side + '-tag-example').textContent = 'Example: ' + example;
+    }
+    function getValue(side, key) {
+      if (side === 'intel' && key.startsWith('custom_')) {
+        const binding = intelCustomBindings[key];
+        if (!binding) return { error: 'Configure custom field: ' + key };
+        return { value: binding === 'invoice' && $('intel-missing').checked ? '' : customSamples[binding] };
+      }
+      if (key === 'custom_invoice_number' && $(side + '-missing').checked) return { value: '' };
+      if (key.startsWith('tag_') || key === 'subject') {
+        if (side === 'intel' && key.startsWith('tag_') && !tagSettings.intel[key]) return { error: 'Configure tag: ' + key };
+        const count = $(side + '-count').value;
+        if (count === 'none') return { value: '' };
+        const settings = tagSettings[side][key] || { parent: 'Apartment', mode: 'leaf' };
+        const children = key === 'subject' ? ['Milo', 'Quinn'] : settings.parent === 'Tax Form' ? ['1099', 'W-2'] : ['4B', '5A'];
+        const format = child => key !== 'subject' && settings.mode === 'full' ? settings.parent + ': ' + child : child;
+        if (count === 'multiple') {
+          const candidates = children.map(format);
+          if (side === 'intel' && settings.multiple === 'join') return { value: candidates.join(settings.separator) };
+          return { error: 'Multiple matching tags need review.', candidates, key };
+        }
+        return { value: format(key === 'subject' ? 'Quinn' : settings.parent === 'Tax Form' ? 'W-2' : '4B') };
+      }
+      return { value: fieldMap[key]?.value ?? '' };
+    }
+    function resolve(side, key, optional, prefix = '', suffix = '', override) {
+      if (!fieldMap[key] && !key.startsWith('tag_') && !(side === 'intel' && key.startsWith('custom_'))) return { error: 'Unknown field: ' + key };
+      const result = override !== undefined ? { value: override } : getValue(side, key);
+      if (result.error) return result;
+      if (!result.value && !optional) return { error: 'Missing required field: ' + (fieldMap[key]?.label || key) };
+      return { value: result.value ? prefix + result.value + suffix : '' };
+    }
+    function displayPreview(id, result) {
+      const output = $(id);
+      output.textContent = result.error || result.value || 'Title cannot be empty.';
+      output.classList.toggle('warning', !!result.error || !result.value);
+    }
+    function evaluatePattern(side, pattern, overrides = {}) {
+      let output = '';
+      for (let index = 0; index < pattern.length;) {
+        const char = pattern[index];
+        if ((char === '{' || char === '}') && pattern[index + 1] === char) {
+          output += char; index += 2; continue;
+        }
+        if (char === '}') return { error: 'Unexpected closing brace.' };
+        if (char !== '{') { output += char; index++; continue; }
+        const end = pattern.indexOf('}', index + 1);
+        if (end < 0 || pattern.slice(index + 1, end).includes('{')) return { error: 'Unmatched placeholder braces.' };
+        const [key, ...formats] = pattern.slice(index + 1, end).split('|');
+        const format = formats[0];
+        if (formats.length > 1 || (format !== undefined && (format.match(/%s/g) || []).length !== 1)) {
+          return { error: 'Optional format needs one %s marker.' };
+        }
+        const [prefix, suffix] = format === undefined ? ['', ''] : format.split('%s');
+        const result = resolve(side, key, format !== undefined, prefix, suffix, overrides[key]);
+        if (result.error) return result;
+        output += result.value; index = end + 1;
+      }
+      return { value: output };
+    }
+    function renderPattern(side, inputId, outputId) {
+      const result = evaluatePattern(side, $(inputId).value);
+      displayPreview(outputId, result);
+      return result;
+    }
+    const renderHybrid = () => renderPattern('hybrid', 'pattern', 'hybrid-preview');
+    let intelShowIncomplete = false;
+    function inspectIntelPattern(pattern) {
+      const issues = [];
+      let fieldsFound = 0;
+      for (let index = 0; index < pattern.length;) {
+        if ((pattern[index] === '{' || pattern[index] === '}') && pattern[index + 1] === pattern[index]) { index += 2; continue; }
+        if (pattern[index] === '}') { issues.push({ start: index, end: index + 1, message: 'Unexpected closing brace.' }); index++; continue; }
+        if (pattern[index] !== '{') { index++; continue; }
+        const start = index, end = pattern.indexOf('}', start + 1);
+        if (end < 0 || pattern.slice(start + 1, end).includes('{')) {
+          issues.push({ start, end: pattern.length, message: 'Finish the placeholder with a closing brace.', incomplete: true });
+          break;
+        }
+        const content = pattern.slice(start + 1, end);
+        const [key, ...format] = content.split('|');
+        fieldsFound++;
+        const issue = { key, start, end: end + 1, format: format[0] };
+        if (!/^[a-z][a-z0-9_]*$/.test(key) || (/^(tag|custom)_/.test(key) && !/^(tag|custom)_[a-z][a-z0-9_]{0,31}$/.test(key)) || format.length > 1 || (format.length && (format[0].match(/%s/g) || []).length !== 1)) {
+          issue.message = 'Invalid placeholder or optional format.';
+        } else if (key.startsWith('tag_') && !tagSettings.intel[key]) {
+          issue.message = 'Configure {' + key + '}.';
+          issue.kind = 'tag';
+        } else if (key.startsWith('custom_') && !intelCustomBindings[key]) {
+          issue.message = 'Configure {' + key + '}.';
+          issue.kind = 'custom';
+        } else if (!fieldMap[key] && !key.startsWith('tag_') && !key.startsWith('custom_')) {
+          issue.message = 'Unknown field {' + key + '}.';
+        }
+        if (issue.message) issues.push(issue);
+        index = end + 1;
+      }
+      if (!fieldsFound && !issues.length) issues.push({ message: 'Add at least one field.', empty: !pattern.trim() });
+      return issues;
+    }
+    function renderIntel() {
+      const input = $('intel-pattern'), highlight = $('intel-highlight');
+      const issues = inspectIntelPattern(input.value);
+      const visibleIssues = issues.filter(issue => !issue.empty && (!issue.incomplete || intelShowIncomplete));
+      const issueBox = $('intel-issues');
+      issueBox.replaceChildren();
+      for (const issue of visibleIssues) {
+        const row = document.createElement('div'); row.className = 'pattern-issue-row';
+        const message = document.createElement('span'); message.textContent = 'Check: ' + issue.message;
+        row.append(message);
+        if (issue.kind) {
+          const button = document.createElement('button'); button.type = 'button';
+          button.textContent = issue.kind === 'tag' ? 'Configure tag' : 'Configure field';
+          button.addEventListener('click', () => configureIntelIssue(issue));
+          row.append(button);
+        }
+        issueBox.append(row);
+      }
+      issueBox.hidden = !visibleIssues.length;
+      input.setAttribute('aria-invalid', String(visibleIssues.length > 0));
+      $('intel-save').disabled = issues.length > 0;
+      const result = issues[0]?.empty ? { value: 'Enter a pattern to see an example.' }
+        : issues.length ? { error: issues[0].incomplete && !intelShowIncomplete ? 'Finish the placeholder to see an example.' : issues[0].message } : evaluatePattern('intel', input.value);
+      displayPreview('intel-preview', result);
+      const choices = $('intel-choice-list');
+      choices.replaceChildren();
+      if (result.candidates) {
+        for (const candidate of result.candidates) {
+          const alternative = evaluatePattern('intel', input.value, { [result.key]: candidate });
+          if (alternative.error) { choices.replaceChildren(); break; }
+          const item = document.createElement('li');
+          item.textContent = alternative.value;
+          choices.append(item);
+        }
+      }
+      $('intel-choices').hidden = !choices.children.length;
+      const matcher = /(?<!\{)\{([a-z][a-z0-9_]*)(?:\|([^{}]*))?\}(?!\})/g;
+      let match, last = 0, alternate = false;
+      highlight.replaceChildren();
+      while ((match = matcher.exec(input.value))) {
+        highlight.append(document.createTextNode(input.value.slice(last, match.index)));
+        const token = document.createElement('span');
+        token.className = match[1].startsWith('tag_') ? 'syntax-tag' : match[1].startsWith('custom_') ? 'syntax-custom' : 'syntax-document';
+        if (alternate) token.classList.add('syntax-adjacent');
+        if (visibleIssues.some(issue => issue.start === match.index)) token.classList.add('syntax-invalid');
+        alternate = !alternate;
+        token.textContent = '{' + match[1];
+        if (match[2] !== undefined) {
+          const format = document.createElement('span');
+          format.className = 'syntax-format';
+          format.textContent = '|' + match[2];
+          token.append(format);
+        }
+        token.append('}');
+        highlight.append(token);
+        last = matcher.lastIndex;
+      }
+      highlight.append(document.createTextNode(input.value.slice(last)));
+      highlight.scrollLeft = input.scrollLeft;
+    }
+    function renderVisual() {
+      const target = $('parts');
+      target.replaceChildren();
+      let value = '', error = '', syntax = '';
+      visualParts.forEach((part, index) => {
+        const item = document.createElement('span');
+        item.className = 'piece ' + (part.type === 'text' ? 'piece-text' : 'piece-field' + (part.optional ? ' optional' : ''));
+        if (part.type === 'text') {
+          const input = document.createElement('input');
+          input.value = part.value;
+          input.setAttribute('aria-label', 'Text part ' + (index + 1));
+          input.addEventListener('input', () => { part.value = input.value; updateVisualPreview(); });
+          item.append(input);
+          syntax += part.value; value += part.value;
+        } else {
+          const label = document.createElement('span');
+          label.textContent = (part.optional && part.prefix ? part.prefix : '') + (fieldMap[part.key]?.label || 'Tag under ' + (tagSettings.visual[part.key]?.parent || 'parent'));
+          item.append(label);
+          const result = resolve('visual', part.key, part.optional, part.prefix || '');
+          if (result.error) error ||= result.error; else value += result.value;
+          syntax += '{' + part.key + (part.optional ? '|' + (part.prefix || '') + '%s' : '') + '}';
+        }
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.className = 'piece-remove'; remove.innerHTML = closeIcon;
+        remove.setAttribute('aria-label', 'Remove ' + (part.type === 'field' ? (fieldMap[part.key]?.label || 'tag') : 'text part'));
+        remove.addEventListener('click', () => { visualParts.splice(index, 1); renderVisual(); });
+        item.append(remove); target.append(item);
+      });
+      $('visual-code').textContent = syntax;
+      displayPreview('visual-preview', error ? { error } : { value });
+    }
+    function updateVisualPreview() {
+      let value = '', error = '', syntax = '';
+      for (const part of visualParts) {
+        if (part.type === 'text') { value += part.value; syntax += part.value; continue; }
+        const result = resolve('visual', part.key, part.optional, part.prefix || '');
+        if (result.error) error ||= result.error; else value += result.value;
+        syntax += '{' + part.key + (part.optional ? '|' + (part.prefix || '') + '%s' : '') + '}';
+      }
+      $('visual-code').textContent = syntax;
+      displayPreview('visual-preview', error ? { error } : { value });
+    }
+    function selectedField(side) {
+      let key = $(side + '-field').value;
+      if (key === 'tag_apartment') key = selectedTag(side);
+      return key;
+    }
+    function selectedTag(side) {
+      const parent = $(side + '-parent').value;
+      const base = 'tag_' + parent.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+      let key = base, index = 2;
+      if (side === 'intel') while (tagSettings.intel[key]) key = base + '_' + index++;
+      tagSettings[side][key] = { parent, mode: $(side + '-mode').value };
+      return key;
+    }
+    let cursor = $('pattern').value.length;
+    ['click', 'keyup', 'select'].forEach(event => $('pattern').addEventListener(event, () => { cursor = $('pattern').selectionStart; }));
+    $('pattern').addEventListener('input', () => { cursor = $('pattern').selectionStart; renderHybrid(); });
+    $('hybrid-insert').addEventListener('click', () => {
+      const key = selectedField('hybrid');
+      const optional = $('hybrid-optional').checked;
+      const token = '{' + key + (optional ? '|' + $('hybrid-prefix').value + '%s' : '') + '}';
+      const input = $('pattern');
+      input.value = input.value.slice(0, cursor) + token + input.value.slice(cursor);
+      cursor += token.length; input.focus(); input.setSelectionRange(cursor, cursor); renderHybrid();
+    });
+    $('visual-insert').addEventListener('click', () => {
+      visualParts.push({ type: 'field', key: selectedField('visual'), optional: $('visual-optional').checked, prefix: $('visual-optional').checked ? $('visual-prefix').value : '' });
+      renderVisual();
+    });
+    $('add-text').addEventListener('click', () => { visualParts.push({ type: 'text', value: ' - ' }); renderVisual(); });
+    for (const side of ['hybrid', 'visual']) {
+      for (const field of ['field', 'parent', 'mode', 'optional']) $(side + '-' + field).addEventListener('change', () => updateOptions(side));
+      for (const field of ['missing', 'count']) $(side + '-' + field).addEventListener('change', side === 'hybrid' ? renderHybrid : updateVisualPreview);
+      updateOptions(side);
+    }
+    const intelInput = $('intel-pattern'), intelList = $('intel-suggestions');
+    let intelStart = 0, intelEnd = 0, intelSelected = null, intelEditing = null, intelContextField = null, intelContextFromHover = false, intelOptions = [], intelActive = 0, intelCursor = intelInput.value.length;
+    function closeIntel() {
+      $('intel-panel').hidden = true;
+      $('intel-field-options').hidden = true;
+      $('intel-panel').classList.remove('has-selection');
+      intelEditing = null;
+      intelInput.setAttribute('aria-expanded', 'false');
+      intelInput.removeAttribute('aria-activedescendant');
+    }
+    function showIntel(query = '') {
+      $('intel-field-options').hidden = true;
+      $('intel-panel').classList.remove('has-selection');
+      intelSelected = null;
+      intelEditing = null;
+      intelList.setAttribute('aria-label', 'Available fields');
+      intelOptions = fields.filter(field => (field.label + ' ' + field.key + ' ' + field.group).toLowerCase().includes(query.toLowerCase()));
+      intelActive = 0;
+      drawIntel();
+    }
+    function drawIntel() {
+      $('intel-edit').hidden = true;
+      intelList.replaceChildren();
+      intelOptions.forEach((field, index) => {
+        const item = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'suggestion'; button.id = 'intel-option-' + index;
+        button.setAttribute('role', 'option');
+        button.setAttribute('aria-selected', String(index === intelActive));
+        const name = document.createElement('span'); name.textContent = field.label;
+        const group = document.createElement('small'); group.textContent = field.group;
+        button.append(name, group);
+        button.addEventListener('mousedown', event => event.preventDefault());
+        button.addEventListener('click', () => field.editMatch ? editIntel(field) : selectIntel(field));
+        item.append(button); intelList.append(item);
+      });
+      if (!intelOptions.length) {
+        const item = document.createElement('li'); item.className = 'hint'; item.textContent = 'No matching fields.'; intelList.append(item);
+      }
+      $('intel-panel').hidden = false;
+      intelInput.setAttribute('aria-expanded', 'true');
+      if (intelOptions.length) intelInput.setAttribute('aria-activedescendant', 'intel-option-' + intelActive);
+      else intelInput.removeAttribute('aria-activedescendant');
+    }
+    function selectIntel(field) {
+      intelSelected = field;
+      intelEditing = null;
+      intelEnd = intelInput.selectionStart;
+      intelActive = intelOptions.indexOf(field);
+      drawIntel();
+      $('intel-selected-field').textContent = field.label;
+      $('intel-edit-note').hidden = true;
+      $('intel-insert').textContent = 'Insert field';
+      $('intel-optional').checked = false;
+      $('intel-prefix').value = ' - ';
+      $('intel-prefix-wrap').hidden = true;
+      const isTag = field.key === 'tag_apartment';
+      const isSubject = field.key === 'subject';
+      $('intel-tag-settings').hidden = !isTag;
+      $('intel-tag-example').hidden = !isTag;
+      $('intel-custom-settings').hidden = true;
+      $('intel-subject-help').hidden = !isSubject;
+      if (isSubject && intelInput.value.includes('{subject')) {
+        $('intel-edit-note').textContent = 'Multiple-match settings apply wherever {subject} is used.';
+        $('intel-edit-note').hidden = false;
+        const settings = tagSettings.intel.subject || {};
+        $('intel-multiple').value = settings.multiple || 'ask';
+        $('intel-separator').value = settings.separator || ' & ';
+        $('intel-separator-wrap').hidden = $('intel-multiple').value !== 'join';
+      }
+      $('intel-multiple-settings').hidden = !isTag && !isSubject;
+      if (!isSubject || !intelInput.value.includes('{subject')) {
+        $('intel-multiple').value = 'ask';
+        $('intel-separator').value = ' & ';
+        $('intel-separator-wrap').hidden = true;
+      }
+      if (isTag) updateTagExample('intel');
+      $('intel-field-options').hidden = false;
+      $('intel-panel').classList.add('has-selection');
+      $(isTag ? 'intel-parent' : 'intel-insert').focus();
+    }
+    function editableIntelFields() {
+      const matcher = /(?<!\{)\{([a-z][a-z0-9_]*)(?:\|([^{}]*))?\}(?!\})/g;
+      const issues = inspectIntelPattern(intelInput.value);
+      const editable = issues.filter(issue => issue.start !== undefined && issue.end !== undefined && !issue.incomplete)
+        .map(issue => ({ issue, editMatch: { start: issue.start, end: issue.end } }));
+      let match;
+      while ((match = matcher.exec(intelInput.value))) {
+        const key = match[1];
+        if (issues.some(issue => issue.start === match.index)) continue;
+        const field = fieldMap[key] || (key.startsWith('tag_') && tagSettings.intel[key] ? fieldMap.tag_apartment : null)
+          || (key.startsWith('custom_') && intelCustomBindings[key] ? fieldMap.custom_invoice_number : null);
+        if (!field) continue;
+        editable.push({ ...field, editMatch: { key, start: match.index, end: matcher.lastIndex, format: match[2] } });
+      }
+      return editable;
+    }
+    function intelTextMetrics() {
+      const style = getComputedStyle(intelInput);
+      const context = document.createElement('canvas').getContext('2d');
+      context.font = style.fontStyle + ' ' + style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily;
+      return { context, inset: intelInput.clientLeft + parseFloat(style.paddingLeft) };
+    }
+    function showIntelContext(field, fromHover) {
+      intelContextField = field;
+      intelContextFromHover = fromHover;
+      $('intel-edit').hidden = !intelContextField;
+      if (!field || !$('intel-panel').hidden) { $('intel-edit').hidden = true; return; }
+      $('intel-edit').textContent = field.issue
+        ? field.issue.kind === 'tag' ? 'Configure tag' : field.issue.kind === 'custom' ? 'Configure field' : 'Fix placeholder'
+        : 'Edit ' + field.label + ' settings';
+      const { context, inset } = intelTextMetrics();
+      const x = inset + context.measureText(intelInput.value.slice(0, field.editMatch.start)).width - intelInput.scrollLeft;
+      $('intel-edit').style.left = Math.max(0, Math.min(x, intelInput.clientWidth - $('intel-edit').offsetWidth)) + 'px';
+    }
+    function updateIntelContext() {
+      if (document.activeElement !== intelInput) return;
+      intelCursor = intelInput.selectionStart;
+      const field = intelInput.selectionStart === intelInput.selectionEnd
+        ? editableIntelFields().find(item => intelCursor > item.editMatch.start && intelCursor < item.editMatch.end)
+        : null;
+      showIntelContext(field || null, false);
+    }
+    function openContextEdit() {
+      if (!intelContextField) return;
+      if (intelContextFromHover) intelCursor = intelContextField.editMatch.start + 1;
+      if (intelContextField.issue) {
+        const issue = intelContextField.issue;
+        if (issue.kind) configureIntelIssue(issue);
+        else {
+          intelInput.focus();
+          intelInput.setSelectionRange(issue.start + 1, Math.max(issue.start + 1, issue.end - 1));
+          showIntelContext(null, false);
+        }
+        return;
+      }
+      intelList.setAttribute('aria-label', 'Selected field');
+      intelOptions = [intelContextField];
+      intelActive = 0;
+      editIntel(intelContextField);
+    }
+    function editIntel(field) {
+      const edit = field.editMatch;
+      selectIntel(field);
+      intelEditing = edit;
+      intelStart = edit.start;
+      intelEnd = edit.end;
+      $('intel-insert').textContent = 'Save field';
+      const optional = edit.format !== undefined;
+      $('intel-optional').checked = optional;
+      $('intel-prefix-wrap').hidden = !optional;
+      if (optional) $('intel-prefix').value = edit.format.split('%s')[0];
+      if (edit.key.startsWith('tag_') || edit.key === 'subject') {
+        const settings = tagSettings.intel[edit.key] || {};
+        if (edit.key.startsWith('tag_')) {
+          $('intel-parent').value = settings.parent || 'Apartment';
+          $('intel-mode').value = settings.mode || 'leaf';
+          updateTagExample('intel');
+        }
+        $('intel-multiple').value = settings.multiple || 'ask';
+        $('intel-separator').value = settings.separator || ' & ';
+        $('intel-separator-wrap').hidden = $('intel-multiple').value !== 'join';
+        $('intel-edit-note').textContent = 'Changes apply to each occurrence of {' + edit.key + '}.';
+        $('intel-edit-note').hidden = intelInput.value.split('{' + edit.key).length <= 2;
+      }
+      if (edit.key.startsWith('custom_')) {
+        $('intel-custom-settings').hidden = false;
+        $('intel-custom').value = intelCustomBindings[edit.key] || 'invoice';
+        $('intel-edit-note').textContent = 'Changes apply to each occurrence of {' + edit.key + '}.';
+        $('intel-edit-note').hidden = intelInput.value.split('{' + edit.key).length <= 2;
+      }
+    }
+    function configureIntelIssue(issue) {
+      const base = issue.kind === 'tag' ? fieldMap.tag_apartment : fieldMap.custom_invoice_number;
+      const field = { ...base, editMatch: { key: issue.key, start: issue.start, end: issue.end, format: issue.format } };
+      intelList.setAttribute('aria-label', 'Selected field');
+      intelOptions = [field]; intelActive = 0;
+      editIntel(field);
+      $('intel-selected-field').textContent = issue.kind === 'tag' ? 'Configure tag' : 'Configure custom field';
+      $('intel-insert').textContent = 'Save field';
+      $(issue.kind === 'tag' ? 'intel-parent' : 'intel-custom').focus();
+    }
+    function insertIntel(field) {
+      const optional = $('intel-optional').checked;
+      const key = intelEditing ? intelEditing.key : field.key === 'tag_apartment' ? selectedTag('intel') : field.key;
+      if (intelEditing && key.startsWith('tag_')) {
+        tagSettings.intel[key] = { parent: $('intel-parent').value, mode: $('intel-mode').value };
+      }
+      if (intelEditing && key.startsWith('custom_')) intelCustomBindings[key] = $('intel-custom').value;
+      if (field.key === 'tag_apartment' || field.key === 'subject') {
+        tagSettings.intel[key] = { ...tagSettings.intel[key], multiple: $('intel-multiple').value, separator: $('intel-separator').value };
+      }
+      const suffix = intelEditing?.format?.split('%s')[1] || '';
+      const token = '{' + key + (optional ? '|' + $('intel-prefix').value + '%s' + suffix : '') + '}';
+      intelInput.value = intelInput.value.slice(0, intelStart) + token + intelInput.value.slice(intelEnd);
+      intelCursor = intelStart + token.length; closeIntel(); renderIntel();
+      intelInput.focus(); intelInput.setSelectionRange(intelCursor, intelCursor);
+      updateIntelContext();
+    }
+    intelInput.addEventListener('input', () => {
+      intelShowIncomplete = false;
+      $('intel-save-result').textContent = 'Prototype only; nothing is saved.';
+      $('intel-field-options').hidden = true;
+      intelCursor = intelInput.selectionStart;
+      const before = intelInput.value.slice(0, intelCursor);
+      const open = before.lastIndexOf('{');
+      const after = intelInput.value.slice(intelCursor);
+      const nextClose = after.indexOf('}'), nextOpen = after.indexOf('{');
+      const insideCompleteField = nextClose >= 0 && (nextOpen < 0 || nextClose < nextOpen);
+      if (open >= 0 && !insideCompleteField && !before.slice(open).includes('}') && !before.slice(open).includes('|')) {
+        intelStart = open; showIntel(before.slice(open + 1));
+      } else closeIntel();
+      renderIntel();
+      updateIntelContext();
+    });
+    intelInput.addEventListener('blur', () => { intelShowIncomplete = true; renderIntel(); });
+    for (const event of ['click', 'keyup', 'select', 'focus']) intelInput.addEventListener(event, updateIntelContext);
+    intelInput.addEventListener('pointermove', event => {
+      if (!$('intel-panel').hidden || event.pointerType === 'touch') return;
+      const { context, inset } = intelTextMetrics();
+      const x = event.clientX - intelInput.getBoundingClientRect().left - inset + intelInput.scrollLeft;
+      const field = editableIntelFields().find(item => {
+        const start = context.measureText(intelInput.value.slice(0, item.editMatch.start)).width;
+        const end = context.measureText(intelInput.value.slice(0, item.editMatch.end)).width;
+        return x >= start && x < end;
+      });
+      if (field) showIntelContext(field, true);
+      else if (document.activeElement === intelInput) updateIntelContext();
+      else showIntelContext(null, false);
+    });
+    $('intel-pattern').closest('.autocomplete').addEventListener('pointerleave', () => {
+      if (document.activeElement === intelInput) updateIntelContext();
+      else if (document.activeElement !== $('intel-edit')) showIntelContext(null, false);
+    });
+    intelInput.addEventListener('scroll', () => {
+      $('intel-highlight').scrollLeft = intelInput.scrollLeft;
+      if (intelContextField && !$('intel-edit').hidden) showIntelContext(intelContextField, intelContextFromHover);
+    });
+    intelInput.addEventListener('keydown', event => {
+      if (event.ctrlKey && event.code === 'Space') {
+        event.preventDefault(); intelStart = intelInput.selectionStart; showIntel(); return;
+      }
+      if ($('intel-panel').hidden) return;
+      if (event.key === 'Escape') { event.preventDefault(); closeIntel(); }
+      else if (event.key === 'ArrowDown' && intelOptions.length) { event.preventDefault(); intelActive = (intelActive + 1) % intelOptions.length; drawIntel(); }
+      else if (event.key === 'ArrowUp' && intelOptions.length) { event.preventDefault(); intelActive = (intelActive + intelOptions.length - 1) % intelOptions.length; drawIntel(); }
+      else if (event.key === 'Enter' && intelOptions.length) { event.preventDefault(); const field = intelOptions[intelActive]; if (field.editMatch) editIntel(field); else selectIntel(field); }
+    });
+    $('intel-open').addEventListener('click', () => { intelInput.focus(); intelInput.setSelectionRange(intelCursor, intelCursor); intelStart = intelCursor; showIntel(); });
+    $('intel-edit').addEventListener('mousedown', event => event.preventDefault());
+    $('intel-edit').addEventListener('click', openContextEdit);
+    $('intel-field-options').addEventListener('submit', event => { event.preventDefault(); if (intelSelected) insertIntel(intelSelected); });
+    $('intel-cancel').addEventListener('click', () => {
+      if (intelEditing) {
+        const cursor = intelCursor;
+        closeIntel(); intelInput.focus(); intelInput.setSelectionRange(cursor, cursor); updateIntelContext();
+      } else {
+        $('intel-field-options').hidden = true; $('intel-panel').classList.remove('has-selection'); intelInput.focus(); intelInput.setSelectionRange(intelEnd, intelEnd); updateIntelContext();
+      }
+    });
+    $('intel-field-options').addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); $('intel-cancel').click(); } });
+    $('intel-optional').addEventListener('change', () => { $('intel-prefix-wrap').hidden = !$('intel-optional').checked; });
+    $('intel-multiple').addEventListener('change', () => { $('intel-separator-wrap').hidden = $('intel-multiple').value !== 'join'; });
+    for (const field of ['parent', 'mode']) $('intel-' + field).addEventListener('change', () => updateTagExample('intel'));
+    $('intel-missing').addEventListener('change', renderIntel);
+    $('intel-count').addEventListener('change', renderIntel);
+    $('intel-save').addEventListener('click', () => { $('intel-save-result').textContent = 'Pattern is valid. Prototype only; nothing was saved.'; });
+    document.addEventListener('click', event => { if (!event.composedPath().includes($('intellisense'))) { closeIntel(); showIntelContext(null, false); } });
+    renderHybrid(); renderVisual(); renderIntel();
+  </script>
+</body>
+</html>

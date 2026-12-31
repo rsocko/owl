@@ -33,4 +33,16 @@ describe('series title suggestion', () => {
     await waitFor(() => expect(screen.queryByText('First title')).not.toBeInTheDocument());
     expect(screen.getByText('Second title')).toBeInTheDocument();
   });
+
+  it('shows an ambiguous series title without applying it', async () => {
+    preview.mockResolvedValue({ findings: [{
+      ...finding(1, 'Original'), violations: ['title_missing_fields'], unresolved_violations: ['title_missing_fields'],
+      missing_title_fields: ['subject'],
+      title_resolution: { template: '{subject}', values: {}, choices: { subject: ['Avery', 'Quinn'] } },
+    }] });
+    render(<SeriesTitleSuggestion documentId={1} seriesId="s1" refreshKey={0} />);
+    fireEvent.change(await screen.findByLabelText('Choose subject'), { target: { value: 'Avery' } });
+    expect(screen.getByText('Avery', { selector: 'strong' })).toBeVisible();
+    expect(screen.getByText('Review the title in the series before applying it.')).toBeVisible();
+  });
 });
