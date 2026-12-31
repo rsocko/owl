@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -64,6 +65,7 @@ from doc_intelligence_hub.core.document_views import (
 from doc_intelligence_hub.core.llm import get_llm_settings, validate_model_availability
 from doc_intelligence_hub.core.logging_config import configure_logging
 from doc_intelligence_hub.core.paths import default_statement_tracker_config
+from doc_intelligence_hub.core.performance import PerformanceMiddleware, PerformanceTelemetry
 from doc_intelligence_hub.core.scheduler import (
     DEFAULT_SCHEDULES,
     HubScheduler,
@@ -252,6 +254,37 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         """Manage startup/shutdown lifecycle."""
         logger = logging.getLogger("doc_intelligence_hub.lifecycle")
 
+        telemetry = None
+        remove_sqlite_observers = None
+        remove_paperless_observer = None
+        lag_task = None
+        if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip():
+            from doc_intelligence_hub.core.paperless.client import add_paperless_observer
+
+            try:
+                telemetry = PerformanceTelemetry()
+                remove_sqlite_observers = telemetry.install_sqlite_observers()
+                remove_paperless_observer = add_paperless_observer(telemetry.paperless_observer)
+                lag_task = asyncio.create_task(telemetry.observe_loop())
+                app.state.performance_telemetry = telemetry
+            except Exception:
+                logger.warning("Performance telemetry could not be initialized")
+                if remove_paperless_observer is not None:
+                    remove_paperless_observer()
+                    remove_paperless_observer = None
+                if remove_sqlite_observers is not None:
+                    remove_sqlite_observers()
+                    remove_sqlite_observers = None
+                if telemetry is not None:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(telemetry.provider.shutdown, timeout_millis=2000),
+                            timeout=3,
+                        )
+                    except Exception:
+                        logger.warning("Performance metrics shutdown failed after initialization")
+                    telemetry = None
+
         # --- Startup ---
         # Validate LLM model availability
         llm_settings = get_llm_settings()
@@ -355,17 +388,42 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
         projection_task = asyncio.create_task(series_tag_projection.projection_worker(app))
         imports_task = asyncio.create_task(imports.sync_worker(app))
-        yield
+        try:
+            yield
+        finally:
+            # --- Shutdown ---
+            logger.info("Shutting down Document Intelligence Hub gracefully...")
+            projection_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await projection_task
+            imports_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await imports_task
+            scheduler.shutdown()
+            from doc_intelligence_hub.core.paperless.client import close_shared_paperless_clients
 
-        # --- Shutdown ---
-        logger.info("Shutting down Document Intelligence Hub gracefully...")
-        projection_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await projection_task
-        imports_task.cancel()
-        with suppress(asyncio.CancelledError):
-            await imports_task
-        scheduler.shutdown()
+            try:
+                await close_shared_paperless_clients()
+            finally:
+                if lag_task is not None:
+                    lag_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await lag_task
+                if remove_paperless_observer is not None:
+                    remove_paperless_observer()
+                if remove_sqlite_observers is not None:
+                    remove_sqlite_observers()
+                app.state.performance_telemetry = None
+                if telemetry is not None:
+                    try:
+                        await asyncio.wait_for(
+                            asyncio.to_thread(telemetry.provider.shutdown, timeout_millis=2000),
+                            timeout=3,
+                        )
+                    except TimeoutError:
+                        logger.warning("Performance metrics shutdown timed out")
+                    except Exception:
+                        logger.warning("Performance metrics shutdown failed")
 
     app = FastAPI(
         title="Document Intelligence Hub",
@@ -453,6 +511,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    app.state.performance_telemetry = None
     app.state.hub_settings = settings
     app.state.statement_tracker_config = settings.statement_tracker_config
     app.state.statement_tracker_config_loaded = _load_statement_tracker_config(
@@ -482,6 +541,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.add_middleware(PerformanceMiddleware)
 
     _register_exception_handlers(app)
 

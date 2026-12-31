@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from doc_intelligence_hub.core.performance import ObservedSourceConnection
 from doc_intelligence_hub.modules.analysis_invalidation.fingerprint import stable_digest
 from doc_intelligence_hub.modules.document_sources.models import (
     Cadence,
@@ -664,7 +665,9 @@ class SourceDatabase:
 
     def connect(self) -> sqlite3.Connection:
         if self._connection is None:
-            self._connection = sqlite3.connect(self.path, check_same_thread=False)
+            self._connection = sqlite3.connect(
+                self.path, check_same_thread=False, factory=ObservedSourceConnection
+            )
             self._connection.row_factory = sqlite3.Row
             self._connection.execute("PRAGMA foreign_keys = ON")
             self._connection.executescript(_SCHEMA)

@@ -57,6 +57,36 @@ OWL uses an OpenAI-compatible API. Any endpoint that supports the chat completio
 | `DOCUMENT_VIEWS_CONFIG` | Optional path to the grouped Document Views allowlist | unset |
 | `OWL_LOGO_DEV_API_KEY` | Optional Logo.dev secret key for manual correspondent logo lookup; keep server-side | unset |
 
+### Performance telemetry
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the reachable OTLP/HTTP collector base URL
+to enable metrics; unset it to disable telemetry. The homelab integration
+configures `http://alloy:4318` and `OTEL_SERVICE_NAME=owl`. The exporter
+appends `/v1/metrics`, exports every 60 seconds, and runs in the background.
+OWL does not expose a scrape endpoint or export logs or traces. Configure
+collector access and retention in the monitoring deployment, not in OWL.
+Instrumentation runs in the hub API process, not separate CLI job containers.
+
+The `owl.performance` meter records HTTP duration by route template and status
+(excluding `/health`), Paperless attempt duration/status and cache outcomes,
+event-loop lag, and selected SQLite operation and transaction durations. Metrics
+use bounded operation/resource labels and exclude document content, identifiers,
+URLs, SQL and parameters. Latency histograms also provide counts; SQLite
+operation results distinguish busy and locked errors.
+
+SQLite coverage is **partial**: SQLAlchemy statement execution and transaction
+lifetimes are observed, as are direct connection operations in the document
+sources database. Other raw SQLite users, direct cursors, and SQL-driven or
+implicit transaction boundaries are not comprehensively instrumented.
+Statement duration can include lock waiting, but it does not separate lock
+wait from execution time or include subsequent cursor fetching; successful
+waits do not increment busy errors.
+Transaction duration includes time spent in application code and SQLAlchemy
+timing ends before the DBAPI commit completes. WAL size, checkpoint behavior,
+and individual database identity are not measured. These signals can help
+identify contention alongside Paperless waits and event-loop stalls, but cannot
+alone establish that SQLite or WAL is the bottleneck.
+
 ### Networking
 
 | Variable | Description | Default |

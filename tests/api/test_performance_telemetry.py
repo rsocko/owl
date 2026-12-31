@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import time
+from unittest.mock import AsyncMock
+
+from fastapi.testclient import TestClient
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+from doc_intelligence_hub.core.performance import PerformanceTelemetry
+
+
+def test_lifespan_registers_metrics_and_removes_observer(app, mock_paperless, monkeypatch):
+    from doc_intelligence_hub.api import app as app_module
+    from doc_intelligence_hub.core.paperless import client as paperless_module
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader], shutdown_on_exit=False)
+    telemetry = PerformanceTelemetry(provider)
+    observers = []
+    close_clients = AsyncMock()
+
+    def add_observer(observer):
+        observers.append(observer)
+        return lambda: observers.remove(observer)
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setattr(app_module, "PerformanceTelemetry", lambda: telemetry)
+    monkeypatch.setattr(paperless_module, "add_paperless_observer", add_observer, raising=False)
+    monkeypatch.setattr(
+        paperless_module, "close_shared_paperless_clients", close_clients, raising=False
+    )
+
+    with TestClient(app) as client:
+        assert len(observers) == 1
+        observers[0](
+            "request", {"method": "GET", "resource": "tags", "status": 200, "duration_ms": 5}
+        )
+        assert client.get("/api/settings").status_code == 200
+        metrics = reader.get_metrics_data()
+        names = {
+            metric.name
+            for resource in metrics.resource_metrics
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+        }
+        assert {"owl.http.server.duration", "owl.paperless.request.duration"} <= names
+    assert not observers
+    assert app.state.performance_telemetry is None
+    close_clients.assert_awaited_once()
+
+
+def test_disabled_telemetry_never_constructs_exporter(app, mock_paperless, monkeypatch):
+    from doc_intelligence_hub.api import app as app_module
+    from doc_intelligence_hub.core.paperless import client as paperless_module
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.setattr(
+        paperless_module, "close_shared_paperless_clients", AsyncMock(), raising=False
+    )
+
+    def unexpected_exporter():
+        raise AssertionError("disabled telemetry must not create an exporter")
+
+    monkeypatch.setattr(app_module, "PerformanceTelemetry", unexpected_exporter)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert app.state.performance_telemetry is None
+
+
+def test_exporter_initialization_failure_does_not_prevent_startup(
+    app, mock_paperless, monkeypatch, caplog
+):
+    from doc_intelligence_hub.api import app as app_module
+    from doc_intelligence_hub.core.paperless import client as paperless_module
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setattr(
+        paperless_module, "add_paperless_observer", lambda observer: None, raising=False
+    )
+    monkeypatch.setattr(
+        paperless_module, "close_shared_paperless_clients", AsyncMock(), raising=False
+    )
+
+    def broken_exporter():
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setattr(app_module, "PerformanceTelemetry", broken_exporter)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200
+        assert app.state.performance_telemetry is None
+    assert "Performance telemetry could not be initialized" in caplog.text
+    assert "private diagnostic" not in caplog.text
+
+
+def test_unreachable_collector_does_not_block_requests(app, mock_paperless, monkeypatch):
+    from doc_intelligence_hub.core.paperless import client as paperless_module
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
+    monkeypatch.setattr(
+        paperless_module, "add_paperless_observer", lambda observer: lambda: None, raising=False
+    )
+    monkeypatch.setattr(
+        paperless_module, "close_shared_paperless_clients", AsyncMock(), raising=False
+    )
+    with TestClient(app) as client:
+        started = time.monotonic()
+        assert client.get("/api/settings").status_code == 200
+        assert time.monotonic() - started < 5
