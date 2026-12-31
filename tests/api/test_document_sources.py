@@ -109,6 +109,64 @@ async def test_coverage_list_includes_assigned_documents_per_schedule(monkeypatc
     assert "expectation_id" not in result[0].model_dump()
 
 
+@pytest.mark.asyncio
+async def test_series_coverage_does_not_block_loop_or_reload_documents_per_period(monkeypatch):
+    from doc_intelligence_hub.api.routers import document_sources
+    from doc_intelligence_hub.modules.document_sources.models import CoverageOccurrence
+
+    released = threading.Event()
+    event_loop_thread = threading.get_ident()
+    calls = []
+
+    def evaluate(*args, **kwargs):
+        assert threading.get_ident() != event_loop_thread
+        assert released.wait(timeout=5)
+        return [
+            CoverageOccurrence(
+                id=f"period-{month}",
+                series_id="series",
+                expectation_id="schedule",
+                source_correspondent_id=1,
+                source_name="Source",
+                series_name="Series",
+                kind="statement",
+                period_key=f"2026-{month:02}",
+                due_start=date(2026, month, 1),
+                due_end=date(2026, month, 28),
+                importance="routine",
+                grace_period_days=0,
+                state="missing",
+                evaluated_at="2026-03-01T00:00:00Z",
+            )
+            for month in range(1, 4)
+        ]
+
+    def documents(series_id, expectation_id):
+        calls.append((series_id, expectation_id))
+        return {"2026-01": [1], "2026-03": [3, 4]}
+
+    database = SimpleNamespace(
+        get_series=lambda _: object(),
+        evaluate_coverage=evaluate,
+        series_period_documents=documents,
+        close=lambda: None,
+    )
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+
+    async def release():
+        await asyncio.sleep(0)
+        released.set()
+
+    result, _ = await asyncio.gather(
+        document_sources.series_coverage_periods(
+            None, "series", date(2026, 3, 31), date(2026, 1, 1)
+        ),
+        release(),
+    )
+    assert [item.period_document_ids for item in result] == [[1], [], [3, 4]]
+    assert calls == [("series", "schedule")]
+
+
 def _post_series_schedule(client, *, json):
     policy = {
         key: value
@@ -2969,6 +3027,17 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
     mock_paperless.get_document_content.assert_not_awaited()
     mock_paperless.update_document.assert_not_awaited()
     assert client.get("/api/sources/42/documents").json() == documents
+    mock_paperless.list_documents.reset_mock()
+    lightweight = client.get("/api/sources/42/documents", params={"include_ocr": "false"})
+    assert lightweight.status_code == 200
+    assert [item["id"] for item in lightweight.json()] == [1, 2, 3]
+    assert lightweight.json()[0]["account_identifier_display"] == "ending 1234"
+    assert lightweight.json()[1]["account_identifier_display"] is None
+    assert float(lightweight.json()[1]["document_amount"]) == 0
+    mock_paperless.list_documents.assert_awaited_once_with(
+        correspondent_id=42, include_content=False
+    )
+    mock_paperless.get_document_content.assert_not_awaited()
 
 
 def test_source_document_dates_are_lightweight_and_scoped(
