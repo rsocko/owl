@@ -754,6 +754,18 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByRole('link', { name: 'Open this series in Documents' })).toHaveAttribute('href', '/document-views?series=series-a');
   });
 
+  it('supports shift selection in coverage period details', async () => {
+    mocks.periods.mockResolvedValue([
+      { id: 'period-1', period_key: '2026-02', series_name: 'Monthly checking', due_start: '2026-02-01', due_end: '2026-02-28', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1, 2] },
+    ]);
+    render(<MemoryRouter initialEntries={['/coverage/series/series-a']}><Routes>
+      <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select January checking statement, document 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select February checking statement, document 2' }), { shiftKey: true });
+    expect(screen.getByText('2 members selected')).toBeInTheDocument();
+  });
+
   it('counts missing periods across history and jumps to the oldest one', async () => {
     const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     const now = new Date();

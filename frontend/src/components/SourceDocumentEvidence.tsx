@@ -4,6 +4,7 @@ import { endpoints } from '../lib/api';
 import { formatDocumentCurrency } from '../lib/currency';
 import { formatDate, type SourceDocument } from '../lib/documentSources';
 import { useCurrencySettings } from './CurrencySettings';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import DocumentViewerModal from './DocumentViewerModal';
 import './source-document-evidence.css';
 import { TagList } from './tags/TagPill';
@@ -16,26 +17,43 @@ export function SourceDocumentAmount({ document }: { document: SourceDocument })
 }
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onPreview, getStatus, disabled, renderTags,
+  documents, selected, onToggle, onSelect, onPreview, getStatus, disabled, renderTags,
 }: {
   documents: SourceDocument[];
   selected?: number[];
   onToggle?: (id: number) => void;
+  onSelect?: (id: number, checked: boolean, event: { shiftKey: boolean }) => void;
   onPreview: (document: SourceDocument) => void;
   getStatus?: (document: SourceDocument) => string | undefined;
   disabled?: boolean;
   renderTags?: (document: SourceDocument) => ReactNode;
 }) {
+  const selectRange = useDocumentRangeSelection<number>();
+  const select = (id: number, checked: boolean, event: { shiftKey: boolean }) => {
+    if (onSelect) {
+      onSelect(id, checked, event);
+      return;
+    }
+    const current = new Set(selected ?? []);
+    const next = selectRange(id, checked, event, documents.map((document) => document.id), current);
+    for (const value of documents) {
+      if (current.has(value.id) !== next.has(value.id)) onToggle?.(value.id);
+    }
+  };
   return (
     <div className="source-document-list">
       {documents.map((document) => (
         <div className="source-document-row" key={document.id}>
-          {onToggle ? <input type="checkbox" aria-label={`Select ${document.title}`}
+          {onToggle || onSelect ? <input type="checkbox" aria-label={`Select ${document.title}`}
             disabled={disabled}
             checked={selected?.includes(document.id) ?? false}
-            onChange={() => onToggle(document.id)} /> : null}
+            onChange={(event) => select(document.id, event.target.checked, event.nativeEvent as MouseEvent)} /> : null}
           <button type="button" className="source-document-thumb" aria-label={`View ${document.title}`}
-            onClick={() => onPreview(document)}>
+            onClick={(event) => {
+              if (!disabled && (onToggle || onSelect) && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+                select(document.id, !selected?.includes(document.id), event);
+              } else onPreview(document);
+            }}>
             <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
           </button>
           <div className="source-document-copy">

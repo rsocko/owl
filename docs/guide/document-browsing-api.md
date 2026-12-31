@@ -5,7 +5,10 @@ page. Selection is preserved when switching between those layouts, but cleared
 when the page or filters change or Split layout opens. Selected documents can
 be added or removed by clicking their thumbnails while any selection is active;
 when nothing is selected, thumbnails open documents. Document titles always
-open documents. Selected documents can
+open documents. Ctrl-click (Command-click on macOS) a thumbnail to toggle a
+document without opening it. Shift-click a checkbox or thumbnail to select or
+deselect the visible range from the last individually selected document;
+collapsed groups and other pages are excluded. Selected documents can
 be assigned to an existing series for their shared correspondent, analyzed by
 OWL, or edited in Paperless: set or clear correspondent, document type, or
 storage path, add or remove a tag, or set or remove an editable custom field.

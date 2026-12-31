@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import { type SourceDocument } from '../lib/documentSources';
 import { SourceDocumentList } from './SourceDocumentEvidence';
 import { Button } from './ui';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 
 type PreviewDocument = {
   id: number;
@@ -50,6 +51,7 @@ export default function MetadataOnlyBatchExtraction({ correspondentId, documents
 }) {
   const [mode, setMode] = useState<'correspondent' | 'selected'>(initialDocumentIds?.length ? 'selected' : 'correspondent');
   const [picked, setPicked] = useState<number[]>(initialDocumentIds?.slice(0, 50) ?? []);
+  const selectRange = useDocumentRangeSelection<number>();
   const [search, setSearch] = useState('');
   const [preview, setPreview] = useState<PreviewDocument[] | null>(null);
   const [previewScope, setPreviewScope] = useState<Scope | null>(null);
@@ -70,10 +72,13 @@ export default function MetadataOnlyBatchExtraction({ correspondentId, documents
   const selection = <div>
     <label>Find documents<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Title, ID or type" /></label>
     <p>{picked.length} selected. Choose up to 50.</p>
-    <SourceDocumentList documents={matching} selected={picked} onToggle={(id) => {
-      setPicked((current) => current.includes(id)
-        ? current.filter((value) => value !== id)
-        : current.length < 50 ? [...current, id] : current);
+    <SourceDocumentList documents={matching} selected={picked} onSelect={(id, selected, event) => {
+      const next = selectRange(id, selected, event, matching.map((document) => document.id), new Set(picked));
+      if (next.size > 50) {
+        setError('Select no more than 50 documents. Narrow the range and try again.');
+        return;
+      }
+      setPicked([...next]);
       resetPreview();
     }} onPreview={() => undefined} />
   </div>;
