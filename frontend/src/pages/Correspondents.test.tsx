@@ -171,7 +171,7 @@ describe('Correspondents', () => {
     expect(screen.getByRole('link', { name: 'Closed Bank' })).toBeInTheDocument();
   });
 
-  it('filters for unset series decisions independently of review state and existing series', async () => {
+  it('explains and filters unset correspondent decisions independently of existing series and review state', async () => {
     mocks.list.mockResolvedValue([
       { ...sources[0], disposition: null, review_state: 'resolved' },
       { ...sources[1], correspondent_id: 3, current_name: 'New Shop', disposition: null, review_state: 'needs_review' },
@@ -183,7 +183,11 @@ describe('Correspondents', () => {
 
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'unresolved' } });
 
-    expect(screen.getByRole('option', { name: 'Series decision not set' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Correspondent decision not set' })).toBeInTheDocument();
+    expect(screen.getByText(/This filter checks the correspondent-wide decision/)).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'Harbor Bank' })).getByText('Correspondent decision not set')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'New Shop' })).getByText('Correspondent review needed')).toBeInTheDocument();
+    expect(within(screen.getByRole('article', { name: 'New Shop' })).getByText('Correspondent decision not set')).toBeInTheDocument();
     expect(screen.getByLabelText('Show correspondents')).toHaveValue('unresolved');
     expect(screen.getByRole('link', { name: 'Harbor Bank' })).toHaveAttribute('href', '/correspondents-home/1?show=unresolved');
     expect(screen.getByRole('link', { name: 'New Shop' })).toBeInTheDocument();
@@ -387,12 +391,32 @@ describe('Correspondents', () => {
     expect(within(checking).getByText('Source monitoring off')).toBeInTheDocument();
     const savings = screen.getByText('Savings').closest('.correspondents-series') as HTMLElement;
     expect(within(savings).getByText('Monitoring off')).toBeInTheDocument();
-    expect(within(savings).getByText('Schedule without evaluated periods')).toBeInTheDocument();
+    expect(within(savings).queryByText('Schedule without evaluated periods')).not.toBeInTheDocument();
     const tax = screen.getByText('Tax').closest('.correspondents-series') as HTMLElement;
     expect(within(tax).getByText('No active schedule')).toBeInTheDocument();
     expect(within(tax).getByRole('link', { name: 'Configure schedule for Tax' })).toHaveAttribute('href', '/coverage/series/s3/settings');
     fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'monitored' } });
     expect(screen.queryByText('Harbor Bank')).not.toBeInTheDocument();
+  });
+
+  it('shows irregular series as intentionally unmonitored and warns about missing evaluations only for eligible schedules', async () => {
+    mocks.list.mockResolvedValue([{ ...sources[0], review_state: 'resolved' }]);
+    mocks.series.mockResolvedValue([
+      { ...series[0], name: 'EOB', schedule: { ...expectations[0], expectation_mode: 'irregular', monitoring_mode: 'none', cadence: null } },
+      { ...series[0], id: 's2', name: 'Monitored', schedule: expectations[0] },
+      { ...series[0], id: 's3', name: 'Disabled', schedule: { ...expectations[0], monitoring_mode: 'none' } },
+    ]);
+    mocks.coverage.mockResolvedValue([]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+
+    const eob = (await screen.findByText('EOB')).closest('.correspondents-series') as HTMLElement;
+    expect(within(eob).getByText('Irregular · not monitored')).toBeInTheDocument();
+    expect(within(eob).queryByText('Schedule without evaluated periods')).not.toBeInTheDocument();
+    const monitored = screen.getByText('Monitored').closest('.correspondents-series') as HTMLElement;
+    expect(within(monitored).getByText('Schedule without evaluated periods')).toBeInTheDocument();
+    const disabled = screen.getByText('Disabled').closest('.correspondents-series') as HTMLElement;
+    expect(within(disabled).getByText('Monitoring off')).toBeInTheDocument();
+    expect(within(disabled).queryByText('Schedule without evaluated periods')).not.toBeInTheDocument();
   });
 
   it('includes anchor review in the attention filter', async () => {
