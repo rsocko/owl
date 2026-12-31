@@ -82,7 +82,9 @@ async def test_confirmation_rechecks_run_database_work_off_event_loop(monkeypatc
         observed.append((occurrence_id, expected, document, covered_dates))
         return changed and occurrence_id == "one"
 
-    database = SimpleNamespace(confirmation_evidence=evidence, observe_confirmation_evidence=observe)
+    database = SimpleNamespace(
+        confirmation_evidence=evidence, observe_confirmation_evidence=observe
+    )
     client = SimpleNamespace(
         get_document=AsyncMock(return_value={"id": 101}),
         aclose=AsyncMock(),
@@ -93,7 +95,10 @@ async def test_confirmation_rechecks_run_database_work_off_event_loop(monkeypatc
         SimpleNamespace(id="two", confirmed_by_user=True),
     ]
 
-    assert await document_sources._refresh_confirmation_evidence(None, database, occurrences) is changed
+    assert (
+        await document_sources._refresh_confirmation_evidence(None, database, occurrences)
+        is changed
+    )
     assert observed == [
         ("one", confirmation, {"id": 101}, None),
         ("two", confirmation, {"id": 101}, None),

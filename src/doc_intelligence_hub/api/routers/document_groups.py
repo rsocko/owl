@@ -144,6 +144,7 @@ async def list_groups(request: Request, correspondent_id: int | None = Query(def
     client = document_sources.make_paperless_client(request, timeout=60.0)
     try:
         tags = await _catalog(client)
+
         def load_group_data():
             rows = _rows(db)
             settings = (
