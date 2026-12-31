@@ -346,7 +346,10 @@ def test_manual_payment_evidence_link_offers_obligation_completion(client, mock_
         db.close()
 
 
-def test_manual_payment_evidence_without_payable_action_saves_relationship(client, mock_paperless):
+@pytest.mark.parametrize("document_type_name", ["Bill", "Credit Card Statement"])
+def test_manual_payment_evidence_without_payable_action_saves_relationship(
+    client, mock_paperless, document_type_name
+):
     documents = {
         10: {"id": 10, "title": "Samsung Loan - Affirm Stmt", "document_type": 1},
         20: {"id": 20, "title": "Samsung Loan Payment", "document_type": 2},
@@ -356,7 +359,7 @@ def test_manual_payment_evidence_without_payable_action_saves_relationship(clien
     mock_paperless.fetch_all_metadata.return_value = (
         {},
         {},
-        {1: "Bill", 2: "Receipt"},
+        {1: document_type_name, 2: "Receipt"},
     )
     projection = {
         "synced": True,
