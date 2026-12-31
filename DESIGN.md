@@ -2,30 +2,31 @@
 name: OWL
 description: Evidence-led document intelligence and review workspace
 colors:
-  canvas-light: "#f5f6fa"
+  canvas-light: "#f3f5f9"
   surface-light: "#ffffff"
-  surface-hover-light: "#f8f9fc"
-  border-light: "#e0e3ea"
-  text-light: "#1a1d2e"
-  text-muted-light: "#6b7280"
-  action-light: "#3498db"
-  action-hover-light: "#2e86c1"
-  success-light: "#2ecc71"
-  warning-light: "#f39c12"
-  danger-light: "#e74c3c"
-  selected-light: "#eef6ff"
-  canvas-dark: "#0f1117"
-  surface-dark: "#1a1d27"
-  surface-hover-dark: "#222633"
-  border-dark: "#2a2e3b"
-  text-dark: "#e4e7ef"
-  text-muted-dark: "#8b92a8"
-  action-dark: "#4f8ff7"
-  action-hover-dark: "#6ba0f9"
+  surface-hover-light: "#f3f5f9"
+  border-light: "#cbd2de"
+  text-light: "#18263c"
+  text-muted-light: "#526179"
+  action-light: "#1f5fa9"
+  action-hover-light: "#174d89"
+  success-light: "#14804d"
+  warning-light: "#d67600"
+  danger-light: "#cb3b37"
+  selected-light: "#eaf2fe"
+  canvas-dark: "#111827"
+  surface-dark: "#1c2738"
+  surface-hover-dark: "#263347"
+  border-dark: "#46546a"
+  text-dark: "#eef3fb"
+  text-muted-dark: "#b2c0d3"
+  action-dark: "#a4c7ff"
+  action-hover-dark: "#c4dcff"
+  action-fill-dark: "#2866a8"
   success-dark: "#3dd68c"
   warning-dark: "#f5a623"
-  danger-dark: "#ef5350"
-  selected-dark: "#1e2a3d"
+  danger-dark: "#f67471"
+  selected-dark: "#263b58"
 typography:
   body:
     fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
@@ -62,7 +63,7 @@ components:
 
 <!-- impeccable:design-map -->
 Name: OWL
-Colors: canvas-light #f5f6fa, surface-light #ffffff, surface-hover-light #f8f9fc, border-light #e0e3ea, text-light #1a1d2e, text-muted-light #6b7280, action-light #3498db, action-hover-light #2e86c1, success-light #2ecc71 (+15 more in the frontmatter)
+Colors: canvas-light #f3f5f9, surface-light #ffffff, surface-hover-light #f3f5f9, border-light #cbd2de, text-light #18263c, text-muted-light #526179, action-light #1f5fa9, action-hover-light #174d89, success-light #14804d (+16 more in the frontmatter)
 Fonts: -apple-system (body)
 Type sizes: body 14px
 Radius: sm 6px, card 10px
@@ -70,6 +71,9 @@ North Star: "The Watchful Workbench"
 Rules:
 - The Signal Separation Rule. Brand gold is confined to the identity mark or
 - The Contrast Before Color Rule. Normal text, including small buttons and
+- The Category Tone Rule. `--tone-*` tokens in theme.css identify the kind of
+  Triage work, always with an icon and text label. Never use them for status,
+  urgency, or actions.
 Don't:
 - Don't use owl gold as an operational warning, action accent, or status cue.
 - Don't replace the document context with oversized decorative cards or

@@ -170,6 +170,40 @@ def client(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_restore_document_sends_one_id_and_checks_confirmation():
+    async def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == "/api/trash/"
+        assert json.loads(request.content) == {"action": "restore", "documents": [101]}
+        return httpx.Response(200, json={"result": "OK", "doc_ids": [101]})
+
+    client = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(handler)
+    )
+    try:
+        await client.restore_document(101)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_restore_document_rejects_an_unconfirmed_response():
+    def handler(request):
+        return httpx.Response(200, json={"result": "OK", "doc_ids": []})
+
+    client = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(handler)
+    )
+    try:
+        with pytest.raises(ValueError, match="did not confirm"):
+            await client.restore_document(101)
+    finally:
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_health_check(client):
     result = await client.health_check()
     assert result["status"] == "ok"
@@ -239,6 +273,38 @@ async def test_list_documents_filters_by_correspondent_id_without_name_lookup(mo
     assert len(requests_seen) == 1
     assert requests_seen[0].url.path == "/api/documents/"
     assert requests_seen[0].url.params["correspondent__id"] == "42"
+
+
+@pytest.mark.asyncio
+async def test_list_documents_scopes_document_ids_type_and_dates(monkeypatch):
+    requests_seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_seen.append(request)
+        return httpx.Response(200, json={"count": 0, "next": None, "results": []})
+
+    transport = httpx.MockTransport(handler)
+
+    class MockAsyncClient(httpx.AsyncClient):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = transport
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", MockAsyncClient)
+    paperless = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    await paperless.list_documents(
+        query="receipt",
+        document_type_id=7,
+        document_ids=[9, 8],
+        created_after="2026-01-01",
+        created_before="2026-02-01",
+    )
+    params = requests_seen[0].url.params
+    assert params["query"] == "receipt"
+    assert params["document_type__id"] == "7"
+    assert params["id__in"] == "8,9"
+    assert params["created__date__gte"] == "2026-01-01"
+    assert params["created__date__lte"] == "2026-02-01"
 
 
 @pytest.mark.asyncio

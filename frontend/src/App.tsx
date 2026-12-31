@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { createHashRouter, Link, Navigate, Route, RouterProvider, Routes, useLocation, useParams } from 'react-router-dom';
 import { TopNav } from './components/TopNav';
 import RelationshipOperationNotices from './components/RelationshipOperationNotices';
+import OperationNotices from './components/OperationNotices';
+import DocumentDeletionNotice from './components/DocumentDeletionNotice';
 import { TooltipProvider } from './components/ui';
 import OverviewDashboard from './pages/OverviewDashboard';
 import DashboardView from './pages/DashboardView';
@@ -11,6 +13,8 @@ import DocumentSeriesDetail from './pages/DocumentSeriesDetail';
 import SeriesList from './pages/SeriesList';
 import Correspondents from './pages/Correspondents';
 import CorrespondentWorkspace from './pages/CorrespondentWorkspace';
+import DocumentGroups from './pages/DocumentGroups';
+import DocumentGroupDetail from './pages/DocumentGroupDetail';
 import CorrespondentRelationships from './pages/CorrespondentRelationships';
 import TyrionRelationships from './pages/TyrionRelationships';
 import GuidedSeriesSetup from './pages/GuidedSeriesSetup';
@@ -31,6 +35,7 @@ import NotFound from './pages/NotFound';
 import DocumentViews from './pages/DocumentViews';
 import BrowseDocumentDetail from './pages/BrowseDocumentDetail';
 import SearchResults from './pages/SearchResults';
+import PaperlessImports from './pages/PaperlessImports';
 import OcrQualityDashboard from './pages/OcrQualityDashboard';
 import OcrFocusInspectorPage from './pages/OcrFocusInspectorPage';
 import { endpoints } from './lib/api';
@@ -39,6 +44,7 @@ import { legacyOcrQueueTarget } from './lib/ocrNavigation';
 import { legacySourceTarget } from './lib/routeTargets';
 import { WorkspaceNavigationProvider } from './components/document-workspace/WorkspaceNavigationGuard';
 import { CurrencySettingsProvider } from './components/CurrencySettings';
+import TagCatalogProvider from './components/tags/TagCatalogProvider';
 
 /** Redirect legacy /eob/matches/:matchId to the unified workspace. */
 function EobMatchRedirect() {
@@ -59,6 +65,11 @@ function LegacySourceRedirect() {
   const { correspondentId } = useParams();
   const { search } = useLocation();
   return <Navigate to={legacySourceTarget(correspondentId, search)} replace />;
+}
+
+function DocumentGroupRoute() {
+  const { tagId } = useParams();
+  return <DocumentGroupDetail key={tagId} />;
 }
 
 function LegacyInboxRedirect() {
@@ -105,18 +116,25 @@ export function CanonicalActionRedirect() {
 function AppShell() {
   return (
     <CurrencySettingsProvider>
+    <TagCatalogProvider>
     <WorkspaceNavigationProvider>
       <TooltipProvider>
       <div className="app-shell">
         <TopNav />
         <main className="app-main">
-          <RelationshipOperationNotices />
+          <DocumentDeletionNotice />
+          <div className="app-operation-notices">
+            <OperationNotices />
+            <RelationshipOperationNotices />
+          </div>
           <Routes>
             <Route path="/" element={<OverviewDashboard />} />
             <Route path="/dashboard-view" element={<DashboardView />} />
             <Route path="/document-views" element={<DocumentViews />} />
             <Route path="/document-views/:documentId" element={<BrowseDocumentDetail />} />
             <Route path="/search" element={<SearchResults />} />
+            <Route path="/imports" element={<PaperlessImports />} />
+            <Route path="/imports/:importId" element={<PaperlessImports />} />
             <Route path="/corrections" element={<CorrectionHistory />} />
             <Route path="/coverage" element={<DocumentCoverage />} />
             <Route path="/series" element={<SeriesList />} />
@@ -128,6 +146,8 @@ function AppShell() {
             <Route path="/correspondents-home" element={<Correspondents />} />
             <Route path="/correspondents-home/:correspondentId" element={<CorrespondentWorkspace />} />
             <Route path="/correspondents-home/:correspondentId/relationships" element={<CorrespondentRelationships />} />
+            <Route path="/document-groups" element={<DocumentGroups />} />
+            <Route path="/document-groups/:tagId" element={<DocumentGroupRoute />} />
             <Route path="/tyrion-relationships" element={<TyrionRelationships />} />
             <Route path="/attention" element={<Correspondents attention />} />
             <Route path="/sources/:correspondentId/series/new" element={<GuidedSeriesSetup />} />
@@ -174,6 +194,7 @@ function AppShell() {
       </div>
       </TooltipProvider>
     </WorkspaceNavigationProvider>
+    </TagCatalogProvider>
     </CurrencySettingsProvider>
   );
 }

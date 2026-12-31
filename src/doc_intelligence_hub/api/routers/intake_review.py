@@ -9,6 +9,7 @@ import logging
 import re
 import sqlite3
 import time
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Awaitable, Literal, TypeVar
@@ -46,6 +47,9 @@ from doc_intelligence_hub.core.paperless import (
     get_metadata_field_spec,
     resolve_metadata_schema,
 )
+from doc_intelligence_hub.core.paperless.metadata import (
+    ordinary_select_options as _ordinary_select_options,
+)
 from doc_intelligence_hub.core.paperless.writeback import (
     audit_paperless_write,
     build_write_conflicts,
@@ -59,7 +63,9 @@ from doc_intelligence_hub.modules.action_queue.database import (
     VALID_ACTION_TYPES,
     Action,
     ActionLifecycleEvent,
+    IntakeSuggestionDismissal,
     IntakeSuggestionSnapshot,
+    Obligation,
     ObligationPaymentEdge,
     PaymentEvidence,
     ProcessingHistory,
@@ -67,6 +73,9 @@ from doc_intelligence_hub.modules.action_queue.database import (
     init_db,
 )
 from doc_intelligence_hub.modules.action_queue.lifecycle import mark_action_ready
+from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
+    recorded_posted_coverage,
+)
 from doc_intelligence_hub.modules.action_queue.pipeline import (
     ACTION_QUEUE_ANALYSIS_MODULE_NAME,
     ACTION_QUEUE_ANALYSIS_MODULE_VERSION,
@@ -127,6 +136,32 @@ router = APIRouter(prefix="/api/intake", tags=["intake-review"])
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
+
+class SuggestionDismissalChange(BaseModel):
+    add: list[str] = Field(default_factory=list, max_length=1000)
+    remove: list[str] = Field(default_factory=list, max_length=1000)
+    clear: bool = False
+
+    @field_validator("add", "remove")
+    @classmethod
+    def validate_keys(cls, keys: list[str]) -> list[str]:
+        if any(not key or len(key) > 4096 for key in keys):
+            raise ValueError("Suggestion keys must be between 1 and 4096 characters.")
+        return list(dict.fromkeys(keys))
+
+
+def _dismissed_suggestion_keys(document_id: int) -> list[str]:
+    init_db()
+    with get_session() as db:
+        return list(
+            db.scalars(
+                select(IntakeSuggestionDismissal.suggestion_key).where(
+                    IntakeSuggestionDismissal.document_id == document_id
+                )
+            )
+        )
+
+
 _TAXONOMY_METHODS = {
     "tag": ("list_tags", "create_tag"),
     "correspondent": ("list_correspondents", "create_correspondent"),
@@ -136,6 +171,8 @@ _TAXONOMY_METHODS = {
 _TAXONOMY_CACHE_TTL = timedelta(minutes=5)
 _SUGGESTION_CACHE_TTL = timedelta(hours=6)
 _INBOX_TAG_NAME = "Inbox"
+_CORRESPONDENT_TAG_CACHE_SECONDS = 3600
+_CORRESPONDENT_TAG_SAMPLE_SIZE = 200
 _taxonomy_cache: tuple[datetime, dict[str, list[dict[str, Any]]]] | None = None
 _taxonomy_cache_lock = asyncio.Lock()
 _relationship_prefetch_lock = asyncio.Lock()
@@ -599,28 +636,6 @@ def _custom_field_editable(definition: dict[str, Any]) -> bool:
     if definition.get("data_type") == "select":
         return bool(_ordinary_select_options(definition))
     return definition.get("data_type") in _ORDINARY_CUSTOM_FIELD_TYPES
-
-
-def _ordinary_select_options(definition: dict[str, Any]) -> list[dict[str, Any]]:
-    extra = definition.get("extra_data")
-    options = extra.get("select_options") if isinstance(extra, dict) else None
-    if not isinstance(options, list) or not options:
-        return []
-    result = []
-    for option in options:
-        if not isinstance(option, dict):
-            return []
-        option_id, label = option.get("id"), option.get("label")
-        if (
-            isinstance(option_id, bool)
-            or not isinstance(option_id, (int, str))
-            or not str(option_id).strip()
-        ):
-            return []
-        if not isinstance(label, str) or not label.strip():
-            return []
-        result.append({"id": option_id, "label": label})
-    return result if len({str(item["id"]) for item in result}) == len(result) else []
 
 
 def _validate_ordinary_custom_value(definition: dict[str, Any], value: Any) -> Any:
@@ -1110,6 +1125,68 @@ def _relationship_amounts_close(left: Decimal | None, right: Decimal | None) -> 
     return abs(left - right) <= max(Decimal("1"), max(abs(left), abs(right)) * Decimal("0.05"))
 
 
+def _recorded_coverage_by_document(document_ids: set[int]) -> dict[int, dict]:
+    if not document_ids:
+        return {}
+    db = get_session()
+    try:
+        obligations_by_document: dict[int, set[str]] = {}
+        ids = sorted(document_ids)
+        for start in range(0, len(ids), 500):
+            actions = (
+                db.query(Action.document_id, Action.obligation_id)
+                .filter(
+                    Action.document_id.in_(ids[start : start + 500]),
+                    func.upper(Action.action_type) == "PAY",
+                    Action.obligation_id.isnot(None),
+                    Action.superseded_by_action_id.is_(None),
+                    Action.status.notin_(("dismissed", "not_an_action")),
+                )
+                .all()
+            )
+            for document_id, obligation_id in actions:
+                obligations_by_document.setdefault(document_id, set()).add(obligation_id)
+        unique = {
+            document_id: next(iter(obligations))
+            for document_id, obligations in obligations_by_document.items()
+            if len(obligations) == 1
+        }
+        coverage_by_obligation: dict[str, dict] = {}
+        obligation_ids = sorted(set(unique.values()))
+        for start in range(0, len(obligation_ids), 500):
+            batch = obligation_ids[start : start + 500]
+            obligations = db.query(Obligation).filter(Obligation.id.in_(batch)).all()
+            evidence_by_obligation: dict[
+                str, list[tuple[PaymentEvidence, ObligationPaymentEdge]]
+            ] = {}
+            for evidence, edge in (
+                db.query(PaymentEvidence, ObligationPaymentEdge)
+                .join(
+                    ObligationPaymentEdge, ObligationPaymentEdge.evidence_id == PaymentEvidence.id
+                )
+                .filter(
+                    ObligationPaymentEdge.obligation_id.in_(batch),
+                    ObligationPaymentEdge.state == "active",
+                    PaymentEvidence.active.is_(True),
+                )
+                .all()
+            ):
+                evidence_by_obligation.setdefault(edge.obligation_id, []).append((evidence, edge))
+            for obligation in obligations:
+                coverage = recorded_posted_coverage(
+                    obligation, evidence_by_obligation.get(obligation.id, [])
+                )
+                if coverage:
+                    coverage_by_obligation[obligation.id] = coverage
+        return {
+            document_id: coverage_by_obligation[obligation_id]
+            for document_id, obligation_id in unique.items()
+            if obligation_id in coverage_by_obligation
+        }
+    finally:
+        db.close()
+
+
 def _relationship_date(value: Any) -> date | None:
     if not value:
         return None
@@ -1117,6 +1194,34 @@ def _relationship_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)[:10])
     except ValueError:
         return None
+
+
+def _ocr_payment_account_hint(content: str, signals: list[Any]) -> Any | None:
+    """Identify an active account only when its name and masked suffix agree on a line."""
+    lines = [" ".join(line.casefold().split()) for line in content.splitlines()]
+    matches = []
+    for signal in signals:
+        if (
+            not signal.active
+            or signal.kind != "accountStatementCandidate"
+            or not signal.account_name
+            or not signal.account_last_four
+        ):
+            continue
+        name = " ".join(signal.account_name.casefold().split())
+        institution = " ".join((signal.institution_name or "").casefold().split())
+        names = {name}
+        if institution and name.startswith(institution + " "):
+            names.add(name[len(institution) + 1 :])
+        names = {item for item in names if len(item) >= 6}
+        suffix = re.escape(signal.account_last_four)
+        masked = re.compile(
+            rf"(?:[*x.]+|ending\s+(?:in\s+)?|last\s*4\s*[:.]?\s*){suffix}(?!\d)",
+            re.I,
+        )
+        if any(any(name in line for name in names) and masked.search(line) for line in lines):
+            matches.append(signal)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _payment_suggestion_rank(
@@ -1145,14 +1250,17 @@ def _payment_suggestion_rank(
     days = (receipt_date - invoice_date).days
     if days < 0:
         reasons.append("document_before_invoice")
-    if abs(days) <= 30:
+    if 0 <= days <= 30:
         reasons.append("document_date_near_invoice")
         rank += 25
+    elif -30 <= days < 0:
+        reasons.append("document_date_near_invoice")
+        rank += 5
     elif 0 <= days <= 90:
         rank += 18
     elif 0 <= days <= 365:
         rank += 8
-    return rank, days >= -90 or identity_match
+    return rank, True
 
 
 def _sanitize_tag_suggestions(
@@ -1837,6 +1945,30 @@ async def restore_relationship_suggestion(
     return {"dismissed": False}
 
 
+@router.get("/documents/{document_id}/relationship-search-options")
+async def relationship_search_options(request: Request, document_id: int) -> dict[str, Any]:
+    from doc_intelligence_hub.api.routers.document_sources import _database
+
+    client = make_paperless_client(request, timeout=20.0)
+    try:
+        taxonomies = await _load_taxonomies(client)
+        database = _database(request)
+        try:
+            series = database.list_series()
+        finally:
+            database.close()
+        return {
+            "correspondents": taxonomies["correspondents"],
+            "document_types": taxonomies["document_types"],
+            "series": [
+                {"id": item.id, "name": item.name, "correspondent_id": item.source_correspondent_id}
+                for item in series
+            ],
+        }
+    finally:
+        await client.aclose()
+
+
 @router.get("/documents/{document_id}/relationship-candidates")
 async def get_intake_relationship_candidates(
     request: Request,
@@ -1846,8 +1978,12 @@ async def get_intake_relationship_candidates(
     search: bool = False,
     correspondent: str | None = None,
     document_type: str | None = None,
+    correspondent_id: Annotated[int | None, Query(gt=0)] = None,
+    document_type_id: Annotated[int | None, Query(gt=0)] = None,
+    series_id: str | None = None,
     amount: Annotated[Decimal | None, Query(ge=0)] = None,
     created_after: date | None = None,
+    created_before: date | None = None,
     stage: Literal["all", "quick", "references"] = "all",
     purpose: Literal["related", "payment"] = "related",
 ) -> dict[str, Any]:
@@ -1856,6 +1992,9 @@ async def get_intake_relationship_candidates(
     scan_truncated = False
     medical_categories_unavailable = False
     medical_records_unavailable = False
+    ocr_account_unavailable = False
+    ocr_account_hint: dict[str, str] | None = None
+    ocr_account_series_ids: set[str] = set()
     started = time.monotonic()
     try:
         try:
@@ -1864,6 +2003,10 @@ async def get_intake_relationship_candidates(
                 asyncio.gather(client.get_document(document_id), _load_taxonomies(client)),
             )
             current_relationship_metadata = _relationship_metadata(current, taxonomies)
+            if created_after and created_before and created_after > created_before:
+                raise HTTPException(
+                    status_code=400, detail="Start date must not be after end date."
+                )
             medical_categories: dict[int, str | None] = {}
             medical_current_role = medical_role(current_relationship_metadata)
             query = (q or "").strip()
@@ -1898,6 +2041,30 @@ async def get_intake_relationship_candidates(
                 ]
                 reference_matches: dict[int, list[str]] = {}
             elif search:
+                scope: dict[str, Any] = {}
+                if correspondent_id is not None:
+                    scope["correspondent_id"] = correspondent_id
+                if document_type_id is not None:
+                    scope["document_type_id"] = document_type_id
+                if created_after is not None:
+                    scope["created_after"] = created_after.isoformat()
+                if created_before is not None:
+                    scope["created_before"] = created_before.isoformat()
+                scopes = [scope]
+                if series_id:
+                    from doc_intelligence_hub.api.routers.document_sources import _database
+
+                    database = _database(request)
+                    try:
+                        series = database.get_series(series_id)
+                    finally:
+                        database.close()
+                    if series is None:
+                        raise HTTPException(status_code=404, detail="Series not found.")
+                    scopes = [
+                        {**scope, "document_ids": series.document_ids[start : start + 200]}
+                        for start in range(0, len(series.document_ids), 200)
+                    ]
 
                 async def find_document_by_id(value: int) -> list[dict]:
                     try:
@@ -1907,7 +2074,35 @@ async def get_intake_relationship_candidates(
                             return []
                         raise
 
-                searches = [client.list_documents(query=query or None, limit=201)]
+                amount_fields = [
+                    field
+                    for field in taxonomies["custom_fields"]
+                    if str(field.get("name") or "").strip().casefold() == "document amount"
+                    and field.get("data_type") == "monetary"
+                    and isinstance(field.get("id"), int)
+                ]
+                amount_query = None
+                if amount is not None and len(amount_fields) == 1:
+                    field_id = amount_fields[0]["id"]
+                    amount_query = [
+                        "OR",
+                        [
+                            [field_id, "exact", str(amount)],
+                            [field_id, "isnull", True],
+                            [field_id, "exists", False],
+                        ],
+                    ]
+                semaphore = asyncio.Semaphore(8)
+
+                async def scoped_search(**kwargs: Any) -> list[dict]:
+                    async with semaphore:
+                        return await client.list_documents(**kwargs)
+
+                amount_scope = {"custom_field_query": amount_query} if amount_query else {}
+                searches = [
+                    scoped_search(query=query or None, limit=201, **batch_scope, **amount_scope)
+                    for batch_scope in scopes
+                ]
                 conditions = []
                 if query:
                     for field in taxonomies["custom_fields"]:
@@ -1926,11 +2121,20 @@ async def get_intake_relationship_candidates(
                             except ValueError:
                                 continue
                             conditions.append([field_id, "exact", parsed_date.isoformat()])
-                    for start in range(0, len(conditions), 20):
-                        searches.append(
-                            client.list_documents(
-                                custom_field_query=["OR", conditions[start : start + 20]], limit=201
+                    field_batch_size = 17 if amount_query else 20
+                    for start in range(0, len(conditions), field_batch_size):
+                        field_query = ["OR", conditions[start : start + field_batch_size]]
+                        searches.extend(
+                            scoped_search(
+                                custom_field_query=(
+                                    ["AND", [field_query, amount_query]]
+                                    if amount_query
+                                    else field_query
+                                ),
+                                limit=201,
+                                **batch_scope,
                             )
+                            for batch_scope in scopes
                         )
                     if query.isdecimal() and int(query) > 0:
                         searches.append(find_document_by_id(int(query)))
@@ -1971,6 +2175,71 @@ async def get_intake_relationship_candidates(
                 current_content = await _await_relationship_check(
                     request, client.get_document_content(document_id)
                 )
+                reference_document_ids: set[int] = set()
+                if (
+                    isinstance(current_content, str)
+                    and classify_document_role(current_relationship_metadata) == "receipt"
+                ):
+                    from doc_intelligence_hub.api.routers.document_sources import (
+                        _database,
+                        _legacy_database,
+                    )
+
+                    try:
+                        legacy_db, deployment_id = _legacy_database(request)
+                        try:
+                            signals = legacy_db.list_external_candidates(deployment_id)
+                        finally:
+                            legacy_db.close()
+                        account = _ocr_payment_account_hint(current_content, signals)
+                        if account is not None:
+                            ocr_account_hint = {
+                                "name": account.account_name,
+                                "last_four": account.account_last_four,
+                            }
+                            source_db = _database(request)
+                            try:
+                                try:
+                                    relationship = source_db.get_external_relationship(account.id)
+                                except KeyError:
+                                    relationship = None
+                                if relationship and relationship.resolution == "linked":
+                                    ocr_account_series_ids = set(relationship.series_ids)
+                                linked_series = [
+                                    item
+                                    for item in source_db.list_series()
+                                    if item.id in ocr_account_series_ids and item.document_ids
+                                ]
+                            finally:
+                                source_db.close()
+                            for item in linked_series:
+                                page = await _await_relationship_check(
+                                    request,
+                                    client.list_document_page(
+                                        page_size=20,
+                                        ordering="-created,-id",
+                                        scope_params={
+                                            "id__in": ",".join(
+                                                str(member_id)
+                                                for member_id in item.document_ids[-200:]
+                                            )
+                                        },
+                                    ),
+                                )
+                                scan_truncated = (
+                                    scan_truncated
+                                    or bool(page.next_cursor)
+                                    or len(item.document_ids) > 200
+                                )
+                                for related_document in page.results:
+                                    related_id = related_document.get("id")
+                                    if isinstance(related_id, int) and not isinstance(
+                                        related_id, bool
+                                    ):
+                                        reference_document_ids.add(related_id)
+                    except (sqlite3.Error, OSError, HTTPException):
+                        logger.exception("OCR account context unavailable")
+                        ocr_account_unavailable = True
                 references = await _await_relationship_check(
                     request,
                     extract_explicit_references(
@@ -1996,7 +2265,6 @@ async def get_intake_relationship_candidates(
                     len(resolutions),
                 )
                 reference_matches = {}
-                reference_document_ids: set[int] = set()
                 for resolution in resolutions:
                     if resolution.status != "resolved":
                         continue
@@ -2018,7 +2286,7 @@ async def get_intake_relationship_candidates(
                         query=str(current.get("title") or "").strip(),
                         limit=201,
                     )
-                scan_truncated = len(standard_documents) > 200
+                scan_truncated = scan_truncated or len(standard_documents) > 200
                 standard_documents = standard_documents[:200]
                 reference_documents = await _await_relationship_check(
                     request,
@@ -2119,7 +2387,34 @@ async def get_intake_relationship_candidates(
         dismissed_ids = (
             _dismissed_relationship_ids(document_id) if not query and not search else set()
         )
+        recorded_coverage: dict[int, dict] = {}
+        payment_coverage_unavailable = False
+        if not query and not search:
+            try:
+                recorded_coverage = _recorded_coverage_by_document(
+                    {document_id}
+                    | {item["id"] for item in documents if isinstance(item.get("id"), int)}
+                )
+            except (SQLAlchemyError, OSError):
+                logger.exception("Recorded payment coverage unavailable for relationship ranking")
+                payment_coverage_unavailable = True
         base_current_metadata = current_relationship_metadata
+        series_by_document: dict[int, list[Any]] = {}
+        series_ranking_unavailable = False
+        if not query and not search and purpose == "related":
+            from doc_intelligence_hub.api.routers.document_sources import _database
+
+            try:
+                source_db = _database(request)
+                try:
+                    for series in source_db.list_series():
+                        for member_id in series.document_ids:
+                            series_by_document.setdefault(member_id, []).append(series)
+                finally:
+                    source_db.close()
+            except (sqlite3.Error, OSError, HTTPException):
+                logger.exception("Series context unavailable for relationship ranking")
+                series_ranking_unavailable = True
         medical_records: dict[tuple[int, str], dict[str, Any]] = {}
         if (
             medical_current_role
@@ -2146,6 +2441,7 @@ async def get_intake_relationship_candidates(
 
         candidates = []
         eligible_payment_ids: set[int] = set()
+        current_payload = _relationship_document_payload(current, taxonomies)
         for document in documents:
             candidate_id = document.get("id")
             if (
@@ -2158,11 +2454,36 @@ async def get_intake_relationship_candidates(
                 continue
             current_metadata = dict(base_current_metadata)
             candidate_metadata = _relationship_metadata(document, taxonomies)
+            candidate_payload = _relationship_document_payload(
+                document, taxonomies, metadata=candidate_metadata
+            )
+            current_currency = str(current_payload.get("currency") or "").strip().upper()
+            candidate_currency = str(candidate_payload.get("currency") or "").strip().upper()
+            currency_conflict = bool(
+                current_currency and candidate_currency and current_currency != candidate_currency
+            )
             medical_score = None
             candidate_role = medical_role(candidate_metadata)
             current_role = classify_document_role(current_metadata)
             candidate_document_role = classify_document_role(candidate_metadata)
             payment_pair = {current_role, candidate_document_role} == {"invoice", "receipt"}
+            current_statement = bool(
+                re.search(
+                    r"\bstatements?\b",
+                    f"{current_metadata.get('title') or ''} {current_metadata.get('document_type_name') or ''}",
+                    re.I,
+                )
+            )
+            candidate_statement = bool(
+                re.search(
+                    r"\bstatements?\b",
+                    f"{candidate_metadata.get('title') or ''} {candidate_metadata.get('document_type_name') or ''}",
+                    re.I,
+                )
+            )
+            receipt_statement = (current_role == "receipt" and candidate_statement) or (
+                candidate_document_role == "receipt" and current_statement
+            )
             candidate_category = medical_categories.get(document.get("correspondent"))
             if (
                 medical_current_role
@@ -2221,6 +2542,12 @@ async def get_intake_relationship_candidates(
                 if created_after and candidate_date:
                     try:
                         if date.fromisoformat(str(candidate_date)[:10]) < created_after:
+                            continue
+                    except ValueError:
+                        pass
+                if created_before and candidate_date:
+                    try:
+                        if date.fromisoformat(str(candidate_date)[:10]) > created_before:
                             continue
                     except ValueError:
                         pass
@@ -2305,11 +2632,16 @@ async def get_intake_relationship_candidates(
                 else _relationship_amount(current_relationship_metadata.get("amount"))
             )
             candidate_amount = _relationship_amount(candidate_metadata.get("amount"))
-            if reference_amount is not None and candidate_amount == reference_amount:
+            if (
+                not currency_conflict
+                and reference_amount is not None
+                and candidate_amount == reference_amount
+            ):
                 recommendation["reason_codes"].append("amount_match")
             current_amount = _relationship_amount(current_metadata.get("amount"))
             if (
                 payment_pair
+                and not currency_conflict
                 and not query
                 and not search
                 and current_amount != candidate_amount
@@ -2352,6 +2684,94 @@ async def get_intake_relationship_candidates(
                 except ValueError:
                     pass
             possible_receipt = payment_pair
+            type_rank = 0
+            if currency_conflict:
+                recommendation["reason_codes"] = [
+                    reason for reason in recommendation["reason_codes"] if reason != "amount_close"
+                ]
+                recommendation["reason_codes"].append("currency_mismatch")
+                type_rank -= 2
+            if ocr_account_series_ids and any(
+                item.id in ocr_account_series_ids
+                for item in series_by_document.get(candidate_id, [])
+            ):
+                type_rank += 1
+                recommendation["reason_codes"].append("ocr_payment_account_series_match")
+            if receipt_statement:
+                type_rank += 1
+                recommendation["reason_codes"].append("possible_receipt_statement")
+                if purpose == "payment" and candidate_document_role == "receipt":
+                    recommendation["relationship_type"] = "supports"
+                    recommendation["source_document_id"] = candidate_id
+                    recommendation["target_document_id"] = document_id
+                    recommendation["auto_create"] = False
+                    if "possible_payment_receipt" not in recommendation["reason_codes"]:
+                        recommendation["reason_codes"].append("possible_payment_receipt")
+            if current_role == "receipt" and candidate_document_role != "receipt":
+                related_series = series_by_document.get(candidate_id, [])
+            elif candidate_document_role == "receipt" and current_role != "receipt":
+                related_series = series_by_document.get(document_id, [])
+            else:
+                related_series = []
+            if (
+                len(related_series) == 1
+                and related_series[0].expected_payment_mode == "not_applicable"
+            ):
+                type_rank -= 2
+                recommendation["reason_codes"].append("series_payment_not_applicable")
+            if current_role == candidate_document_role == "receipt":
+                type_rank -= 1
+                recommendation["reason_codes"].append("both_documents_are_receipts")
+            current_date = _relationship_date(current_relationship_metadata.get("document_date"))
+            related_date = _relationship_date(candidate_metadata.get("document_date"))
+            if payment_pair or receipt_statement:
+                receipt_is_current = current_role == "receipt"
+                bill_metadata = candidate_metadata if receipt_is_current else current_metadata
+                bill_date = related_date if receipt_is_current else current_date
+                receipt_date = current_date if receipt_is_current else related_date
+                bill_amount = candidate_amount if receipt_is_current else current_amount
+                receipt_amount = current_amount if receipt_is_current else candidate_amount
+                bill_id = candidate_id if receipt_is_current else document_id
+                receipt_currency = current_currency if receipt_is_current else candidate_currency
+                due_date = _relationship_date(bill_metadata.get("document_due_date"))
+                if bill_date and receipt_date:
+                    days_after = (receipt_date - bill_date).days
+                    if 0 <= days_after <= 90:
+                        type_rank += 1
+                        recommendation["reason_codes"].append("receipt_after_document_date")
+                    elif days_after < 0:
+                        recommendation["reason_codes"].append("receipt_before_document_date")
+                if (
+                    due_date
+                    and receipt_date
+                    and (not bill_date or (due_date >= bill_date and receipt_date >= bill_date))
+                    and abs((receipt_date - due_date).days) <= 7
+                ):
+                    type_rank += 1
+                    recommendation["reason_codes"].append("receipt_near_due_date")
+                if (
+                    not currency_conflict
+                    and bill_amount is not None
+                    and receipt_amount is not None
+                    and Decimal(0) < receipt_amount < bill_amount
+                    and not _relationship_amounts_close(receipt_amount, bill_amount)
+                ):
+                    type_rank += 0.5
+                    recommendation["reason_codes"].append("possible_partial_payment")
+                coverage = recorded_coverage.get(bill_id)
+                if (
+                    coverage
+                    and receipt_amount is not None
+                    and bill_amount == Decimal(str(coverage["expected_amount"]))
+                    and receipt_currency
+                    and receipt_currency == str(coverage["currency"]).upper()
+                ):
+                    remaining = Decimal(str(coverage["expected_amount"])) - Decimal(
+                        str(coverage["recorded_amount"])
+                    )
+                    if remaining > 0 and receipt_amount == remaining:
+                        type_rank += 1
+                        recommendation["reason_codes"].append("matches_recorded_payment_remainder")
             if is_paid_check and current_role not in {
                 "receipt",
                 "received_check",
@@ -2375,8 +2795,6 @@ async def get_intake_relationship_candidates(
                 )
             )
             payment_rank = None
-            current_date = _relationship_date(current_relationship_metadata.get("document_date"))
-            related_date = _relationship_date(candidate_metadata.get("document_date"))
             if payment_candidate:
                 if payment_pair:
                     invoice_date = current_date if current_role == "invoice" else related_date
@@ -2386,23 +2804,26 @@ async def get_intake_relationship_candidates(
                 payment_rank, payment_eligible = _payment_suggestion_rank(
                     recommendation["reason_codes"], invoice_date, receipt_date
                 )
+                payment_rank += (
+                    6 * int("receipt_near_due_date" in recommendation["reason_codes"])
+                    + 4 * int("possible_partial_payment" in recommendation["reason_codes"])
+                    + 8
+                    * int("matches_recorded_payment_remainder" in recommendation["reason_codes"])
+                )
             else:
                 payment_eligible = False
             if payment_eligible and (not payment_pair or candidate_document_role == "receipt"):
                 eligible_payment_ids.add(candidate_id)
             candidates.append(
                 {
-                    "document": {
-                        **_relationship_document_payload(
-                            document, taxonomies, metadata=candidate_metadata
-                        ),
-                    },
+                    "document": candidate_payload,
                     "suggested": not bool(query),
                     "recommendation": recommendation,
                     "payment_evidence_rank": payment_rank,
                     "medical_match": medical_score,
                     "related_evidence_rank": (
-                        int("amount_match" in recommendation["reason_codes"])
+                        type_rank
+                        + int("amount_match" in recommendation["reason_codes"])
                         + int(possible_receipt)
                         + int("amount_close" in recommendation["reason_codes"])
                         + int("correspondent_match" in recommendation["reason_codes"])
@@ -2428,6 +2849,73 @@ async def get_intake_relationship_candidates(
                     ),
                 }
             )
+
+        if not query and not search:
+            bill_role = classify_document_role(base_current_metadata)
+            bill_is_statement = bool(
+                re.search(
+                    r"\bstatements?\b",
+                    f"{base_current_metadata.get('title') or ''} "
+                    f"{base_current_metadata.get('document_type_name') or ''}",
+                    re.I,
+                )
+            )
+            bill_amount = _relationship_amount(base_current_metadata.get("amount"))
+            bill_date = _relationship_date(base_current_metadata.get("document_date"))
+            bill_currency = str(current_payload.get("currency") or "").strip().upper()
+            correspondent_id = current.get("correspondent")
+            source_documents = {item.get("id"): item for item in documents}
+            target_amount = bill_amount
+            coverage = recorded_coverage.get(document_id)
+            if (
+                coverage
+                and bill_amount == Decimal(str(coverage["expected_amount"]))
+                and bill_currency == str(coverage["currency"]).upper()
+            ):
+                target_amount = bill_amount - Decimal(str(coverage["recorded_amount"]))
+            if (
+                (bill_role == "invoice" or bill_is_statement)
+                and bill_role != "receipt"
+                and bill_amount
+                and target_amount
+                and target_amount > 0
+                and bill_date
+                and bill_currency
+                and correspondent_id is not None
+            ):
+                receipt_candidates = []
+                for item in candidates:
+                    doc = source_documents[item["document"]["id"]]
+                    metadata = _relationship_metadata(doc, taxonomies)
+                    receipt_date = _relationship_date(metadata.get("document_date"))
+                    receipt_amount = _relationship_amount(metadata.get("amount"))
+                    if (
+                        classify_document_role(metadata) == "receipt"
+                        and doc.get("correspondent") == correspondent_id
+                        and str(item["document"].get("currency") or "").strip().upper()
+                        == bill_currency
+                        and receipt_date
+                        and 0 <= (receipt_date - bill_date).days <= 90
+                        and receipt_amount is not None
+                        and 0 < receipt_amount < target_amount
+                    ):
+                        receipt_candidates.append((item, receipt_amount))
+                amounts: dict[Decimal, list[dict]] = {}
+                for item, receipt_amount in receipt_candidates:
+                    for other in amounts.get(target_amount - receipt_amount, []):
+                        for match, partner in ((item, other), (other, item)):
+                            partner_ids = match.setdefault("partial_payment_partner_ids", [])
+                            if len(partner_ids) < 3:
+                                partner_ids.append(partner["document"]["id"])
+                            reasons = match["recommendation"]["reason_codes"]
+                            if "possible_combined_partial_payments" not in reasons:
+                                reasons.append("possible_combined_partial_payments")
+                                match["related_evidence_rank"] += 1
+                                if match["payment_evidence_rank"] is not None:
+                                    match["payment_evidence_rank"] += 8
+                    bucket = amounts.setdefault(receipt_amount, [])
+                    if len(bucket) < 3:
+                        bucket.append(item)
 
         def candidate_order(candidate: dict[str, Any], *, payment: bool) -> tuple:
             return (
@@ -2462,7 +2950,7 @@ async def get_intake_relationship_candidates(
         )
         response = {
             "candidates": candidates[:bounded_limit],
-            "current_document": _relationship_document_payload(current, taxonomies),
+            "current_document": current_payload,
             "query": query,
             "search_defaults": {
                 "correspondent": current_relationship_metadata.get("correspondent"),
@@ -2472,6 +2960,10 @@ async def get_intake_relationship_candidates(
             "scan_truncated": scan_truncated,
             "medical_categories_unavailable": medical_categories_unavailable,
             "medical_records_unavailable": medical_records_unavailable,
+            "series_ranking_unavailable": series_ranking_unavailable,
+            "payment_coverage_unavailable": payment_coverage_unavailable,
+            "ocr_account_unavailable": ocr_account_unavailable,
+            "ocr_account_hint": ocr_account_hint,
             "results_truncated": len(candidates) > bounded_limit,
         }
         if not query and not search and stage in {"quick", "references"}:
@@ -2932,6 +3424,7 @@ async def get_intake_document_suggestions(
             _raise_paperless_error(exc, "loading document suggestions")
         return {
             "suggestions": suggestions,
+            "dismissed_suggestions": _dismissed_suggestion_keys(document_id),
             "suggestion_sources": sources,
             "cached": cached,
             "has_snapshot": cached or refresh,
@@ -2940,6 +3433,114 @@ async def get_intake_document_suggestions(
         }
     finally:
         await client.aclose()
+
+
+@router.post("/documents/{document_id}/suggestion-dismissals")
+async def change_suggestion_dismissals(
+    request: Request, document_id: int, body: SuggestionDismissalChange
+) -> dict[str, list[str]]:
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            await client.get_document(document_id)
+        except Exception as exc:
+            _raise_paperless_error(exc, "loading document for suggestion dismissal")
+        init_db()
+        with get_session() as db:
+            added: list[str] = []
+            if body.clear:
+                db.execute(
+                    delete(IntakeSuggestionDismissal).where(
+                        IntakeSuggestionDismissal.document_id == document_id
+                    )
+                )
+            if body.remove:
+                db.execute(
+                    delete(IntakeSuggestionDismissal).where(
+                        IntakeSuggestionDismissal.document_id == document_id,
+                        IntakeSuggestionDismissal.suggestion_key.in_(body.remove),
+                    )
+                )
+            for key in body.add:
+                result = db.execute(
+                    sqlite_insert(IntakeSuggestionDismissal)
+                    .values(
+                        document_id=document_id,
+                        suggestion_key=key,
+                    )
+                    .on_conflict_do_nothing()
+                )
+                if result.rowcount:
+                    added.append(key)
+            keys = list(
+                db.scalars(
+                    select(IntakeSuggestionDismissal.suggestion_key).where(
+                        IntakeSuggestionDismissal.document_id == document_id
+                    )
+                )
+            )
+            db.commit()
+        return {"dismissed_suggestions": keys, "added_suggestions": added}
+    finally:
+        await client.aclose()
+
+
+@router.get("/correspondents/{correspondent_id}/common-tags")
+async def correspondent_common_tags(
+    request: Request,
+    correspondent_id: int,
+    document_id: Annotated[int, Query(gt=0)],
+    document_type_id: Annotated[int | None, Query(gt=0)] = None,
+) -> dict[str, Any]:
+    if correspondent_id <= 0:
+        raise HTTPException(status_code=422, detail="Correspondent ID must be positive")
+    state = request.app.state
+    if not hasattr(state, "correspondent_tag_cache"):
+        state.correspondent_tag_cache = {}
+        state.correspondent_tag_cache_lock = asyncio.Lock()
+    async with state.correspondent_tag_cache_lock:
+        cache = state.correspondent_tag_cache
+        now = time.monotonic()
+        entry = cache.get(correspondent_id)
+        if entry is None or now - entry[0] >= _CORRESPONDENT_TAG_CACHE_SECONDS:
+            client = make_paperless_client(request, timeout=30.0)
+            try:
+                try:
+                    documents = await client.list_documents(
+                        correspondent_id=correspondent_id,
+                        ordering="-added",
+                        limit=_CORRESPONDENT_TAG_SAMPLE_SIZE,
+                    )
+                except Exception as exc:
+                    _raise_paperless_error(exc, "loading correspondent tag history")
+            finally:
+                await client.aclose()
+            entry = (
+                time.monotonic(),
+                [
+                    (doc.get("id"), doc.get("document_type"), doc.get("tags") or [])
+                    for doc in documents
+                ],
+            )
+            if len(cache) >= 128 and correspondent_id not in cache:
+                del cache[min(cache, key=lambda key: cache[key][0])]
+            cache[correspondent_id] = entry
+
+    general: Counter[int] = Counter()
+    same_type: Counter[int] = Counter()
+    for doc_id, doc_type, tags in entry[1]:
+        if doc_id == document_id:
+            continue
+        tag_ids = {tag for tag in tags if isinstance(tag, int) and not isinstance(tag, bool)}
+        general.update(tag_ids)
+        if document_type_id is not None and doc_type == document_type_id:
+            same_type.update(tag_ids)
+    ranked = sorted(general, key=lambda tag: (-same_type[tag], -general[tag], tag))
+    return {
+        "tags": [
+            {"id": tag, "same_type_count": same_type[tag], "count": general[tag]} for tag in ranked
+        ]
+    }
 
 
 @router.get("/documents/{document_id}/actions")

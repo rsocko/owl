@@ -12,12 +12,14 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     intake: {
       documentCore: vi.fn(), documentSuggestions: vi.fn(), documentActions: vi.fn(),
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
       documentRelationships: vi.fn().mockResolvedValue({ relationships: [] }), saveDocument: vi.fn(),
     },
     actionQueue: { updateAction: vi.fn() },
     documents: { previewUrl: (id: number) => `/preview/${id}`, thumbnailUrl: (id: number) => `/thumb/${id}` },
     documentViews: {
       browseDocuments: vi.fn(), browseCatalog: vi.fn(), browseIndicators: vi.fn(), groups: vi.fn(),
+      fieldSettings: vi.fn().mockResolvedValue({ detail_default: [], detail_default_configured: false, detail_document_types: [] }),
     },
     ocrQuality: { indicators: vi.fn().mockResolvedValue({ assessments: [] }) },
   },
@@ -47,7 +49,7 @@ describe('document save and next navigation', () => {
       return { warnings: [] };
     });
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
-      suggestions: [], suggestion_sources: {}, cached: false, has_snapshot: false, stale: false,
+      suggestions: [], suggestion_sources: {}, dismissed_suggestions: [], cached: false, has_snapshot: false, stale: false,
     });
     vi.mocked(endpoints.intake.documentActions).mockResolvedValue({ actions: [] });
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
@@ -89,7 +91,7 @@ describe('document save and next navigation', () => {
     const router = createMemoryRouter([{
       path: '/', element: <WorkspaceNavigationProvider><Outlet /></WorkspaceNavigationProvider>,
       children: [{ path: 'document-views/:documentId', element: <BrowseDocumentDetail /> }],
-    }], { initialEntries: ['/document-views/42'] });
+    }], { initialEntries: ['/document-views/42?browse_context=1'] });
     render(<RouterProvider router={router} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Title: Document 42' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Saved title' } });

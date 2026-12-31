@@ -19,8 +19,17 @@
     .heading { max-width:720px; margin:55px 0 34px; }
     .heading h1 { font-size:clamp(34px,5vw,56px); letter-spacing:-.035em; line-height:1.04; margin:0 0 16px; }
     .heading p { color:#526779; max-width:650px; font-size:17px; margin:0; }
+    .preview-controls { display:flex; align-items:center; gap:8px; margin:0 0 16px; }
+    .preview-controls span { font-size:12px; font-weight:700; color:#50687a; margin-right:4px; }
+    .preview-controls button { min-height:40px; padding:7px 14px; border:1px solid #bacbd8; border-radius:8px; background:#fff; color:#245d83; font-weight:700; }
+    .preview-controls button[aria-pressed="true"] { background:#176ba6; color:#fff; border-color:#176ba6; }
     .layout { display:grid; grid-template-columns:minmax(320px,420px) minmax(0,1fr); gap:clamp(36px,7vw,100px); align-items:start; }
-    .phone { background:#f6f9fc; border:8px solid #233b50; border-radius:36px; box-shadow:0 22px 55px #0000001c; overflow:hidden; min-height:780px; display:flex; flex-direction:column; }
+    .layout.desktop-layout { grid-template-columns:minmax(0,1fr); gap:30px; }
+    .phone { background:#f6f9fc; border:8px solid #233b50; border-radius:36px; box-shadow:0 22px 55px #0000001c; overflow:clip; min-height:780px; display:flex; flex-direction:column; }
+    .desktop-layout .phone { border-width:1px; border-radius:12px; min-height:0; }
+    .desktop-layout .phone-header, .desktop-layout .phone-body { padding-left:max(24px,calc((100% - 900px) / 2)); padding-right:max(24px,calc((100% - 900px) / 2)); }
+    .desktop-layout .guide { max-width:900px; }
+    .desktop-layout .filters { flex-wrap:wrap; overflow:visible; }
     .phone-header { background:var(--navy); color:white; padding:20px 20px 18px; }
     .phone-top { display:flex; align-items:center; justify-content:space-between; font-size:13px; font-weight:700; }
     .brand { display:flex; align-items:center; gap:8px; letter-spacing:.04em; }
@@ -31,24 +40,34 @@
     .phone-title span { font-size:12px; color:#c6d8e6; }
     .session { background:#2c4b65; margin-top:18px; border-radius:12px; padding:12px 13px; }
     .session-row { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; color:#deebf4; }
-    .session-row strong { color:white; }
-    .track { height:5px; background:#587186; border-radius:10px; margin-top:9px; overflow:hidden; }
-    .track span { display:block; height:100%; background:#8fd7bd; transform:scaleX(0); transform-origin:left; transition:transform .25s ease; }
+    .session-row strong { color:white; display:inline-block; font-variant-numeric:tabular-nums; }
     .phone-body { padding:18px 16px 16px; flex:1; display:flex; flex-direction:column; }
     .queue-scope { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin-bottom:12px; }
     .queue-scope button { min-height:44px; border:1px solid #cbdbe6; border-radius:9px; color:#245d83; background:#fff; font-weight:750; font-size:12px; }
     .queue-scope button[aria-pressed="true"] { color:#fff; background:#176ba6; border-color:#176ba6; }
     .filters { display:flex; gap:7px; overflow-x:auto; padding:1px 1px 12px; scrollbar-width:thin; }
-    .filter { border:1px solid #d4dfe8; background:#fff; border-radius:30px; white-space:nowrap; padding:8px 11px; min-height:40px; font-size:12px; font-weight:700; color:#4d6274; }
-    .filter[aria-pressed="true"] { background:#dceef9; border-color:#9fcbe8; color:#145f94; }
+    .filter { --category-ink:#45596b; --category-bg:#edf1f4; --category-border:#b8c5ce; border:1px solid var(--category-border); background:var(--category-bg); border-radius:30px; white-space:nowrap; padding:8px 11px; min-height:40px; font-size:12px; font-weight:700; color:var(--category-ink); }
+    .filter[aria-pressed="true"] { background:var(--category-ink); border-color:var(--category-ink); color:#fff; }
+    .filter:hover:not([aria-pressed="true"]) { box-shadow:inset 0 0 0 1px var(--category-ink); }
+    .filter svg, .card-label svg { width:16px; height:16px; flex:none; }
+    .filter { display:inline-flex; align-items:center; gap:6px; }
+    [data-tone="blue"] { --category-ink:#175e8e; --category-bg:#e3f1fa; --category-border:#a4cce5; }
+    [data-tone="teal"] { --category-ink:#12635f; --category-bg:#dff3ef; --category-border:#97cbc2; }
+    [data-tone="violet"] { --category-ink:#5f3f86; --category-bg:#efe8f8; --category-border:#c9b3df; }
+    [data-tone="slate"] { --category-ink:#45596b; --category-bg:#edf1f4; --category-border:#b8c5ce; }
+    [data-tone="rose"] { --category-ink:#8a3c55; --category-bg:#fae8ed; --category-border:#dfafbe; }
+    .subgroup-label { color:#526779; font-size:12px; font-weight:700; margin:0 1px 5px; }
+    .subgroups { margin-bottom:2px; }
+    [hidden] { display:none !important; }
     .queue-meta { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--muted); font-size:12px; margin:2px 2px 10px; }
     .queue-meta strong { color:#334b5f; }
     .queue-meta button { border:0; background:none; padding:6px; color:#176ba6; font-size:12px; font-weight:700; }
     .stack { position:relative; margin-bottom:16px; }
     .stack:after { content:""; position:absolute; z-index:0; top:10px; bottom:-7px; left:9px; right:9px; border:1px solid #d6e0e9; border-radius:16px; background:#e8eff5; }
-    .card { position:relative; z-index:1; background:white; border:1px solid #d7e1e9; border-radius:16px; overflow:hidden; }
+    .card { position:relative; z-index:1; background:white; border:1px solid #d7e1e9; border-radius:16px; }
     .card-head { padding:17px 17px 14px; border-bottom:1px solid #edf1f4; }
-    .card-label { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; font-weight:800; letter-spacing:.035em; text-transform:uppercase; color:#246d9b; }
+    .card-label { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:11px; font-weight:800; letter-spacing:.035em; text-transform:uppercase; color:var(--category-ink,#246d9b); }
+    .card-label > span:first-child { display:inline-flex; align-items:center; gap:6px; padding:5px 8px; border-radius:7px; background:var(--category-bg,#edf4f9); }
     .card-label .cue { color:#6b7b89; letter-spacing:0; text-transform:none; font-weight:600; }
     .card h3 { margin:10px 0 3px; font-size:22px; line-height:1.17; letter-spacing:-.02em; }
     .sub { margin:0; color:var(--muted); font-size:13px; }
@@ -82,15 +101,18 @@
     details { margin-top:13px; font-size:12px; color:#4d667a; }
     summary { cursor:pointer; color:#176ba6; font-weight:700; min-height:32px; }
     details p { margin:4px 0 8px; }
-    .actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:0 17px 17px; }
+    .actions { position:relative; z-index:2; display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:10px 17px max(12px,env(safe-area-inset-bottom)); background:#fff; border-top:1px solid #dce4ec; border-radius:0 0 16px 16px; }
+    .actions.is-pinned { position:sticky; bottom:0; }
+    .desktop-layout .actions { grid-template-columns:1fr 1fr auto; }
     .actions button,.empty button { min-height:46px; border-radius:9px; padding:8px; font-size:13px; font-weight:750; }
     .actions .wide { grid-column:1 / -1; }
+    .desktop-layout .actions .wide { grid-column:auto; }
     .primary { color:white; border:1px solid #176ba6; background:#176ba6; }
     .secondary { color:#245d83; border:1px solid #cbdbe6; background:white; }
     .ghost { color:#5c7181; border:0; background:transparent; }
     .notice { min-height:38px; margin-top:auto; padding:9px 10px; background:#e9f5ef; color:#215d42; border-radius:8px; font-size:12px; }
     .notice:empty { visibility:hidden; }
-    .phone-foot { padding:11px 18px 16px; text-align:center; font-size:11px; color:#738394; }
+    .phone-foot { padding:11px 18px 16px; text-align:center; font-size:11px; color:#526779; }
     .empty { padding:30px 18px; text-align:center; }
     .empty h3 { margin:0 0 8px; }
     .empty p { color:var(--muted); font-size:13px; }
@@ -128,6 +150,7 @@
       .layout { display:flex; flex-direction:column; gap:34px; }
       .phone { width:min(100%,420px); align-self:center; min-height:0; }
       .guide { width:100%; }
+      .desktop-layout .phone { width:100%; }
     }
     @media (prefers-reduced-motion:reduce) { * { scroll-behavior:auto !important; transition:none !important; } }
   </style>
@@ -142,17 +165,19 @@
       <h1>A little clarity, one card at a time.</h1>
       <p>Mobile triage brings OWL’s evidence and decisions into a quick, satisfying review rhythm—without turning uncertainty into certainty.</p>
     </div>
-    <div class="layout">
-      <section class="phone" aria-label="Interactive mobile triage mockup">
+    <div class="preview-controls" role="group" aria-label="Preview layout">
+      <span>Preview</span><button type="button" data-layout="phone" aria-pressed="true">Mobile</button><button type="button" data-layout="desktop" aria-pressed="false">Desktop</button>
+    </div>
+    <div class="layout" id="layout">
+      <section class="phone" aria-label="Interactive triage mockup">
         <div class="phone-header">
           <div class="phone-top">
             <div class="brand"><span class="owl"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5 7.5 5 12 8l4.5-3L20 9.5V15a8 8 0 0 1-16 0Z"/><circle cx="9" cy="13" r="1.5"/><circle cx="15" cy="13" r="1.5"/><path d="m10.5 16 1.5 1.2 1.5-1.2"/></svg></span> OWL</div>
-            <span>Mobile review</span>
+            <span id="preview-label">Mobile review</span>
           </div>
           <div class="phone-title"><h2>Triage</h2><span>One decision at a time</span></div>
           <div class="session">
-            <div class="session-row"><span><strong id="reviewed">0</strong> reviewed in this queue</span><span id="session-total">0 of 3 decisions</span></div>
-            <div class="track" role="progressbar" aria-label="Example queue progress" aria-valuemin="0" aria-valuemax="3" aria-valuenow="0"><span id="progress"></span></div>
+            <div class="session-row"><span id="session-progress"><strong id="reviewed">0</strong> <span id="session-total">decisions this session · 3 remaining</span></span></div>
           </div>
         </div>
         <div class="phone-body">
@@ -162,12 +187,14 @@
           </div>
           <p class="hint" id="scope-hint">Related suggestions and payment evidence already found by OWL.</p>
           <div class="filters" role="group" aria-label="Choose review type">
-            <button class="filter" data-filter="all" aria-pressed="true">All</button>
-            <button class="filter" data-filter="inbox" aria-pressed="false">Inbox</button>
-            <button class="filter" data-filter="related" aria-pressed="false">Related</button>
-            <button class="filter" data-filter="payment" aria-pressed="false">Payment</button>
-            <button class="filter" data-filter="action" aria-pressed="false">Actions</button>
+            <button class="filter" data-filter="all" data-tone="slate" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-list"/></svg>All</button>
+            <button class="filter" data-filter="inbox" data-tone="blue" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-inbox"/></svg>Inbox</button>
+            <button class="filter" data-filter="related" data-tone="teal" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-link"/></svg>Related</button>
+            <button class="filter" data-filter="payment" data-tone="violet" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-payment"/></svg>Payment</button>
+            <button class="filter" data-filter="action" data-tone="blue" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-action"/></svg>Actions</button>
+            <button class="filter" data-filter="review" data-tone="violet" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-review"/></svg>Needs Review</button>
           </div>
+          <div id="review-subgroups" hidden><p class="subgroup-label">Review type</p><div class="filters subgroups" role="group" aria-label="Needs Review type"></div></div>
           <div class="queue-meta"><strong id="queue-label"></strong><button id="undo" type="button" disabled>Undo last</button></div>
           <div id="card-region" aria-live="polite"></div>
           <div class="notice" id="notice" role="status"></div>
@@ -175,24 +202,41 @@
         <div class="phone-foot">Concept only · decisions are not saved</div>
       </section>
       <aside class="guide">
-        <h2>Four decisions, one rhythm</h2>
+        <h2>Different decisions, one rhythm</h2>
         <p>Start with evidence already found; there is no manual checking step. Choose View all items to review Inbox and actions manually, or jump straight to a type.</p>
         <div class="moments">
           <div class="moment"><div><h3>Ready to file?</h3><p>Review suggested metadata, expand and correct custom fields, and compare the proposed action to the source.</p></div><button data-jump="inbox">Try inbox</button></div>
           <div class="moment"><div><h3>Are these connected?</h3><p>Compare the documents and evidence. OWL can suggest a relationship type, but you choose whether to link.</p></div><button data-jump="related">Try related</button></div>
           <div class="moment"><div><h3>Could this already be paid?</h3><p>See the source and matching signals. Confirming a posted transaction records payment evidence; completing the action is a separate choice.</p></div><button data-jump="payment">Try payment</button></div>
           <div class="moment"><div><h3>Is the work done?</h3><p>Correct action details or review payment evidence where relevant. Mark done only when the real-world work is complete.</p></div><button data-jump="action">Try action</button></div>
+          <div class="moment"><div><h3>What needs judgment?</h3><p>Choose a Needs Review type; each selection has its own progress and labeled icon.</p></div><button data-jump="review">Try Needs Review</button></div>
         </div>
         <div class="principles">
-          <div><h3>Momentum, not pressure</h3><p>A small stack, session progress, clear feedback, skip and undo borrow SORT’s satisfying cadence—without streaks or scores that reward rushed decisions.</p></div>
+          <div><h3>Momentum, not pressure</h3><p>Progress follows the selected scope and review type. Skips stay separate, and a quiet number transition acknowledges a decision without rewarding speed.</p></div>
           <div><h3>Evidence before confidence</h3><p>Show why OWL surfaced a candidate. Dismissal is not a permanent block; linking isn’t payment; opening a document doesn’t complete work.</p></div>
-          <div><h3>Built for a thumb</h3><p>Paired decisions sit side by side with room for clear labels; skip stays distinct. Each document opens in a viewer without losing the review.</p></div>
+          <div><h3>Actions within reach</h3><p>Decision actions pin at the bottom whenever they won’t cover the card heading, on mobile and desktop. They return to the card when space is limited.</p></div>
           <div><h3>Honest boundaries</h3><p>A real version must handle stale or unavailable evidence, partial or pending payments, conflicts, failed writes, and safe undo before advancing.</p></div>
         </div>
         <div class="scope"><strong>Design boundary:</strong> The examples are synthetic; this prototype does not discover or load real suggestions. The connected view needs background discovery and freshness/error reporting, and should reuse OWL’s document viewer. View all is an explicit manual-review path.</div>
       </aside>
     </div>
   </main>
+  <svg aria-hidden="true" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+    <symbol id="icon-inbox" viewBox="0 0 24 24"><path d="M4 4h16l2 10v6H2v-6L4 4ZM2 14h6l2 3h4l2-3h6"/></symbol>
+    <symbol id="icon-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.1 0l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7M14 11a5 5 0 0 0-7.1 0l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/></symbol>
+    <symbol id="icon-payment" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20M6 15h3"/></symbol>
+    <symbol id="icon-action" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="icon-review" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4M11 8v3l2 2"/></symbol>
+    <symbol id="icon-file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 12h6M9 16h6"/></symbol>
+    <symbol id="icon-text" viewBox="0 0 24 24"><path d="M4 7V4h16v3M12 4v16M8 20h8"/></symbol>
+    <symbol id="icon-group" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="icon-medical" viewBox="0 0 24 24"><path d="M10 3h4v5h5v4h-5v5h-4v-5H5V8h5z"/><path d="M5 21h14"/></symbol>
+    <symbol id="icon-scan-text" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8h8M7 12h10M7 16h6"/></symbol>
+    <symbol id="icon-orphan" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9.5 12a2.5 2.5 0 1 1 4.1 1.9c-1 .8-1.6 1-1.6 2.1M12 19h.01"/></symbol>
+    <symbol id="icon-series" viewBox="0 0 24 24"><path d="m2 9 3-3 3 3M5 6v9a3 3 0 0 0 3 3h1M22 15l-3 3-3-3M19 18V9a3 3 0 0 0-3-3h-1"/></symbol>
+  </svg>
   <dialog class="viewer" id="viewer" aria-labelledby="viewer-title">
     <div class="viewer-head"><div><h2 id="viewer-title"></h2><p>Example document · synthetic content</p></div><button type="button" id="close-viewer">Close</button></div>
     <div class="viewer-content"><article class="paper" id="viewer-page"></article></div>
@@ -299,7 +343,28 @@
         <p class="hint">Review the evidence, then mark done only if the real-world work is complete.</p>`,
         actions:`<button class="secondary" data-action="skip">Skip for now</button><button class="primary" data-action="done">Mark action done</button>` }
     ];
+    const reviewTypes = [
+      { id:'all', label:'All pending', icon:'list', tone:'slate' },
+      { id:'action_classification', label:'Actions', icon:'action', tone:'blue', prompt:'Does this document need an action?', detail:'OWL suggests an action for this document. Inspect the source before deciding.' },
+      { id:'eob_match_review', label:'EOB', icon:'medical', tone:'rose', prompt:'Does this explanation of benefits match the bill?', detail:'Compare the patient, service date, and amount in both documents.' },
+      { id:'ocr_quality_review', label:'OCR', icon:'scan-text', tone:'blue', prompt:'Is this text readable enough to trust?', detail:'Compare the extracted text with the original document.' },
+      { id:'naming_review', label:'Titles', icon:'text', tone:'violet', prompt:'Does this title describe the document?', detail:'Compare the proposed title with the original document.' },
+      { id:'grouping_anomaly', label:'Groups', icon:'group', tone:'teal', prompt:'Do these documents belong in this group?', detail:'Inspect the documents and the suggested grouping.' },
+      { id:'orphan_document', label:'Orphans', icon:'orphan', tone:'slate', prompt:'Does this document belong in a series?', detail:'Review the source and OWL’s suggested series.' },
+      { id:'duplicate_document', label:'Duplicates', icon:'copy', tone:'violet', prompt:'Are these documents duplicates?', detail:'Compare the originals before confirming a duplicate.' },
+      { id:'source_coverage', label:'Series & coverage', icon:'series', tone:'teal', prompt:'Is this coverage suggestion correct?', detail:'Check the series and its expected documents before deciding.' },
+    ];
+    reviewTypes.slice(1).forEach(type => items.push({
+      id:`review-${type.id}`, type:'review', reviewType:type.id, name:'Needs Review',
+      correspondent:'Example document', subtitle:`${type.label} · needs your judgment`,
+      markup:`<p class="prompt">${type.prompt}</p><button type="button" class="document" data-document="utility"><span class="doc-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-file"/></svg></span><span><strong>View example document</strong><span>Synthetic content</span></span></button><div class="evidence"><strong>Review the evidence</strong>${type.detail}</div><p class="hint">Layout example only; the actual evidence and decision controls vary by review type.</p>`,
+      actions:`<button class="secondary" data-action="skip">Skip for now</button><button class="primary" data-action="review-example">Finish example</button>`
+    }));
+    document.querySelector('.subgroups').innerHTML = reviewTypes.map(type =>
+      `<button type="button" class="filter" data-review-type="${type.id}" data-tone="${type.tone}" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-${type.icon}"/></svg>${type.label}</button>`
+    ).join('');
     let filter = 'all';
+    let reviewType = 'all';
     let scope = 'ready';
     let completed = new Set();
     let skipped = new Set();
@@ -309,41 +374,65 @@
     const region = document.getElementById('card-region');
     const notice = document.getElementById('notice');
     const readyOrder = ['related', 'payment', 'related-unknown'];
+    function updatePinnedActions() {
+      const body = region.querySelector('.card-body');
+      const actions = region.querySelector('.actions');
+      if (body && actions) actions.classList.toggle('is-pinned', window.innerHeight >= 500 && body.getBoundingClientRect().top <= window.innerHeight - actions.offsetHeight);
+    }
+    window.addEventListener('scroll', updatePinnedActions, { passive:true });
+    window.addEventListener('resize', updatePinnedActions);
     function inScope(item) { return scope === 'all' || readyOrder.includes(item.id); }
+    function inSelection(item) {
+      return inScope(item) && (filter === 'all' || (item.type || item.id) === filter)
+        && (filter !== 'review' || reviewType === 'all' || item.reviewType === reviewType);
+    }
     function queueItems() {
-      return items.filter(item => inScope(item) && (filter === 'all' || (item.type || item.id) === filter) && !completed.has(item.id) && !skipped.has(item.id))
+      return items.filter(item => inSelection(item) && !completed.has(item.id) && !skipped.has(item.id))
         .sort((a, b) => {
           const aOrder = readyOrder.indexOf(a.id);
           const bOrder = readyOrder.indexOf(b.id);
           return (aOrder < 0 ? readyOrder.length : aOrder) - (bOrder < 0 ? readyOrder.length : bOrder);
         });
     }
-    function render() {
+    function render(animateDecision = false) {
       document.querySelectorAll('[data-scope]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.scope === scope)));
       document.querySelectorAll('.filter').forEach(button => {
-        button.hidden = scope === 'ready' && ['inbox', 'action'].includes(button.dataset.filter);
-        button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+        if (button.dataset.filter) {
+          button.hidden = scope === 'ready' && ['inbox', 'action', 'review'].includes(button.dataset.filter);
+          button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
+        } else {
+          button.setAttribute('aria-pressed', String(button.dataset.reviewType === reviewType));
+        }
       });
+      document.getElementById('review-subgroups').hidden = filter !== 'review';
       document.getElementById('scope-hint').textContent = scope === 'ready'
         ? 'Related suggestions and payment evidence already found by OWL.'
         : 'Manual review includes Inbox and actions as well as ready evidence.';
       const available = queueItems();
       const item = available[0];
-      document.getElementById('queue-label').textContent = `${available.length} ${available.length === 1 ? 'card' : 'cards'} ready · ${filter === 'all' ? 'All types' : items.find(i => i.id === filter).name}`;
-      const scopedItems = items.filter(inScope);
+      const selectedLabel = filter === 'review' ? `Needs Review · ${reviewTypes.find(type => type.id === reviewType).label}` : ({ all:'All types', related:'Related', payment:'Payment', action:'Actions', inbox:'Inbox' })[filter];
+      document.getElementById('queue-label').textContent = `${available.length} ${available.length === 1 ? 'card' : 'cards'} ready · ${selectedLabel}`;
+      const scopedItems = items.filter(inSelection);
       const reviewed = scopedItems.filter(i => completed.has(i.id)).length;
-      document.getElementById('reviewed').textContent = reviewed;
-      document.getElementById('session-total').textContent = `${reviewed} of ${scopedItems.length} decisions`;
-      document.getElementById('progress').style.transform = `scaleX(${reviewed / scopedItems.length})`;
-      document.querySelector('.track').setAttribute('aria-valuemax', scopedItems.length);
-      document.querySelector('.track').setAttribute('aria-valuenow', reviewed);
+      const deferredCount = scopedItems.filter(i => skipped.has(i.id)).length;
+      const reviewedElement = document.getElementById('reviewed');
+      reviewedElement.textContent = reviewed;
+      if (animateDecision && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        reviewedElement.animate([{ transform:'translateY(4px)', opacity:.45 }, { transform:'translateY(0)', opacity:1 }], { duration:180, easing:'ease-out' });
+      }
+      document.getElementById('session-total').textContent = `${reviewed === 1 ? 'decision' : 'decisions'} this session · ${available.length} remaining${deferredCount ? ` · ${deferredCount} skipped` : ''}`;
       document.getElementById('undo').disabled = history.length === 0;
       if (!item) {
-        const deferred = items.some(i => inScope(i) && (filter === 'all' || (i.type || i.id) === filter) && skipped.has(i.id));
+        const deferred = scopedItems.some(i => skipped.has(i.id));
         region.innerHTML = `<div class="card empty"><h3>${deferred ? 'That’s all for now.' : 'All caught up.'}</h3><p>${deferred ? 'Skipped cards are set aside in this demo, not resolved.' : 'No more cards in this example queue.'}</p><button class="secondary" data-action="${deferred ? 'restore-skipped' : 'reset'}">${deferred ? 'Review skipped cards' : 'Restart example'}</button></div>`;
         return;
       }
-      region.innerHTML = `<div class="stack"><article class="card"><div class="card-head"><div class="card-label"><span>${item.name} review</span><span class="cue">Example</span></div><h3>${item.correspondent}</h3><p class="sub">${item.subtitle}</p></div><div class="card-body">${item.markup}</div><div class="actions">${item.actions}</div></article></div>`;
+      const itemType = item.type || item.id;
+      const subtype = itemType === 'review' ? reviewTypes.find(type => type.id === item.reviewType) : null;
+      const categoryIcon = subtype?.icon || ({ related:'link', payment:'payment', action:'action', inbox:'inbox' })[itemType];
+      const categoryTone = subtype?.tone || ({ related:'teal', payment:'violet', action:'blue', inbox:'blue' })[itemType];
+      const cardLabel = subtype ? subtype.label : `${item.name} review`;
+      region.innerHTML = `<div class="stack"><article class="card"><div class="card-head"><div class="card-label" data-tone="${categoryTone}"><span><svg aria-hidden="true"><use href="#icon-${categoryIcon}"/></svg>${cardLabel}</span><span class="cue">Example</span></div><h3>${item.correspondent}</h3><p class="sub">${item.subtitle}</p></div><div class="card-body">${item.markup}</div><div class="actions" role="group" aria-label="Decision actions">${item.actions}</div></article></div>`;
       region.querySelectorAll('[data-detail]').forEach(input => {
         const key = input.dataset.detail;
         if (Object.hasOwn(draftDetails, key)) input.value = draftDetails[key];
@@ -351,8 +440,9 @@
       });
       if (item.id === 'inbox') updateInboxActionAvailability();
       updateActionSummary();
+      updatePinnedActions();
     }
-    function chooseFilter(value) { filter = value; notice.textContent = ''; render(); }
+    function chooseFilter(value) { filter = value; reviewType = 'all'; notice.textContent = ''; render(); }
     function updateInboxActionAvailability() {
       const inputs = region.querySelectorAll('[data-detail^="doc-"]');
       if (!inputs.length) return;
@@ -391,6 +481,12 @@
     document.addEventListener('click', event => {
       const button = event.target.closest('button');
       if (!button) return;
+      if (button.dataset.layout) {
+        document.getElementById('layout').classList.toggle('desktop-layout', button.dataset.layout === 'desktop');
+        document.querySelectorAll('[data-layout]').forEach(control => control.setAttribute('aria-pressed', String(control === button)));
+        document.getElementById('preview-label').textContent = button.dataset.layout === 'desktop' ? 'Desktop review' : 'Mobile review';
+        return;
+      }
       if (button.dataset.saveDetails) {
         const key = button.dataset.saveDetails;
         const details = button.closest('details');
@@ -414,21 +510,27 @@
       if (button.id === 'close-viewer') { document.getElementById('viewer').close(); return; }
       if (button.dataset.scope) {
         scope = button.dataset.scope;
-        if (scope === 'ready' && ['inbox', 'action'].includes(filter)) filter = 'all';
+        if (scope === 'ready' && ['inbox', 'action', 'review'].includes(filter)) { filter = 'all'; reviewType = 'all'; }
         notice.textContent = ''; render(); return;
       }
       if (button.dataset.filter) { chooseFilter(button.dataset.filter); return; }
-      if (button.dataset.jump) { if (['inbox', 'action'].includes(button.dataset.jump)) scope = 'all'; chooseFilter(button.dataset.jump); document.querySelector('.phone').scrollIntoView({behavior:'smooth',block:'start'}); return; }
+      if (button.dataset.reviewType) { reviewType = button.dataset.reviewType; notice.textContent = ''; render(); return; }
+      if (button.dataset.jump) { if (['inbox', 'action', 'review'].includes(button.dataset.jump)) scope = 'all'; chooseFilter(button.dataset.jump); document.querySelector('.phone').scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',block:'start'}); return; }
       if (button.id === 'undo') {
         const previous = history.pop();
         if (!previous) return;
-        completed.delete(previous.id); skipped.delete(previous.id); filter = previous.filter; scope = previous.scope;
+        completed.delete(previous.id); skipped.delete(previous.id); filter = previous.filter; scope = previous.scope; reviewType = previous.reviewType;
         notice.textContent = `${previous.label} undone in this demo.`; render(); return;
       }
       const action = button.dataset.action;
       if (!action) return;
       if (action === 'reset') { completed.clear(); skipped.clear(); history = []; Object.keys(savedDetails).forEach(key => delete savedDetails[key]); Object.keys(draftDetails).forEach(key => delete draftDetails[key]); notice.textContent = 'Example restarted.'; render(); return; }
-      if (action === 'restore-skipped') { skipped.clear(); notice.textContent = 'Skipped cards are available again.'; render(); return; }
+      if (action === 'restore-skipped') {
+        const restored = new Set(items.filter(inSelection).filter(item => skipped.has(item.id)).map(item => item.id));
+        restored.forEach(id => skipped.delete(id));
+        history = history.filter(entry => entry.action !== 'skip' || !restored.has(entry.id));
+        notice.textContent = 'Skipped cards in this selection are available again.'; render(); return;
+      }
       const item = queueItems()[0];
       if (!item) return;
       if (action === 'link' && !document.getElementById('relation-type').value) {
@@ -445,11 +547,11 @@
         fieldInputs.forEach(input => { savedDetails[input.dataset.detail] = input.value; delete draftDetails[input.dataset.detail]; });
       }
       if (action === 'skip') fieldInputs.forEach(input => delete draftDetails[input.dataset.detail]);
-      const messages = {link:'Documents linked.', 'not-related':'Suggestion dismissed.', 'confirm-payment':'Payment recorded; action remains open.', 'not-payment':'Transaction rejected for this bill.', done:'Action marked done.', skip:'Card skipped for now.', file: document.getElementById('inbox-action')?.value === 'confirm' ? 'Action confirmed and document filed.' : 'Document filed; action remains for review.'};
-      history.push({id:item.id, filter, scope, label:messages[action]});
+      const messages = {link:'Documents linked.', 'not-related':'Suggestion dismissed.', 'confirm-payment':'Payment recorded; action remains open.', 'not-payment':'Transaction rejected for this bill.', done:'Action marked done.', skip:'Card skipped for now.', 'review-example':'Example marked reviewed; no changes saved.', file: document.getElementById('inbox-action')?.value === 'confirm' ? 'Action confirmed and document filed.' : 'Document filed; action remains for review.'};
+      history.push({id:item.id, filter, scope, reviewType, action, label:messages[action]});
       if (action === 'skip') skipped.add(item.id); else completed.add(item.id);
       notice.textContent = `${messages[action]} Undo is available.`;
-      render();
+      render(action !== 'skip');
     });
     render();
   </script>

@@ -4,8 +4,10 @@ import { endpoints } from '../lib/api';
 import { formatDocumentCurrency } from '../lib/currency';
 import { formatDate, type SourceDocument } from '../lib/documentSources';
 import { useCurrencySettings } from './CurrencySettings';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import DocumentViewerModal from './DocumentViewerModal';
 import './source-document-evidence.css';
+import { TagList } from './tags/TagPill';
 
 export function SourceDocumentAmount({ document }: { document: SourceDocument }) {
   const { defaultCurrency } = useCurrencySettings();
@@ -15,46 +17,63 @@ export function SourceDocumentAmount({ document }: { document: SourceDocument })
 }
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onPreview, getStatus, disabled, renderTags, selectOnRowClick = false,
+  documents, selected, onToggle, onSelect, onPreview, getStatus, disabled, renderTags, selectOnRowClick = false,
 }: {
   documents: SourceDocument[];
   selected?: number[];
   onToggle?: (id: number) => void;
+  onSelect?: (id: number, checked: boolean, event: { shiftKey: boolean }) => void;
   onPreview: (document: SourceDocument) => void;
   getStatus?: (document: SourceDocument) => string | undefined;
   disabled?: boolean;
   renderTags?: (document: SourceDocument) => ReactNode;
   selectOnRowClick?: boolean;
 }) {
+  const selectRange = useDocumentRangeSelection<number>();
+  const select = (id: number, checked: boolean, event: { shiftKey: boolean }) => {
+    if (onSelect) {
+      onSelect(id, checked, event);
+      return;
+    }
+    const current = new Set(selected ?? []);
+    const next = selectRange(id, checked, event, documents.map((document) => document.id), current);
+    for (const value of documents) {
+      if (current.has(value.id) !== next.has(value.id)) onToggle?.(value.id);
+    }
+  };
   return (
     <div className="source-document-list">
       {documents.map((document) => (
-        <div className={`source-document-row${selectOnRowClick && onToggle ? ' source-document-row-selectable' : ''}${selectOnRowClick && selected?.includes(document.id) ? ' source-document-row-selected' : ''}`} key={document.id}
-          onClick={selectOnRowClick && onToggle ? (event) => {
+        <div className={`source-document-row${selectOnRowClick && (onToggle || onSelect) ? ' source-document-row-selectable' : ''}${selectOnRowClick && selected?.includes(document.id) ? ' source-document-row-selected' : ''}`} key={document.id}
+          onClick={selectOnRowClick && (onToggle || onSelect) ? (event) => {
             const target = event.target;
-            if (!(target instanceof Element) || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"]')) return;
+            if (!(target instanceof Element) || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"], [tabindex]')) return;
             const checkbox = event.currentTarget.querySelector('input[type="checkbox"]');
             if (!checkbox || checkbox.matches(':disabled')) return;
-            onToggle(document.id);
+            select(document.id, !selected?.includes(document.id), event);
           } : undefined}>
-          {onToggle && selectOnRowClick ? <label className="source-document-select">
+          {(onToggle || onSelect) && selectOnRowClick ? <label className="source-document-select">
             <input type="checkbox" aria-label={`Select ${document.title}`}
               disabled={disabled}
               checked={selected?.includes(document.id) ?? false}
-              onChange={() => onToggle(document.id)} />
-          </label> : onToggle ? <input type="checkbox" aria-label={`Select ${document.title}`}
+              onChange={(event) => select(document.id, event.target.checked, event.nativeEvent as MouseEvent)} />
+          </label> : onToggle || onSelect ? <input type="checkbox" aria-label={`Select ${document.title}`}
             disabled={disabled}
             checked={selected?.includes(document.id) ?? false}
-            onChange={() => onToggle(document.id)} /> : null}
+            onChange={(event) => select(document.id, event.target.checked, event.nativeEvent as MouseEvent)} /> : null}
           <button type="button" className="source-document-thumb" aria-label={`View ${document.title}`}
-            onClick={() => onPreview(document)}>
+            onClick={(event) => {
+              if (!disabled && (onToggle || onSelect) && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+                select(document.id, !selected?.includes(document.id), event);
+              } else onPreview(document);
+            }}>
             <img src={endpoints.statements.documentThumb(String(document.id))} alt="" loading="lazy" />
           </button>
           <div className="source-document-copy">
             <strong>{document.title}</strong>
             <small>{formatDate(document.created)} · {document.document_type ?? 'Unknown document type'}</small>
             {document.document_amount != null ? <small><SourceDocumentAmount document={document} /></small> : null}
-            {renderTags ? renderTags(document) : document.tags.length ? <small>{document.tags.join(' · ')}</small> : null}
+            {renderTags ? renderTags(document) : <TagList tags={document.tags} focusable />}
             <small>{document.account_identifier_display && document.account_identifier_source !== 'extraction_failed'
               ? `Account ${document.account_identifier_display} · ${document.account_identifier_source === 'extracted' ? 'from existing OCR' : document.account_identifier_source === 'stored' ? 'stored metadata' : 'source unspecified'}`
               : 'Account unresolved'} · Paperless #{document.id}</small>

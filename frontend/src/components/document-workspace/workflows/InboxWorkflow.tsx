@@ -22,7 +22,7 @@ import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
-  optionName, sourceConflictDetails, sparseMetadataPatch,
+  namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch,
   type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from '../documentDetailsModel';
@@ -507,6 +507,23 @@ export default function InboxWorkflow() {
     setMetadata(applyMetadataSuggestion(metadata, suggestion));
   };
 
+  const leaveDeletedDocument = async (documentId: number) => {
+    showToast('Document moved to the Paperless trash.', 'success');
+    const index = queue.findIndex((item) => item.id === documentId);
+    const neighbour = queue[index + 1] || queue[index - 1];
+    setPinnedFilteredId(null);
+    const refreshed = (await loadQueue(
+      Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)), queueQuery, queueFilter, queueSort,
+    )).filter((item) => item.id !== documentId);
+    const next = refreshed.find((item) => item.id === neighbour?.id) || refreshed[0];
+    if (next) activateDocument(next.id);
+    else {
+      setSelectedId(null);
+      updateUrl(null);
+      setCore(null);
+    }
+  };
+
   const performSave = async (payload: IntakeSavePayload, advance = false) => {
     if (!core) return;
     const currentIndex = queue.findIndex((item) => item.id === core.document.id);
@@ -931,6 +948,8 @@ export default function InboxWorkflow() {
               }}
               activeTab={tab}
               showCounts
+              onDeleted={() => leaveDeletedDocument(selectedId)}
+              deleteBlocked={dirty || actionPanelDirty}
               seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onReviewPayment={(actionId) => {
@@ -992,6 +1011,7 @@ export default function InboxWorkflow() {
                           document_type_id: metadata.document_type ? Number(metadata.document_type) : null,
                           document_date: metadata.created || null,
                           tag_ids: metadata.tags.map(Number).sort((a, b) => a - b),
+                          custom_fields: namingCustomFields(core, metadata),
                         }}
                         title={metadata.title}
                         disabled={!core.write_enabled || saving || busyKey === 'refresh'}
@@ -1000,7 +1020,8 @@ export default function InboxWorkflow() {
                             || (current.correspondent ? Number(current.correspondent) : null) !== draft.correspondent_id
                             || (current.document_type ? Number(current.document_type) : null) !== draft.document_type_id
                             || (current.created || null) !== draft.document_date
-                            || JSON.stringify(current.tags.map(Number).sort((a, b) => a - b)) !== JSON.stringify(draft.tag_ids)) return current;
+                            || JSON.stringify(current.tags.map(Number).sort((a, b) => a - b)) !== JSON.stringify(draft.tag_ids)
+                            || JSON.stringify(namingCustomFields(core, current)) !== JSON.stringify(draft.custom_fields)) return current;
                           return { ...current, title };
                         })}
                       />
@@ -1072,6 +1093,7 @@ export default function InboxWorkflow() {
               <div className="intake-footer-actions">
                 <SaveSplitButton
                   disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty}
+                  saving={busyKey === 'save'}
                   canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
                   onSave={(choice) => void save('save', choice === 'next')}

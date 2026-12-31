@@ -76,13 +76,41 @@ def test_title_convention_rejects_unconfigured_or_ambiguous_tag_bindings() -> No
                 {"name": "form", "parent": "Other"},
             ],
         )
-    with pytest.raises(ValidationError, match="parent name"):
+    with pytest.raises(ValidationError, match="at least 1 character"):
         TitleConvention(
             template="{tag_form}",
             date_basis="document_date",
             example="W-2",
-            tag_bindings=[{"name": "form", "parent": "::: /"}],
+            tag_bindings=[{"name": "form", "parent": "  "}],
         )
+
+
+def test_optional_custom_fields_render_without_stray_punctuation() -> None:
+    convention = TitleConvention(
+        template="{document_date}{custom_invoice| - Invoice: %s}",
+        date_basis="document_date",
+        example="2026-01-01 - Invoice: 123",
+        custom_field_bindings=[{"name": "invoice", "field_id": 12}],
+    )
+    assert convention.render({"document_date": "2026-01-01", "custom_invoice": "123"}) == (
+        "2026-01-01 - Invoice: 123"
+    )
+    assert (
+        convention.render({"document_date": "2026-01-01", "custom_invoice": None}) == "2026-01-01"
+    )
+    assert (
+        TitleConvention(
+            template="{{{series}}}{custom_invoice|%s:}",
+            date_basis="period",
+            example="{Series}123:",
+            custom_field_bindings=[{"name": "invoice", "field_id": 12}],
+        ).render({"series": "Series", "custom_invoice": "123"})
+        == "{Series}123:"
+    )
+    with pytest.raises(ValidationError, match="exactly one"):
+        TitleConvention(template="{series| - }", date_basis="period", example="Series")
+    with pytest.raises(ValidationError, match="Configure custom"):
+        TitleConvention(template="{custom_invoice}", date_basis="period", example="123")
 
 
 def test_metadata_any_of_requires_a_child_tag() -> None:
@@ -125,6 +153,16 @@ def test_confirmed_recurring_expectation_requires_cadence() -> None:
             status="confirmed",
             evidence=ExpectationEvidence(source="user"),
         )
+
+
+def test_paycheck_cadences_require_their_period_anchors() -> None:
+    with pytest.raises(ValidationError, match="two different expected days"):
+        Cadence(frequency="semi_monthly")
+    with pytest.raises(ValidationError, match="first expected payday"):
+        Cadence(frequency="biweekly")
+
+    assert Cadence(frequency="semi_monthly", expected_days=[1, 15]).expected_days == [1, 15]
+    assert Cadence(frequency="biweekly", start_date=date(2026, 1, 2)).start_date == date(2026, 1, 2)
 
 
 def test_confirmed_non_statement_expectation_requires_document_membership() -> None:

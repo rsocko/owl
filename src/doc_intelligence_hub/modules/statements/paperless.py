@@ -55,6 +55,10 @@ def build_document_records(
         tag_names = [
             tags.get(tag, str(tag)) if isinstance(tag, int) else str(tag) for tag in raw_tags
         ]
+        parents = getattr(tags, "parents", {})
+        tag_parents = {
+            tag_id: tags[parents[tag_id]] for tag_id in tag_ids if parents.get(tag_id) in tags
+        }
         account_identifier = None
         if metadata_schema is not None:
             custom_fields = item.get("custom_fields")
@@ -76,7 +80,11 @@ def build_document_records(
                 created=item["created_date"] if item.get("created_date") else item["created"],
                 added=item.get("added"),
                 tag_ids=tag_ids,
+                custom_fields=item.get("custom_fields")
+                if isinstance(item.get("custom_fields"), list)
+                else None,
                 tags=tag_names,
+                tag_parents=tag_parents,
                 original_file_name=item.get("original_file_name"),
                 account_identifier=account_identifier,
                 account_identifier_source="stored" if account_identifier else None,

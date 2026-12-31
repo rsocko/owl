@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
-import { MetadataMultiTypeahead } from './MetadataTypeahead';
+import TagSelect from './tags/TagSelect';
 import { Button, Card } from './ui';
 
 type Tag = { id: number; name: string };
@@ -45,11 +45,11 @@ export default function CorrespondentCategoryTagSettings() {
     }
   };
 
-  const options = [
-    ...(settings?.tags ?? []).map((tag) => ({ value: String(tag.id), label: tag.name })),
+  const catalog = [
+    ...(settings?.tags ?? []),
     ...(settings?.tag_ids ?? [])
       .filter((id) => !(settings?.tags ?? []).some((tag) => tag.id === id))
-      .map((id) => ({ value: String(id), label: `Unavailable Paperless tag #${id}` })),
+      .map((id) => ({ id, name: `Unavailable Paperless tag #${id}` })),
   ];
 
   return (
@@ -61,10 +61,11 @@ export default function CorrespondentCategoryTagSettings() {
       {loading ? <p role="status">Loading Paperless tags…</p> : (
         <>
           {!settings?.available ? <p role="alert">{settings?.error ?? (error || 'Paperless tags are unavailable.')}</p> : null}
-          <MetadataMultiTypeahead
+          <TagSelect
+            multi
             ariaLabel="Curated correspondent category tags"
-            options={options}
-            values={selectedIds}
+            catalog={catalog}
+            value={selectedIds}
             disabled={!settings?.available || saving}
             onChange={(values) => setSelectedIds(values)}
           />

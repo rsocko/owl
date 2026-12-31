@@ -1,30 +1,50 @@
 /*
  * Design tokens for the Document Intelligence Hub.
- * Light theme (default) matches the `mockups/` design language.
- * Dark theme (data-theme="dark") matches the legacy hub UI for users who prefer it.
+ * The light and dark palettes follow the design-system review guide.
  */
 :root {
-  --bg: #f5f6fa;
+  --bg: #f3f5f9;
   --card: #ffffff;
-  --surface-hover: #f8f9fc;
-  --border: #e0e3ea;
-  --text: #1a1d2e;
-  --text-muted: #6b7280;
-  --accent: #3498db;
-  --accent-hover: #2e86c1;
-  --success: #2ecc71;
-  --warning: #f39c12;
-  --danger: #e74c3c;
+  --surface-hover: #f3f5f9;
+  --border: #cbd2de;
+  --text: #18263c;
+  --text-muted: #526179;
+  --accent: #1f5fa9;
+  --accent-hover: #174d89;
+  --action-fill: #1f5fa9;
+  --action-fill-hover: #174d89;
+  --success: #14804d;
+  --warning: #d67600;
+  --danger: #cb3b37;
+  --success-fill: #14804d;
+  --danger-fill: #cb3b37;
   --purple: #8b5cf6;
   --pink: #ec4899;
-  --selected-bg: #eef6ff;
-  --selected-border: #3498db;
+  --selected-bg: #eaf2fe;
+  --selected-border: #1f5fa9;
 
-  --success-bg: rgba(46, 204, 113, 0.15);
-  --warning-bg: rgba(243, 156, 18, 0.15);
-  --danger-bg: rgba(231, 76, 60, 0.15);
-  --accent-bg: rgba(52, 152, 219, 0.12);
-  --muted-bg: rgba(107, 114, 128, 0.12);
+  /* Work category tones: identify a kind of work, never its status. */
+  --tone-blue-ink: #175e8e;
+  --tone-blue-bg: #e3f1fa;
+  --tone-blue-border: #a4cce5;
+  --tone-teal-ink: #12635f;
+  --tone-teal-bg: #dff3ef;
+  --tone-teal-border: #97cbc2;
+  --tone-violet-ink: #5f3f86;
+  --tone-violet-bg: #efe8f8;
+  --tone-violet-border: #c9b3df;
+  --tone-slate-ink: #45596b;
+  --tone-slate-bg: #edf1f4;
+  --tone-slate-border: #b8c5ce;
+  --tone-rose-ink: #8a3c55;
+  --tone-rose-bg: #fae8ed;
+  --tone-rose-border: #dfafbe;
+
+  --success-bg: rgba(20, 128, 77, 0.1);
+  --warning-bg: rgba(214, 118, 0, 0.15);
+  --danger-bg: rgba(203, 59, 55, 0.1);
+  --accent-bg: rgba(31, 95, 169, 0.12);
+  --muted-bg: rgba(82, 97, 121, 0.12);
 
   --radius: 10px;
   --radius-sm: 6px;
@@ -34,27 +54,45 @@
 }
 
 [data-theme='dark'] {
-  --bg: #0f1117;
-  --card: #1a1d27;
-  --surface-hover: #222633;
-  --border: #2a2e3b;
-  --text: #e4e7ef;
-  --text-muted: #8b92a8;
-  --accent: #4f8ff7;
-  --accent-hover: #6ba0f9;
+  --bg: #111827;
+  --card: #1c2738;
+  --surface-hover: #263347;
+  --border: #46546a;
+  --text: #eef3fb;
+  --text-muted: #b2c0d3;
+  --accent: #a4c7ff;
+  --accent-hover: #c4dcff;
+  --action-fill: #2866a8;
+  --action-fill-hover: #20568f;
   --success: #3dd68c;
   --warning: #f5a623;
-  --danger: #ef5350;
+  --danger: #f67471;
   --purple: #a78bfa;
   --pink: #f472b6;
-  --selected-bg: #1e2a3d;
-  --selected-border: #4f8ff7;
+  --selected-bg: #263b58;
+  --selected-border: #a4c7ff;
+
+  --tone-blue-ink: #8cc8f0;
+  --tone-blue-bg: #18293a;
+  --tone-blue-border: #2f5573;
+  --tone-teal-ink: #7fd3c8;
+  --tone-teal-bg: #142e2c;
+  --tone-teal-border: #2b5b56;
+  --tone-violet-ink: #c3a8ec;
+  --tone-violet-bg: #271f38;
+  --tone-violet-border: #4e3d70;
+  --tone-slate-ink: #b6c4d1;
+  --tone-slate-bg: #232a33;
+  --tone-slate-border: #45525f;
+  --tone-rose-ink: #f0a9bd;
+  --tone-rose-bg: #331f26;
+  --tone-rose-border: #6b3a49;
 
   --success-bg: rgba(61, 214, 140, 0.15);
   --warning-bg: rgba(245, 166, 35, 0.15);
-  --danger-bg: rgba(239, 83, 80, 0.15);
-  --accent-bg: rgba(79, 143, 247, 0.15);
-  --muted-bg: rgba(139, 146, 168, 0.15);
+  --danger-bg: rgba(246, 116, 113, 0.15);
+  --accent-bg: rgba(164, 199, 255, 0.15);
+  --muted-bg: rgba(178, 192, 211, 0.15);
   --shadow-card: none;
 }
 
@@ -80,6 +118,8 @@ button, input, select, textarea {
   font-family: inherit;
   color: inherit;
 }
+
+input[type='checkbox'], input[type='radio'] { accent-color: var(--action-fill); }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 6px; }

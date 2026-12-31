@@ -39,6 +39,8 @@ const {
   documentOcrMock,
   ocrDocumentDetailMock,
   ocrCandidatesMock,
+  ocrIndicatorsMock,
+  triageResolveMock,
   documentRelationshipsMock,
   relationshipCandidatesMock,
   relationshipDismissalsMock,
@@ -47,7 +49,10 @@ const {
   confirmSeriesSuggestionMock,
   recentSeriesDocumentsMock,
   seriesPeriodsMock,
+  periodRecognitionMock,
+  confirmPeriodMock,
   addSeriesMembersMock,
+  previewTitleReviewMock,
   dismissRelationshipMock,
   restoreRelationshipMock,
   createRelationshipMock,
@@ -69,6 +74,8 @@ const {
   documentOcrMock: vi.fn(),
   ocrDocumentDetailMock: vi.fn(),
   ocrCandidatesMock: vi.fn(),
+  ocrIndicatorsMock: vi.fn(),
+  triageResolveMock: vi.fn(),
   documentRelationshipsMock: vi.fn(),
   relationshipCandidatesMock: vi.fn(),
   relationshipDismissalsMock: vi.fn(),
@@ -77,7 +84,10 @@ const {
   confirmSeriesSuggestionMock: vi.fn(),
   recentSeriesDocumentsMock: vi.fn(),
   seriesPeriodsMock: vi.fn().mockResolvedValue([]),
+  periodRecognitionMock: vi.fn().mockResolvedValue({ conflicts: [], unverified: [] }),
+  confirmPeriodMock: vi.fn(),
   addSeriesMembersMock: vi.fn(),
+  previewTitleReviewMock: vi.fn(),
   dismissRelationshipMock: vi.fn(),
   restoreRelationshipMock: vi.fn(),
   createRelationshipMock: vi.fn(),
@@ -96,16 +106,22 @@ const {
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn().mockResolvedValue({ events: [], completion_notes: [] }), post: vi.fn() },
   endpoints: {
-    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, dismissSeriesSuggestion: vi.fn() },
-    coverage: { seriesPeriods: seriesPeriodsMock },
+    documentViews: { fieldSettings: vi.fn().mockResolvedValue({
+      detail_default: [], detail_default_configured: false, detail_document_types: [],
+    }) },
+    documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, previewTitleReview: previewTitleReviewMock, dismissSeriesSuggestion: vi.fn(), seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
+    coverage: { seriesPeriods: seriesPeriodsMock, recognitionWithDocumentDate: periodRecognitionMock, confirmPeriod: confirmPeriodMock },
     intake: {
       documents: documentsMock,
       documentCore: documentCoreMock,
       documentSuggestions: documentSuggestionsMock,
+      changeSuggestionDismissals: vi.fn().mockResolvedValue({ dismissed_suggestions: [], added_suggestions: [] }),
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
       documentActions: documentActionsMock,
       documentOcr: documentOcrMock,
       documentRelationships: documentRelationshipsMock,
       relationshipCandidates: relationshipCandidatesMock,
+      relationshipSearchOptions: vi.fn().mockResolvedValue({ correspondents: [], document_types: [], series: [] }),
       relationshipDismissals: relationshipDismissalsMock,
       duplicateSuggestions: vi.fn().mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false, last_check_failed: false }),
       dismissRelationship: dismissRelationshipMock,
@@ -117,12 +133,13 @@ vi.mock('../lib/api', () => ({
       deleteAction: deleteActionMock,
     },
     ocrQuality: {
-      indicators: vi.fn().mockResolvedValue({ assessments: [] }),
+      indicators: ocrIndicatorsMock,
       documentDetail: ocrDocumentDetailMock,
       candidates: {
         list: ocrCandidatesMock,
       },
     },
+    triage: { resolve: triageResolveMock },
     actionQueue: {
       updateAction: updateActionMock,
       documentPaymentCheck: vi.fn().mockResolvedValue({
@@ -202,7 +219,8 @@ describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     namingPreviewMock.mockResolvedValue({ status: 'none' });
-    vi.mocked(endpoints.ocrQuality.indicators).mockResolvedValue({ assessments: [] });
+    ocrIndicatorsMock.mockResolvedValue({ assessments: [] });
+    triageResolveMock.mockResolvedValue({});
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
     window.sessionStorage.clear();
@@ -233,6 +251,7 @@ describe('DocumentWorkspace inbox mode', () => {
     documentCoreMock.mockImplementation((id: number) => Promise.resolve(core(id)));
     documentSuggestionsMock.mockResolvedValue({
       suggestions: [],
+      dismissed_suggestions: [],
       suggestion_sources: {
         paperless_ml: { available: true },
         paperless_ai: { available: true },
@@ -275,7 +294,10 @@ describe('DocumentWorkspace inbox mode', () => {
     seriesContextMock.mockResolvedValue({ correspondent_id: null, series: [] });
     seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
     recentSeriesDocumentsMock.mockResolvedValue([]);
+    previewTitleReviewMock.mockReset().mockResolvedValue({ findings: [] });
     seriesPeriodsMock.mockResolvedValue([]);
+    periodRecognitionMock.mockResolvedValue({ conflicts: [], unverified: [] });
+    confirmPeriodMock.mockReset();
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
     saveDocumentMock.mockResolvedValue({ filed: false });
@@ -415,6 +437,45 @@ describe('DocumentWorkspace inbox mode', () => {
 
     expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
     expect(screen.queryByText('Poor OCR can make metadata and action analysis stale or incomplete.')).not.toBeInTheDocument();
+  });
+
+  it('clears the OCR tab warning after marking the review complete', async () => {
+    let reviewed = false;
+    ocrIndicatorsMock.mockImplementation(async () => ({
+      assessments: [{
+        document_id: 1,
+        assessment_id: 12,
+        review_status: 'REVIEW_RECOMMENDED',
+        assessed_at: '2026-10-14T10:00:00Z',
+        review_item_id: reviewed ? null : 'ocr-review-1',
+        review_cleared: reviewed,
+      }],
+    }));
+    ocrDocumentDetailMock.mockImplementation(async () => ({
+      document_id: 1,
+      overlay_score: 72,
+      machine_score: 68,
+      review_status: 'REVIEW_RECOMMENDED',
+      quality_scorer_version: '2.0.0',
+      assessed_at: '2026-10-14T10:00:00Z',
+      reasons: [],
+      document_profile: { page_count: 1 },
+      review_item_id: reviewed ? null : 'ocr-review-1',
+      review_cleared: reviewed,
+    }));
+    triageResolveMock.mockImplementation(async () => {
+      reviewed = true;
+      return { status: 'resolved' };
+    });
+    renderPage('/inbox?document=1&tab=ocr');
+
+    expect(await screen.findByRole('tab', { name: 'OCR, needs review' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }));
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'OCR' })).toBeInTheDocument());
+    expect(triageResolveMock).toHaveBeenCalledWith('ocr-review-1', { action: 'mark_reviewed' });
+    expect(screen.getByText('Reminder dismissed. Assessment details remain available below.')).toBeInTheDocument();
+    expect(screen.getByText('Review Recommended')).toBeInTheDocument();
   });
 
   it('renders the authoritative shared OCR summary', async () => {
@@ -863,8 +924,7 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage('/inbox?document=1&tab=related');
     fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
-    expect(screen.getByLabelText('Correspondent')).toHaveValue('');
-    fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'Receipt' } });
+    expect(await screen.findByLabelText('Search by correspondent')).toHaveValue('');
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), {
       target: { value: 'https://paperless.example/documents/7/details' },
@@ -872,7 +932,7 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(relationshipCandidatesMock).toHaveBeenLastCalledWith(
       1, 'https://paperless.example/documents/7/details',
-      expect.objectContaining({ correspondent: '', documentType: 'Receipt', amount: '' }),
+      expect.objectContaining({ correspondentId: '', documentTypeId: '', amount: '' }),
       { signal: expect.any(AbortSignal) },
     ));
     expect(await screen.findByText(/No unlinked documents found/)).toBeInTheDocument();
@@ -983,7 +1043,7 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Not analyzed');
   });
 
-  it('adds both documents to their suggested reviewed series, not a pairwise link', async () => {
+  it('finds an existing series member explicitly and adds both documents without a pairwise link', async () => {
     const series = { id: 'series-1', name: 'Monthly utility', document_ids: [7], source_correspondent_id: 1 };
     seriesPeriodsMock.mockResolvedValue([{
       id: 'oct', period_key: '2026-10', series_id: 'e1', series_name: 'Monthly utility',
@@ -1021,15 +1081,46 @@ describe('DocumentWorkspace inbox mode', () => {
 
     const suggestion = (await screen.findByText(/Possible series:/)).closest('.intake-series-suggestion') as HTMLElement;
     expect(suggestion).toHaveTextContent('Monthly utility');
-    expect(await within(suggestion).findByText(/May match 2026-10/)).toBeInTheDocument();
     expect(within(suggestion).queryByRole('radio')).not.toBeInTheDocument();
+    fireEvent.click(within(suggestion).getByText('Choose a period with membership'));
+    expect(await within(suggestion).findByText('Date suggestion')).toBeInTheDocument();
+    expect(within(suggestion).getByRole('radio', { name: /2026-10/ })).not.toBeChecked();
     const recent = await screen.findByLabelText('Recent series documents');
     expect(within(recent).getByRole('button', { name: /September utility statement/ })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('Recurring series for September utility statement')).toHaveValue('series-1'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
+    expect(screen.getByLabelText('Relationship type for September utility statement')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Find related' }));
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'September' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const search = screen.getByRole('region', { name: 'Add a related document' });
+    await waitFor(() => expect(within(search).getByLabelText('Recurring series for September utility statement')).toHaveValue('series-1'));
+    fireEvent.click(within(search).getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
     expect(createRelationshipMock).not.toHaveBeenCalled();
     expect(await screen.findByRole('link', { name: 'Monthly utility' })).toHaveAttribute('href', '#/coverage/series/series-1');
+  });
+
+  it('keeps a newly added series member available for other relationships', async () => {
+    const series = { id: 'series-1', name: 'Monthly utility', document_ids: [], source_correspondent_id: 1 };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    relationshipCandidatesMock.mockResolvedValue({
+      candidates: [{
+        document: { id: 7, title: 'Unassigned statement', created: '2026-09-14', thumbnail_url: '/thumb/7', preview_url: '/preview/7' },
+        suggested: true,
+        recommendation: {
+          source_document_id: 1, target_document_id: 7, relationship_type: 'same_sequence',
+          confidence: 0.58, reason_codes: ['correspondent_match'], priority_adjustment: 0, priority_explanation: '',
+        },
+      }],
+    });
+    renderPage('/inbox?document=1&tab=related');
+    const type = await screen.findByLabelText('Relationship type for Unassigned statement');
+    fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
+    fireEvent.change(screen.getByLabelText('Recurring series for Unassigned statement'), { target: { value: 'series-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
+    await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
+    expect(screen.getByLabelText('Relationship type for Unassigned statement')).toBeInTheDocument();
   });
 
   it('links an other related document without creating series membership', async () => {
@@ -1107,6 +1198,114 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(confirmSeriesSuggestionMock).toHaveBeenCalledWith(1, 's1', 'f'));
     expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
     expect(createRelationshipMock).not.toHaveBeenCalled();
+    expect(previewTitleReviewMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['suggested', 'chosen'])('shows a title suggestion after %s series membership without changing the title', async (path) => {
+    const series = { id: 's1', name: 'Monthly utility', document_ids: [7],
+      schedule: { status: 'confirmed', expectation_mode: 'recurring', title_convention: { template: '{series}' } } };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 's1', fingerprint: 'f', reasons: ['Same type'],
+      evidence_document: { id: 7, title: 'Prior bill', created: '2026-09-14' } }], limited: false });
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    addSeriesMembersMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    previewTitleReviewMock.mockResolvedValue({ findings: [
+      { operation: { document_id: 7 }, proposed: { title: 'Another title' }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [] },
+      { operation: { document_id: 1 }, proposed: { title: 'Monthly utility - October' }, violations: ['title_mismatch'], unresolved_violations: [], missing_title_fields: [] },
+    ] });
+    renderPage('/inbox?document=1&tab=related');
+    if (path === 'suggested') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm membership in Monthly utility' }));
+    } else {
+      fireEvent.click(await screen.findByText('Choose another series'));
+      fireEvent.change(await screen.findByLabelText('Recurring series for current document'), { target: { value: 's1' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm membership' }));
+    }
+    expect(await screen.findByText('Monthly utility - October')).toBeInTheDocument();
+    expect(previewTitleReviewMock).toHaveBeenCalledWith('s1');
+    expect(screen.getByText('Review titles in Monthly utility')).toHaveAttribute('href', '#/coverage/series/s1');
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes an incomplete title suggestion after confirming the period', async () => {
+    const series = { id: 's1', name: 'Monthly utility', document_ids: [7],
+      schedule: { status: 'confirmed', expectation_mode: 'recurring', title_convention: { template: '{period}' } } };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 's1', fingerprint: 'f', reasons: ['Same type'],
+      evidence_document: { id: 7, title: 'Prior bill', created: '2026-09-14' } }], limited: false });
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    const period = { id: 'oct', period_key: '2026-10', series_id: 's1', series_name: series.name,
+      due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] };
+    seriesPeriodsMock.mockResolvedValue([period]);
+    confirmPeriodMock.mockResolvedValue(period);
+    previewTitleReviewMock.mockResolvedValueOnce({ findings: [{
+      operation: { document_id: 1 }, proposed: { title: 'Document 1' }, violations: ['title_missing_fields'],
+      unresolved_violations: ['title_missing_fields'], missing_title_fields: ['period'],
+    }] }).mockResolvedValue({ findings: [{
+      operation: { document_id: 1 }, proposed: { title: '2026-10' }, violations: ['title_mismatch'],
+      unresolved_violations: [], missing_title_fields: [],
+    }] });
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm membership in Monthly utility' }));
+    expect(await screen.findByText(/Series title suggestion needs period/)).toBeInTheDocument();
+    expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
+    fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
+    expect(await screen.findByText('2026-10', { selector: 'strong' })).toBeInTheDocument();
+  });
+
+  it('suggests the title after confirming membership and period together', async () => {
+    const series = { id: 's1', name: 'Monthly utility', document_ids: [7],
+      schedule: { status: 'confirmed', expectation_mode: 'recurring', title_convention: { template: '{period}' } } };
+    const period = { id: 'oct', period_key: '2026-10', series_id: 's1', series_name: series.name,
+      due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 's1', fingerprint: 'f', reasons: ['Same type'],
+      evidence_document: { id: 7, title: 'Prior bill', created: '2026-09-14' } }], limited: false });
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    seriesPeriodsMock.mockResolvedValue([period]);
+    confirmPeriodMock.mockResolvedValue(period);
+    previewTitleReviewMock.mockResolvedValue({ findings: [{
+      operation: { document_id: 1 }, proposed: { title: 'October utility' }, violations: ['title_mismatch'],
+      unresolved_violations: [], missing_title_fields: [],
+    }] });
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByText('Choose a period with membership'));
+    fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm membership and period' }));
+    expect(await screen.findByText('October utility')).toBeInTheDocument();
+    expect(confirmPeriodMock).toHaveBeenCalledTimes(1);
+    expect(previewTitleReviewMock).toHaveBeenCalledWith('s1');
+  });
+
+  it.each([false, true])('confirms membership and period and preserves retry when period fails: %s', async (failPeriod) => {
+    const series = { id: 's1', name: 'Monthly utility', document_ids: [7] };
+    const period = { id: 'oct', period_key: '2026-10', series_id: 's1', series_name: series.name,
+      due_end: '2026-10-31', state: 'missing', fulfilled_document_id: null, period_document_ids: [] };
+    seriesContextMock.mockResolvedValue({ correspondent_id: 1, series: [series] });
+    seriesSuggestionsMock.mockResolvedValue({ candidates: [{ series_id: 's1', fingerprint: 'f', reasons: ['Same type'],
+      evidence_document: { id: 7, title: 'Prior bill', created: '2026-09-14' } }], limited: false });
+    confirmSeriesSuggestionMock.mockResolvedValue({ ...series, document_ids: [1, 7] });
+    seriesPeriodsMock.mockResolvedValue([period]);
+    if (failPeriod) confirmPeriodMock.mockRejectedValueOnce(new Error('Period changed.'));
+    else confirmPeriodMock.mockResolvedValueOnce(period);
+    renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByText('Choose a period with membership'));
+    fireEvent.click(await screen.findByRole('radio', { name: /2026-10/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm membership and period' }));
+    await waitFor(() => expect(confirmPeriodMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText(/In series:/)).toHaveTextContent('Monthly utility');
+    expect(confirmSeriesSuggestionMock).toHaveBeenCalledTimes(1);
+    if (failPeriod) {
+      expect(await screen.findByText(/Membership saved, but the period confirmation could not be verified/)).toHaveTextContent('Period changed.');
+      expect(await screen.findByRole('radio', { name: /2026-10/ })).toBeChecked();
+      confirmPeriodMock.mockResolvedValueOnce(period);
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
+      await waitFor(() => expect(confirmPeriodMock).toHaveBeenCalledTimes(2));
+      expect(confirmSeriesSuggestionMock).toHaveBeenCalledTimes(1);
+    } else {
+      expect(await screen.findByText(/confirmed period 2026-10/)).toBeInTheDocument();
+    }
   });
 
   it('surfaces and retries recent series history failures', async () => {
@@ -1141,7 +1340,8 @@ describe('DocumentWorkspace inbox mode', () => {
       })),
     });
     renderPage('/inbox?document=1&tab=related');
-    await screen.findByLabelText('Relationship type for Statement 8');
+    expect(await screen.findByLabelText('Relationship type for Statement 7')).toBeInTheDocument();
+    expect(screen.getByLabelText('Relationship type for Statement 8')).toBeInTheDocument();
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
     expect(recentSeriesDocumentsMock).not.toHaveBeenCalled();
   });
@@ -1162,12 +1362,16 @@ describe('DocumentWorkspace inbox mode', () => {
       }],
     });
     renderPage('/inbox?document=1&tab=related');
-    expect(await screen.findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'Invoice copy' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    const search = screen.getByRole('region', { name: 'Add a related document' });
+    expect(await within(search).findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
     fireEvent.click(await screen.findByText('Choose another series'));
     await screen.findByRole('link', { name: 'Open correspondent workspace' });
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Relationship type for Invoice copy')).toHaveValue('');
-    expect(screen.getByRole('button', { name: 'Add link' })).toBeDisabled();
+    expect(within(search).getByLabelText('Relationship type for Invoice copy')).toHaveValue('');
+    expect(within(search).getByRole('button', { name: 'Add link' })).toBeDisabled();
   });
 
   it('surfaces a conflicting series membership without creating a relationship', async () => {
@@ -1187,6 +1391,9 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     addSeriesMembersMock.mockRejectedValue(new Error('A selected document already belongs to another reviewed series.'));
     renderPage('/inbox?document=1&tab=related');
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'September' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Add to series' }));
     expect(await screen.findByText(/already belongs to another reviewed series/)).toBeInTheDocument();
     expect(createRelationshipMock).not.toHaveBeenCalled();
@@ -1274,8 +1481,8 @@ describe('DocumentWorkspace inbox mode', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Tags: Inbox' }));
     const tag = screen.getByText('Inbox');
-    expect(tag).toHaveStyle({ backgroundColor: '#1f6feb', color: '#ffffff' });
-    expect(tag.closest('.intake-tag-control')).not.toBeNull();
+    expect(tag.closest('.tag-pill')).toHaveStyle({ backgroundColor: '#1f6feb', color: '#ffffff' });
+    expect(tag.closest('.tag-select')).not.toBeNull();
     expect(screen.getByRole('combobox', { name: 'Add tag' })).toBeInTheDocument();
   });
 

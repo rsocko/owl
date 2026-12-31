@@ -46,6 +46,7 @@ from .analyzer import (
     COVERED_PERIOD_INSTRUCTION,
     OllamaAnalyzer,
     is_non_actionable_receipt,
+    received_check_classification_result,
     urgency_to_severity,
 )
 from .config import settings
@@ -82,7 +83,7 @@ console = Console(file=io.StringIO(), force_terminal=False, highlight=False)
 # analyzer/fallback-analyzer logic should make previously-computed actions
 # be treated as stale even if the document content hasn't changed.
 ACTION_QUEUE_ANALYSIS_MODULE_NAME = "action_queue"
-ACTION_QUEUE_ANALYSIS_MODULE_VERSION = "action-queue-analyzer-v3"
+ACTION_QUEUE_ANALYSIS_MODULE_VERSION = "action-queue-analyzer-v4"
 ACTION_QUEUE_RULES_VERSION = "action-queue-rules-v1"
 
 
@@ -1075,6 +1076,24 @@ class Pipeline:
                         allow_protected_index_match=allow_single_protected_match,
                     )
                     stored_actions.append(action)
+                if received_check_classification_result(doc):
+                    for existing_action in active_existing_actions:
+                        if (
+                            existing_action not in stored_actions
+                            and (existing_action.action_type or "").upper() == "PAY"
+                            and not action_has_human_classification(existing_action)
+                        ):
+                            changed = transition_action_status(existing_action, "not_an_action")
+                            previous_review = (
+                                existing_action.action_ready,
+                                existing_action.review_state,
+                                existing_action.review_item_id,
+                            )
+                            existing_action.action_ready = False
+                            existing_action.review_state = "resolved_no_action"
+                            existing_action.review_item_id = None
+                            if changed or previous_review != (False, "resolved_no_action", None):
+                                existing_action.version = (existing_action.version or 1) + 1
                 for existing_action in active_existing_actions:
                     if (
                         action_has_human_classification(existing_action)

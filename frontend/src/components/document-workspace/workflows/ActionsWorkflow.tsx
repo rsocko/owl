@@ -6,9 +6,11 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  List,
+  PanelLeft,
   RefreshCw,
 } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, SkeletonLoader, Toast } from '../../ui';
 import {
@@ -36,6 +38,20 @@ import {
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import PaymentScanControls from '../PaymentScanControls';
+import ActionsList, { type ActionListSection } from './ActionsList';
+import ActionPriorityPanel, { PriorityHelp, PriorityReason } from './ActionPriorityPanel';
+import usePaymentCheck from './usePaymentCheck';
+import { paymentStateOf,
+  PRIORITY_TIERS,
+  actionPriority,
+  comparePriority,
+  daysUntilDue,
+  hasPastDueNotice,
+  type ActionPriority,
+  type PaymentEvidence,
+  type PaymentState,
+  type PriorityTier,
+} from '../../../lib/actionPriority';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
 import { ocrTab } from '../OcrTabLabel';
 import { endpoints, type DocumentSummaryModel } from '../../../lib/api';
@@ -46,8 +62,51 @@ import { useCurrencySettings } from '../../CurrencySettings';
 import '../../../styles/document-workspace.css';
 
 type LifecycleFilter = 'pending' | 'snoozed' | 'resolved';
-type ActionSort = 'due_asc' | 'due_desc' | 'created_asc' | 'created_desc' | 'amount_desc' | 'recent' | 'possibly_missed';
-type PaymentPriority = Record<string, 'unknown' | 'evidence' | 'no_known_evidence'>;
+type ActionSort = 'priority' | 'due_asc' | 'amount_desc' | 'recent';
+type Grouping = 'priority' | 'due' | 'correspondent' | 'type' | 'none';
+type QuickFilter = 'overdue' | 'week' | 'nopay';
+
+const SORT_OPTIONS: Array<{ value: ActionSort; label: string }> = [
+  { value: 'priority', label: 'Priority' },
+  { value: 'due_asc', label: 'Due soonest' },
+  { value: 'amount_desc', label: 'Highest amount' },
+  { value: 'recent', label: 'Recently added' },
+];
+const GROUP_OPTIONS: Array<{ value: Grouping; label: string }> = [
+  { value: 'priority', label: 'Priority' },
+  { value: 'due', label: 'Due period' },
+  { value: 'correspondent', label: 'Correspondent' },
+  { value: 'type', label: 'Type' },
+  { value: 'none', label: 'None' },
+];
+const QUICK_FILTERS: ReadonlyArray<[QuickFilter, string]> = [
+  ['overdue', 'Overdue'],
+  ['week', 'Due this week'],
+  ['nopay', 'No payment found'],
+];
+const PAYMENT_FILTERS: ReadonlyArray<[PaymentState, string]> = [
+  ['possible', 'Possible payment'],
+  ['none', 'No payment found'],
+  ['unchecked', 'Not confirmed either way'],
+];
+const OVERDUE_AGES: ReadonlyArray<[string, string, number, number]> = [
+  ['1-30', '1–30 days', 1, 30],
+  ['31-90', '31–90 days', 31, 90],
+  ['90+', 'Over 90 days', 91, Number.MAX_SAFE_INTEGER],
+];
+// TODO documents have no action to score, so they sit between urgent and optional work.
+const PRIORITY_SECTIONS = [
+  ...PRIORITY_TIERS.slice(0, 2),
+  { key: 'todo', label: 'Needs details', hint: 'Tagged TODO in Paperless' },
+  ...PRIORITY_TIERS.slice(2),
+];
+const DUE_SECTIONS = [
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'today', label: 'Today' },
+  { key: 'week', label: 'Next 7 days' },
+  { key: 'later', label: 'Later' },
+  { key: 'none', label: 'No date' },
+];
 type WorkspaceTab = 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type ActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
@@ -125,6 +184,7 @@ interface ActionItem {
   linked_document_count?: number;
   history?: ActionHistoryEvent[];
   obligation_id?: string | null;
+  relationship_rules?: string[] | null;
 }
 
 interface ActionListResponse {
@@ -246,34 +306,22 @@ function documentGroups(actions: ActionItem[], matching: ActionItem[]): Document
   return [...groups.values()];
 }
 
-function groupDue(group: DocumentGroup, direction: 'asc' | 'desc') {
-  const dates = group.matchingActions
+function groupDue(group: DocumentGroup) {
+  return group.matchingActions
     .map((action) => action.due_date?.slice(0, 10))
     .filter((value): value is string => Boolean(value))
-    .sort();
-  return direction === 'asc' ? dates[0] : dates.at(-1);
+    .sort()[0];
 }
 
-function missedPaymentDue(group: DocumentGroup, priority: PaymentPriority, today: Date) {
-  return group.matchingActions
-    .filter((action) => priority[String(action.id)] === 'no_known_evidence' && action.due_date)
-    .map((action) => action.due_date!.slice(0, 10))
-    .filter((value) => matchesActionDueFilter(value, 'overdue', today) || matchesActionDueFilter(value, 'next7days', today))
-    .sort()[0];
+function duePeriod(group: DocumentGroup, today: Date) {
+  const days = daysUntilDue(groupDue(group), today);
+  if (days === null) return 'none';
+  return days < 0 ? 'overdue' : days === 0 ? 'today' : days <= 7 ? 'week' : 'later';
 }
 
 function groupDocumentDate(group: DocumentGroup) {
   return group.primary.document_date?.slice(0, 10)
     ?? group.matchingActions.find((action) => action.document_date)?.document_date?.slice(0, 10);
-}
-
-function compareDocumentDates(left?: string | null, right?: string | null, direction: 'asc' | 'desc' = 'asc') {
-  const leftDate = left?.slice(0, 10);
-  const rightDate = right?.slice(0, 10);
-  if (!leftDate) return rightDate ? 1 : 0;
-  if (!rightDate) return -1;
-  const comparison = leftDate.localeCompare(rightDate);
-  return direction === 'asc' ? comparison : -comparison;
 }
 
 function groupAmount(group: DocumentGroup) {
@@ -290,19 +338,11 @@ function groupCreatedAt(group: DocumentGroup) {
 function sortDocumentGroups(
   groups: DocumentGroup[],
   sort: ActionSort,
-  documents: Record<number, LiveDocumentCore['document']>,
-  priority: PaymentPriority,
-  today: Date,
+  priorityOf: (group: DocumentGroup) => ActionPriority,
 ) {
   return [...groups].sort((left, right) => {
-    if (sort === 'possibly_missed') {
-      const leftPriority = missedPaymentDue(left, priority, today);
-      const rightPriority = missedPaymentDue(right, priority, today);
-      if (leftPriority && !rightPriority) return -1;
-      if (rightPriority && !leftPriority) return 1;
-      if (leftPriority && rightPriority) {
-        return leftPriority.localeCompare(rightPriority) || left.documentId - right.documentId;
-      }
+    if (sort === 'priority') {
+      return comparePriority(priorityOf(left), priorityOf(right)) || left.documentId - right.documentId;
     }
     if (sort === 'amount_desc') {
       return (groupAmount(right) ?? 0) - (groupAmount(left) ?? 0) || left.documentId - right.documentId;
@@ -310,22 +350,8 @@ function sortDocumentGroups(
     if (sort === 'recent') {
       return groupCreatedAt(right) - groupCreatedAt(left) || left.documentId - right.documentId;
     }
-    if (sort === 'created_asc' || sort === 'created_desc') {
-      return compareDocumentDates(
-        documents[left.documentId] ? documents[left.documentId].created : groupDocumentDate(left),
-        documents[right.documentId] ? documents[right.documentId].created : groupDocumentDate(right),
-        sort === 'created_asc' ? 'asc' : 'desc',
-      ) || left.documentId - right.documentId;
-    }
-    if (sort === 'due_desc') {
-      const leftDue = groupDue(left, 'desc');
-      const rightDue = groupDue(right, 'desc');
-      if (!leftDue) return rightDue ? 1 : left.documentId - right.documentId;
-      if (!rightDue) return -1;
-      return rightDue.localeCompare(leftDue) || left.documentId - right.documentId;
-    }
-    const leftDue = groupDue(left, 'asc');
-    const rightDue = groupDue(right, 'asc');
+    const leftDue = groupDue(left);
+    const rightDue = groupDue(right);
     if (!leftDue) return rightDue ? 1 : left.documentId - right.documentId;
     if (!rightDue) return -1;
     return leftDue.localeCompare(rightDue) || left.documentId - right.documentId;
@@ -350,6 +376,7 @@ export default function ActionsWorkflow() {
   const [actions, setActions] = useState<ActionItem[]>([]);
   const [todoDocuments, setTodoDocuments] = useState<TodoDocument[]>([]);
   const [todoError, setTodoError] = useState('');
+  const [todoLoading, setTodoLoading] = useState(true);
   const [selectedTodoId, setSelectedTodoId] = useState<number | null>(null);
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null);
   const [loading, setLoading] = useState(true);
@@ -363,10 +390,22 @@ export default function ActionsWorkflow() {
   const [today, setToday] = useState(() => new Date());
   const [typeFilters, setTypeFilters] = useState<string[]>([]);
   const [correspondentFilters, setCorrespondentFilters] = useState<string[]>([]);
-  const [groupByCorrespondent, setGroupByCorrespondent] = useState(false);
-  const [actionSort, setActionSort] = useState<ActionSort>('due_asc');
-  const [paymentPriority, setPaymentPriority] = useState<PaymentPriority>({});
-  const [priorityState, setPriorityState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [grouping, setGrouping] = useState<Grouping>('priority');
+  const [actionSort, setActionSort] = useState<ActionSort>('priority');
+  const [paymentEvidence, setPaymentEvidence] = useState<PaymentEvidence>({});
+  const [evidenceError, setEvidenceError] = useState(false);
+  const [view, setView] = useState<'split' | 'list'>('split');
+  const [quickFilters, setQuickFilters] = useState<QuickFilter[]>([]);
+  const [tierFilters, setTierFilters] = useState<PriorityTier[]>([]);
+  const [paymentFilters, setPaymentFilters] = useState<PaymentState[]>([]);
+  const [overdueAges, setOverdueAges] = useState<string[]>([]);
+  const [minAmount, setMinAmount] = useState('');
+  const [maxAmount, setMaxAmount] = useState('');
+  const [closedSections, setClosedSections] = useState<string[]>(['priority:backlog']);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [undo, setUndo] = useState<{ ids: number[]; message: string } | null>(null);
+  const [showPriorityHelp, setShowPriorityHelp] = useState(false);
+  const [review, setReview] = useState<{ total: number; urgent: number } | null>(null);
   const [query, setQuery] = useState('');
   const [selectedActionId, setSelectedActionId] = useState<number | null>(linkedActionId);
   const [tab, setTab] = useState<WorkspaceTab>('actions');
@@ -388,6 +427,7 @@ export default function ActionsWorkflow() {
     document?: LiveDocumentCore['document'];
   } | null>(null);
   const metadataRequest = useRef(0);
+  const loadRequest = useRef(0);
   const refreshedActionVersions = useRef<Record<string, number>>({});
   const actionVersion = (actionId: number, version?: number | null) => {
     const refreshed = refreshedActionVersions.current[String(actionId)];
@@ -395,27 +435,47 @@ export default function ActionsWorkflow() {
   };
 
   const loadData = useCallback(async (silent = false) => {
+    const requestId = ++loadRequest.current;
     if (!silent) setLoading(true);
     setError(null);
     setTodoError('');
+    setTodoLoading(true);
+    void endpoints.actionQueue.todoDocuments().then(
+      (result) => {
+        if (requestId !== loadRequest.current) return;
+        setTodoDocuments(result.documents);
+        setTodoLoading(false);
+      },
+      (loadError: unknown) => {
+        if (requestId !== loadRequest.current) return;
+        setTodoDocuments([]);
+        setTodoError(loadError instanceof Error ? loadError.message : 'Could not load TODO documents.');
+        setTodoLoading(false);
+      },
+    );
+    // Status only drives the read-only flag, so it never holds up the queue.
+    void (endpoints.actionQueue.status() as Promise<QueueStatus>).then(
+      (result) => {
+        if (requestId === loadRequest.current) setQueueStatus(result);
+      },
+      () => undefined,
+    );
     try {
-      const [statusResponse, firstPage, todoResult] = await Promise.all([
-        endpoints.actionQueue.status() as Promise<QueueStatus>,
-        endpoints.actionQueue.actions('limit=200&offset=0&include_resolved_no_action=true') as Promise<ActionListResponse>,
-        endpoints.actionQueue.todoDocuments().then(
-          (result) => ({ documents: result.documents, error: '' }),
-          (loadError: unknown) => ({ documents: [] as TodoDocument[], error: loadError instanceof Error ? loadError.message : 'Could not load TODO documents.' }),
-        ),
-      ]);
+      const firstPage = await endpoints.actionQueue.actions(
+        'limit=200&offset=0&include_resolved_no_action=true',
+      ) as ActionListResponse;
+      if (requestId !== loadRequest.current) return;
       const loaded = firstPage.actions ?? [];
       const total = firstPage.total ?? loaded.length;
       for (let offset = loaded.length; offset < total; offset += 200) {
         const page = await endpoints.actionQueue.actions(
           `limit=200&offset=${offset}&include_resolved_no_action=true`,
         ) as ActionListResponse;
+        if (requestId !== loadRequest.current) return;
         loaded.push(...(page.actions ?? []));
         if (!(page.actions ?? []).length) break;
       }
+      if (requestId !== loadRequest.current) return;
       const supported = loaded.filter((action) => !['FILE', 'ARCHIVE'].includes((action.action_type || '').toUpperCase()));
       if (initialLinkedActionId.current !== null) {
         const linkedAction = supported.find((action) => action.id === initialLinkedActionId.current && action.document_id != null);
@@ -423,51 +483,68 @@ export default function ActionsWorkflow() {
         else setUnavailableActionId(initialLinkedActionId.current);
         initialLinkedActionId.current = null;
       }
-      setQueueStatus(statusResponse);
       setActions(supported);
-      setTodoDocuments(todoResult.documents);
-      setTodoError(todoResult.error);
       setSelectedActionId((current) => {
         if (current && supported.some((action) => action.id === current)) return current;
-        return supported.find((action) => statusMatches(action, 'pending'))?.id ?? supported[0]?.id ?? null;
+        // With pending work, the queue picks its highest-priority document once ordered.
+        return supported.some((action) => statusMatches(action, 'pending')) ? null : supported[0]?.id ?? null;
       });
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'Failed to load actions.');
+      if (requestId === loadRequest.current) {
+        setError(loadError instanceof Error ? loadError.message : 'Failed to load actions.');
+      }
     } finally {
-      if (!silent) setLoading(false);
+      if (requestId === loadRequest.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     void loadData();
+    return () => { loadRequest.current += 1; };
   }, [loadData]);
 
   useEffect(() => {
-    if (actionSort !== 'possibly_missed') return undefined;
     let active = true;
     const ids = actions
-      .filter((action) => normalizeDocumentActionType(action.action_type) === 'PAY')
+      .filter((action) => normalizeDocumentActionType(action.action_type) === 'PAY'
+        && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
       .map((action) => action.id);
-    setPaymentPriority({});
-    if (!ids.length) {
-      setPriorityState('ready');
-      return () => { active = false; };
-    }
-    setPriorityState('loading');
+    setEvidenceError(false);
+    if (!ids.length) return undefined;
     const batches = Array.from({ length: Math.ceil(ids.length / 200) }, (_, index) => ids.slice(index * 200, index * 200 + 200));
     Promise.all(batches.map((batch) => endpoints.actionQueue.paymentPriority(batch))).then(
       (results) => {
-        if (!active) return;
-        setPaymentPriority(Object.assign({}, ...results.map((result) => result.states)));
-        setPriorityState('ready');
+        if (active) setPaymentEvidence(Object.assign({}, ...results.map((result) => result?.states)));
       },
       () => {
         if (!active) return;
-        setPriorityState('error');
+        setPaymentEvidence({});
+        setEvidenceError(true);
       },
     );
     return () => { active = false; };
-  }, [actionSort, actions]);
+  }, [actions]);
+
+  useEffect(() => {
+    let active = true;
+    // The notice is informational, so a failure here never blocks the queue.
+    void Promise.resolve()
+      .then(() => endpoints.triage.queue('type=action_classification&status=pending&limit=200'))
+      .then((response) => {
+        if (!active) return;
+        const result = response as { items?: Array<{ metadata?: { due_date?: string | null } | null }>; total?: number };
+        const items = result.items ?? [];
+        setReview({
+          total: result.total ?? items.length,
+          urgent: items.filter((item) => {
+            const days = daysUntilDue(item.metadata?.due_date, new Date());
+            return days !== null && days >= -90 && days <= 7;
+          }).length,
+        });
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -496,8 +573,48 @@ export default function ActionsWorkflow() {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
+  const formatAmount = useCallback(
+    (amount: number) => formatDocumentCurrency(amount, null, defaultCurrency) || String(amount),
+    [defaultCurrency],
+  );
+  const priorities = useMemo(() => new Map(actions.map((action) => [action.id, actionPriority({
+    dueDate: action.due_date,
+    amount: action.amount ?? action.document_amount,
+    notice: hasPastDueNotice(action),
+    payment: paymentStateOf(action, paymentEvidence),
+  }, today, formatAmount)])), [actions, formatAmount, paymentEvidence, today]);
+  const pendingView = lifecycleFilter === 'pending';
+  // Priority only describes work that is still open.
+  const effectiveSort = !pendingView && actionSort === 'priority' ? 'due_asc' : actionSort;
+  const effectiveGrouping = !pendingView && grouping === 'priority' ? 'none' : grouping;
+  const leadOf = useCallback((group: DocumentGroup) => {
+    if (pendingView) {
+      return [...group.matchingActions]
+        .sort((left, right) => comparePriority(priorities.get(left.id)!, priorities.get(right.id)!))[0];
+    }
+    const earliest = groupDue(group);
+    return group.matchingActions.find((action) => action.due_date?.slice(0, 10) === earliest) ?? group.primary;
+  }, [pendingView, priorities]);
+  const extraFiltered = Boolean(
+    quickFilters.length || tierFilters.length || paymentFilters.length || overdueAges.length || minAmount || maxAmount,
+  );
+
   const matchingActions = useMemo(() => actions.filter((action) => {
     if (!statusMatches(action, lifecycleFilter)) return false;
+    const payment = paymentStateOf(action, paymentEvidence);
+    const days = daysUntilDue(action.due_date, today);
+    if (quickFilters.includes('overdue') && !(days !== null && days < 0)) return false;
+    if (quickFilters.includes('week') && !(days !== null && days >= 0 && days <= 7)) return false;
+    if (quickFilters.includes('nopay') && payment !== 'none') return false;
+    if (lifecycleFilter === 'pending' && tierFilters.length
+      && !tierFilters.includes(priorities.get(action.id)!.tier)) return false;
+    if (paymentFilters.length && !(payment && paymentFilters.includes(payment))) return false;
+    if (overdueAges.length && !OVERDUE_AGES.some(([key, , from, to]) => (
+      overdueAges.includes(key) && days !== null && -days >= from && -days <= to
+    ))) return false;
+    const amount = action.amount ?? action.document_amount;
+    if (minAmount && !(amount != null && amount >= Number(minAmount))) return false;
+    if (maxAmount && !(amount != null && amount <= Number(maxAmount))) return false;
     if (typeFilters.length && !typeFilters.includes(normalizeDocumentActionType(action.action_type))) return false;
     if (dueFilters.length && !dueFilters.some((filter) => (
       matchesActionDueFilter(action.due_date, filter, today)
@@ -518,26 +635,42 @@ export default function ActionsWorkflow() {
       if (!haystack.includes(needle)) return false;
     }
     return true;
-  }), [actions, correspondentFilters, dueFilters, lifecycleFilter, query, refreshedDocuments, today, typeFilters]);
+  }), [actions, correspondentFilters, dueFilters, lifecycleFilter, maxAmount, minAmount, overdueAges, paymentEvidence, paymentFilters, priorities, query, quickFilters, refreshedDocuments, tierFilters, today, typeFilters]);
 
+  const sectionOf = useCallback((group: DocumentGroup) => {
+    if (effectiveGrouping === 'priority') return priorities.get(leadOf(group).id)!.tier;
+    if (effectiveGrouping === 'due') return duePeriod(group, today);
+    if (effectiveGrouping === 'type') return normalizeDocumentActionType(leadOf(group).action_type);
+    if (effectiveGrouping === 'correspondent') {
+      const document = refreshedDocuments[group.documentId];
+      return correspondentKey(document ? document.correspondent_value?.name : group.primary.correspondent);
+    }
+    return 'all';
+  }, [effectiveGrouping, leadOf, priorities, refreshedDocuments, today]);
+  const compareSections = useCallback((left: string, right: string) => {
+    if (effectiveGrouping === 'correspondent') return compareCorrespondents(left, right);
+    if (effectiveGrouping === 'type') return left.localeCompare(right);
+    const order = (effectiveGrouping === 'priority' ? PRIORITY_SECTIONS : DUE_SECTIONS).map(({ key }) => key as string);
+    return order.indexOf(left) - order.indexOf(right);
+  }, [effectiveGrouping]);
   const groups = useMemo(
-    () => {
-      const sorted = sortDocumentGroups(documentGroups(actions, matchingActions), actionSort, refreshedDocuments, paymentPriority, today);
-      if (!groupByCorrespondent) return sorted;
-      return sorted.sort((left, right) => compareCorrespondents(
-        correspondentKey(refreshedDocuments[left.documentId]
-          ? refreshedDocuments[left.documentId].correspondent_value?.name : left.primary.correspondent),
-        correspondentKey(refreshedDocuments[right.documentId]
-          ? refreshedDocuments[right.documentId].correspondent_value?.name : right.primary.correspondent),
-      ));
-    },
-    [actionSort, actions, groupByCorrespondent, matchingActions, paymentPriority, refreshedDocuments, today],
+    () => sortDocumentGroups(
+      documentGroups(actions, matchingActions),
+      effectiveSort,
+      (group) => priorities.get(leadOf(group).id)!,
+    ).sort((left, right) => compareSections(sectionOf(left), sectionOf(right))),
+    [actions, compareSections, effectiveSort, leadOf, matchingActions, priorities, sectionOf],
   );
-  const todoWithoutActiveActions = useMemo(() => todoDocuments.filter((document) => (
-    !actions.some((action) => action.document_id === document.id && !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
-   )), [actions, todoDocuments]);
+  const todoWithoutActiveActions = useMemo(() => {
+    const activeDocumentIds = new Set(
+      actions
+        .filter((action) => !RESOLVED_STATUSES.has(normalizedStatus(action.status)))
+        .map((action) => action.document_id),
+    );
+    return todoDocuments.filter((document) => !activeDocumentIds.has(document.id));
+  }, [actions, todoDocuments]);
   const matchingTodoDocuments = useMemo(() => {
-    const matching = todoWithoutActiveActions.filter((document) => {
+    return todoWithoutActiveActions.filter((document) => {
       const refreshed = refreshedDocuments[document.id];
       const title = refreshed ? refreshed.title : document.title;
       const correspondent = refreshed ? refreshed.correspondent_value?.name : document.correspondent;
@@ -547,18 +680,7 @@ export default function ActionsWorkflow() {
         (value || '').toLowerCase().includes(query.trim().toLowerCase())
       ));
     });
-    if (actionSort === 'created_asc' || actionSort === 'created_desc') {
-      const direction = actionSort === 'created_asc' ? 'asc' : 'desc';
-      return matching.sort((left, right) => (
-        compareDocumentDates(
-          refreshedDocuments[left.id] ? refreshedDocuments[left.id].created : left.created,
-          refreshedDocuments[right.id] ? refreshedDocuments[right.id].created : right.created,
-          direction,
-        ) || left.id - right.id
-      ));
-    }
-    return matching;
-  }, [actionSort, correspondentFilters, query, refreshedDocuments, todoWithoutActiveActions]);
+  }, [correspondentFilters, query, refreshedDocuments, todoWithoutActiveActions]);
   const selectedTodo = todoDocuments.find((document) => document.id === selectedTodoId) ?? null;
   const previousQueue = useRef({ actions, groups });
   const selectedAction = useMemo(
@@ -652,6 +774,13 @@ export default function ActionsWorkflow() {
     }, { replace: true });
   }, [selectedAction, selectedTodoId, setSearchParams]);
 
+  // Layout effect so the queue never first paints without its top document open.
+  useLayoutEffect(() => {
+    if (selectedActionId === null && selectedTodoId === null && groups.length) {
+      setSelectedActionId(leadOf(groups[0]).id);
+    }
+  }, [groups, leadOf, selectedActionId, selectedTodoId]);
+
   useEffect(() => {
     const previous = previousQueue.current;
     previousQueue.current = { actions, groups };
@@ -661,11 +790,7 @@ export default function ActionsWorkflow() {
       ? undefined
       : groups.find((group) => group.documentId === selectedAction.document_id);
     if (visibleGroup && !visibleGroup.matchingActions.some((action) => action.id === selectedAction?.id)) {
-      const earliestDue = groupDue(visibleGroup, 'asc');
-      setSelectedActionId(
-        visibleGroup.matchingActions.find((action) => action.due_date?.slice(0, 10) === earliestDue)?.id
-          ?? visibleGroup.primary.id,
-      );
+      setSelectedActionId(leadOf(visibleGroup).id);
     } else if (!visibleGroup) {
       const previousIndex = previous.groups.findIndex(
         (group) => group.documentId === selectedAction?.document_id,
@@ -679,9 +804,28 @@ export default function ActionsWorkflow() {
       const next = candidates
         .map((candidate) => groups.find((group) => group.documentId === candidate.documentId))
         .find((group) => group != null);
-      setSelectedActionId((next ?? groups[0]).primary.id);
+      setSelectedActionId(leadOf(next ?? groups[0]).id);
     }
-  }, [actionPanelDirty, actions, detailsDirty, groups, selectedAction?.document_id, selectedAction?.id, selectedTodoId]);
+  }, [actionPanelDirty, actions, detailsDirty, groups, leadOf, selectedAction?.document_id, selectedAction?.id, selectedTodoId]);
+
+  // Never leave the open document hidden inside a collapsed group.
+  const selectedSectionKey = selectedGroupIndex >= 0
+    ? `${effectiveGrouping}:${sectionOf(groups[selectedGroupIndex])}` : null;
+  useEffect(() => {
+    if (selectedSectionKey) {
+      setClosedSections((current) => current.filter((key) => key !== selectedSectionKey));
+    }
+  }, [selectedActionId, selectedSectionKey]);
+
+  useEffect(() => {
+    setPicked([]);
+    setUndo(null);
+  }, [lifecycleFilter, view]);
+
+  const paymentCheck = usePaymentCheck(async () => {
+    // Reloading the queue also refreshes the open payment panel; skip it while edits are unsaved.
+    if (!actionPanelDirty && !detailsDirty) await loadData(true);
+  });
 
   const selectAction = (actionId: number) => {
     if (actionPanelDirty || detailsDirty) {
@@ -823,7 +967,38 @@ export default function ActionsWorkflow() {
       setToast({ message: 'This is the last document in the current queue.' });
       return;
     }
-    setSelectedActionId(next.primary.id);
+    setSelectedActionId(leadOf(next).id);
+  };
+
+  const bulkUpdate = async (action: 'complete' | 'dismiss' | 'snooze' | 'reopen', ids: number[]) => {
+    setBusy('bulk');
+    setUndo(null);
+    try {
+      for (let index = 0; index < ids.length; index += 200) {
+        await endpoints.actionQueue.bulk({
+          action,
+          action_ids: ids.slice(index, index + 200),
+          ...(action === 'snooze' ? { snoozed_until: nextMondayAtNine() } : {}),
+        });
+      }
+      setPicked([]);
+      const noun = ids.length === 1 ? 'action' : 'actions';
+      if (action === 'reopen') setToast({ message: `${ids.length} ${noun} moved to Pending.`, tone: 'success' });
+      else {
+        setUndo({
+          ids,
+          message: `${ids.length} ${noun} ${action === 'complete' ? 'marked done' : action === 'dismiss' ? "marked won't do" : 'scheduled for next Monday'}.`,
+        });
+      }
+    } catch (bulkError) {
+      setToast({
+        message: bulkError instanceof Error ? bulkError.message : 'Could not update the selected actions.',
+        tone: 'error',
+      });
+    } finally {
+      await loadData(true);
+      setBusy(null);
+    }
   };
 
   const counts = useMemo(() => ({
@@ -832,9 +1007,7 @@ export default function ActionsWorkflow() {
     resolved: actions.filter((action) => statusMatches(action, 'resolved')).length,
   }), [actions, todoWithoutActiveActions]);
 
-  if (loading && !actions.length) {
-    return <div className="document-workspace-loading"><SkeletonLoader variant="table" /></div>;
-  }
+  const initialLoading = loading && !actions.length;
   if (error) return <ErrorState message={error} onRetry={() => void loadData()} />;
   if (unavailableActionId !== null) {
     return <div role="alert">Action #{unavailableActionId} is unavailable in the Action Queue. <a href="#/actions" onClick={() => setUnavailableActionId(null)}>Open Action Queue</a></div>;
@@ -922,32 +1095,144 @@ export default function ActionsWorkflow() {
   if (lifecycleFilter === 'pending') {
     todoWithoutActiveActions.forEach((document) => addCorrespondent(todoCorrespondent(document), document.id));
   }
-  const showTodos = lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length;
+  const showTodos = !initialLoading && lifecycleFilter === 'pending' && !dueFilters.length && !typeFilters.length && !extraFiltered;
   type QueueRow = { kind: 'todo'; document: TodoDocument; correspondent: string }
     | { kind: 'action'; group: DocumentGroup; correspondent: string };
   const todoRows: QueueRow[] = showTodos ? matchingTodoDocuments.map((document): QueueRow => ({
       kind: 'todo', document, correspondent: todoCorrespondent(document),
     })) : [];
   const actionRows: QueueRow[] = groups.map((group): QueueRow => ({ kind: 'action', group, correspondent: actionCorrespondent(group) }));
-  const queueRows: QueueRow[] = actionSort === 'possibly_missed'
-    ? [...actionRows, ...todoRows]
-    : [...todoRows, ...actionRows];
-  if (groupByCorrespondent) {
-    queueRows.sort((left, right) => {
-      const correspondentOrder = compareCorrespondents(left.correspondent, right.correspondent);
-      if (correspondentOrder) return correspondentOrder;
-      if (actionSort === 'created_asc' || actionSort === 'created_desc') {
-        const rowDate = (row: QueueRow) => row.kind === 'todo'
-          ? (refreshedDocuments[row.document.id] ? refreshedDocuments[row.document.id].created : row.document.created)
-          : (refreshedDocuments[row.group.documentId] ? refreshedDocuments[row.group.documentId].created : groupDocumentDate(row.group));
-        const dateOrder = compareDocumentDates(rowDate(left), rowDate(right), actionSort === 'created_asc' ? 'asc' : 'desc');
-        if (dateOrder) return dateOrder;
-      } else if (left.kind !== right.kind) {
-        return left.kind === 'action' ? -1 : 1;
-      }
-      return 0;
-    });
+  const rowSection = (row: QueueRow) => {
+    if (row.kind === 'action') return sectionOf(row.group);
+    if (effectiveGrouping === 'correspondent') return row.correspondent;
+    if (effectiveGrouping === 'due') return 'none';
+    return effectiveGrouping === 'none' ? 'all' : 'todo';
+  };
+  const queueRows: QueueRow[] = [...todoRows, ...actionRows];
+  if (effectiveGrouping !== 'none') {
+    queueRows.sort((left, right) => compareSections(rowSection(left), rowSection(right))
+      || Number(left.kind === 'todo') - Number(right.kind === 'todo'));
   }
+  const sectionRows = new Map<string, QueueRow[]>();
+  queueRows.forEach((row) => {
+    const key = rowSection(row);
+    sectionRows.set(key, [...(sectionRows.get(key) ?? []), row]);
+  });
+  const filtering = Boolean(query.trim() || extraFiltered || dueFilters.length || typeFilters.length || correspondentFilters.length);
+  const sections = [...sectionRows].map(([key, rows]) => {
+    const priority = PRIORITY_SECTIONS.find((section) => section.key === key);
+    const label = effectiveGrouping === 'none' ? null
+      : effectiveGrouping === 'priority' ? priority?.label
+        : effectiveGrouping === 'due' ? DUE_SECTIONS.find((section) => section.key === key)?.label
+          : effectiveGrouping === 'correspondent' ? correspondentLabel(key)
+            : key === 'todo' ? 'Needs details' : formatDocumentActionType(key);
+    const stateKey = `${effectiveGrouping}:${key}`;
+    const open = filtering || !closedSections.includes(stateKey);
+    return {
+      key,
+      rows,
+      open,
+      heading: label ? (
+        <>
+          <h2 className="action-queue-group-heading">
+            <button type="button" aria-expanded={open} disabled={filtering}
+              onClick={() => setClosedSections((current) => open
+                ? [...current, stateKey] : current.filter((candidate) => candidate !== stateKey))}>
+              <ChevronDown size={14} aria-hidden="true" />
+              {label}
+              <span aria-hidden="true">{rows.length}</span>
+            </button>
+          </h2>
+          {effectiveGrouping === 'priority' ? <small className="action-queue-group-hint">{priority?.hint}</small> : null}
+        </>
+      ) : null,
+    };
+  });
+  const documentTitle = (group: DocumentGroup) => (refreshedDocuments[group.documentId]
+    ? refreshedDocuments[group.documentId].title : group.primary.document_title) || `Document #${group.documentId}`;
+  const lifecycleSummary = (group: DocumentGroup) => {
+    const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
+    const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
+    const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
+    return [
+      pending ? `${pending} pending` : '',
+      snoozed ? `${snoozed} reminder${snoozed === 1 ? '' : 's'}` : '',
+      resolved ? `${resolved} resolved` : '',
+    ].filter(Boolean).join(' · ');
+  };
+  const listSections: ActionListSection[] = view !== 'list' ? [] : sections.map((section) => ({
+    key: section.key,
+    heading: section.heading,
+    open: section.open,
+    rows: section.rows.map((row) => {
+      if (row.kind === 'todo') {
+        const refreshed = refreshedDocuments[row.document.id];
+        return {
+          key: `todo-${row.document.id}`,
+          title: (refreshed ? refreshed.title : row.document.title) || `Document #${row.document.id}`,
+          detail: `TODO · ${correspondentLabel(row.correspondent)}`,
+          reason: 'Needs action details',
+          due: formatDate(null),
+          amount: '—',
+          actionIds: [],
+          payIds: [],
+        };
+      }
+      const lead = leadOf(row.group);
+      const amount = groupAmount(row.group);
+      const open = row.group.matchingActions.filter((action) => !RESOLVED_STATUSES.has(normalizedStatus(action.status)));
+      return {
+        key: `action-${row.group.documentId}`,
+        title: documentTitle(row.group),
+        detail: [
+          [...new Set(row.group.matchingActions.map((action) => formatDocumentActionType(normalizeDocumentActionType(action.action_type))))].join(' + '),
+          correspondentLabel(row.correspondent),
+          row.group.matchingActions.length > 1 ? `${row.group.matchingActions.length} actions` : '',
+        ].filter(Boolean).join(' · '),
+        reason: pendingView ? <PriorityReason reason={priorities.get(lead.id)!.reason} /> : lifecycleSummary(row.group),
+        due: formatDate(lead.due_date),
+        amount: amount == null ? '—' : formatAmount(amount),
+        actionIds: open.map((action) => action.id),
+        payIds: open.filter((action) => normalizeDocumentActionType(action.action_type) === 'PAY').map((action) => action.id),
+      };
+    }),
+  }));
+  const openListRow = (key: string) => {
+    const [kind, id] = key.split('-');
+    if (actionPanelDirty || detailsDirty) {
+      setToast({ message: 'Save or discard your changes before switching.', tone: 'error' });
+      return;
+    }
+    if (kind === 'todo') {
+      setSelectedTodoId(Number(id));
+      setTab('actions');
+    } else {
+      const group = groups.find((candidate) => candidate.documentId === Number(id));
+      if (group) selectAction(leadOf(group).id);
+    }
+    setView('split');
+  };
+  const changeView = (next: 'split' | 'list') => {
+    if (next === view) return;
+    if (actionPanelDirty || detailsDirty) {
+      setToast({ message: 'Save or discard your changes before changing views.', tone: 'error' });
+      return;
+    }
+    setRailCollapsed(false);
+    setView(next);
+  };
+  const toggleIn = <T,>(setter: (update: (current: T[]) => T[]) => void) => (value: string) => {
+    const item = value as T;
+    setter((current) => current.includes(item)
+      ? current.filter((candidate) => candidate !== item) : [...current, item]);
+  };
+  const toggleTierFilter = toggleIn<PriorityTier>(setTierFilters);
+  const togglePaymentFilter = toggleIn<PaymentState>(setPaymentFilters);
+  const toggleOverdueAge = toggleIn<string>(setOverdueAges);
+  const toggleQuickFilter = toggleIn<QuickFilter>(setQuickFilters);
+  const lifecycleActions = actions.filter((action) => statusMatches(action, lifecycleFilter));
+  const selectedPriority = selectedAction && statusMatches(selectedAction, 'pending')
+    ? priorities.get(selectedAction.id) : undefined;
   const visibleDocumentCount = groups.length + (
     showTodos ? matchingTodoDocuments.length : 0
   );
@@ -955,23 +1240,33 @@ export default function ActionsWorkflow() {
   return (
     <DocumentWorkspaceFrame
       collapsed={railCollapsed}
-      className="action-document-workspace"
+      className={`action-document-workspace${view === 'list' ? ' action-list-view' : ''}`}
       railClassName="document-workspace-rail"
       rail={(
         <>
         <header className="document-workspace-rail-header">
           <div>
             <h1>Actions</h1>
-            <p>{visibleDocumentCount} {visibleDocumentCount === 1 ? 'document' : 'documents'} · {matchingActions.length} {lifecycleFilter === 'snoozed' ? 'reminder' : lifecycleFilter} actions</p>
+            {initialLoading
+              ? <p role="status">Loading actions...</p>
+              : <p>{visibleDocumentCount} {visibleDocumentCount === 1 ? 'document' : 'documents'} · {matchingActions.length} {lifecycleFilter === 'snoozed' ? 'reminder' : lifecycleFilter} actions</p>}
           </div>
-          <button
-            type="button"
-            className="document-workspace-collapse"
-            onClick={() => setRailCollapsed((current) => !current)}
-            aria-label={railCollapsed ? 'Expand action documents' : 'Collapse action documents'}
-          >
-            {railCollapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
-          </button>
+          {!railCollapsed ? (
+            <div className="action-view-toggle" role="group" aria-label="View">
+              <button type="button" aria-pressed={view === 'split'} onClick={() => changeView('split')}><PanelLeft size={14} aria-hidden="true" /> Split</button>
+              <button type="button" aria-pressed={view === 'list'} onClick={() => changeView('list')}><List size={14} aria-hidden="true" /> List</button>
+            </div>
+          ) : null}
+          {view === 'split' ? (
+            <button
+              type="button"
+              className="document-workspace-collapse"
+              onClick={() => setRailCollapsed((current) => !current)}
+              aria-label={railCollapsed ? 'Expand action documents' : 'Collapse action documents'}
+            >
+              {railCollapsed ? <ChevronRight size={17} /> : <ChevronLeft size={17} />}
+            </button>
+          ) : null}
         </header>
         {!railCollapsed ? (
           <>
@@ -987,14 +1282,56 @@ export default function ActionsWorkflow() {
                   value: lifecycleFilter,
                   ariaLabel: 'Action status',
                   options: [
-                    { value: 'pending', label: 'Pending', count: counts.pending },
-                    { value: 'snoozed', label: 'Remind later', count: counts.snoozed },
-                    { value: 'resolved', label: 'Resolved', count: counts.resolved },
+                    { value: 'pending', label: 'Pending', count: initialLoading ? undefined : counts.pending },
+                    { value: 'snoozed', label: 'Remind later', count: initialLoading ? undefined : counts.snoozed },
+                    { value: 'resolved', label: 'Resolved', count: initialLoading ? undefined : counts.resolved },
                   ],
                   onChange: (value) => setLifecycleFilter(value as LifecycleFilter),
                 }}
                 filterLabel="Filter actions"
                 filterGroups={[
+                  ...(pendingView ? [{
+                    label: 'Priority group',
+                    mode: 'multiple' as const,
+                    selected: tierFilters,
+                    onSelect: toggleTierFilter,
+                    options: PRIORITY_TIERS.map(({ key, label }) => ({
+                      value: key,
+                      label,
+                      count: lifecycleActions.filter((action) => priorities.get(action.id)!.tier === key).length,
+                    })),
+                  }] : []),
+                  {
+                    label: 'Payment evidence',
+                    mode: 'multiple',
+                    selected: paymentFilters,
+                    onSelect: togglePaymentFilter,
+                    options: PAYMENT_FILTERS.map(([value, label]) => ({
+                      value,
+                      label,
+                      count: lifecycleActions.filter((action) => paymentStateOf(action, paymentEvidence) === value).length,
+                    })),
+                  },
+                  {
+                    label: 'How overdue',
+                    mode: 'multiple',
+                    selected: overdueAges,
+                    onSelect: toggleOverdueAge,
+                    options: OVERDUE_AGES.map(([value, label]) => ({ value, label })),
+                  },
+                  {
+                    label: 'Amount',
+                    mode: 'single',
+                    selected: '',
+                    onSelect: () => undefined,
+                    options: [],
+                    content: (
+                      <div className="action-amount-filter">
+                        <label>Minimum<input type="number" min="0" inputMode="decimal" value={minAmount} onChange={(event) => setMinAmount(event.target.value)} /></label>
+                        <label>Maximum<input type="number" min="0" inputMode="decimal" value={maxAmount} onChange={(event) => setMaxAmount(event.target.value)} /></label>
+                      </div>
+                    ),
+                  },
                   {
                     label: 'Action due date',
                     mode: 'multiple',
@@ -1047,60 +1384,100 @@ export default function ActionsWorkflow() {
                     label: correspondentLabel(filter),
                     onRemove: () => toggleCorrespondentFilter(filter),
                   })),
+                  ...tierFilters.map((filter) => ({
+                    key: `tier-${filter}`,
+                    label: PRIORITY_TIERS.find(({ key }) => key === filter)!.label,
+                    onRemove: () => toggleTierFilter(filter),
+                  })),
+                  ...paymentFilters.map((filter) => ({
+                    key: `payment-${filter}`,
+                    label: PAYMENT_FILTERS.find(([value]) => value === filter)![1],
+                    onRemove: () => togglePaymentFilter(filter),
+                  })),
+                  ...overdueAges.map((filter) => ({
+                    key: `age-${filter}`,
+                    label: `Overdue ${OVERDUE_AGES.find(([value]) => value === filter)![1]}`,
+                    onRemove: () => toggleOverdueAge(filter),
+                  })),
+                  ...(minAmount ? [{ key: 'min', label: `At least ${formatAmount(Number(minAmount))}`, onRemove: () => setMinAmount('') }] : []),
+                  ...(maxAmount ? [{ key: 'max', label: `At most ${formatAmount(Number(maxAmount))}`, onRemove: () => setMaxAmount('') }] : []),
                 ]}
                 onClearFilters={() => {
                   setDueFilters([]);
                   setTypeFilters([]);
                   setCorrespondentFilters([]);
+                  setTierFilters([]);
+                  setPaymentFilters([]);
+                  setOverdueAges([]);
+                  setQuickFilters([]);
+                  setMinAmount('');
+                  setMaxAmount('');
+                }}
+                grouping={{
+                  value: effectiveGrouping,
+                  options: GROUP_OPTIONS.filter(({ value }) => pendingView || value !== 'priority'),
+                  onChange: (value) => setGrouping(value as Grouping),
                 }}
                 sort={{
-                  value: actionSort,
-                  options: [
-                    { value: 'due_asc', label: 'Oldest due first' },
-                    { value: 'due_desc', label: 'Newest due first' },
-                    { value: 'created_asc', label: 'Oldest created first' },
-                    { value: 'created_desc', label: 'Newest created first' },
-                    { value: 'amount_desc', label: 'Highest amount' },
-                    { value: 'recent', label: 'Recently added' },
-                    { value: 'possibly_missed', label: 'Possibly missed payments' },
-                  ],
-                  onChange: (value) => {
-                    if (value === 'possibly_missed') setGroupByCorrespondent(false);
-                    setActionSort(value as ActionSort);
-                  },
+                  value: effectiveSort,
+                  options: SORT_OPTIONS.filter(({ value }) => pendingView || value !== 'priority'),
+                  onChange: (value) => setActionSort(value as ActionSort),
                 }}
               />
-              {actionSort === 'possibly_missed' && priorityState === 'loading' ? <p role="status">Checking evidence for payment ordering…</p> : null}
-              {actionSort === 'possibly_missed' && priorityState === 'error' ? <p role="alert">Payment evidence is unavailable; showing due-date order instead.</p> : null}
-              <label className="action-queue-group-control">
-                Group by
-                <select
-                  aria-label="Group action documents"
-                  disabled={actionSort === 'possibly_missed'}
-                  value={groupByCorrespondent ? 'correspondent' : 'none'}
-                  onChange={(event) => setGroupByCorrespondent(event.target.value === 'correspondent')}
-                >
-                  <option value="none">None</option>
-                  <option value="correspondent">Correspondent</option>
-                </select>
-              </label>
+              <div className="action-quick-filters" role="group" aria-label="Quick filters">
+                {QUICK_FILTERS.map(([value, label]) => (
+                  <button type="button" key={value} aria-pressed={quickFilters.includes(value)} onClick={() => toggleQuickFilter(value)}>{label}</button>
+                ))}
+                {pendingView ? <button type="button" className="action-priority-help-link" onClick={() => setShowPriorityHelp(true)}>How priority works</button> : null}
+              </div>
+              {evidenceError ? <p role="alert">Payment evidence is unavailable; priority is not accounting for it.</p> : null}
+              {paymentCheck.message ? <p role="status">{paymentCheck.message}</p> : null}
+              {pendingView && review?.total ? (
+                <p className="action-review-notice">
+                  <b>{review.total} proposed {review.total === 1 ? 'action is' : 'actions are'}</b> waiting in Needs Review.
+                  {review.urgent ? ` ${review.urgent} ${review.urgent === 1 ? 'looks' : 'look'} urgent.` : ''}{' '}
+                  <a href="#/needs-review?type=action_classification">Show</a>
+                </p>
+              ) : null}
+              {undo ? (
+                <p className="action-undo" role="status">
+                  {undo.message}
+                  <button type="button" disabled={busy !== null} onClick={() => void bulkUpdate('reopen', undo.ids)}>Undo</button>
+                </p>
+              ) : null}
               <PaymentScanControls
                 selectedPaymentId={selectedAction && normalizeDocumentActionType(selectedAction.action_type) === 'PAY' ? selectedAction.id : null}
               />
             </div>
-            <div className={`document-workspace-queue${groupByCorrespondent ? ' action-queue-grouped' : ''}`}>
+            <div className={`document-workspace-queue${effectiveGrouping !== 'none' || view === 'list' ? ' action-queue-grouped' : ''}`}>
+              {initialLoading ? <div className="document-workspace-loading"><SkeletonLoader rows={8} /></div> : null}
+              {showTodos && todoLoading ? <p role="status">Loading TODO documents...</p> : null}
               {todoError ? <ErrorState message={`TODO documents unavailable: ${todoError}`} onRetry={() => void loadData()} /> : null}
-              {queueRows.map((row, index) => {
-                const heading = groupByCorrespondent && (index === 0 || queueRows[index - 1].correspondent !== row.correspondent)
-                  ? <h2 className="action-queue-group-heading">{correspondentLabel(row.correspondent)}</h2> : null;
+              {view === 'list' && queueRows.length ? (
+                <ActionsList
+                  sections={listSections}
+                  selected={picked}
+                  onSelectedChange={setPicked}
+                  onOpen={openListRow}
+                  selectable={pendingView}
+                  busy={busy !== null || paymentCheck.checking}
+                  onCheck={(ids) => void paymentCheck.check(ids)}
+                  onComplete={(ids) => void bulkUpdate('complete', ids)}
+                  onDismiss={(ids) => void bulkUpdate('dismiss', ids)}
+                  onSnooze={(ids) => void bulkUpdate('snooze', ids)}
+                />
+              ) : null}
+              {(view === 'list' ? [] : sections).map((section) => (
+              <Fragment key={section.key}>
+              {section.heading}
+              {(section.open ? section.rows : []).map((row) => {
                 if (row.kind === 'todo') {
                 const document = row.document;
                 const currentDocument = refreshedDocuments[document.id];
                 const createdDate = currentDocument ? currentDocument.created : document.created;
                 return (
-                <Fragment key={`todo-${document.id}`}>
-                {heading}
                 <button
+                  key={`todo-${document.id}`}
                   type="button"
                   className={`document-workspace-queue-item${selectedTodoId === document.id ? ' active' : ''}`}
                   onClick={() => {
@@ -1133,34 +1510,23 @@ export default function ActionsWorkflow() {
                   </span>
                   <ChevronRight size={17} aria-hidden="true" />
                 </button>
-                </Fragment>
                 );
                 }
                 const group = row.group;
                 const selected = selectedTodoId === null && selectedAction?.document_id === group.documentId;
                 const types = [...new Set(group.actions.map((action) => normalizeDocumentActionType(action.action_type)))];
-                const pending = group.actions.filter((action) => statusMatches(action, 'pending')).length;
-                const snoozed = group.actions.filter((action) => statusMatches(action, 'snoozed')).length;
-                const resolved = group.actions.filter((action) => statusMatches(action, 'resolved')).length;
                 const amount = groupAmount(group);
-                const displayedDue = groupDue(group, 'asc');
-                const displayedAction = group.matchingActions.find(
-                  (action) => action.due_date?.slice(0, 10) === displayedDue,
-                ) ?? group.matchingActions[0];
+                const displayedAction = leadOf(group);
+                const displayedDue = displayedAction.due_date?.slice(0, 10);
                 const currentDocument = refreshedDocuments[group.documentId];
                 const createdDate = currentDocument ? currentDocument.created : groupDocumentDate(group);
-                const lifecycle = [
-                  pending ? `${pending} pending` : '',
-                  snoozed ? `${snoozed} reminder${snoozed === 1 ? '' : 's'}` : '',
-                  resolved ? `${resolved} resolved` : '',
-                ].filter(Boolean).join(' · ');
+                const lifecycle = lifecycleSummary(group);
                 return (
-                  <Fragment key={`action-${group.documentId}`}>
-                  {heading}
                   <button
+                    key={`action-${group.documentId}`}
                     type="button"
                     className={`document-workspace-queue-item${selected ? ' active' : ''}`}
-                    onClick={() => selectAction(displayedAction?.id ?? group.primary.id)}
+                    onClick={() => selectAction(displayedAction.id)}
                     aria-current={selected || undefined}
                   >
                     {thumbnailErrors[group.documentId] ? (
@@ -1179,8 +1545,8 @@ export default function ActionsWorkflow() {
                         ))}
                       </em>
                       <small>{lifecycle}</small>
-                      {actionSort === 'possibly_missed' && missedPaymentDue(group, paymentPriority, today) ? <small>Due within 7 days or overdue · no known payment evidence</small> : null}
-                      {dueFilters.length && group.actions.length > 1 && displayedAction ? (
+                      {pendingView ? <PriorityReason reason={priorities.get(displayedAction.id)!.reason} /> : null}
+                      {dueFilters.length && group.actions.length > 1 ? (
                         <small>Matching action: {displayedAction.title || formatDocumentActionType(normalizeDocumentActionType(displayedAction.action_type))}</small>
                       ) : null}
                       {todoDocuments.some((document) => document.id === group.documentId) ? <small>TODO in Paperless</small> : null}
@@ -1208,10 +1574,11 @@ export default function ActionsWorkflow() {
                     </span>
                     <ChevronRight size={17} aria-hidden="true" />
                   </button>
-                  </Fragment>
                 );
               })}
-              {!queueRows.length ? (
+              </Fragment>
+              ))}
+              {!queueRows.length && !initialLoading && !(showTodos && todoLoading) ? (
                 <EmptyState title="No matching documents" desc="Try another status, due-window, type, correspondent, or search filter." />
               ) : null}
             </div>
@@ -1220,7 +1587,7 @@ export default function ActionsWorkflow() {
         </>
       )}
     >
-        {selectedTodo ? (
+        {view === 'list' ? null : selectedTodo ? (
           <DocumentWorkspaceDocumentView
             document={{
               id: selectedTodo.id,
@@ -1232,6 +1599,12 @@ export default function ActionsWorkflow() {
             }}
             activeTab={tab}
             showCounts
+            deleteBlocked={actionPanelDirty || detailsDirty}
+            onDeleted={async () => {
+              setSelectedTodoId(null);
+              setToast({ message: 'Document moved to the Paperless trash.', tone: 'success' });
+              await loadData();
+            }}
             countActions={actions.filter((action) => action.document_id === selectedTodo.id)}
             onTabChange={(value) => {
               if ((actionPanelDirty || detailsDirty) && value !== tab) {
@@ -1321,6 +1694,8 @@ export default function ActionsWorkflow() {
           />
         ) : ocrFocus && selectedGroup ? (
           <OcrFocusInspector documentId={selectedGroup.documentId} contextLabel="Action review" onReturn={closeOcrFocus} />
+        ) : initialLoading ? (
+          <div className="document-workspace-loading"><SkeletonLoader variant="detail-panel" /></div>
         ) : !selectedAction || !selectedGroup ? (
           <EmptyState title="Select a document" desc="Choose a document to review its actions and source evidence." />
         ) : (
@@ -1336,6 +1711,11 @@ export default function ActionsWorkflow() {
               }}
               activeTab={tab}
               showCounts
+              deleteBlocked={actionPanelDirty || detailsDirty}
+              onDeleted={async () => {
+                setToast({ message: 'Document moved to the Paperless trash.', tone: 'success' });
+                await loadData();
+              }}
               countActions={selectedGroup.actions}
               relatedEvidence={relatedDocuments}
               onTabChange={(value) => {
@@ -1412,6 +1792,16 @@ export default function ActionsWorkflow() {
                   key: 'actions',
                   label: `Actions ${selectedGroup.actions.length}`,
                   content: (
+                    <>
+                    {selectedPriority ? (
+                      <ActionPriorityPanel
+                        key={selectedAction.id}
+                        priority={selectedPriority}
+                        payment={paymentStateOf(selectedAction, paymentEvidence)}
+                        checking={paymentCheck.checking}
+                        onCheck={() => void paymentCheck.check([selectedAction.id])}
+                      />
+                    ) : null}
                     <DocumentActionsTab
                       documentId={selectedGroup.documentId}
                       documentTitle={liveDocument ? liveDocument.title : selectedAction.document_title}
@@ -1450,6 +1840,7 @@ export default function ActionsWorkflow() {
                       }}
                       onStatus={(action, status: DocumentActionStatus, until) => changeStatus(action, status, until)}
                     />
+                    </>
                   ),
                 },
                 {
@@ -1572,6 +1963,8 @@ export default function ActionsWorkflow() {
           </section>
         </div>
       ) : null}
+
+      {showPriorityHelp ? <PriorityHelp onClose={() => setShowPriorityHelp(false)} /> : null}
 
       {toast ? <Toast message={toast.message} tone={toast.tone} onDismiss={() => setToast(null)} /> : null}
       {queueStatus?.read_only ? <div className="workspace-read-only">Paperless writeback is currently read-only.</div> : null}

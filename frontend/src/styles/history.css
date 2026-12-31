@@ -26,9 +26,9 @@
   transition: background 0.15s, color 0.15s;
 }
 .history-range-btn.active {
-  background: var(--accent);
+  background: var(--action-fill);
   color: #fff;
-  border-color: var(--accent);
+  border-color: var(--action-fill);
 }
 .history-range-btn:hover:not(.active) {
   background: var(--surface-hover, #f0f1f5);

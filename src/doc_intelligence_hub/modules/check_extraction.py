@@ -408,15 +408,24 @@ def check_suggestions(
             "Check direction is unknown. Verify that the payee is the right correspondent."
         )
 
+    direction_type = {"issued": "check - paid", "received": "check - received"}.get(
+        reading.direction
+    )
+    directional_types = [
+        item
+        for item in taxonomies["document_types"]
+        if str(item.get("name") or "").strip().casefold() == direction_type
+    ]
     check_types = [
         item
         for item in taxonomies["document_types"]
         if str(item.get("name") or "").strip().casefold() in {"check", "cheque"}
     ]
-    if any(item["id"] == document.get("document_type") for item in check_types):
+    candidates = directional_types if len(directional_types) == 1 else check_types
+    if any(item["id"] == document.get("document_type") for item in candidates):
         pass
-    elif len(check_types) == 1:
-        suggest("document_type", check_types[0]["name"], id=check_types[0]["id"])
+    elif len(candidates) == 1:
+        suggest("document_type", candidates[0]["name"], id=candidates[0]["id"])
 
     amount = reading.numeric_amount.value if reading.numeric_amount.legible else None
     written = reading.written_amount.value if reading.written_amount.legible else None

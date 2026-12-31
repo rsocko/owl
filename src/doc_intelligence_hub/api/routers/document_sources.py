@@ -1,19 +1,21 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
+import os
 import sqlite3
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from string import Formatter
 from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.api.routers import (
     load_statement_config_from_request,
@@ -32,6 +34,7 @@ from doc_intelligence_hub.core.paperless import (
     resolve_metadata_schema,
     resolve_metadata_value,
 )
+from doc_intelligence_hub.core.paperless.tags import tag_ancestors
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
 from doc_intelligence_hub.modules.document_sources.activity import source_activity
 from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
@@ -40,9 +43,11 @@ from doc_intelligence_hub.modules.document_sources.covered_dates_store import (
 )
 from doc_intelligence_hub.modules.document_sources.database import (
     CoverageAssignmentConflict,
+    GuidedSetupRejected,
     SourceDatabase,
 )
 from doc_intelligence_hub.modules.document_sources.icons import normalize_uploaded_icon
+from doc_intelligence_hub.modules.document_sources.logo_lookup import LogoLookupError, lookup_logo
 from doc_intelligence_hub.modules.document_sources.models import (
     CoverageEvaluationRequest,
     CoverageGraceExtension,
@@ -62,6 +67,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     ExternalSignalQueueItem,
     ExternalSignalRelationship,
     ExternalSignalRelationshipUpdate,
+    GuardedScheduleUpdate,
     GuidedSeriesSetup,
     NamingDraft,
     NamingRule,
@@ -80,6 +86,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     SeriesCoverageOccurrence,
     SeriesCoverageOccurrenceDetail,
     SeriesCoveragePeriodReview,
+    SeriesDeletionRequest,
     SeriesDocumentAssignment,
     SeriesMatchResolution,
     SeriesMemberPeriod,
@@ -113,6 +120,7 @@ from doc_intelligence_hub.modules.document_sources.models import (
     WebsiteLookupApply,
     WebsiteLookupSettingUpdate,
 )
+from doc_intelligence_hub.modules.document_sources.paid_from import suggest_paid_from
 from doc_intelligence_hub.modules.document_sources.payee_suggestions import payee_suggestions
 from doc_intelligence_hub.modules.document_sources.recognition import review_recognition
 from doc_intelligence_hub.modules.document_sources.website_lookup import (
@@ -129,6 +137,7 @@ from doc_intelligence_hub.modules.statements.correspondent_analysis import (
     analyze_correspondent_policy,
 )
 from doc_intelligence_hub.modules.statements.correspondent_models import (
+    TITLE_VALUE_UNAVAILABLE,
     AcquisitionSource,
     AcquisitionSourceCreate,
     AcquisitionSourceUpdate,
@@ -159,10 +168,10 @@ from doc_intelligence_hub.modules.statements.policy_corrections import (
     undo_policy_operation,
 )
 from doc_intelligence_hub.modules.statements.policy_evaluation import (
-    _tag_path,
     evaluate_expectation_policy,
     evaluate_expectation_titles,
     policy_operation_id,
+    title_custom_values,
     title_tag_values,
 )
 from doc_intelligence_hub.modules.statements.utils import normalize_title
@@ -388,6 +397,24 @@ async def list_source_documents(
         await client.aclose()
 
 
+@router.get("/sources/{correspondent_id}/document-dates")
+async def list_source_document_dates(request: Request, correspondent_id: int) -> list[dict]:
+    database = _database(request)
+    client = make_paperless_client(request, timeout=60.0)
+    try:
+        if database.get_source(correspondent_id) is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        documents = await client.list_documents(correspondent_id=correspondent_id)
+        return [
+            {"id": item["id"], "created": item.get("created")}
+            for item in documents
+            if item.get("correspondent") == correspondent_id
+        ]
+    finally:
+        database.close()
+        await client.aclose()
+
+
 @router.get("/sources/{correspondent_id}/activity")
 async def get_source_activity(request: Request, correspondent_id: int) -> dict:
     from doc_intelligence_hub.modules.action_queue.database import get_session
@@ -454,7 +481,7 @@ async def sync_document_sources(request: Request) -> dict[str, int]:
 
 
 @router.get("/sources", response_model=list[DocumentSource])
-async def list_document_sources(
+def list_document_sources(
     request: Request,
     review_state: Literal["needs_review", "resolved"] | None = None,
     disposition: str | None = None,
@@ -745,6 +772,24 @@ async def get_website_lookup_settings(request: Request) -> dict:
         database.close()
 
 
+@router.post("/sources/{correspondent_id}/logo-lookup")
+async def search_correspondent_logo(request: Request, correspondent_id: int) -> dict:
+    database = _database(request)
+    try:
+        source = database.get_source(correspondent_id)
+        if source is None:
+            raise_api_error(404, "document_source_not_found", "Document source not found.")
+        if not source.website_url:
+            raise_api_error(422, "website_required", "Save a website before searching for a logo.")
+        try:
+            image = await lookup_logo(source.website_url, os.getenv("OWL_LOGO_DEV_API_KEY", ""))
+        except LogoLookupError as exc:
+            raise_api_error(422, "logo_lookup_failed", str(exc))
+        return {"image": base64.b64encode(image).decode("ascii")}
+    finally:
+        database.close()
+
+
 @router.put("/sources/website-lookup/settings")
 async def set_website_lookup_settings(request: Request, body: WebsiteLookupSettingUpdate) -> dict:
     database = _database(request)
@@ -854,7 +899,7 @@ async def reopen_due_sources(request: Request, as_of: Annotated[date, Query()]) 
 
 
 @router.get("/series", response_model=list[DocumentSeries])
-async def list_document_series(
+def list_document_series(
     request: Request, correspondent_id: int | None = None
 ) -> list[DocumentSeries]:
     database = _database(request)
@@ -1105,6 +1150,7 @@ async def _preview_naming_rule(
     body: NamingDraft,
     metadata: tuple[dict[int, str], dict[int, str], dict[int, str]] | None = None,
     manual_rule: NamingRule | None = None,
+    custom_field_cache: dict[str, dict[int, dict[str, Any]]] | None = None,
 ) -> dict:
     database = _database(request)
     try:
@@ -1166,17 +1212,15 @@ async def _preview_naming_rule(
                     if candidate.match_tag_id in body.tag_ids:
                         matches.append(candidate)
                 else:
-                    parent = metadata[1].get(candidate.match_tag_id)
-                    if parent is None or any(tag_id not in metadata[1] for tag_id in body.tag_ids):
+                    if candidate.match_tag_id not in metadata[1] or any(
+                        tag_id not in metadata[1] for tag_id in body.tag_ids
+                    ):
                         return {
                             "status": "conflict",
                             "reason": "Tag hierarchy is unavailable; refresh metadata.",
                         }
-                    parent_path = [part.casefold() for part in _tag_path(parent)]
                     if any(
-                        len(path := [part.casefold() for part in _tag_path(metadata[1][tag_id])])
-                        > len(parent_path)
-                        and path[: len(parent_path)] == parent_path
+                        candidate.match_tag_id in tag_ancestors(metadata[1], tag_id)
                         for tag_id in body.tag_ids
                     ):
                         matches.append(candidate)
@@ -1196,13 +1240,7 @@ async def _preview_naming_rule(
                     return a.match_tag_mode == "exact" and a.match_tag_id == b.match_tag_id
                 if a.match_tag_id == b.match_tag_id:
                     return a.match_tag_mode == "descendant"
-                a_name = metadata[1].get(a.match_tag_id)
-                b_name = metadata[1].get(b.match_tag_id)
-                if not a_name or not b_name:
-                    return False
-                a_path = [part.casefold() for part in _tag_path(a_name)]
-                b_path = [part.casefold() for part in _tag_path(b_name)]
-                return len(a_path) > len(b_path) and a_path[: len(b_path)] == b_path
+                return b.match_tag_id in tag_ancestors(metadata[1], a.match_tag_id)
 
             winners = [
                 candidate
@@ -1223,15 +1261,29 @@ async def _preview_naming_rule(
             rule = winners[0]
     finally:
         database.close()
+    custom_definitions = None
+    if rule.convention.custom_field_bindings:
+        cache = custom_field_cache if custom_field_cache is not None else {}
+        if "definitions" not in cache:
+            client = make_paperless_client(request, timeout=30.0)
+            try:
+                cache["definitions"] = _custom_field_definitions(await client.list_custom_fields())
+            finally:
+                await client.aclose()
+        custom_definitions = cache["definitions"]
     correspondents, tags, document_types = metadata
     values = {
-        "correspondent": correspondents.get(body.correspondent_id),
-        "document_type": document_types.get(body.document_type_id),
+        "correspondent": correspondents.get(body.correspondent_id, TITLE_VALUE_UNAVAILABLE)
+        if body.correspondent_id
+        else None,
+        "document_type": document_types.get(body.document_type_id, TITLE_VALUE_UNAVAILABLE)
+        if body.document_type_id
+        else None,
         "document_date": body.document_date,
         **title_tag_values(rule.convention, body.tag_ids, tags),
+        **title_custom_values(rule.convention, body.custom_fields, custom_definitions),
     }
-    required = {field for _, field, _, _ in Formatter().parse(rule.convention.template) if field}
-    missing = sorted(field for field in required if not values.get(field))
+    missing = rule.convention.missing_fields(values)
     if missing:
         return {
             "status": "missing",
@@ -1254,7 +1306,23 @@ def _naming_draft(document: dict[str, Any]) -> NamingDraft:
         document_type_id=document.get("document_type"),
         document_date=created[:10] if isinstance(created, str) and created else None,
         tag_ids=document.get("tags") or [],
+        custom_fields=document.get("custom_fields"),
     )
+
+
+def _custom_field_definitions(definitions: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    if not isinstance(definitions, list) or any(
+        not isinstance(item, dict)
+        or not isinstance(item.get("id"), int)
+        or isinstance(item["id"], bool)
+        or item["id"] <= 0
+        for item in definitions
+    ):
+        raise ValueError("Paperless custom field definitions are unavailable or invalid")
+    result = {item["id"]: item for item in definitions}
+    if len(result) != len(definitions):
+        raise ValueError("Paperless custom field definitions contain duplicate IDs")
+    return result
 
 
 def _naming_operation(
@@ -1312,11 +1380,16 @@ async def review_naming_rule(request: Request, rule_id: str, body: NamingRuleRev
             page_size=100, cursor=body.cursor, scope_params=scope
         )
         findings = []
+        custom_field_cache: dict[str, dict[int, dict[str, Any]]] = {}
         for document in page.results:
             try:
                 draft = _naming_draft(document)
                 resolved = await _preview_naming_rule(
-                    request, draft, metadata, manual_rule=rule if rule.mode == "manual" else None
+                    request,
+                    draft,
+                    metadata,
+                    manual_rule=rule if rule.mode == "manual" else None,
+                    custom_field_cache=custom_field_cache,
                 )
             except (KeyError, TypeError, ValidationError):
                 findings.append(
@@ -1406,12 +1479,17 @@ async def apply_naming_rule_review(
         if rule.updated_at != body.expected_updated_at:
             raise_api_error(409, "title_rule_stale", "The rule changed; refresh the review.")
         metadata = await client.fetch_all_metadata()
+        custom_field_cache: dict[str, dict[int, dict[str, Any]]] = {}
         for item in body.selections:
             try:
                 document = await client.get_document(item.document_id)
                 draft = _naming_draft(document)
                 resolved = await _preview_naming_rule(
-                    request, draft, metadata, manual_rule=rule if rule.mode == "manual" else None
+                    request,
+                    draft,
+                    metadata,
+                    manual_rule=rule if rule.mode == "manual" else None,
+                    custom_field_cache=custom_field_cache,
                 )
                 current_rule = _get_naming_rule(database, rule_id)
                 if (
@@ -2398,8 +2476,24 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
                 if not set(body.series.document_ids).issubset({item["id"] for item in documents}):
                     raise ValueError("selected documents no longer belong to this source")
             return SeriesSetupResult(series=database.create_guided_setup(setup).series)
+        except GuidedSetupRejected as exc:
+            raise_api_error(exc.status_code, "series_setup_rejected", str(exc))
         except (KeyError, ValueError) as exc:
-            _domain_error(exc)
+            status_code = 404 if isinstance(exc, KeyError) else 409
+            message = (
+                str(exc.args[0]).replace("_", " ")
+                if isinstance(exc, KeyError) and exc.args
+                else str(exc)
+            )
+            try:
+                existing = database.reject_guided_setup(setup, message, status_code)
+            except GuidedSetupRejected as rejected:
+                raise_api_error(rejected.status_code, "series_setup_rejected", str(rejected))
+            except ValueError as conflict:
+                _domain_error(conflict)
+            if existing is not None:
+                return SeriesSetupResult(series=existing.series)
+            raise_api_error(status_code, "series_setup_rejected", message)
     finally:
         database.close()
 
@@ -2408,10 +2502,56 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
 async def get_series_setup_request(request: Request, request_id: str) -> SeriesSetupResult:
     database = _database(request)
     try:
-        result = database.get_guided_setup(request_id)
+        try:
+            result = database.get_guided_setup(request_id)
+        except GuidedSetupRejected as exc:
+            raise_api_error(exc.status_code, "series_setup_rejected", str(exc))
+        except ValueError as exc:
+            _domain_error(exc)
         if result is None:
             raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
         return SeriesSetupResult(series=result.series)
+    finally:
+        database.close()
+
+
+@router.post("/series/setup-requests/{request_id}/check", response_model=SeriesSetupResult)
+async def check_series_setup_request(
+    request: Request, request_id: str, body: SeriesSetupRequest
+) -> SeriesSetupResult:
+    if request_id != body.request_id:
+        raise_api_error(409, "policy_conflict", "Request ID does not match the saved request.")
+    setup = GuidedSeriesSetup(
+        request_id=body.request_id,
+        series=body.series,
+        expectation=body.schedule,
+        disposition=body.disposition,
+        signal_id=body.signal_id,
+    )
+    database = _database(request)
+    try:
+        try:
+            result = database.find_guided_setup(setup)
+        except GuidedSetupRejected as exc:
+            raise_api_error(exc.status_code, "series_setup_rejected", str(exc))
+        except ValueError as exc:
+            _domain_error(exc)
+        if result is None:
+            raise_api_error(404, "series_setup_not_found", "Series setup request not found.")
+        return SeriesSetupResult(series=result.series)
+    finally:
+        database.close()
+
+
+@router.post("/series/setup-requests/{request_id}/cancel", status_code=204)
+async def cancel_series_setup_request(request: Request, request_id: str) -> Response:
+    database = _database(request)
+    try:
+        try:
+            database.cancel_guided_setup(request_id)
+        except ValueError as exc:
+            _domain_error(exc)
+        return Response(status_code=204)
     finally:
         database.close()
 
@@ -2516,6 +2656,31 @@ async def discard_migrated_series(request: Request, series_id: str) -> Response:
         database.close()
 
 
+@router.get("/series/{series_id}/deletion-preview")
+async def preview_series_deletion(request: Request, series_id: str) -> dict:
+    database = _database(request)
+    try:
+        try:
+            return database.preview_series_deletion(series_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.post("/series/{series_id}/delete", status_code=204)
+async def delete_series(request: Request, series_id: str, body: SeriesDeletionRequest) -> Response:
+    database = _database(request)
+    try:
+        try:
+            database.delete_series(series_id, body.revision)
+            return Response(status_code=204)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
 @router.patch("/series/{series_id}/schedule", response_model=DocumentSeries)
 async def update_series_schedule(
     request: Request, series_id: str, body: DocumentExpectationUpdate
@@ -2536,6 +2701,65 @@ async def update_series_schedule(
             _domain_error(exc)
     finally:
         database.close()
+
+
+@router.patch("/series/{series_id}/schedule/guarded", response_model=DocumentSeries)
+async def update_series_schedule_guarded(
+    request: Request, series_id: str, body: GuardedScheduleUpdate
+) -> DocumentSeries:
+    database = _database(request)
+    try:
+        try:
+            if database.get_series(series_id) is None:
+                raise KeyError("document_series_not_found")
+            schedule = database.get_series_expectation(series_id)
+            if schedule is None:
+                raise KeyError("document_expectation_not_found")
+            database.update_expectation(
+                schedule.id,
+                body.update,
+                expected_updated_at=body.expected_updated_at,
+                annual_reset_revision=body.annual_reset_revision,
+            )
+            result = database.get_series(series_id)
+            assert result is not None
+            return result
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/schedule/annual-reset-preview")
+async def annual_period_reset_preview(request: Request, series_id: str) -> dict:
+    database = _database(request)
+    try:
+        try:
+            return database.annual_period_reset_preview(series_id)
+        except (KeyError, ValueError) as exc:
+            _domain_error(exc)
+    finally:
+        database.close()
+
+
+@router.get("/series/{series_id}/paid-from-suggestion")
+async def series_paid_from_suggestion(request: Request, series_id: str) -> dict:
+    from doc_intelligence_hub.modules.action_queue.database import get_session
+
+    database = _database(request)
+    try:
+        series = database.get_series(series_id)
+        if series is None:
+            raise_api_error(404, "document_series_not_found", "Document series not found.")
+    finally:
+        database.close()
+    legacy_database, deployment_id = _legacy_database(request)
+    try:
+        signals = legacy_database.list_external_candidates(deployment_id)
+    finally:
+        legacy_database.close()
+    with get_session() as session:
+        return suggest_paid_from(session, series.document_ids, signals)
 
 
 @router.patch("/series/{series_id}", response_model=DocumentSeries)
@@ -2870,6 +3094,11 @@ async def preview_expectation_policy(
                 "Policy preview requires a reviewed document series.",
             )
         correspondents, tags, document_types = await client.fetch_all_metadata()
+        custom_field_definitions = (
+            _custom_field_definitions(await client.list_custom_fields())
+            if expectation.title_convention and expectation.title_convention.custom_field_bindings
+            else None
+        )
         raw_documents = await client.list_documents(
             correspondent_id=expectation.source_correspondent_id
         )
@@ -2927,10 +3156,12 @@ async def preview_expectation_policy(
                 document_type_names=document_types,
                 confirmed_periods={
                     document_id: next(iter(periods))
-                    for document_id, periods in period_options.items()
                     if len(periods) == 1
+                    else TITLE_VALUE_UNAVAILABLE
+                    for document_id, periods in period_options.items()
                 },
                 preview_signing_key=client.token,
+                custom_field_definitions=custom_field_definitions,
             )
         member_rows = (
             database.connect()
@@ -2950,6 +3181,7 @@ async def preview_expectation_policy(
             document_type_names=document_types,
             series_documents={row["document_id"]: dict(row) for row in member_rows},
             preview_signing_key=client.token,
+            custom_field_definitions=custom_field_definitions,
         )
     except (KeyError, ValueError) as exc:
         _domain_error(exc)
@@ -3646,9 +3878,13 @@ async def evaluate_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        occurrences = database.evaluate_coverage(body.as_of, body.horizon_start)
+        occurrences = await run_in_threadpool(
+            database.evaluate_coverage, body.as_of, body.horizon_start
+        )
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return database.evaluate_coverage(body.as_of, body.horizon_start)
+            return await run_in_threadpool(
+                database.evaluate_coverage, body.as_of, body.horizon_start
+            )
         return occurrences
     finally:
         database.close()
@@ -3662,9 +3898,9 @@ async def list_document_coverage(
 ) -> list[CoverageOccurrence]:
     database = _database(request)
     try:
-        occurrences = database.evaluate_coverage(as_of, horizon_start)
+        occurrences = await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return database.evaluate_coverage(as_of, horizon_start)
+            return await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         return occurrences
     finally:
         database.close()
@@ -4004,6 +4240,7 @@ async def confirm_coverage_occurrence_document(
                 body.primary_document_id,
                 body.expected_primary_document_id,
                 body.expected_period_document_ids,
+                move_from_period_key=body.move_from_period_key,
                 documents=documents,
                 document_dates=document_dates,
                 reviewed_recognitions=body.reviewed_recognitions,

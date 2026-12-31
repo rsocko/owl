@@ -6,7 +6,14 @@
  */
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
+import type { SeriesBrowsePage } from './documentSources';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
+import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
+
+export interface DocumentDeletionImpact {
+  series: string[];
+  periods: { series_name: string; period_key: string; is_primary: boolean; is_only: boolean }[];
+}
 
 export interface DuplicateMatch {
   document_id: number;
@@ -64,6 +71,43 @@ export class ApiError extends Error {
     this.details = details;
   }
 
+}
+
+export type LinkType = 'duplicate' | 'supersedes' | 'follows' | 'supports' | 'related' | 'none';
+
+export interface DocumentLink {
+  link_type: LinkType;
+  /** Primary copy for a duplicate; otherwise the newer, follow-up, or supporting document. */
+  source_document_id: number | null;
+  pair: { id: string; status: string; similarity_score: number } | null;
+  /** Set when the link was saved but Paperless could not be updated. */
+  projection_error?: string | null;
+}
+
+export type ComparisonSaveField = 'account_identifier' | 'invoice_number' | 'document_amount' | 'document_due_date' | 'document_date';
+
+export interface ComparisonPageValues {
+  amount: string | null;
+  date: string | null;
+  due_date?: string | null;
+  account_number?: string | null;
+  invoice_number?: string | null;
+  description: string;
+}
+
+export interface ComparisonAnalysis {
+  result: {
+    assessment: 'possibly_same' | 'different' | 'uncertain';
+    duplicate_confidence?: number | null;
+    image_match?: 'identical' | 'different' | 'uncertain' | null;
+    explanation: string;
+    first: ComparisonPageValues;
+    second: ComparisonPageValues;
+  };
+  page_counts: number[];
+  page_limit: number;
+  analyzed_at: string;
+  corrected_fields: { first: ComparisonSaveField[]; second: ComparisonSaveField[] };
 }
 
 export interface DocumentSummaryModel {
@@ -159,13 +203,51 @@ export const api = {
 
 // ---- Known endpoint helpers (see backend routers under api/routers/) ----
 export const endpoints = {
+  imports: {
+    status: () => api.get<{ configured: boolean; available: boolean; last_synced_at: string | null }>('/api/imports/status'),
+    list: (params = '') => api.get<import('./paperlessImports').PaperlessImportsPage>(`/api/imports${params ? `?${params}` : ''}`),
+    detail: (id: string) => api.get<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}`),
+    sync: () => api.post('/api/imports/sync'),
+    dismiss: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/dismiss`),
+    restore: (id: string) => api.post<import('./paperlessImports').PaperlessImport>(`/api/imports/${encodeURIComponent(id)}/restore`),
+  },
   health: () => api.get('/health'),
   status: () => api.get('/api/status'),
   stats: () => api.get('/api/stats'),
+  documentGroups: {
+    list: (correspondentId?: number) => api.get<import('./documentGroups').GroupCatalog>(
+      `/api/document-groups${correspondentId == null ? '' : `?correspondent_id=${correspondentId}`}`,
+    ),
+    settings: (rootTagId: number | null) => api.put<{ root_tag_id: number | null }>(
+      '/api/document-groups/settings', { root_tag_id: rootTagId },
+    ),
+    detail: (tagId: number) => api.get<import('./documentGroups').GroupDetail>(`/api/document-groups/${tagId}`),
+    register: (tagId: number) => api.post<import('./documentGroups').DocumentGroup>('/api/document-groups', { tag_id: tagId }),
+    create: (name: string, parentId: number | null) =>
+      api.post<import('./documentGroups').DocumentGroup>('/api/document-groups/create', { name, parent_id: parentId }),
+    status: (tagId: number, status: 'open' | 'closed', revision: number, subgroups: Array<{ tag_id: number; revision: number }> = []) =>
+      api.put(`/api/document-groups/${tagId}/status`, { status, revision, subgroups }),
+    matching: (tagId: number) => api.get<{ matching_algorithm: number; writes_enabled: boolean }>(`/api/document-groups/${tagId}/matching`),
+    disableMatching: (tagId: number, expectedAlgorithm: number) =>
+      api.put(`/api/document-groups/${tagId}/matching`, { expected_algorithm: expectedAlgorithm }),
+  },
   documentViews: {
     list: () => api.get('/api/document-views'),
     browseCatalog: () => api.get('/api/document-views/browse/catalog'),
     browseDocuments: (query: string) => api.get(`/api/document-views/browse/documents?${query}`),
+    browseSeriesDocuments: (seriesId: string, page: number, options?: {
+      pageSize: number; ordering: string; search: string;
+      membershipRevision: number; documentIds?: number[]; availability?: 'available' | 'unavailable';
+      signal?: AbortSignal;
+    }) => api.post<SeriesBrowsePage>(
+      `/api/document-views/browse/documents?${new URLSearchParams({
+        series: seriesId, page: String(page), page_size: String(options?.pageSize ?? 100),
+        ...(options ? { ordering: options.ordering, ...(options.search.trim() ? { search: options.search.trim() } : {}) } : {}),
+      })}`,
+      options ? { membership_revision: options.membershipRevision, document_ids: options.documentIds,
+        availability: options.availability } : undefined,
+      options?.signal,
+    ),
     browseStoragePaths: () => api.get<Array<{ id: number; name: string }>>('/api/document-views/browse/storage-paths'),
     bulkCustomFields: () => api.get<{ custom_fields: BulkCustomField[] }>('/api/document-views/browse/bulk-custom-fields'),
     bulkEdit: (body: PaperlessBulkEdit) =>
@@ -192,8 +274,23 @@ export const endpoints = {
   },
   paperlessHealth: () => api.get('/api/paperless/health'),
   settings: {
-    get: () => api.get('/api/settings'),
-    update: (body: unknown) => api.put('/api/settings', body),
+    get: () => api.get<{
+      llm_base_url?: string | null;
+      llm_model?: string | null;
+      write_to_paperless?: boolean | null;
+      covered_date_ai_enabled?: boolean | null;
+      investigations_enabled?: boolean | null;
+      paperless_url?: string | null;
+      ollama_url?: string | null;
+      ollama_model?: string | null;
+    }>('/api/settings'),
+    update: (body: {
+      llm_model?: string;
+      llm_base_url?: string;
+      write_to_paperless?: boolean;
+      covered_date_ai_enabled?: boolean;
+      investigations_enabled?: boolean;
+    }) => api.put('/api/settings', body),
   },
   currencySettings: {
     get: () => api.get<{ default_currency: string }>('/api/currency-settings'),
@@ -256,6 +353,16 @@ export const endpoints = {
     candidateMerge: (id: string, sourceId: string) =>
       api.post(`/api/statements/series/${id}/candidate-merge/${sourceId}`),
   },
+  correspondentDesk: {
+    get: (correspondentId: number) =>
+      api.get<import('./documentSources').CorrespondentDesk>(`/api/sources/${correspondentId}/desk`),
+    markStandalone: (correspondentId: number, documentId: number) =>
+      api.put(`/api/sources/${correspondentId}/standalone-documents/${documentId}`),
+    unmarkStandalone: (correspondentId: number, documentId: number) =>
+      api.delete(`/api/sources/${correspondentId}/standalone-documents/${documentId}`),
+    exclusions: (correspondentId: number) =>
+      api.get<{ document_id: number }[]>(`/api/sources/${correspondentId}/series-analysis/document-exclusions`),
+  },
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),
@@ -278,6 +385,8 @@ export const endpoints = {
       request<import('./documentSources').DocumentSource>(`/api/sources/${correspondentId}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
         method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
       }),
+    searchLogo: (correspondentId: number) =>
+      api.post<{ image: string }>(`/api/sources/${correspondentId}/logo-lookup`),
     websiteLookupSettings: () => api.get<{ enabled: boolean }>('/api/sources/website-lookup/settings'),
     setWebsiteLookupSettings: (enabled: boolean) => api.put<{ enabled: boolean }>('/api/sources/website-lookup/settings', { enabled }),
     websiteLookup: (correspondentId: number) => api.get<import('./documentSources').WebsiteLookup | null>(`/api/sources/${correspondentId}/website-lookup`),
@@ -305,6 +414,8 @@ export const endpoints = {
     updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>
       api.put<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`, body),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
+    documentDates: (correspondentId: number) =>
+      api.get<Array<{ id: number; created: string | null }>>(`/api/sources/${correspondentId}/document-dates`),
     activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),
@@ -325,9 +436,14 @@ export const endpoints = {
     allSeriesAssignments: () =>
       api.get<import('./documentSources').SeriesAssignmentHistory[]>('/api/series/assignments'),
     setupSeries: (body: unknown) => api.post('/api/series/setup', body),
+    cancelSeriesSetup: (requestId: string) => api.post<void>(`/api/series/setup-requests/${encodeURIComponent(requestId)}/cancel`),
+    checkSeriesSetup: (requestId: string, body: object) =>
+      api.post(`/api/series/setup-requests/${encodeURIComponent(requestId)}/check`, body),
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    paidFromSuggestion: (seriesId: string) =>
+      api.get<import('./documentSources').PaidFromSuggestion>(`/api/series/${encodeURIComponent(seriesId)}/paid-from-suggestion`),
     uploadSeriesIcon: (seriesId: string, expectedUpdatedAt: string, file: File) =>
       request<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/custom-icon?expected_updated_at=${encodeURIComponent(expectedUpdatedAt)}`, {
         method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' },
@@ -336,18 +452,38 @@ export const endpoints = {
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
     updateSeriesSchedule: (seriesId: string, body: unknown) =>
       api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule`, body),
+    annualPeriodResetPreview: (seriesId: string) =>
+      api.get<{ revision: string; schedule_assignments: number; legacy_assignments: number; dismissed_suggestions: number; period_selections: number; blocked: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/annual-reset-preview`),
+    updateSeriesScheduleGuarded: (seriesId: string, expectedUpdatedAt: string, update: import('./documentSources').DocumentExpectationUpdate, annualResetRevision?: string) =>
+      api.patch<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/schedule/guarded`, {
+        expected_updated_at: expectedUpdatedAt,
+        update,
+        ...(annualResetRevision ? { annual_reset_revision: annualResetRevision } : {}),
+      }),
     seriesScheduleCoverageEligibility: (seriesId: string) =>
       api.get<{ eligible: boolean }>(`/api/series/${encodeURIComponent(seriesId)}/schedule/coverage-eligibility`),
     completeSeriesMigrationReview: (seriesId: string) =>
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
     discardMigratedSeries: (seriesId: string) =>
       api.delete(`/api/series/${encodeURIComponent(seriesId)}/migration-review`),
+    seriesDeletionPreview: (seriesId: string) =>
+      api.get<import('./documentSources').SeriesDeletionPreview>(`/api/series/${encodeURIComponent(seriesId)}/deletion-preview`),
+    deleteSeries: (seriesId: string, revision: string) =>
+      api.post<void>(`/api/series/${encodeURIComponent(seriesId)}/delete`, { revision }),
+    seriesCoveredDateStatus: (seriesId: string, documentIds: number[]) =>
+      api.post<import('./documentSources').SeriesCoveredDateStatus>(
+        `/api/covered-date-evidence/series/${encodeURIComponent(seriesId)}/status`, { document_ids: documentIds },
+      ),
+    rescanSeriesCoveredDates: (seriesId: string, documentIds: number[]) =>
+      api.post<{ queued_document_ids: number[] }>(
+        `/api/covered-date-evidence/series/${encodeURIComponent(seriesId)}/rescan`, { document_ids: documentIds },
+      ),
     previewSeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/preview`, body),
     applySeriesCorrection: (seriesId: string, body: unknown) => api.post(`/api/series/${seriesId}/correction/apply`, body),
     addSeriesMembers: (seriesId: string, documentIds: number[]) =>
       api.post<import('./documentSources').DocumentSeries>(`/api/series/${seriesId}/members`, { document_ids: documentIds }),
     previewTitleReview: (seriesId: string) =>
-      api.post(`/api/series/${encodeURIComponent(seriesId)}/title-review`),
+      api.post<import('./documentSources').SeriesTitleReview>(`/api/series/${encodeURIComponent(seriesId)}/title-review`),
     applyTitleReview: (seriesId: string, body: unknown) =>
       api.post(`/api/series/${encodeURIComponent(seriesId)}/title-apply`, body),
     reopenTitleException: (seriesId: string, documentId: number) =>
@@ -369,7 +505,7 @@ export const endpoints = {
     detail: (occurrenceId: string) => api.get(`/api/coverage/occurrences/${occurrenceId}`),
     nearMatches: (occurrenceId: string) =>
       api.get(`/api/coverage/occurrences/${occurrenceId}/near-matches`),
-    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>) =>
+    confirmPeriod: (occurrenceId: string, documentId: number, primaryDocumentId: number, expectedPrimaryDocumentId: number | null, expectedPeriodDocumentIds: number[], reviewedRecognitions: Record<number, RecognitionReview>, acknowledgedConflicts: Record<number, RecognitionConflict[]>, moveFromPeriodKey?: string) =>
       api.post<import('./documentSources').CoverageOccurrence>(`/api/coverage/occurrences/${encodeURIComponent(occurrenceId)}/confirm-period`, {
         document_id: documentId,
         primary_document_id: primaryDocumentId,
@@ -377,6 +513,7 @@ export const endpoints = {
         expected_period_document_ids: expectedPeriodDocumentIds,
         reviewed_recognitions: reviewedRecognitions,
         acknowledged_conflicts: acknowledgedConflicts,
+        ...(moveFromPeriodKey ? { move_from_period_key: moveFromPeriodKey } : {}),
       }),
     extendGrace: (occurrenceId: string, extendUntil: string) =>
       api.post(`/api/coverage/occurrences/${occurrenceId}/extend-grace`, {
@@ -628,6 +765,12 @@ export const endpoints = {
       }>(`/api/intake/documents/${id}/duplicate-suggestions`, signal),
     relationshipDismissals: (id: string | number, signal?: AbortSignal) =>
       api.get(`/api/intake/documents/${id}/relationship-dismissals`, signal),
+    relationshipSearchOptions: (id: string | number, signal?: AbortSignal) =>
+      api.get<{
+        correspondents: Array<{ id: number; name: string }>;
+        document_types: Array<{ id: number; name: string }>;
+        series: Array<{ id: string; name: string; correspondent_id: number }>;
+      }>(`/api/intake/documents/${id}/relationship-search-options`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
       api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
     restoreRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
@@ -635,8 +778,12 @@ export const endpoints = {
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
+      correspondentId?: string;
+      documentTypeId?: string;
+      seriesId?: string;
       amount?: string;
       createdAfter?: string;
+      createdBefore?: string;
     }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
@@ -644,8 +791,12 @@ export const endpoints = {
         params.set('search', 'true');
         if (filters.correspondent?.trim()) params.set('correspondent', filters.correspondent.trim());
         if (filters.documentType?.trim()) params.set('document_type', filters.documentType.trim());
+        if (filters.correspondentId) params.set('correspondent_id', filters.correspondentId);
+        if (filters.documentTypeId) params.set('document_type_id', filters.documentTypeId);
+        if (filters.seriesId) params.set('series_id', filters.seriesId);
         if (filters.amount?.trim()) params.set('amount', filters.amount.trim());
         if (filters.createdAfter) params.set('created_after', filters.createdAfter);
+        if (filters.createdBefore) params.set('created_before', filters.createdBefore);
       }
       if (options?.stage) params.set('stage', options.stage);
       if (options?.purpose) params.set('purpose', options.purpose);
@@ -654,13 +805,25 @@ export const endpoints = {
     },
     documentSuggestions: (id: string | number, refresh = false) =>
       api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    changeSuggestionDismissals: (id: string | number, change: { add?: string[]; remove?: string[]; clear?: boolean }) =>
+      api.post<{ dismissed_suggestions: string[]; added_suggestions: string[] }>(`/api/intake/documents/${id}/suggestion-dismissals`, change),
+    correspondentCommonTags: (correspondentId: string, documentId: number, documentTypeId: string) => {
+      const params = new URLSearchParams({ document_id: String(documentId) });
+      if (documentTypeId) params.set('document_type_id', documentTypeId);
+      return api.get<{ tags: { id: number; same_type_count: number; count: number }[] }>(
+        `/api/intake/correspondents/${correspondentId}/common-tags?${params}`,
+      );
+    },
+    savedCheckExtraction: (id: string | number) =>
+      api.get<{ result: CheckExtractionResult | null; stale: boolean }>(`/api/intake/documents/${id}/check-extraction`),
     extractCheck: (
       id: string | number, expectedModified: string,
       onProgress?: (progress: CheckExtractionProgress) => void, signal?: AbortSignal,
+      persistResult = false,
     ) =>
       streamCheckExtraction(
         `/api/intake/documents/${id}/extract-check/stream`,
-        { expected_modified: expectedModified, send_to_ai: true },
+        { expected_modified: expectedModified, send_to_ai: true, persist_result: persistResult },
         onProgress, signal,
       ),
     documentActions: (id: string | number) => api.get(`/api/intake/documents/${id}/actions`),
@@ -734,6 +897,22 @@ export const endpoints = {
     thumbnailUrl: (id: string | number) => `/api/statements/documents/${id}/thumb`,
     previewUrl: (id: string | number) => `/api/statements/documents/${id}/preview`,
     downloadUrl: (id: string | number) => `/api/documents/${id}/download`,
+    deletionImpact: (id: number) => api.get<DocumentDeletionImpact>(`/api/documents/${id}/deletion-impact`),
+    /** Moves the document to the Paperless trash and cleans up OWL. */
+    delete: async (id: number, origin: 'comparison_left' | 'comparison_right' | 'document_workspace' = 'document_workspace') => {
+      const result = await api.delete<{ document_id: number; deletion_event_id: string; status: string }>(`/api/documents/${id}?origin=${origin}`);
+      if (result.status === 'completed' && result.deletion_event_id) {
+        window.dispatchEvent(new CustomEvent('owl-document-deleted', { detail: result }));
+      }
+      return result;
+    },
+    restoreDeletion: async (eventId: string) => {
+      const result = await api.post<{ document_id: number }>(`/api/documents/deletion-history/${encodeURIComponent(eventId)}/restore`);
+      window.dispatchEvent(new CustomEvent('owl-document-restored', { detail: { ...result, deletion_event_id: eventId } }));
+      return result;
+    },
+    /** Cleans up OWL only, for a document Paperless no longer has. */
+    cleanUpDeleted: (id: number) => api.post(`/api/documents/${id}/deleted-cleanup`),
     monarchDelivery: {
       status: (id: string | number) =>
         api.get<MonarchDeliveryResult>(`/api/documents/${id}/monarch-delivery`),
@@ -778,16 +957,28 @@ export const endpoints = {
     paperlessSync: () => api.post('/api/triage/paperless-sync'),
   },
   duplicates: {
+    link: (first: number, second: number) =>
+      api.get<DocumentLink>(`/api/duplicates/link?first_id=${first}&second_id=${second}`),
+    setLink: (body: { first_id: number; second_id: number; link_type: LinkType; source_document_id?: number }) =>
+      api.put<DocumentLink>('/api/duplicates/link', body),
     comparisonSettings: () => api.get<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings'),
     saveComparisonSettings: (auto_analyze: boolean) => api.put<{ auto_analyze: boolean }>('/api/duplicates/comparison/settings', { auto_analyze }),
     compareChecksums: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'unavailable' }>(`/api/duplicates/comparison/checksum?first_id=${first}&second_id=${second}`),
+    compareOcr: (first: number, second: number) => api.get<{ status: 'same' | 'different' | 'insufficient' }>(`/api/duplicates/comparison/ocr?first_id=${first}&second_id=${second}`),
     comparisonPageCount: (id: number) => api.get<{ page_count: number }>(`/api/duplicates/comparison/documents/${id}/page-count`),
-    analyzeComparison: (first_id: number, second_id: number, signal: AbortSignal) =>
-      api.post<{
-        result: { assessment: 'possibly_same' | 'different' | 'uncertain'; explanation: string; first: { amount: string | null; date: string | null; description: string }; second: { amount: string | null; date: string | null; description: string } };
-        page_counts: number[];
-        page_limit: number;
-      }>('/api/duplicates/comparison/analyze', { first_id, second_id }, signal),
+    savedComparison: (first: number, second: number) =>
+      api.get<{ analysis: ComparisonAnalysis | null }>(`/api/duplicates/comparison/analysis?first_id=${first}&second_id=${second}`),
+    analyzeComparison: (first_id: number, second_id: number, signal: AbortSignal, force = false) =>
+      api.post<ComparisonAnalysis>('/api/duplicates/comparison/analyze', { first_id, second_id, force }, signal),
+    saveComparisonValues: (body: {
+      first_id: number;
+      second_id: number;
+      changes: { document_id: number; field_name: ComparisonSaveField; replace: boolean; value?: string }[];
+      expected_modified: Record<number, string>;
+    }) =>
+      api.post<{ results: { document_id: number; field_name: ComparisonSaveField; status: string; message?: string }[] }>(
+        '/api/duplicates/comparison/save', body,
+      ),
     list: (params?: string) => api.get(`/api/duplicates${params ? `?${params}` : ''}`),
     get: (id: string) => api.get(`/api/duplicates/${id}`),
     resolve: (id: string, body: { resolution: string; primary_doc_id?: number; relationship_type?: string }) =>
@@ -849,7 +1040,7 @@ export const endpoints = {
   },
   ocrQuality: {
     indicators: (documentIds: number[]) =>
-      api.post<{ assessments: import('../hooks/useOcrSummary').OcrIndicatorAssessment[] }>(
+      api.post<{ assessments: import('../hooks/useOcrSummary').OcrDocumentIndicator[] }>(
         '/api/ocr-quality/indicators', { document_ids: documentIds },
       ),
     distribution: () => api.get('/api/ocr-quality/distribution'),

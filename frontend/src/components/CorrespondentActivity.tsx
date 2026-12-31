@@ -5,8 +5,10 @@ import { formatDate, humanize, type CorrespondentActivity as Activity, type Sour
 import { Button } from './ui';
 import LoadingSkeleton from './LoadingSkeleton';
 
-export default function CorrespondentActivity({ correspondentId, sourceEvidenceAt, documents, onPreview, onActivity }: {
+export default function CorrespondentActivity({ correspondentId, sourceEvidenceAt, documents, onPreview, onActivity, refreshKey = 0 }: {
   correspondentId: number;
+  /** Reloads in place, keeping the current evidence visible until the new result arrives. */
+  refreshKey?: number;
   sourceEvidenceAt?: string | null;
   documents: SourceDocument[];
   onPreview: (document: SourceDocument) => void;
@@ -18,10 +20,16 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
   const onActivityRef = useRef(onActivity);
   onActivityRef.current = onActivity;
 
+  const loadedFor = useRef('');
+
   useEffect(() => {
     let active = true;
-    setActivity(null);
-    onActivityRef.current?.(null);
+    const key = `${correspondentId}:${revision}`;
+    if (loadedFor.current !== key) {
+      loadedFor.current = key;
+      setActivity(null);
+      onActivityRef.current?.(null);
+    }
     setError(null);
     void endpoints.documentSources.activity(correspondentId).then((result) => {
       if (active) { setActivity(result); onActivityRef.current?.(result); }
@@ -33,7 +41,7 @@ export default function CorrespondentActivity({ correspondentId, sourceEvidenceA
       }
     });
     return () => { active = false; };
-  }, [correspondentId, revision]);
+  }, [correspondentId, revision, refreshKey]);
 
   const actionRow = (label: string, action: Activity['action'], dateLabel: string) => <div className="activity-entry">
     <dt>{label}</dt>

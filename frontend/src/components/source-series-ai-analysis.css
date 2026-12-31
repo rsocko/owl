@@ -32,7 +32,7 @@
   background: var(--card);
   cursor: pointer;
 }
-.source-ai input[type='checkbox'] { flex: 0 0 auto; margin: .2rem 0 0; accent-color: var(--accent); }
+.source-ai input[type='checkbox'] { flex: 0 0 auto; margin: .2rem 0 0; accent-color: var(--action-fill); }
 .source-ai-document span { display: grid; min-width: 0; gap: .1rem; overflow-wrap: anywhere; }
 .source-ai-document small { color: var(--text-muted); }
 .source-ai-consent { display: grid; gap: .55rem; padding: .8rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-hover); }

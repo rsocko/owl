@@ -7,7 +7,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 
 export interface WorkspaceQueueOption {
   value: string;
@@ -21,6 +21,8 @@ export interface WorkspaceQueueFilterGroup {
   options: WorkspaceQueueOption[];
   selected: string | string[];
   onSelect: (value: string) => void;
+  /** Replaces the option buttons with a dedicated picker. */
+  content?: ReactNode;
 }
 
 export interface WorkspaceQueueActiveFilter {
@@ -174,7 +176,7 @@ export default function WorkspaceQueueControls({
                 {filterGroups.map((group) => (
                   <section className="workspace-filter-popover-group" key={group.label}>
                     <span>{group.label}</span>
-                    <div
+                    {group.content ?? <div
                       role={group.mode === 'single' ? 'radiogroup' : 'group'}
                       aria-label={group.label}
                     >
@@ -196,7 +198,7 @@ export default function WorkspaceQueueControls({
                           </button>
                         );
                       })}
-                    </div>
+                    </div>}
                   </section>
                 ))}
               </Popover.Content>

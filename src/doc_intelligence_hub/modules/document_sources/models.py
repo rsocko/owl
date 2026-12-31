@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from string import Formatter
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -17,10 +16,13 @@ from pydantic import (
 )
 
 from doc_intelligence_hub.modules.statements.correspondent_models import (
+    AcquisitionChannel,
+    AcquisitionSourceBase,
     AvailabilityWindow,
     Cadence,
     CalendarRule,
     CorrespondentAnalysisResult,
+    DeliveryMode,
     DocumentMetadataSnapshot,
     EscalationPolicy,
     ExpectationEvidence,
@@ -32,6 +34,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     PolicyViolationCode,
     PolicyViolationPreview,
     TitleConvention,
+    title_fields,
 )
 
 DocumentKind = Literal[
@@ -39,6 +42,7 @@ DocumentKind = Literal[
     "invoice",
     "bill",
     "receipt",
+    "paycheck",
     "tax_document",
     "renewal",
     "record",
@@ -47,6 +51,7 @@ DocumentKind = Literal[
 SourceDisposition = Literal[
     "expectations_configured",
     "no_series_expected",
+    "historical_only",
     "waiting_for_history",
     "ignored_retired",
 ]
@@ -106,13 +111,11 @@ class NamingRuleInput(ContractModel):
         ):
             raise ValueError("Manual patterns cannot have matching conditions")
         allowed = {"correspondent", "document_type", "document_date"}
-        fields = {
-            field
-            for _, field, _, _ in Formatter().parse(self.convention.template)
-            if field is not None
-        }
+        fields = {field for field, _ in title_fields(self.convention.template)}
         unsupported = {
-            field for field in fields if field not in allowed and not field.startswith("tag_")
+            field
+            for field in fields
+            if field not in allowed and not field.startswith(("tag_", "custom_"))
         }
         if unsupported:
             raise ValueError(
@@ -137,6 +140,7 @@ class NamingDraft(ContractModel):
     document_type_id: int | None = Field(default=None, gt=0)
     document_date: date | None = None
     tag_ids: list[int] = Field(default_factory=list, max_length=500)
+    custom_fields: list[dict[str, Any]] | None = None
 
     @field_validator("tag_ids")
     @classmethod
@@ -337,11 +341,16 @@ class SourceReopenRequest(ContractModel):
     evidence_at: datetime | None = None
     detail: str | None = Field(default=None, max_length=500)
     clear_no_series_expected: bool = False
+    clear_historical_only: bool = False
 
     @model_validator(mode="after")
     def validate_clear_decision(self) -> SourceReopenRequest:
-        if self.clear_no_series_expected and self.reason != "manual":
-            raise ValueError("clearing no_series_expected requires a manual review decision")
+        if self.clear_no_series_expected and self.clear_historical_only:
+            raise ValueError("only one correspondent decision can be cleared")
+        if (
+            self.clear_no_series_expected or self.clear_historical_only
+        ) and self.reason != "manual":
+            raise ValueError("clearing a correspondent decision requires a manual review decision")
         return self
 
 
@@ -362,11 +371,12 @@ class DocumentSeriesCreate(ContractModel):
 
 class DocumentSeriesUpdate(ContractModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    kind: DocumentKind | None = None
     discriminator: str | None = Field(default=None, max_length=200)
     icon: str | None = Field(default=None, min_length=1, max_length=120)
     document_ids: list[int] | None = Field(default=None, max_length=5000)
     paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
-    expected_payment_mode: Literal["autopay", "manual"] | None = None
+    expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
 
     _validate_icon = field_validator("icon")(SourceMetadataUpdate.validate_icon.__func__)
 
@@ -390,12 +400,13 @@ class DocumentSeries(ContractModel):
     discriminator: str | None = None
     icon: str | None = None
     paid_from_account_id: str | None = None
-    expected_payment_mode: Literal["autopay", "manual"] | None = None
+    expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
     schedule: DocumentExpectationPolicy | None = None
     schedule_updated_at: datetime | None = None
     schedule_review_required: bool = False
     migration_review_required: bool = False
     document_ids: list[int] = Field(default_factory=list)
+    overlapping_document_ids: list[int] = Field(default_factory=list)
     membership_revision: int = Field(ge=1)
     created_at: datetime
     updated_at: datetime
@@ -529,6 +540,7 @@ class CoveragePeriodConfirmation(ContractModel):
     primary_document_id: int = Field(gt=0)
     expected_primary_document_id: int | None = Field(default=None, gt=0)
     expected_period_document_ids: list[int] = Field(max_length=5000)
+    move_from_period_key: str | None = Field(default=None, min_length=1, max_length=100)
     reviewed_recognitions: dict[int, RecognitionReview]
     acknowledged_conflicts: dict[int, list[RecognitionConflict]] = Field(default_factory=dict)
 
@@ -688,6 +700,18 @@ class SourceSeriesAnalysisResult(CorrespondentAnalysisResult):
     recent_limit: int | None = None
 
 
+class SeriesAcquisition(ContractModel):
+    channel: AcquisitionChannel
+    delivery_mode: DeliveryMode
+    instructions: str | None = Field(default=None, max_length=2000)
+    portal_url: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("portal_url")
+    @classmethod
+    def validate_portal_url(cls, value: str | None) -> str | None:
+        return AcquisitionSourceBase.validate_safe_portal_url(value)
+
+
 class DocumentExpectationPolicy(ContractModel):
     expectation_mode: ExpectationMode
     status: ExpectationStatus = "suggested"
@@ -704,11 +728,21 @@ class DocumentExpectationPolicy(ContractModel):
     evidence: ExpectationEvidence
     title_convention: TitleConvention | None = None
     metadata_policy: MetadataPolicy = Field(default_factory=MetadataPolicy)
+    acquisition: SeriesAcquisition | None = None
     acquisition_source_id: str | None = None
     acquisition_notes: str | None = Field(default=None, max_length=4000)
 
     @model_validator(mode="after")
     def validate_policy(self) -> DocumentExpectationPolicy:
+        if (
+            self.cadence
+            and self.cadence.frequency == "annual"
+            and self.cadence.annual_period_timing == "start"
+        ):
+            if self.cadence.anchor is None or self.calendar_rule is not None:
+                raise ValueError(
+                    "annual periods starting in the expected month require an anchored schedule without a calendar rule"
+                )
         if self.expectation_mode in {"irregular", "not_expected"}:
             if self.monitoring_mode != "none":
                 raise ValueError(f"{self.expectation_mode} expectations cannot enable monitoring")
@@ -760,8 +794,19 @@ class DocumentExpectationUpdate(ContractModel):
     evidence: ExpectationEvidence | None = None
     title_convention: TitleConvention | None = None
     metadata_policy: MetadataPolicy | None = None
+    acquisition: SeriesAcquisition | None = None
     acquisition_source_id: str | None = None
     acquisition_notes: str | None = Field(default=None, max_length=4000)
+
+
+class GuardedScheduleUpdate(ContractModel):
+    expected_updated_at: datetime
+    update: DocumentExpectationUpdate
+    annual_reset_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class SeriesDeletionRequest(ContractModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class DocumentExpectation(DocumentExpectationCreate):
@@ -813,6 +858,8 @@ class SeriesSetupRequest(ContractModel):
     request_id: str = Field(min_length=1, max_length=128)
     series: DocumentSeriesCreate
     schedule: DocumentExpectationPolicy | None = None
+    # Older correspondent-analysis recovery records sent this null-only field.
+    expectation: None = None
     disposition: Literal["expectations_configured"] | None = None
     signal_id: str | None = Field(default=None, min_length=1)
 

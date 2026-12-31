@@ -20,6 +20,15 @@ obligation for an explainable reason.
 OWL is authoritative for relationships. Paperless receives a searchable projection, not
 an independently editable source of relationship truth.
 
+Document groups are a separate, tag-backed collection, not document relationships or
+recurring series. Registering a Paperless tag identifies an OWL group; its descendants
+contribute documents without automatically becoming groups. Paperless owns tag
+membership, including changes made outside OWL. Adding or removing group membership
+does not create or remove relationship edges. Closing a group hides it from OWL's
+default group lists but leaves tags, documents, and relationships unchanged; selected
+recognized subgroups can be closed separately. Matching can be disabled separately
+after confirmation, but Paperless workflows or other tools may still apply the tag.
+
 ## Relationship contract
 
 | Type | Direction | Meaning |
@@ -38,6 +47,10 @@ The Related view suggests membership only when a different-period candidate poin
 unambiguously to one reviewed series; a matching invoice number prevents this
 suggestion. Recent members load independently from Paperless for preview, and
 confirming a suggestion is required before changing membership.
+The document review banner links directly to the Related view. A suggested
+member can be confirmed alone, or with an explicitly selected coverage period.
+These are separate saves: if the period confirmation cannot be verified,
+membership remains confirmed and the selected period is available for review.
 
 Every active relationship stores source and target Paperless IDs, type, provenance
 (`automatic`, `user`, or `imported`), confidence, deterministic reason codes, priority
@@ -226,9 +239,10 @@ projection field and is neither required nor recreated.
 
 ## UX
 
-Duplicate review offers **Keep both and link** separately from **Not duplicate**. The
-reviewer sees the proposed type, direction, evidence, confidence, and priority effect
-before confirming. Document context shows incoming and outgoing relationships and
+Duplicate review and the side-by-side comparison share one **Relationship** choice per
+pair: Duplicate, a typed link, or Not related. Duplicate review shows the proposed type,
+direction, evidence, confidence, and priority effect, and nothing is saved until the
+reviewer confirms. Document context shows incoming and outgoing relationships and
 supports removal. Uncertain or conflicting proposals appear in Needs Review.
 
 The Orphans & Duplicates surface reveals a compact scope selector and non-mutating

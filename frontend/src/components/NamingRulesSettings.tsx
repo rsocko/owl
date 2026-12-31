@@ -3,6 +3,9 @@ import { ApiError } from '../lib/api';
 import { namingRules, type NamingMetadata, type NamingRule, type NamingRuleInput, type TagBinding } from '../lib/namingRules';
 import { Button, Card } from './ui';
 import NamingRuleTitleReview from './NamingRuleTitleReview';
+import { TagPill } from './tags/TagPill';
+import TagSelect from './tags/TagSelect';
+import TitleCustomFieldBindings from './TitleCustomFieldBindings';
 
 const emptyRule = (): NamingRuleInput => ({
   name: '', correspondent_id: null, document_type_id: null,
@@ -113,7 +116,7 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
                 ({rule.mode === 'manual' ? 'Manual only' : <>
                   {metadata.correspondents.find(item => item.id === rule.correspondent_id)?.name ?? (rule.correspondent_id ? `Correspondent ${rule.correspondent_id}` : 'Any correspondent')}
                   {' / '}{metadata.document_types.find(item => item.id === rule.document_type_id)?.name ?? (rule.document_type_id ? `Type ${rule.document_type_id}` : 'Any type')}
-                  {rule.match_tag_id ? ` / ${rule.match_tag_mode === 'descendant' ? 'Under ' : 'Tag '}${metadata.tags?.find(item => item.id === rule.match_tag_id)?.name ?? `#${rule.match_tag_id}`}` : ''}
+                  {rule.match_tag_id ? <>{` / ${rule.match_tag_mode === 'descendant' ? 'Under ' : 'Tag '}`}<TagPill tag={rule.match_tag_id} catalog={metadata.tags} /></> : null}
                 </>}) — {rule.convention.template}
               </span>{' '}
               <Button size="sm" onClick={() => edit(rule)} disabled={busy}>Edit</Button>{' '}
@@ -144,30 +147,30 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
             {draft.document_type_id && !metadata.document_types.some(item => item.id === draft.document_type_id) && <option value={draft.document_type_id}>Unavailable type {draft.document_type_id}</option>}
             {metadata.document_types.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select></div>
-          <div className="field"><label htmlFor="naming-rule-tag">Tag condition</label><select id="naming-rule-tag" value={draft.match_tag_id ?? ''} onChange={event => setDraft({ ...draft, match_tag_id: event.target.value ? Number(event.target.value) : null })}>
-            <option value="">Any tag</option>
-            {draft.match_tag_id && !metadata.tags?.some(item => item.id === draft.match_tag_id) && <option value={draft.match_tag_id}>Unavailable tag {draft.match_tag_id}</option>}
-            {metadata.tags?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></div>
+          <div className="field"><label htmlFor="naming-rule-tag">Tag condition</label><TagSelect inputId="naming-rule-tag" catalog={metadata.tags} emptyLabel="Any tag"
+            value={draft.match_tag_id ? String(draft.match_tag_id) : ''}
+            onChange={value => setDraft({ ...draft, match_tag_id: value ? Number(value) : null })} /></div>
           {draft.match_tag_id && <div className="field"><label htmlFor="naming-rule-tag-mode">Tag matching</label><select id="naming-rule-tag-mode" value={draft.match_tag_mode ?? 'exact'} onChange={event => setDraft({ ...draft, match_tag_mode: event.target.value === 'descendant' ? 'descendant' : 'exact' })}><option value="exact">Exact tag</option><option value="descendant">Any tag under this parent</option></select></div>}
           <p className="text-muted">Choose at least one condition. All chosen conditions must match. Tag conditions select documents; tag placeholders supply title text.</p>
           </>}
           {draft.mode === 'manual' && <p className="text-muted">Choose documents at review time. Applying this pattern is a one-time change, not a persistent assignment.</p>}
           {draft.mode !== 'manual' && <label><input type="checkbox" checked={draft.convention.queue_enabled ?? true} onChange={event => updateConvention({ queue_enabled: event.target.checked })} /> Show title findings in Needs Review</label>}
           <div className="field"><label htmlFor="naming-rule-template">Title pattern</label><input id="naming-rule-template" required value={draft.convention.template} onChange={event => updateConvention({ template: event.target.value })} /></div>
-          <p className="text-muted">Placeholders: {'{document_date}'}, {'{correspondent}'}, {'{document_type}'}, and named tag placeholders such as {'{tag_form}'}. Missing or ambiguous values require review.</p>
+          <p className="text-muted">Placeholders: {'{document_date}'}, {'{correspondent}'}, {'{document_type}'}, and named tag and custom field placeholders. Optional example: {'{custom_invoice| - %s}'} includes the prefix only when present. Missing required or ambiguous values require review.</p>
           <div className="field"><label htmlFor="naming-rule-example">Example title</label><input id="naming-rule-example" required value={draft.convention.example} onChange={event => updateConvention({ example: event.target.value })} /></div>
           <h4>Named tag placeholders</h4>
           {draft.convention.tag_bindings.map((binding, index) => <fieldset key={index}>
             <legend>Tag placeholder {index + 1}</legend>
             <div className="field"><label htmlFor={`naming-tag-name-${index}`}>Name (for example, form)</label><input id={`naming-tag-name-${index}`} required value={binding.name} onChange={event => updateBinding(index, { name: event.target.value })} /></div>
-            <div className="field"><label htmlFor={`naming-tag-parent-${index}`}>Parent tag path</label><input id={`naming-tag-parent-${index}`} required value={binding.parent} onChange={event => updateBinding(index, { parent: event.target.value })} /></div>
+            <div className="field"><label htmlFor={`naming-tag-parent-${index}`}>Parent tag</label><TagSelect inputId={`naming-tag-parent-${index}`} valueKey="name" catalog={metadata.tags} emptyLabel="Choose a parent tag" value={binding.parent} onChange={parent => updateBinding(index, { parent })} /></div>
             <div className="field"><label htmlFor={`naming-tag-mode-${index}`}>Include</label><select id={`naming-tag-mode-${index}`} value={binding.mode} onChange={event => updateBinding(index, { mode: event.target.value === 'full_path' ? 'full_path' : 'leaf' })}><option value="leaf">Leaf tag</option><option value="full_path">Full tag path</option></select></div>
             <Button size="sm" onClick={() => updateConvention({ tag_bindings: draft.convention.tag_bindings.filter((_, i) => i !== index) })}>Remove placeholder</Button>
           </fieldset>)}
           {draft.convention.tag_bindings.length < 4 && <Button size="sm" onClick={() => updateConvention({ tag_bindings: [...draft.convention.tag_bindings, { name: '', parent: '', mode: 'leaf' }] })}>Add tag placeholder</Button>}
+          <h4>Custom field placeholders</h4>
+          <TitleCustomFieldBindings bindings={draft.convention.custom_field_bindings ?? []} onChange={custom_field_bindings => updateConvention({ custom_field_bindings })} />
           <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-            <Button type="submit" disabled={busy || (draft.mode !== 'manual' && !draft.correspondent_id && !draft.document_type_id && !draft.match_tag_id)}>Save rule</Button>
+            <Button type="submit" disabled={busy || draft.convention.tag_bindings.some(binding => !binding.parent) || (draft.mode !== 'manual' && !draft.correspondent_id && !draft.document_type_id && !draft.match_tag_id)}>Save rule</Button>
             <Button onClick={() => { setDraft(null); setEditing(null); setError(''); }} disabled={busy}>Cancel</Button>
           </div>
         </form>}

@@ -12,6 +12,7 @@ import httpx
 import pytest
 from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI
 from reportlab.pdfgen.canvas import Canvas
+from sqlalchemy.exc import SQLAlchemyError
 
 from doc_intelligence_hub.api.routers import check_extraction as router
 from doc_intelligence_hub.api.routers import intake_review
@@ -124,6 +125,21 @@ def test_received_check_suggests_payer_not_payee():
     assert correspondent["name"] == "Example Payer"
     assert correspondent["create"] is True
     assert correspondent["id"] is None
+
+
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [("received", 6), ("issued", 7), ("unknown", 5)],
+)
+def test_suggests_directional_check_type_only_when_direction_known(direction, expected):
+    catalog = taxonomies()
+    catalog["document_types"] += [
+        {"id": 6, "name": "Check - Received"},
+        {"id": 7, "name": "Check - Paid"},
+    ]
+    result = extraction.check_suggestions(reading(direction=direction), {}, catalog, [])
+    suggestion = next(item for item in result["suggestions"] if item["field"] == "document_type")
+    assert suggestion["id"] == expected
 
 
 def test_correspondent_reading_offers_ranked_existing_matches_without_creating_them():
@@ -583,6 +599,56 @@ def test_endpoint_requires_explicit_consent(client, mock_paperless, monkeypatch)
     for body in [{"expected_modified": "v1"}, {"expected_modified": "v1", "send_to_ai": False}]:
         assert client.post("/api/intake/documents/42/extract-check", json=body).status_code == 422
     extractor.assert_not_awaited()
+
+
+def test_batch_result_is_persisted_and_hidden_after_source_changes(
+    client, mock_paperless, monkeypatch
+):
+    prepare_endpoint(mock_paperless, monkeypatch)
+    assert client.get("/api/intake/documents/42/check-extraction").json() == {
+        "result": None,
+        "stale": False,
+    }
+    response = client.post(
+        "/api/intake/documents/42/extract-check/stream",
+        json={"expected_modified": "v1", "send_to_ai": True, "persist_result": True},
+    )
+    assert _stream_events(response)[-1]["stage"] == "complete"
+    saved = client.get("/api/intake/documents/42/check-extraction").json()
+    assert saved["result"]["source_modified"] == "v1"
+    assert saved["result"]["suggestions"]
+    assert saved["stale"] is False
+    mock_paperless.get_document.return_value["modified"] = "v2"
+    assert client.get("/api/intake/documents/42/check-extraction").json() == {
+        "result": None,
+        "stale": True,
+    }
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_unsaved_extraction_does_not_create_snapshot(client, mock_paperless, monkeypatch):
+    prepare_endpoint(mock_paperless, monkeypatch)
+    response = client.post(
+        "/api/intake/documents/42/extract-check",
+        json={"expected_modified": "v1", "send_to_ai": True},
+    )
+    assert response.status_code == 200
+    assert client.get("/api/intake/documents/42/check-extraction").json()["result"] is None
+
+
+def test_stream_reports_failure_if_batch_result_cannot_be_saved(
+    client, mock_paperless, monkeypatch
+):
+    prepare_endpoint(mock_paperless, monkeypatch)
+    monkeypatch.setattr(
+        router, "get_session", MagicMock(side_effect=SQLAlchemyError("write failed"))
+    )
+    response = client.post(
+        "/api/intake/documents/42/extract-check/stream",
+        json={"expected_modified": "v1", "send_to_ai": True, "persist_result": True},
+    )
+    assert _stream_events(response)[-1]["code"] == "check_result_save_failed"
+    assert not any(event["stage"] == "complete" for event in _stream_events(response))
 
 
 def test_endpoint_reports_non_check_without_success_response(client, mock_paperless, monkeypatch):

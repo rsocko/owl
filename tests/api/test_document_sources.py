@@ -1,6 +1,10 @@
+import asyncio
 import io
 import json
 import sqlite3
+import threading
+from datetime import date
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -9,6 +13,7 @@ from fastapi import HTTPException
 from PIL import Image
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
+from doc_intelligence_hub.core.paperless.tags import TagNames
 from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
 from doc_intelligence_hub.modules.document_sources.models import (
     DocumentSourceUpdate,
@@ -20,6 +25,39 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 from doc_intelligence_hub.modules.statements.database import Database
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["list_document_coverage", "evaluate_document_coverage"])
+async def test_coverage_evaluation_does_not_block_the_event_loop(monkeypatch, endpoint):
+    from doc_intelligence_hub.api.routers import document_sources
+
+    released = threading.Event()
+    event_loop_thread = threading.get_ident()
+
+    def evaluate(*args):
+        assert threading.get_ident() != event_loop_thread
+        assert released.wait(timeout=5)
+        return []
+
+    database = SimpleNamespace(evaluate_coverage=evaluate, close=lambda: None)
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(
+        document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=False)
+    )
+
+    async def release_from_event_loop():
+        await asyncio.sleep(0)
+        released.set()
+
+    if endpoint == "list_document_coverage":
+        response = document_sources.list_document_coverage(None, date(2026, 12, 28))
+    else:
+        response = document_sources.evaluate_document_coverage(
+            None, document_sources.CoverageEvaluationRequest(as_of=date(2026, 12, 28))
+        )
+    result, _ = await asyncio.gather(response, release_from_event_loop())
+    assert result == []
 
 
 def _post_series_schedule(client, *, json):
@@ -351,16 +389,147 @@ def test_series_payment_settings_validate_discovered_accounts(
     for invalid in ("missing", "inactive", "obligation"):
         assert client.patch(url, json={"paid_from_account_id": invalid}).status_code == 409
     assert client.patch(url, json={"expected_payment_mode": "paid"}).status_code == 422
+    manual = client.patch(url, json={"expected_payment_mode": "manual"})
+    assert manual.status_code == 200, manual.text
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
     response = client.patch(
-        url, json={"paid_from_account_id": "active", "expected_payment_mode": "manual"}
+        url, json={"paid_from_account_id": "active", "expected_payment_mode": "not_applicable"}
     )
     assert response.status_code == 200, response.text
     assert response.json()["paid_from_account_id"] == "active"
-    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "manual"
+    assert client.get("/api/series").json()[0]["expected_payment_mode"] == "not_applicable"
     assert (
         client.patch(url, json={"paid_from_account_id": None}).json()["paid_from_account_id"]
         is None
     )
+
+
+def test_paid_from_suggestion_uses_only_recorded_posted_payments(
+    client, app, mock_paperless, tmp_path
+):
+    from datetime import date, datetime
+
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        DocumentPaymentEvidenceLink,
+        Obligation,
+        ObligationPaymentEdge,
+        PaymentEvidence,
+        get_session,
+    )
+
+    database_path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Utility"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": 101, "correspondent": 42},
+        {"id": 102, "correspondent": 42},
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "Bills", "kind": "bill"},
+    ).json()
+    assigned = client.post(f"/api/series/{series['id']}/members", json={"document_ids": [101, 102]})
+    assert assigned.status_code == 200, assigned.text
+    database = Database(database_path)
+    with database.connect() as connection:
+        connection.execute(
+            """INSERT INTO external_document_candidates (
+                id, deployment_id, connector_ref, series_ref, source_generation,
+                source_as_of, kind, active, display_hint, account_name, account_last_four,
+                confidence, basis_json
+            ) VALUES ('checking', ?, 'tyrion', 'checking', 'test', '2026-10-19T00:00:00Z',
+                'accountStatementCandidate', 1, 'Checking', 'Checking', '1234', 0.9, '[]')""",
+            (paperless_deployment_identity("http://paperless.test"),),
+        )
+    database.close()
+
+    def link(ref, document_id, state="confirmed", posted="posted", name="Checking", four="1234"):
+        return DocumentPaymentEvidenceLink(
+            id=f"{ref}-{document_id}",
+            document_id=document_id,
+            transaction_ref=ref,
+            state=state,
+            candidate={
+                "transactionState": posted,
+                "transactionDate": "2026-01-05",
+                "accountDisplayName": name,
+                "accountLastFour": four,
+            },
+        )
+
+    with get_session() as db:
+        db.add(Obligation(id="obligation"))
+        db.add(
+            Action(
+                id=1,
+                document_id=101,
+                document_title="Bill",
+                title="Pay bill",
+                action_type="PAY",
+                status="pending",
+                obligation_id="obligation",
+            )
+        )
+        for ref, confirmed in [("shared", True), ("unconfirmed", False)]:
+            db.add(
+                PaymentEvidence(
+                    id=ref,
+                    source_system="tyrion_bill_match",
+                    connector_ref="synthetic",
+                    evidence_ref=ref,
+                    kind="transaction",
+                    source_state="available",
+                    transaction_ref=ref,
+                    match_state="matched",
+                    payment_status="paid",
+                    source_generation="run",
+                    source_as_of=datetime(2026, 1, 6),
+                    evidence_date=date(2026, 1, 5),
+                    account_display_name="Checking",
+                    account_last_four="1234",
+                    payload_digest=ref,
+                )
+            )
+            db.add(
+                ObligationPaymentEdge(
+                    id=ref,
+                    obligation_id="obligation",
+                    evidence_id=ref,
+                    state="active",
+                    manual_precedence=confirmed,
+                )
+            )
+        db.add_all(
+            [
+                link("shared", 102),
+                link("other", 102, name="Old Card", four=None),
+                link("rejected", 101, state="rejected"),
+                link("pending", 101, posted="pending"),
+                link("elsewhere", 999),
+            ]
+        )
+        db.commit()
+
+    result = client.get(f"/api/series/{series['id']}/paid-from-suggestion")
+    assert result.status_code == 200, result.text
+    assert result.json() == {
+        "accounts": [
+            {
+                "account_display_name": name,
+                "account_last_four": four,
+                "account_id": account_id,
+                "transactions": [{"transaction_date": "2026-01-05", "document_ids": ids}],
+            }
+            for name, four, account_id, ids in [
+                ("Checking", "1234", "checking", [101, 102]),
+                ("Old Card", None, None, [102]),
+            ]
+        ],
+        "unidentified_count": 0,
+    }
+    assert client.get("/api/series/missing/paid-from-suggestion").status_code == 404
+    assert client.get("/api/series").json()[0]["paid_from_account_id"] is None
 
 
 def test_source_activity_uses_current_document_ids_and_keeps_payment_states_distinct(
@@ -553,6 +722,110 @@ def test_source_activity_uses_current_document_ids_and_keeps_payment_states_dist
     ]
     assert activity["recorded_payment"]["source"] == "document_payment_check"
     assert activity["recorded_payment"]["status"] == "posted"
+    assert [bill["action_id"] for bill in activity["bills"]] == [1]
+    assert activity["bills"][0]["receipt_document_ids"] == []
+
+
+def test_source_activity_bills_list_only_included_receipts(client, app, mock_paperless, tmp_path):
+    from doc_intelligence_hub.modules.action_queue.database import (
+        Action,
+        Obligation,
+        ObligationDocument,
+        get_session,
+    )
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.list_documents.return_value = [
+        {"id": document_id, "correspondent": 42} for document_id in (101, 102, 103)
+    ]
+    assert client.post("/api/sources/sync").status_code == 200
+    with get_session() as db:
+        db.add(Obligation(id="obligation", currency="USD"))
+        db.add(
+            Action(
+                id=1,
+                document_id=101,
+                document_title="Bill",
+                title="Pay bill",
+                action_type="PAY",
+                status="completed",
+                amount=12.5,
+                obligation_id="obligation",
+            )
+        )
+        db.add_all(
+            [
+                ObligationDocument(
+                    obligation_id="obligation",
+                    document_id=document_id,
+                    role=role,
+                    excluded=excluded,
+                )
+                for document_id, role, excluded in (
+                    (101, "bill", False),
+                    (102, "receipt", False),
+                    (103, "receipt", True),
+                )
+            ]
+        )
+        db.commit()
+
+    bill = client.get("/api/sources/42/activity").json()["bills"][0]
+
+    assert (bill["status"], bill["amount"], bill["currency"]) == ("completed", 12.5, "USD")
+    assert bill["receipt_document_ids"] == [102]
+
+
+def test_desk_state_persists_standalone_documents_per_source(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+
+    assert client.put("/api/sources/42/standalone-documents/101").status_code == 204
+    assert client.put("/api/sources/42/standalone-documents/101").status_code == 204
+    assert client.get("/api/sources/42/desk").json()["standalone_document_ids"] == [101]
+    assert client.delete("/api/sources/42/standalone-documents/101").status_code == 204
+    assert client.get("/api/sources/42/desk").json()["standalone_document_ids"] == []
+    assert client.put("/api/sources/999/standalone-documents/101").status_code == 404
+
+
+def test_desk_state_reports_which_documents_were_read(client, app, mock_paperless, tmp_path):
+    import json
+    from datetime import datetime
+
+    from doc_intelligence_hub.modules.triage.database import (
+        MetadataExtractionRun,
+        get_session,
+        init_db,
+    )
+
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    assert client.post("/api/sources/sync").status_code == 200
+    init_db()
+    amount = {"fields": [{"field_name": "document_amount", "proposed_value": 5}]}
+    with get_session() as db:
+        for document_id, correspondent_id, status, result in (
+            (101, 42, "succeeded", amount),
+            (102, 42, "no_suggestions", {"fields": []}),
+            (103, 42, "failed", None),
+            (104, 99, "succeeded", amount),
+        ):
+            db.merge(
+                MetadataExtractionRun(
+                    document_id=document_id,
+                    correspondent_id=correspondent_id,
+                    status=status,
+                    attempted_at=datetime(2026, 1, 1),
+                    result_json=json.dumps(result) if result else None,
+                )
+            )
+        db.commit()
+
+    states = client.get("/api/sources/42/desk").json()["amount_states"]
+
+    assert states == {"101": "suggested", "102": "none"}
 
 
 def test_source_activity_surfaces_paperless_failure(client, app, mock_paperless, tmp_path):
@@ -667,7 +940,16 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     mock_paperless.list_documents.side_effect = RuntimeError("offline")
     assert client.post("/api/series/setup", json=body).json() == result
     assert client.get("/api/series/setup-requests/setup-1").json() == result
-    assert client.post("/api/series/setup", json={**body, "disposition": None}).status_code == 409
+    reused = client.post("/api/series/setup", json={**body, "disposition": None})
+    assert reused.status_code == 409
+    assert reused.json()["error"]["code"] == "policy_conflict"
+    assert client.get("/api/series/setup-requests/setup-1").json() == result
+    assert client.post("/api/series/setup-requests/setup-1/check", json=body).json() == result
+    wrong_check = client.post(
+        "/api/series/setup-requests/setup-1/check", json={**body, "disposition": None}
+    )
+    assert wrong_check.status_code == 409
+    assert wrong_check.json()["error"]["code"] == "policy_conflict"
     assert len(client.get("/api/series?correspondent_id=42").json()) == 1
     assert client.get("/api/series?correspondent_id=42").json()[0]["schedule"] is not None
     mock_paperless.list_documents.side_effect = None
@@ -685,7 +967,10 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
         },
     )
     assert failed.status_code == 404
-    assert client.get("/api/series/setup-requests/failed").status_code == 404
+    assert failed.json()["error"]["code"] == "series_setup_rejected"
+    failed_recovery = client.get("/api/series/setup-requests/failed")
+    assert failed_recovery.status_code == 404
+    assert failed_recovery.json()["error"]["code"] == "series_setup_rejected"
     assert len(client.get("/api/series?correspondent_id=42").json()) == 1
     empty = client.post(
         "/api/series/setup",
@@ -697,6 +982,45 @@ def test_guided_series_setup_is_atomic_idempotent_and_recoverable(
     assert empty.status_code == 201
     assert empty.json()["series"]["schedule"] is None
     assert empty.json()["series"]["document_ids"] == []
+
+
+def test_cancel_guided_setup_blocks_late_writes_and_preserves_saved_results(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "cancel-me",
+        "series": {"source_correspondent_id": 42, "name": "Invoices", "kind": "invoice"},
+    }
+
+    invalid = {
+        **body,
+        "schedule": {
+            "expectation_mode": "irregular",
+            "title_convention": {
+                "template": "{invoice_number}",
+                "date_basis": "period",
+                "example": "INV-1",
+            },
+            "evidence": {"source": "user"},
+        },
+    }
+    assert client.post("/api/series/setup", json=invalid).status_code == 422
+    assert (
+        client.post("/api/series/setup-requests/cancel-me/check", json=invalid).status_code == 422
+    )
+    cancel_url = "/api/series/setup-requests/cancel-me/cancel"
+    assert client.post(cancel_url).status_code == 204
+    assert client.post(cancel_url).status_code == 204
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    assert client.get("/api/series?correspondent_id=42").json() == []
+
+    created = client.post("/api/series/setup", json={**body, "request_id": "saved"})
+    assert created.status_code == 201, created.text
+    assert client.post("/api/series/setup-requests/saved/cancel").status_code == 409
+    assert client.get("/api/series/setup-requests/saved").json() == created.json()
 
 
 def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_paperless, tmp_path):
@@ -757,7 +1081,10 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
     assert failed_schedule.status_code == 404
     assert len(client.get("/api/series?correspondent_id=42").json()) == 2
     assert len(client.get("/api/external-signals").json()[0]["relationship"]["series_ids"]) == 2
-    assert client.get("/api/series/setup-requests/failed-account-setup").status_code == 404
+    assert (
+        client.get("/api/series/setup-requests/failed-account-setup").json()["error"]["code"]
+        == "series_setup_rejected"
+    )
 
     database = Database(database_path)
     with database.connect() as connection:
@@ -782,8 +1109,77 @@ def test_account_guided_setup_links_atomically_and_recovers(client, app, mock_pa
     )
     failed = client.post("/api/series/setup", json={**body, "request_id": "stale"})
     assert failed.status_code == 409
+    assert failed.json()["error"]["code"] == "series_setup_rejected"
     assert len(client.get("/api/series?correspondent_id=42").json()) == 2
-    assert client.get("/api/series/setup-requests/stale").status_code == 404
+    recovery = client.get("/api/series/setup-requests/stale")
+    assert recovery.status_code == 409
+    assert recovery.json()["error"]["code"] == "series_setup_rejected"
+
+
+def test_guided_setup_rejection_is_durable_and_blocks_delayed_requests(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    mock_paperless.list_documents.return_value = []
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "rejected-setup",
+        "series": {
+            "source_correspondent_id": 42,
+            "name": "Statements",
+            "kind": "statement",
+            "document_ids": [1],
+        },
+    }
+    rejected = client.post("/api/series/setup", json=body)
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "series_setup_rejected"
+    checked = client.post("/api/series/setup-requests/rejected-setup/check", json=body)
+    assert checked.status_code == 409
+    assert checked.json()["error"]["code"] == "series_setup_rejected"
+    wrong_check = client.post(
+        "/api/series/setup-requests/rejected-setup/check",
+        json={**body, "series": {**body["series"], "name": "Other"}},
+    )
+    assert wrong_check.status_code == 409
+    assert wrong_check.json()["error"]["code"] == "policy_conflict"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    mock_paperless.list_documents.return_value = [{"id": 1}]
+    delayed = client.post("/api/series/setup", json=body)
+    assert delayed.status_code == 409
+    assert delayed.json()["error"]["code"] == "series_setup_rejected"
+    reused = client.post(
+        "/api/series/setup", json={**body, "series": {**body["series"], "name": "Other"}}
+    )
+    assert reused.status_code == 409
+    assert reused.json()["error"]["code"] == "policy_conflict"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    assert (
+        client.post("/api/series/setup", json={**body, "request_id": "corrected-setup"}).status_code
+        == 201
+    )
+
+
+def test_guided_setup_accepts_legacy_null_expectation_retries(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    body = {
+        "request_id": "legacy-analysis",
+        "series": {"source_correspondent_id": 42, "name": "Records", "kind": "record"},
+        "expectation": None,
+    }
+    created = client.post("/api/series/setup", json=body)
+    assert created.status_code == 201
+    assert client.post("/api/series/setup", json=body).json() == created.json()
+    assert (
+        client.post("/api/series/setup-requests/legacy-analysis/check", json=body).json()
+        == created.json()
+    )
+    assert client.post("/api/series/setup", json={**body, "expectation": {}}).status_code == 422
 
 
 def test_guided_setup_rolls_back_when_disposition_is_invalid(
@@ -936,6 +1332,92 @@ def test_series_schedule_accepts_existing_unmonitored_cadence(
     assert all(item["schedule"] is not None for item in client.get("/api/series").json())
 
 
+def test_guarded_series_schedule_api_rejects_stale_subsection_save(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series", json={"source_correspondent_id": 42, "name": "A", "kind": "record"}
+    ).json()
+    created = _post_series_schedule(
+        client,
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "kind": "record",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly"},
+            "monitoring_mode": "none",
+            "fulfillment_rule": {"match_series": False},
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    url = f"/api/series/{series['id']}/schedule/guarded"
+    revision = created["schedule_updated_at"]
+    first = client.patch(
+        url, json={"expected_updated_at": revision, "update": {"importance": "important"}}
+    )
+    assert first.status_code == 200
+    assert first.json()["schedule"]["cadence"] == created["schedule"]["cadence"]
+    stale = client.patch(
+        url, json={"expected_updated_at": revision, "update": {"acquisition_notes": "Old"}}
+    )
+    assert stale.status_code == 409
+    assert client.get("/api/series").json()[0]["schedule"]["acquisition_notes"] is None
+
+
+def test_annual_period_reset_requires_confirmation_and_fresh_preview(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "A", "kind": "record", "document_ids": [1]},
+    ).json()
+    created = _post_series_schedule(
+        client,
+        json={
+            "source_correspondent_id": 42,
+            "series_id": series["id"],
+            "kind": "record",
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "annual", "anchor": {"version": 1, "month": 7}},
+            "monitoring_mode": "presence",
+            "evidence": {"source": "user"},
+        },
+    ).json()
+    base = f"/api/series/{series['id']}"
+    assert client.post(f"{base}/members/1/period-suggestions/2025/dismiss").status_code == 200
+    update = {"cadence": {**created["schedule"]["cadence"], "annual_period_timing": "start"}}
+    payload = {"expected_updated_at": created["schedule_updated_at"], "update": update}
+    assert client.patch(f"{base}/schedule/guarded", json=payload).status_code == 409
+    preview = client.get(f"{base}/schedule/annual-reset-preview").json()
+    assert preview["dismissed_suggestions"] == 1
+    assert client.post(f"{base}/members/1/period-suggestions/2024/dismiss").status_code == 200
+    assert (
+        client.patch(
+            f"{base}/schedule/guarded",
+            json={**payload, "annual_reset_revision": preview["revision"]},
+        ).status_code
+        == 409
+    )
+    preview = client.get(f"{base}/schedule/annual-reset-preview").json()
+    assert preview["dismissed_suggestions"] == 2
+    result = client.patch(
+        f"{base}/schedule/guarded", json={**payload, "annual_reset_revision": preview["revision"]}
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["schedule"]["cadence"]["annual_period_timing"] == "start"
+    assert result.json()["document_ids"] == [1]
+    assert client.get(f"{base}/assignments").json()[0]["dismissed_period_suggestions"] == []
+
+
 def test_standalone_attachment_endpoint_is_removed(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
@@ -1009,6 +1491,22 @@ def test_guided_setup_creates_series_schedule_and_retry_is_idempotent(
         ).status_code
         == 422
     )
+    series_id = result["series"]["id"]
+    preview = client.get(f"/api/series/{series_id}/deletion-preview").json()
+    assert (
+        client.post(
+            f"/api/series/{series_id}/delete", json={"revision": preview["revision"]}
+        ).status_code
+        == 204
+    )
+    assert client.post("/api/series/setup", json=body).status_code == 409
+    assert client.get("/api/series/setup-requests/attach-existing").status_code == 409
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    recreated = client.post(
+        "/api/series/setup", json={**body, "request_id": "deliberate-new-setup"}
+    )
+    assert recreated.status_code == 201
+    assert recreated.json()["series"]["id"] != series_id
 
 
 def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_paperless, tmp_path):
@@ -1059,8 +1557,15 @@ def test_guided_setup_rejects_moving_an_existing_schedule(client, app, mock_pape
     assert [item["id"] for item in client.get("/api/series").json()] == [original["id"]]
 
 
+@pytest.mark.parametrize(
+    ("disposition", "clear_field"),
+    [
+        ("no_series_expected", "clear_no_series_expected"),
+        ("historical_only", "clear_historical_only"),
+    ],
+)
 def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
-    client, app, mock_paperless, tmp_path
+    client, app, mock_paperless, tmp_path, disposition, clear_field
 ) -> None:
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
@@ -1150,24 +1655,22 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
     assert client.post("/api/sources/42/reopen", json={"reason": "manual"}).status_code == 200
     assert eligible() == [True, True]
     assert (
-        client.put(
-            "/api/sources/42/disposition", json={"disposition": "no_series_expected"}
-        ).status_code
+        client.put("/api/sources/42/disposition", json={"disposition": disposition}).status_code
         == 200
     )
     assert eligible() == [False, False]
     assert set(coverage_states().values()) == {"unmonitored"}
     rejected = client.post(
         "/api/sources/42/reopen",
-        json={"reason": "new_document", "clear_no_series_expected": True},
+        json={"reason": "new_document", clear_field: True},
     )
     assert rejected.status_code == 422
-    assert client.get("/api/sources/42").json()["disposition"] == "no_series_expected"
+    assert client.get("/api/sources/42").json()["disposition"] == disposition
     reopened = client.post(
         "/api/sources/42/reopen",
         json={
             "reason": "manual",
-            "clear_no_series_expected": True,
+            clear_field: True,
         },
     )
     assert reopened.json()["disposition"] is None
@@ -1189,6 +1692,35 @@ def test_source_waiting_preserves_monitoring_and_reopen_can_clear_no_series(
         is False
     )
     assert eligible() == [False, False]
+
+
+def test_historical_only_without_series_can_be_reopened_and_cleared(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Closed account"}]
+    client.post("/api/sources/sync")
+    saved = client.put(
+        "/api/sources/42/disposition",
+        json={"disposition": "historical_only", "notes": "Account closed"},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["notes"] == "Account closed"
+    assert client.get("/api/series?correspondent_id=42").json() == []
+    reopened = client.post("/api/sources/42/reopen", json={"reason": "new_document"})
+    assert reopened.json()["review_state"] == "needs_review"
+    assert reopened.json()["disposition"] == "historical_only"
+    rejected = client.post(
+        "/api/sources/42/reopen",
+        json={"reason": "manual", "clear_no_series_expected": True},
+    )
+    assert rejected.status_code == 409
+    cleared = client.post(
+        "/api/sources/42/reopen", json={"reason": "manual", "clear_historical_only": True}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["disposition"] is None
+    assert cleared.json()["notes"] == "Account closed"
 
 
 def test_source_decision_rejects_stale_preview_without_changing_disposition(
@@ -1731,6 +2263,34 @@ def test_document_source_expectation_and_coverage_api(
     assert coverage.status_code == 200
     assert coverage.json()[0]["kind"] == "statement"
     assert coverage.json()[0]["state"] == "missing"
+
+
+def test_series_deletion_api_requires_current_preview_and_replays(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Checking",
+            "kind": "statement",
+            "document_ids": [1, 2],
+        },
+    ).json()
+    url = f"/api/series/{series['id']}"
+    preview = client.get(f"{url}/deletion-preview").json()
+    assert preview["member_document_ids"] == [1, 2]
+    assert preview["impact"]["members"] == 2
+    assert client.patch(url, json={"name": "Changed"}).status_code == 200
+    assert client.post(f"{url}/delete", json={"revision": preview["revision"]}).status_code == 409
+    preview = client.get(f"{url}/deletion-preview").json()
+    assert client.post(f"{url}/delete", json={"revision": preview["revision"]}).status_code == 204
+    assert client.post(f"{url}/delete", json={"revision": preview["revision"]}).status_code == 204
+    assert client.get(f"{url}/deletion-preview").status_code == 404
+    mock_paperless.update_document.assert_not_awaited()
 
 
 def test_series_correction_api_requires_current_preview(client, app, mock_paperless, tmp_path):
@@ -2362,6 +2922,28 @@ def test_source_discovery_uses_stored_accounts_and_existing_ocr_without_writebac
     assert client.get("/api/sources/42/documents").json() == documents
 
 
+def test_source_document_dates_are_lightweight_and_scoped(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    client.post("/api/sources/sync")
+    mock_paperless.list_documents.return_value = [
+        {"id": 1, "correspondent": 42, "created": "2021-05-01", "content": "private"},
+        {"id": 2, "correspondent": 42},
+        {"id": 3, "correspondent": 99, "created": "2026-01-01"},
+    ]
+    response = client.get("/api/sources/42/document-dates")
+    assert response.status_code == 200
+    assert response.json() == [
+        {"id": 1, "created": "2021-05-01"},
+        {"id": 2, "created": None},
+    ]
+    mock_paperless.list_documents.assert_awaited_once_with(correspondent_id=42)
+    mock_paperless.get_document_content.assert_not_awaited()
+    assert client.get("/api/sources/99/document-dates").status_code == 404
+
+
 def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_scoped(
     client, app, mock_paperless, tmp_path
 ) -> None:
@@ -2641,6 +3223,34 @@ def test_period_confirmation_checks_source_membership_and_stale_primary(
         1,
         2,
     ]
+    october = next(item for item in later.json() if item["period_key"] == "2026-10")
+    new_review = client.get(
+        f"/api/coverage/occurrences/{october['id']}/recognition/2",
+        params={"use_document_date": "true"},
+    ).json()
+    move_body = {
+        "document_id": 2,
+        "primary_document_id": 2,
+        "expected_primary_document_id": None,
+        "expected_period_document_ids": [],
+        "reviewed_recognitions": {"2": new_review},
+        "acknowledged_conflicts": {"2": new_review["conflicts"]},
+    }
+    move_path = f"/api/coverage/occurrences/{october['id']}/confirm-period"
+    assert client.post(move_path, json=move_body).status_code == 409
+    moved = client.post(move_path, json={**move_body, "move_from_period_key": "2026-09"})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["fulfilled_document_id"] == 2
+    refreshed = client.get(
+        f"/api/series/{series['id']}/coverage-periods",
+        params={"horizon_start": "2026-09-01", "as_of": "2026-10-31"},
+    ).json()
+    assert next(item for item in refreshed if item["period_key"] == "2026-09")[
+        "period_document_ids"
+    ] == [1]
+    assert next(item for item in refreshed if item["period_key"] == "2026-10")[
+        "period_document_ids"
+    ] == [2]
 
 
 def test_series_suggestions_report_sampled_members_as_limited(
@@ -2743,6 +3353,47 @@ def test_add_series_members_is_idempotent_source_scoped_and_preserves_policy(
         "new_source",
         "series_membership_changed",
     ]
+
+
+def test_title_review_supports_empty_irregular_series(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Health"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Health"}, {}, {})
+    mock_paperless.list_documents.return_value = []
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "EOB", "kind": "other"},
+    ).json()
+    schedule = client.post(
+        f"/api/series/{series['id']}/schedule",
+        json={
+            "expectation_mode": "irregular",
+            "status": "confirmed",
+            "evidence": {"source": "user"},
+            "title_convention": {
+                "template": "{series}",
+                "date_basis": "document_date",
+                "example": "EOB",
+            },
+        },
+    )
+    assert schedule.status_code == 201, schedule.text
+
+    review = client.post(f"/api/series/{series['id']}/title-review")
+
+    assert review.status_code == 200, review.text
+    assert review.json()["findings"] == []
+    database = Database(path)
+    try:
+        stored = database.list_document_expectations(
+            paperless_deployment_identity("http://paperless.test"), 42
+        )
+    finally:
+        database.close()
+    assert [item.document_ids for item in stored] == [[]]
 
 
 def test_title_only_preview_uses_confirmed_period_without_other_policy_changes(
@@ -3095,7 +3746,7 @@ def test_reusable_naming_rules_resolve_scope_conflicts_and_draft_metadata(
     _configure_database(app, tmp_path)
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Example Bank"},
-        {7: "Family: Avery", 8: "Family: Quinn"},
+        TagNames({7: "Family: Avery", 8: "Family: Quinn", 9: "Family"}, parents={7: 9, 8: 9}),
         {3: "Statement"},
     )
     payload = {
@@ -3169,6 +3820,129 @@ def test_reusable_naming_rules_resolve_scope_conflicts_and_draft_metadata(
         ).status_code
         == 204
     )
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_naming_rule_preview_uses_custom_draft_and_optional_values(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Bank"}, {}, {3: "Invoice"})
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice number"}]
+    created = client.post(
+        "/api/title-rules",
+        json={
+            "name": "Invoices",
+            "document_type_id": 3,
+            "convention": {
+                "template": "{document_type}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Invoice - 123",
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    draft = {"document_id": 101, "document_type_id": 3, "tag_ids": []}
+    assert (
+        client.post(
+            "/api/title-rules/preview",
+            json={**draft, "custom_fields": [{"field": 12, "value": "456"}]},
+        ).json()["title"]
+        == "Invoice - 456"
+    )
+    assert (
+        client.post("/api/title-rules/preview", json={**draft, "custom_fields": []}).json()["title"]
+        == "Invoice"
+    )
+    assert client.post("/api/title-rules/preview", json=draft).json()["missing_fields"] == [
+        "custom_invoice"
+    ]
+    mock_paperless.list_custom_fields.return_value = [
+        {
+            "id": 12,
+            "name": "Status",
+            "data_type": "select",
+            "extra_data": {"select_options": [{"id": 7, "label": "Approved"}]},
+        }
+    ]
+    assert (
+        client.post(
+            "/api/title-rules/preview",
+            json={
+                **draft,
+                "custom_fields": [{"field": 12, "value": "7"}],
+            },
+        ).json()["title"]
+        == "Invoice - Approved"
+    )
+    assert client.post(
+        "/api/title-rules/preview",
+        json={
+            **draft,
+            "custom_fields": [{"field": 12, "value": 8}],
+        },
+    ).json()["missing_fields"] == ["custom_invoice"]
+    mock_paperless.list_custom_fields.return_value = []
+    assert client.post("/api/title-rules/preview", json={**draft, "custom_fields": []}).json()[
+        "missing_fields"
+    ] == ["custom_invoice"]
+
+
+def test_naming_rule_review_rechecks_custom_fields_before_apply(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Bank"}, {}, {3: "Invoice"})
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice number"}]
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "document_type": 3,
+        "created": "2026-01-01",
+        "title": "Original",
+        "tags": [],
+        "custom_fields": [{"field": 12, "value": "123"}],
+    }
+    mock_paperless.list_document_page.return_value = PaperlessPage((document,), None, 1)
+    mock_paperless.get_document.return_value = {
+        **document,
+        "custom_fields": [{"field": 12, "value": "456"}],
+    }
+    response = client.post(
+        "/api/title-rules",
+        json={
+            "name": "Invoices",
+            "document_type_id": 3,
+            "convention": {
+                "template": "{document_type}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Invoice - 123",
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    )
+    assert response.status_code == 201, response.text
+    rule = response.json()
+    finding = client.post(f"/api/title-rules/{rule['id']}/title-review", json={}).json()[
+        "findings"
+    ][0]
+    assert finding["proposed_title"] == "Invoice - 123"
+    result = client.post(
+        f"/api/title-rules/{rule['id']}/title-apply",
+        json={
+            "expected_updated_at": rule["updated_at"],
+            "selections": [
+                {
+                    "document_id": 101,
+                    "preview_id": finding["preview_id"],
+                    "title": finding["proposed_title"],
+                }
+            ],
+        },
+    ).json()["results"][0]
+    assert result["status"] == "failed"
     mock_paperless.update_document.assert_not_awaited()
 
 
@@ -3433,7 +4207,7 @@ def test_naming_tag_conditions_and_manual_override(client, app, mock_paperless, 
     app.state.hub_settings.write_to_paperless = True
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Bank"},
-        {5: "Family", 6: "Family: Avery", 7: "Other"},
+        TagNames({5: "Family", 6: "Family: Avery", 7: "Other"}, parents={6: 5}),
         {3: "Statement"},
     )
     document = {
@@ -3572,7 +4346,7 @@ def test_tag_rule_apply_rechecks_changed_tag_membership(client, app, mock_paperl
     app.state.hub_settings.write_to_paperless = True
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Bank"},
-        {5: "Family", 6: "Family: Avery"},
+        TagNames({5: "Family", 6: "Family: Avery"}, parents={6: 5}),
         {3: "Statement"},
     )
     document = {
@@ -3648,12 +4422,63 @@ def test_reusable_naming_rules_are_isolated_by_paperless_deployment(
     assert [rule["id"] for rule in client.get("/api/title-rules").json()] == [original["id"]]
 
 
+def test_series_custom_title_placeholder_persists_and_previews(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {})
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice number"}]
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "title": "Old",
+        "created": "2026-07-03",
+        "tags": [],
+        "custom_fields": [{"field": 12, "value": "123"}],
+    }
+    mock_paperless.list_documents.return_value = [document]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Bills",
+            "kind": "bill",
+            "document_ids": [101],
+        },
+    ).json()
+    result = client.post(
+        f"/api/series/{series['id']}/schedule",
+        json={
+            "expectation_mode": "irregular",
+            "status": "confirmed",
+            "evidence": {"source": "user"},
+            "title_convention": {
+                "template": "{series}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Bills - 123",
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    )
+    assert result.status_code == 201, result.text
+    url = f"/api/series/{series['id']}/title-review"
+    response = client.post(url)
+    assert response.status_code == 200, response.text
+    assert response.json()["findings"][0]["proposed"]["title"] == "Bills - 123"
+    document["custom_fields"] = []
+    assert client.post(url).json()["findings"][0]["proposed"]["title"] == "Bills"
+    mock_paperless.list_custom_fields.return_value = []
+    assert client.post(url).json()["findings"][0]["missing_title_fields"] == ["custom_invoice"]
+
+
 def test_series_tag_title_placeholder_persists_and_previews(client, app, mock_paperless, tmp_path):
     _configure_database(app, tmp_path)
     mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
     mock_paperless.fetch_all_metadata.return_value = (
         {42: "Example Bank"},
-        {7: "Tax Form: W-2"},
+        TagNames({6: "Tax Form", 7: "Tax Form: W-2"}, parents={7: 6}),
         {},
     )
     mock_paperless.list_documents.return_value = [
@@ -4381,6 +5206,35 @@ def test_website_lookup_failure_is_persisted_for_retry(
     assert client.post("/api/sources/42/website-lookup").status_code == 202
     result = client.get("/api/sources/42/website-lookup").json()
     assert result["status"] == "failed" and result["error"] == "Public address required."
+
+
+def test_logo_lookup_is_manual_and_uses_saved_website(
+    client, app, mock_paperless, tmp_path, monkeypatch
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example"}]
+    client.post("/api/sources/sync")
+    source = client.get("/api/sources/42").json()
+    assert client.post("/api/sources/42/logo-lookup").status_code == 422
+    response = client.put(
+        "/api/sources/42/metadata",
+        json={
+            "category": None,
+            "website_url": "https://example.com",
+            "icon": None,
+            "expected_updated_at": source["updated_at"],
+        },
+    )
+    source = response.json()
+    monkeypatch.setenv("OWL_LOGO_DEV_API_KEY", "test-secret")
+    lookup = AsyncMock(return_value=b"image")
+    monkeypatch.setattr("doc_intelligence_hub.api.routers.document_sources.lookup_logo", lookup)
+    result = client.post("/api/sources/42/logo-lookup")
+    assert result.status_code == 200 and result.json() == {"image": "aW1hZ2U="}
+    lookup.assert_awaited_once_with("https://example.com", "test-secret")
+    assert client.get("/api/sources/42").json()["icon"] is None
+    assert client.get("/api/sources/42/custom-icon").status_code == 404
+    assert client.post("/api/sources/99/logo-lookup").status_code == 404
 
 
 def test_custom_icon_upload_is_validated_scoped_and_removed_with_icon(

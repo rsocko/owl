@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -17,6 +18,10 @@ from doc_intelligence_hub.api.routers import make_paperless_client, raise_api_er
 from doc_intelligence_hub.core.extractors.account_numbers import (
     evaluate_account_identifiers,
     extract_account_numbers,
+)
+from doc_intelligence_hub.core.extractors.statement_amounts import (
+    CREDIT_CARD_AMOUNT_INSTRUCTION,
+    credit_card_statement_amount,
 )
 from doc_intelligence_hub.core.llm import chat_json
 from doc_intelligence_hub.core.paperless import (
@@ -68,6 +73,7 @@ Return JSON: {{"fields": {{"field_name": {{"value": "string, number, or null",
 "confidence": 0-100, "evidence": "exact short quotation"}}}}}}.
 Use ISO dates for date fields. Amounts must be numeric. Evidence must be copied exactly
 from the document. Do not infer dates or values.
+{credit_card_amount_instruction}
 
 Document title: {title}
 Correspondent: {correspondent}
@@ -214,6 +220,7 @@ async def _extract_document(document: dict) -> dict[str, Any]:
         field_list=", ".join(_LLM_FIELD_NAMES),
         title=str(document.get("title") or "Unknown")[:500],
         correspondent=str(document.get("correspondent_name") or "Unknown")[:300],
+        credit_card_amount_instruction=CREDIT_CARD_AMOUNT_INSTRUCTION,
         content=content,
     )
     response = await asyncio.wait_for(
@@ -226,6 +233,37 @@ async def _extract_document(document: dict) -> dict[str, Any]:
         timeout=action_queue_settings.llm_timeout_seconds,
     )
     fields = _extract_llm_fields(response, content)
+    is_card, balance = credit_card_statement_amount({**document, "content": content})
+    metadata_is_card, _ = credit_card_statement_amount({**document, "content": ""})
+    is_card = is_card and (
+        metadata_is_card
+        or bool(
+            re.search(
+                r"\b(?:minimum\s+(?:payment|amount)|credit\s+card\s+statement)\b",
+                content,
+                re.IGNORECASE,
+            )
+        )
+    )
+    if is_card:
+
+        def valid_card_amount(field: dict[str, Any]) -> bool:
+            if field["field_name"] != "document_amount":
+                return True
+            _, evidence_balance = credit_card_statement_amount(
+                {"title": "Credit card", "content": field["evidence"]}
+            )
+            try:
+                value = Decimal(str(field["value"]).replace(",", "").replace("$", ""))
+            except InvalidOperation:
+                return False
+            return (
+                balance is not None
+                and evidence_balance == balance
+                and value == Decimal(str(balance))
+            )
+
+        fields = [field for field in fields if valid_card_amount(field)]
     account_decision = evaluate_account_identifiers(extract_account_numbers(content))
     if (
         account_decision.candidate

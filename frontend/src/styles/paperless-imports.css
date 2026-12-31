@@ -1,0 +1,72 @@
+.imports-page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 24px;
+  display: grid;
+  gap: 20px;
+}
+
+.imports-page h1, .import-detail h2, .import-detail h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.imports-page p, .import-detail p { margin: 0; }
+.imports-muted { color: var(--text-muted); }
+.imports-toolbar, .import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.imports-toolbar label { display: grid; gap: 4px; color: var(--text-muted); }
+.imports-toolbar input, .imports-toolbar select {
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.imports-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.imports-table { width: 100%; min-width: 800px; border-collapse: collapse; }
+.imports-table th, .imports-table td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.imports-table th { color: var(--text-muted); font-weight: 600; }
+.imports-table tr:last-child td { border-bottom: 0; }
+.imports-table .import-actions { align-items: center; margin-top: 8px; }
+.imports-table .import-actions .btn { white-space: nowrap; }
+.imports-table .import-error { margin-top: 8px; }
+.imports-link { color: var(--accent); overflow-wrap: anywhere; }
+.import-detail { max-width: 860px; padding: 20px; display: grid; align-content: start; gap: 20px; }
+.imports-page .import-detail { padding: 0; }
+.import-callout { padding: 14px; background: var(--warning-bg); border-radius: var(--radius); }
+.import-callout.danger { background: var(--danger-bg); }
+.import-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.import-panel { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: grid; align-content: start; gap: 10px; }
+.import-detail section > .import-panel { margin-top: 10px; }
+.import-panel p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.import-panel dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; }
+.import-panel dt { color: var(--text-muted); }
+.import-panel dd { margin: 0; overflow-wrap: anywhere; }
+.import-panel pre { overflow-wrap: anywhere; white-space: pre-wrap; max-height: 32rem; overflow-y: auto; }
+.import-attempts { padding: 0; list-style: none; }
+.import-attempts li { padding: 8px 0; border-top: 1px solid var(--border); }
+.import-error { padding: 12px; background: var(--danger-bg); border-radius: var(--radius-sm); }
+.import-warning { padding: 12px; background: var(--warning-bg); border-radius: var(--radius-sm); }
+@media (max-width: 760px) {
+  .imports-page, .import-detail { padding: 16px; }
+  .import-panels { grid-template-columns: minmax(0, 1fr); }
+  .imports-table { min-width: 0; }
+  .imports-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .imports-table, .imports-table tbody, .imports-table tr, .imports-table td { display: block; }
+  .imports-table tr + tr { border-top: 1px solid var(--border); }
+  .imports-table td { border-bottom: 0; padding: 6px 12px; }
+  .imports-table td:first-child { padding-top: 12px; }
+  .imports-table td:last-child { padding-bottom: 12px; }
+  .imports-table td[data-label]::before { content: attr(data-label); display: block; color: var(--text-muted); }
+}

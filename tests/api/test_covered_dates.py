@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from doc_intelligence_hub.core.paperless.client import PaperlessPage
+from doc_intelligence_hub.core.resilience import PaperlessError
 
 
 @pytest.fixture
@@ -85,6 +86,122 @@ def test_background_initializes_without_historical_analysis_then_processes_new_i
     assert gateway.await_count == 2
     assert client.get("/api/covered-date-evidence/101").json()["status"] == "unavailable"
     mock_paperless.update_document.assert_not_awaited()
+
+
+def test_series_backlog_failure_and_explicit_rescan(client, mock_paperless, configured):
+    from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+    from doc_intelligence_hub.modules.document_sources.models import DocumentSeriesCreate
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    gateway, path = configured
+    database = SourceDatabase(path, paperless_deployment_identity("http://paperless.test"))
+    database.sync_sources([{"id": 42, "name": "Example"}])
+    series = database.create_series(
+        DocumentSeriesCreate(
+            source_correspondent_id=42, name="Old", kind="statement", document_ids=[1, 2]
+        )
+    )
+    conn = database.connect()
+    with conn:
+        conn.execute("DELETE FROM covered_date_series_queue")
+    database.close()
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.list_documents.return_value = []
+    original = mock_paperless.get_document.side_effect
+
+    def unavailable(item):
+        if item == 2:
+            raise PaperlessError("unavailable")
+        return original(item)
+
+    mock_paperless.get_document.side_effect = unavailable
+    processed = client.post("/api/covered-date-evidence/background").json()
+    assert processed["series_processed"] == 2
+    assert processed["series_failures"] == [2]
+    path_prefix = f"/api/covered-date-evidence/series/{series.id}"
+    status = client.post(f"{path_prefix}/status", json={"document_ids": [1, 2]}).json()["items"]
+    assert [item["state"] for item in status] == ["complete", "failed"]
+    assert status[1]["last_error"] == "document_error"
+    assert client.post(f"{path_prefix}/rescan", json={"document_ids": [999]}).status_code == 409
+    assert client.post(f"{path_prefix}/rescan", json={"document_ids": [2]}).json() == {
+        "queued_document_ids": [2]
+    }
+    mock_paperless.get_document.side_effect = original
+    assert client.post("/api/covered-date-evidence/background").json()["series_processed"] == 1
+    assert (
+        client.post(f"{path_prefix}/status", json={"document_ids": [2]}).json()["items"][0]["state"]
+        == "complete"
+    )
+    assert gateway.await_count == 2
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_series_background_surfaces_unexpected_programming_errors(
+    client, mock_paperless, configured
+):
+    from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+    from doc_intelligence_hub.modules.document_sources.models import DocumentSeriesCreate
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    _, path = configured
+    database = SourceDatabase(path, paperless_deployment_identity("http://paperless.test"))
+    database.sync_sources([{"id": 42, "name": "Example"}])
+    series = database.create_series(
+        DocumentSeriesCreate(
+            source_correspondent_id=42, name="Old", kind="statement", document_ids=[1]
+        )
+    )
+    database.close()
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    mock_paperless.get_document.side_effect = RuntimeError("unexpected bug")
+    response = client.post("/api/covered-date-evidence/background")
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "internal_server_error"
+    status = client.post(
+        f"/api/covered-date-evidence/series/{series.id}/status", json={"document_ids": [1]}
+    ).json()
+    assert status["items"][0]["state"] == "pending"
+
+
+def test_new_old_series_member_is_queued_and_newer_rescan_survives_completion(
+    client, mock_paperless, configured
+):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+    from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+    from doc_intelligence_hub.modules.document_sources.models import DocumentSeriesCreate
+    from doc_intelligence_hub.modules.statements.correspondent_models import (
+        paperless_deployment_identity,
+    )
+
+    _, path = configured
+    deployment = paperless_deployment_identity("http://paperless.test")
+    database = SourceDatabase(path, deployment)
+    database.sync_sources([{"id": 42, "name": "Example"}])
+    series = database.create_series(
+        DocumentSeriesCreate(source_correspondent_id=42, name="Old", kind="statement")
+    )
+    mock_paperless.list_documents.return_value = [{"id": 100}]
+    client.post("/api/covered-date-evidence/background")
+    database.add_series_members(series.id, [1])
+    database.close()
+    store = CoveredDatesStore(path, deployment)
+    assert store.pending_series_documents()[0][0] == 1
+    assert store.claim_lease("test", 60)
+    generation = store.pending_series_documents()[0][1]
+    store.enqueue_series_documents([1], force=True)
+    store.finish_series_document(1, generation, "test")
+    assert store.pending_series_documents() == [(1, generation + 1, True)]
+    store.release_lease("test")
+    store.close()
+    mock_paperless.list_documents.return_value = []
+    assert client.post("/api/covered-date-evidence/background").json()["series_processed"] == 1
+    assert client.get("/api/covered-date-evidence/1").json()["document_id"] == 1
 
 
 def test_background_rejects_non_increasing_documents(client, mock_paperless, configured):

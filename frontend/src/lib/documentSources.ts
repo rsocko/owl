@@ -2,6 +2,7 @@ import { parseApiDate } from './dateTime';
 export type SourceDisposition =
   | 'expectations_configured'
   | 'no_series_expected'
+  | 'historical_only'
   | 'waiting_for_history'
   | 'ignored_retired';
 export type ReopenReason =
@@ -20,11 +21,13 @@ export type DocumentKind =
   | 'invoice'
   | 'bill'
   | 'receipt'
+  | 'paycheck'
   | 'tax_document'
   | 'renewal'
   | 'record'
   | 'other';
 export type ExpectationMode = 'recurring' | 'periodic' | 'one_off' | 'irregular' | 'not_expected';
+export type CadenceFrequency = 'monthly' | 'semi_monthly' | 'biweekly' | 'quarterly' | 'semi_annual' | 'annual';
 export type CoverageState =
   | 'upcoming'
   | 'due_soon'
@@ -76,12 +79,13 @@ export interface DocumentSeries {
   discriminator?: string | null;
   icon?: string | null;
   paid_from_account_id?: string | null;
-  expected_payment_mode?: 'autopay' | 'manual' | null;
+  expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null;
   schedule?: SeriesSchedule | null;
   schedule_updated_at?: string | null;
   schedule_review_required?: boolean;
   migration_review_required?: boolean;
   document_ids: number[];
+  overlapping_document_ids?: number[];
   membership_revision: number;
   created_at: string;
   updated_at: string;
@@ -96,6 +100,38 @@ export interface SeriesDocumentAssignment {
   candidates: SeriesPeriodMatch[];
   pending: { occurrence_id: string; period_key: string; document_date: string | null; schedule_status: DocumentExpectation['status'] }[];
   dismissed_period_suggestions?: string[];
+}
+
+export interface SeriesDocumentBrowserQuery {
+  query: string;
+  sort: 'newest' | 'oldest' | 'title' | 'id';
+  pageSize: number;
+  pageNumber: number;
+  periodFilter: string;
+  titleFilter: string;
+  availabilityFilter: string;
+  layout?: 'list' | 'grid';
+}
+
+export const DEFAULT_SERIES_DOCUMENT_QUERY: SeriesDocumentBrowserQuery = {
+  query: '', sort: 'newest', pageSize: 25, pageNumber: 1,
+  periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all', layout: 'list',
+};
+
+export function seriesDocumentAssignmentState(assignment?: SeriesDocumentAssignment, reviewUnassigned = false) {
+  if (!assignment?.is_member) return 'unknown';
+  if (assignment.pending.length || assignment.candidates.length
+    || assignment.confirmed.some((item) => item.review_required)
+    || !assignment.confirmed.length && (assignment.legacy_period || reviewUnassigned)) return 'review';
+  return assignment.confirmed.length ? 'confirmed' : 'unassigned';
+}
+
+export function matchesSeriesDocumentAssignmentFilter(assignment: SeriesDocumentAssignment | undefined, filter: string, reviewUnassigned: boolean) {
+  if (filter === 'all') return true;
+  if (filter === 'no_current') return Boolean(assignment?.is_member && !assignment.pending.length
+    && !assignment.candidates.length && !assignment.legacy_period
+    && assignment.confirmed.every((item) => item.schedule_status !== 'confirmed'));
+  return seriesDocumentAssignmentState(assignment, reviewUnassigned) === filter;
 }
 
 export interface SeriesAssignmentHistory {
@@ -183,12 +219,42 @@ export interface SourceDocument {
   id: number;
   title: string;
   created: string;
+  correspondent_id?: number | null;
   document_type?: string | null;
   tags: string[];
   account_identifier_display?: string | null;
   account_identifier_source?: 'stored' | 'extracted' | 'extraction_failed' | null;
   document_amount?: string | null;
   document_currency?: string | null;
+}
+
+export interface SeriesBrowseDocument {
+  id: number;
+  title?: string;
+  created?: string;
+  correspondent?: number | null;
+  document_type?: number | string | null;
+  tags?: Array<number | string>;
+  series_member_unavailable?: true;
+  account_identifier_display?: string | null;
+  account_identifier_source?: SourceDocument['account_identifier_source'];
+  document_amount?: string | null;
+  document_currency?: string | null;
+  display_fields?: Array<{ label: string; value: string | number | boolean }>;
+}
+
+export interface SeriesBrowsePage {
+  results: SeriesBrowseDocument[];
+  count: number;
+  next_page: number | null;
+  series_metadata_unavailable?: boolean;
+  series_metadata_error?: { code: string; message: string; retryable: boolean };
+  series_membership: {
+    total: number;
+    matching: number;
+    unavailable: number | null;
+    revision: number;
+  };
 }
 
 export const CALENDAR_MONTHS = [
@@ -204,6 +270,25 @@ export interface CorrespondentActivity {
   paid_tag: { document_id: number; observed_at: string | null; refresh_failed: boolean } | null;
   pending_actions?: (ActivityAction & { urgency: string | null; due_date: string | null })[];
   payment_reviews?: { action_id: number | null; document_id: number; candidate_count: number }[];
+  bills?: ActivityBill[];
+}
+
+export interface ActivityBill {
+  action_id: number;
+  document_id: number;
+  title: string;
+  status: 'pending' | 'acknowledged' | 'completed';
+  due_date: string | null;
+  amount: number | null;
+  currency: string | null;
+  completed_at: string | null;
+  receipt_document_ids: number[];
+}
+
+export interface CorrespondentDesk {
+  standalone_document_ids: number[];
+  /** Keyed by document ID. A document that is absent has never been analyzed. */
+  amount_states: Record<string, 'suggested' | 'none'>;
 }
 
 interface ActivityAction {
@@ -236,8 +321,10 @@ export interface DocumentExpectation {
   covered_period_convention?: 'start_date' | 'end_date' | 'ask_me' | null;
   updated_at?: string;
   cadence?: {
-    frequency: 'monthly' | 'quarterly' | 'semi_annual' | 'annual';
+    frequency: CadenceFrequency;
+    annual_period_timing?: 'after' | 'start';
     expected_day?: number | null;
+    expected_days?: [number, number] | null;
     availability_delay_days: number;
     grace_period_days: number;
     anchor?: { version: 1; month: number } | null;
@@ -269,9 +356,11 @@ export interface DocumentExpectation {
     date_basis: string;
     example?: string | null;
     tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
+    custom_field_bindings?: { name: string; field_id: number }[];
     on_add?: 'review' | 'automatic';
     queue_enabled?: boolean;
   } | null;
+  acquisition?: SeriesAcquisition | null;
   acquisition_source_id?: string | null;
   acquisition_notes?: string | null;
   evidence: {
@@ -286,6 +375,57 @@ export interface DocumentExpectation {
 
 export type SeriesSchedule = Omit<DocumentExpectation,
   'id' | 'series_id' | 'source_correspondent_id' | 'name' | 'kind' | 'updated_at' | 'schedule_review_required'>;
+
+export type DocumentExpectationUpdate = Partial<SeriesSchedule>;
+
+export interface SeriesTitleFinding {
+  preview_id: string;
+  operation: { document_id: number; expected: { title: string } };
+  proposed: { title: string };
+  violations: string[];
+  unresolved_violations: string[];
+  missing_title_fields: string[];
+}
+
+export interface SeriesTitleReview {
+  matched_document_count: number;
+  findings: SeriesTitleFinding[];
+  accepted_exceptions: SeriesTitleFinding[];
+  expectation_updated_at: string;
+  membership_revision: number;
+  writes_enabled: boolean;
+}
+
+export interface SeriesDeletionImpact {
+  members: number;
+  occurrences: number;
+  recognition_pending: number;
+  recognition_events: number;
+  matches: number;
+  match_documents: number;
+  match_events: number;
+  signal_links: number;
+  aliases: number;
+  [key: string]: number;
+}
+
+export interface SeriesDeletionPreview {
+  series_id: string;
+  member_document_ids: number[];
+  impact: SeriesDeletionImpact;
+  revision: string;
+}
+
+export interface SeriesCoveredDateStatusItem {
+  document_id: number;
+  state: 'pending' | 'complete' | 'failed';
+  last_error: string | null;
+  background_retry: Record<string, unknown> | null;
+}
+
+export interface SeriesCoveredDateStatus {
+  items: SeriesCoveredDateStatusItem[];
+}
 
 export function seriesScheduleViews(series: DocumentSeries[]): DocumentExpectation[] {
   return series.flatMap((item) => item.schedule ? [{
@@ -310,6 +450,16 @@ export interface ExternalSignalRelationship {
   updated_at: string;
 }
 
+export interface PaidFromSuggestion {
+  accounts: {
+    account_id: string | null;
+    account_display_name: string;
+    account_last_four: string | null;
+    transactions: { transaction_date: string | null; document_ids: number[] }[];
+  }[];
+  unidentified_count: number;
+}
+
 export interface ExternalSignal {
   id: string;
   kind: 'accountStatementCandidate' | 'recurringDocumentCandidate';
@@ -332,6 +482,8 @@ export interface AcquisitionSource {
   instructions?: string | null;
   portal_url?: string | null;
 }
+
+export type SeriesAcquisition = Pick<AcquisitionSource, 'channel' | 'delivery_mode' | 'instructions' | 'portal_url'>;
 
 export interface CoverageOccurrence {
   id: string;

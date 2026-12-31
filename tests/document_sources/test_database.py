@@ -7,7 +7,11 @@ from threading import Barrier
 import pytest
 
 from doc_intelligence_hub.modules.document_sources import database as source_database_module
-from doc_intelligence_hub.modules.document_sources.database import SourceDatabase
+from doc_intelligence_hub.modules.document_sources.database import (
+    CoverageAssignmentConflict,
+    GuidedSetupRejected,
+    SourceDatabase,
+)
 from doc_intelligence_hub.modules.document_sources.models import (
     DocumentExpectationCreate,
     DocumentExpectationUpdate,
@@ -89,7 +93,14 @@ def _confirm(database, occurrence_id, document_id, document_date, **kwargs):
 
 
 def _confirm_period(
-    database, occurrence_id, document_id, document_date, primary_id, expected_primary, expected_ids
+    database,
+    occurrence_id,
+    document_id,
+    document_date,
+    primary_id,
+    expected_primary,
+    expected_ids,
+    **kwargs,
 ):
     detail = database.get_occurrence_detail(occurrence_id)
     ids = {document_id, primary_id}
@@ -111,11 +122,54 @@ def _confirm_period(
         },
         acknowledged_conflicts={item: [] for item in ids},
         covered_dates={item: None for item in ids},
+        **kwargs,
     )
 
 
 def _sync_bank(database: SourceDatabase) -> None:
     database.sync_sources([{"id": 42, "name": "Example Bank"}])
+
+
+def test_historical_disposition_migrates_existing_sources_and_references(tmp_path, monkeypatch):
+    schema = source_database_module._SCHEMA
+    monkeypatch.setattr(
+        source_database_module, "_SCHEMA", schema.replace(", 'historical_only'", "")
+    )
+    migrate_source_dispositions = SourceDatabase._migrate_source_dispositions
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_source_dispositions", staticmethod(lambda conn: None)
+    )
+    database = _database(tmp_path)
+    _sync_bank(database)
+    database.update_source(42, DocumentSourceUpdate(disposition="no_series_expected", notes="Old"))
+    series = _series(database)
+    database.close()
+    monkeypatch.setattr(
+        SourceDatabase, "_migrate_source_dispositions", staticmethod(migrate_source_dispositions)
+    )
+    monkeypatch.setattr(source_database_module, "_SCHEMA", schema)
+
+    database = _database(tmp_path)
+    try:
+        conn = database.connect()
+        assert database.get_source(42).notes == "Old"
+        assert database.get_series(series.id).source_correspondent_id == 42
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_document_sources_queue'"
+        ).fetchone()
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'document_expectations_insert'"
+        ).fetchone()
+        assert (
+            database.update_source(
+                42, DocumentSourceUpdate(disposition="historical_only", notes="Closed")
+            ).disposition
+            == "historical_only"
+        )
+    finally:
+        database.close()
 
 
 def _use_legacy_expectation_table(conn: sqlite3.Connection) -> dict[str, str]:
@@ -168,6 +222,123 @@ def test_series_schedule_convention_persists_without_inference(tmp_path) -> None
         database.close()
 
 
+def test_legacy_acquisition_is_copied_per_series_and_stays_independent(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    first = _empty_series(database, "Checking")
+    second = _empty_series(database, "Savings")
+    _expectation(database, first.id)
+    _expectation(database, second.id)
+    conn = database.connect()
+    with conn:
+        conn.execute("""CREATE TABLE acquisition_sources (
+            id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, channel TEXT,
+            delivery_mode TEXT, instructions TEXT, portal_url TEXT
+        )""")
+        conn.execute(
+            "INSERT INTO acquisition_sources VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                "portal",
+                DEPLOYMENT_ID,
+                "portal_manual",
+                "pull",
+                "Shared instructions",
+                "https://bank.example",
+            ),
+        )
+        conn.execute(
+            """UPDATE document_series_v2 SET schedule_json = json_set(
+                json_remove(schedule_json, '$.acquisition'), '$.acquisition_source_id', 'portal',
+                '$.acquisition_notes', name) WHERE id IN (?, ?)""",
+            (first.id, second.id),
+        )
+    database.close()
+
+    database = _database(tmp_path)
+    checking = database.get_series(first.id).schedule
+    savings = database.get_series(second.id).schedule
+    assert checking.acquisition.portal_url == "https://bank.example"
+    assert checking.acquisition.instructions == "Shared instructions"
+    assert checking.acquisition_notes == "Checking"
+    assert savings.acquisition_notes == "Savings"
+    with database.connect() as conn:
+        conn.execute(
+            "UPDATE document_expectations SET importance = 'important' WHERE id = ?",
+            (second.id,),
+        )
+    assert database.get_series(second.id).schedule.acquisition.portal_url == "https://bank.example"
+    database.update_expectation(
+        first.id,
+        DocumentExpectationUpdate(
+            acquisition={"channel": "email_manual", "delivery_mode": "pull"},
+            acquisition_source_id=None,
+        ),
+    )
+    with database.connect() as conn:
+        conn.execute("UPDATE acquisition_sources SET portal_url = 'https://changed.example'")
+    database.close()
+
+    database = _database(tmp_path)
+    try:
+        assert database.get_series(first.id).schedule.acquisition.channel == "email_manual"
+        assert (
+            database.get_series(second.id).schedule.acquisition.portal_url == "https://bank.example"
+        )
+    finally:
+        database.close()
+
+
+def test_reopening_source_database_does_not_change_schema_on_each_connection(tmp_path):
+    database = _database(tmp_path)
+    with database.connect() as conn:
+        conn.execute("""CREATE TABLE acquisition_sources (
+            id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, channel TEXT,
+            delivery_mode TEXT, instructions TEXT, portal_url TEXT
+        )""")
+    observer = sqlite3.connect(database.path)
+    version = observer.execute("PRAGMA data_version").fetchone()[0]
+    other = _database(tmp_path)
+    try:
+        other.connect()
+        assert observer.execute("PRAGMA data_version").fetchone()[0] == version
+    finally:
+        other.close()
+        observer.close()
+        database.close()
+
+
+def test_series_acquisition_rejects_credential_bearing_portal_url():
+    with pytest.raises(ValueError, match="portal_url"):
+        DocumentExpectationUpdate(
+            acquisition={
+                "channel": "portal_manual",
+                "delivery_mode": "pull",
+                "portal_url": "https://bank.example/login?token=secret",
+            }
+        )
+
+
+def test_missing_legacy_acquisition_remains_visible_without_blocking_note_edits(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _empty_series(database, "Checking")
+    _expectation(database, series.id)
+    with database.connect() as conn:
+        conn.execute(
+            """UPDATE document_series_v2 SET schedule_json = json_set(
+                json_remove(schedule_json, '$.acquisition'), '$.acquisition_source_id', 'missing')
+               WHERE id = ?""",
+            (series.id,),
+        )
+    updated = database.update_expectation(
+        series.id, DocumentExpectationUpdate(acquisition_notes="Preserved guidance")
+    )
+    assert updated.acquisition is None
+    assert updated.acquisition_source_id == "missing"
+    assert updated.acquisition_notes == "Preserved guidance"
+    database.close()
+
+
 def _series(database: SourceDatabase, *, kind: str = "statement"):
     return database.create_series(
         DocumentSeriesCreate(
@@ -200,6 +371,8 @@ def _expectation(
     calendar_rule: CalendarRule | None = None,
     cadence_grace_period_days: int = 5,
     grace_period_days: int = 0,
+    expected_days: list[int] | None = None,
+    start_date: date | None = None,
 ):
     return database.create_expectation(
         DocumentExpectationCreate(
@@ -211,6 +384,8 @@ def _expectation(
             cadence=Cadence(
                 frequency=frequency,
                 expected_day=5,
+                expected_days=expected_days,
+                start_date=start_date,
                 grace_period_days=cadence_grace_period_days,
                 anchor=(
                     CadenceAnchor(version=1, month=anchor_month)
@@ -225,6 +400,67 @@ def _expectation(
             evidence=ExpectationEvidence(source="user"),
         )
     )
+
+
+def test_twice_monthly_paycheck_periods_follow_two_configured_days(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Paycheck",
+                kind="paycheck",
+                document_ids=[],
+            )
+        )
+        expectation = _expectation(
+            database,
+            series.id,
+            kind="paycheck",
+            frequency="semi_monthly",
+            expected_days=[1, 15],
+        )
+
+        periods = database._periods(expectation, date(2026, 1, 1), date(2026, 2, 28))
+
+        assert [period[0] for period in periods] == [
+            "2026-01-01",
+            "2026-01-15",
+            "2026-02-01",
+            "2026-02-15",
+        ]
+    finally:
+        database.close()
+
+
+def test_biweekly_paycheck_periods_follow_first_payday_anchor(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Paycheck",
+                kind="paycheck",
+                document_ids=[],
+            )
+        )
+        expectation = _expectation(
+            database,
+            series.id,
+            kind="paycheck",
+            frequency="biweekly",
+            start_date=date(2026, 1, 2),
+        )
+
+        periods = database._periods(expectation, date(2026, 1, 10), date(2026, 2, 1))
+        overlapping_window = database._periods(expectation, date(2026, 1, 5), date(2026, 1, 17))
+
+        assert [period[0] for period in periods] == ["2026-01-16", "2026-01-30"]
+        assert [period[0] for period in overlapping_window] == ["2026-01-02", "2026-01-16"]
+    finally:
+        database.close()
 
 
 def test_series_exposes_one_schedule_and_rejects_another(tmp_path):
@@ -530,6 +766,365 @@ def test_discard_migrated_series_removes_only_its_history(tmp_path):
         database.close()
 
 
+def test_series_deletion_is_guarded_atomic_and_replayable(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        other = _empty_series(database, "Other")
+        _expectation(database, series.id)
+        conn = database.connect()
+        with conn:
+            conn.execute("""CREATE TABLE external_document_candidates (
+                id TEXT PRIMARY KEY, deployment_id TEXT, expectation_id TEXT,
+                outcome TEXT, reviewed_at TEXT, reviewed_source_generation TEXT,
+                FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
+            )""")
+            conn.execute("""CREATE TABLE external_candidate_expectations (
+                deployment_id TEXT, candidate_id TEXT, expectation_id TEXT, sort_order INTEGER,
+                FOREIGN KEY (expectation_id) REFERENCES document_series_v2(id) ON DELETE RESTRICT
+            )""")
+            conn.execute(
+                "INSERT INTO external_document_candidates VALUES ('candidate', ?, ?, 'mapped', 'now', 'v1')",
+                (DEPLOYMENT_ID, series.id),
+            )
+            conn.executemany(
+                "INSERT INTO external_candidate_expectations VALUES (?, 'candidate', ?, ?)",
+                [(DEPLOYMENT_ID, series.id, 0), (DEPLOYMENT_ID, other.id, 1)],
+            )
+            conn.execute(
+                "INSERT INTO document_series_members_v2 (series_id, document_id, created_at) VALUES (?, 101, 'now')",
+                (other.id,),
+            )
+            conn.execute(
+                """INSERT INTO series_schedule_migration_review
+                   (deployment_id, series_id, expectation_id, reason)
+                   VALUES (?, ?, ?, 'standalone_schedule')""",
+                (DEPLOYMENT_ID, series.id, series.id),
+            )
+            conn.execute(
+                """INSERT INTO document_series_legacy_aliases
+                   (deployment_id, legacy_id, series_id, created_at) VALUES (?, 'legacy', ?, 'now')""",
+                (DEPLOYMENT_ID, series.id),
+            )
+            conn.execute(
+                """INSERT INTO coverage_occurrences
+                   (id, deployment_id, expectation_id, period_key, due_start, due_end, state, evaluated_at)
+                   VALUES ('delete-occurrence', ?, ?, '2020-01', '2020-01-01', '2020-01-31', 'unverified', 'now')""",
+                (DEPLOYMENT_ID, series.id),
+            )
+            conn.execute(
+                """INSERT INTO coverage_recognition_events
+                   (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                   VALUES ('delete-event', 'delete-occurrence', 101, 'pending', '{}', 'now')"""
+            )
+            conn.execute(
+                """INSERT INTO coverage_schedule_matches
+                   (expectation_id, period_key, document_id, provenance, updated_at)
+                   VALUES (?, '2020-01', 101, 'confirmed', 'now')""",
+                (series.id,),
+            )
+        preview = database.preview_series_deletion(series.id)
+        assert preview["member_document_ids"] == [101, 102]
+        assert preview["impact"]["members"] == 2
+        assert preview["impact"]["recognition_events"] == 1
+        assert preview["impact"]["aliases"] == 1
+        database.add_series_members(series.id, [103])
+        with pytest.raises(ValueError, match="Preview deletion again"):
+            database.delete_series(series.id, preview["revision"])
+        preview = database.preview_series_deletion(series.id)
+        with conn:
+            conn.execute("""CREATE TRIGGER prevent_test_deletion BEFORE DELETE ON document_series_v2
+                            BEGIN SELECT RAISE(ABORT, 'test rollback'); END""")
+        with pytest.raises(sqlite3.IntegrityError, match="test rollback"):
+            database.delete_series(series.id, preview["revision"])
+        assert database.get_series(series.id).document_ids == [101, 102, 103]
+        with conn:
+            conn.execute("DROP TRIGGER prevent_test_deletion")
+        database.delete_series(series.id, preview["revision"])
+        database.delete_series(series.id, preview["revision"])
+        assert database.get_series(series.id) is None
+        assert database.get_series(other.id).document_ids == [101]
+        candidate = conn.execute("SELECT * FROM external_document_candidates").fetchone()
+        assert candidate["expectation_id"] == other.id
+        assert candidate["outcome"] == "mapped"
+        assert (
+            conn.execute("SELECT COUNT(*) FROM external_candidate_expectations").fetchone()[0] == 1
+        )
+        assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    finally:
+        database.close()
+
+
+def test_deleted_setup_cannot_be_replayed_but_a_new_setup_can_use_its_documents(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        setup = GuidedSeriesSetup(
+            request_id="old-setup",
+            series=DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Checking",
+                kind="record",
+                document_ids=[101],
+            ),
+        )
+        original = database.create_guided_setup(setup)
+        preview = database.preview_series_deletion(original.series.id)
+        database.delete_series(original.series.id, preview["revision"])
+        for retry in (
+            lambda: database.create_guided_setup(setup),
+            lambda: database.find_guided_setup(setup),
+            lambda: database.get_guided_setup(setup.request_id),
+        ):
+            with pytest.raises(ValueError, match="deleted series"):
+                retry()
+        assert database.list_series() == []
+        replacement = database.create_guided_setup(
+            setup.model_copy(update={"request_id": "new-setup"})
+        )
+        assert replacement.series.id != original.series.id
+        assert replacement.series.document_ids == [101]
+    finally:
+        database.close()
+
+
+def test_add_members_checks_only_requested_documents_without_materializing_other_series(
+    tmp_path, monkeypatch
+):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        _empty_series(database, "Other")
+        monkeypatch.setattr(
+            database,
+            "list_series",
+            lambda *args: pytest.fail("Membership checks must not load all series"),
+        )
+        assert database.add_series_members(series.id, [103]).document_ids == [101, 102, 103]
+    finally:
+        database.close()
+
+
+def test_cross_correspondent_membership_guard_and_legacy_overlap_removal(tmp_path):
+    database = _database(tmp_path)
+    try:
+        database.sync_sources([{"id": 42, "name": "A"}, {"id": 43, "name": "B"}])
+        source = _series(database)
+        target = database.create_series(
+            DocumentSeriesCreate(source_correspondent_id=43, name="B", kind="statement")
+        )
+        with pytest.raises(ValueError, match="another reviewed series"):
+            database.add_series_members(target.id, [101])
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                "INSERT INTO document_series_members_v2 (series_id, document_id, created_at) VALUES (?, 101, 'now')",
+                (target.id,),
+            )
+        assert database.get_series(source.id).overlapping_document_ids == [101]
+        assert database.get_series(target.id).overlapping_document_ids == [101]
+        correction = SeriesCorrection(operation="remove", document_ids=[101])
+        preview = database.preview_series_correction(source.id, correction)
+        database.apply_series_correction(source.id, correction, preview)
+        assert database.get_series(source.id).document_ids == [102]
+        assert database.get_series(target.id).document_ids == [101]
+        assert database.get_series(target.id).overlapping_document_ids == []
+    finally:
+        database.close()
+
+
+def test_series_membership_uniqueness_is_scoped_to_deployment(tmp_path):
+    database = _database(tmp_path)
+    other_deployment = SourceDatabase(database.path, "paperless:other")
+    try:
+        _sync_bank(database)
+        _sync_bank(other_deployment)
+        _series(database)
+        other = _series(other_deployment)
+        assert other.document_ids == [101, 102]
+        assert other.overlapping_document_ids == []
+    finally:
+        database.close()
+        other_deployment.close()
+
+
+def test_series_queue_cleanup_preserves_shared_members_evidence_and_other_deployments(tmp_path):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+
+    database = _database(tmp_path)
+    other_deployment = SourceDatabase(database.path, "paperless:other")
+    store = CoveredDatesStore(database.path, DEPLOYMENT_ID)
+    try:
+        _sync_bank(database)
+        _sync_bank(other_deployment)
+        source = _series(database)
+        other = _empty_series(database, "Other")
+        _series(other_deployment)
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                "INSERT INTO document_series_members_v2 VALUES (?, 101, NULL, NULL, 'now')",
+                (other.id,),
+            )
+            conn.execute(
+                "INSERT INTO covered_date_evidence VALUES (?, 101, '{}')", (DEPLOYMENT_ID,)
+            )
+            conn.execute(
+                "INSERT INTO covered_date_background_retry VALUES (?, 101, 3, NULL, 'failed', 'token')",
+                (DEPLOYMENT_ID,),
+            )
+        database.update_series(source.id, DocumentSeriesUpdate(document_ids=[101]))
+        assert (
+            conn.execute(
+                "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 102",
+                (DEPLOYMENT_ID,),
+            ).fetchone()
+            is None
+        )
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 102",
+            ("paperless:other",),
+        ).fetchone()
+        preview = database.preview_series_deletion(source.id)
+        database.delete_series(source.id, preview["revision"])
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+            (DEPLOYMENT_ID,),
+        ).fetchone()
+        with pytest.raises(RuntimeError, match="rollback"):
+            with conn:
+                conn.execute(
+                    "DELETE FROM document_series_members_v2 WHERE series_id = ?", (other.id,)
+                )
+                raise RuntimeError("rollback")
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+            (DEPLOYMENT_ID,),
+        ).fetchone()
+        database.delete_series(other.id, database.preview_series_deletion(other.id)["revision"])
+        assert (
+            conn.execute(
+                "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+                (DEPLOYMENT_ID,),
+            ).fetchone()
+            is None
+        )
+        assert conn.execute(
+            "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+            ("paperless:other",),
+        ).fetchone()
+        assert conn.execute("SELECT COUNT(*) FROM covered_date_evidence").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM covered_date_background_retry").fetchone()[0] == 1
+        with conn:
+            conn.execute(
+                "INSERT INTO covered_date_series_queue (deployment_id, document_id) VALUES (?, 999)",
+                (DEPLOYMENT_ID,),
+            )
+        store.queue_series_backlog()
+        assert (
+            conn.execute(
+                "SELECT 1 FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 999",
+                (DEPLOYMENT_ID,),
+            ).fetchone()
+            is None
+        )
+    finally:
+        store.close()
+        database.close()
+        other_deployment.close()
+
+
+def test_removed_and_readded_member_cannot_be_completed_by_an_old_analysis(tmp_path):
+    from doc_intelligence_hub.modules.document_sources.covered_dates_store import CoveredDatesStore
+
+    database = _database(tmp_path)
+    store = CoveredDatesStore(database.path, DEPLOYMENT_ID)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        old_generation = next(
+            item[1] for item in store.pending_series_documents() if item[0] == 101
+        )
+        assert store.claim_lease("test", 60)
+        database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+        with pytest.raises(ValueError, match="no longer members"):
+            store.enqueue_series_documents([101], force=True, series_id=series.id)
+        database.add_series_members(series.id, [101])
+        store.finish_series_document(101, old_generation, "test")
+        pending = {item[0]: item[1] for item in store.pending_series_documents()}
+        assert pending[101] > old_generation
+        store.release_lease("test")
+    finally:
+        store.close()
+        database.close()
+
+
+def test_series_queue_sequence_migrates_existing_generations(tmp_path):
+    database = _database(tmp_path)
+    _sync_bank(database)
+    series = _series(database)
+    conn = database.connect()
+    with conn:
+        conn.execute("DROP TRIGGER covered_date_series_member_added_v2")
+        conn.execute("DROP TABLE covered_date_series_queue_sequence")
+        conn.execute("UPDATE covered_date_series_queue SET generation = 50 WHERE document_id = 101")
+        conn.execute("""CREATE TRIGGER covered_date_series_member_added
+                        AFTER INSERT ON document_series_members_v2 BEGIN
+                            UPDATE covered_date_series_queue SET generation = generation + 1
+                            WHERE document_id = NEW.document_id;
+                        END""")
+    database.close()
+    database = _database(tmp_path)
+    try:
+        database.update_series(series.id, DocumentSeriesUpdate(document_ids=[102]))
+        database.add_series_members(series.id, [101])
+        row = (
+            database.connect()
+            .execute(
+                "SELECT generation FROM covered_date_series_queue WHERE deployment_id = ? AND document_id = 101",
+                (DEPLOYMENT_ID,),
+            )
+            .fetchone()
+        )
+        assert row[0] > 50
+        assert (
+            database.connect()
+            .execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'covered_date_series_member_added'"
+            )
+            .fetchone()
+            is None
+        )
+    finally:
+        database.close()
+
+
+def test_guarded_schedule_update_preserves_other_fields_and_rejects_stale(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        schedule = _expectation(database, series.id)
+        updated = database.update_expectation(
+            schedule.id,
+            DocumentExpectationUpdate(importance="important"),
+            expected_updated_at=schedule.updated_at,
+        )
+        assert updated.importance == "important"
+        assert updated.cadence == schedule.cadence
+        with pytest.raises(ValueError, match="schedule changed"):
+            database.update_expectation(
+                schedule.id,
+                DocumentExpectationUpdate(grace_period_days=3),
+                expected_updated_at=schedule.updated_at,
+            )
+        assert database.get_expectation(schedule.id) == updated
+    finally:
+        database.close()
+
+
 def test_series_assignments_distinguish_all_history_and_unverified_candidates(tmp_path):
     database = _database(tmp_path)
     try:
@@ -748,9 +1343,16 @@ def test_series_payment_settings_persist_without_changing_membership(tmp_path) -
         assert persisted.paid_from_account_id == "account-1"
         assert persisted.expected_payment_mode == "autopay"
         updated = database.update_series(
-            series.id, DocumentSeriesUpdate(expected_payment_mode="manual")
+            series.id, DocumentSeriesUpdate(expected_payment_mode="not_applicable")
         )
         assert updated.paid_from_account_id == "account-1"
+        assert updated.expected_payment_mode == "not_applicable"
+        kind_updated = database.update_series(series.id, DocumentSeriesUpdate(kind="invoice"))
+        assert kind_updated.kind == "invoice"
+        assert database.get_series(series.id).kind == "invoice"
+        database.close()
+        database = _database(tmp_path)
+        assert database.get_series(series.id).expected_payment_mode == "not_applicable"
         cleared = database.update_series(
             series.id, DocumentSeriesUpdate(paid_from_account_id=None, expected_payment_mode=None)
         )
@@ -1034,7 +1636,9 @@ def test_split_rolls_back_on_failure_and_can_be_retried(tmp_path) -> None:
         database.close()
 
 
-def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
+def test_correction_rejects_overlaps_and_cross_source_moves_but_allows_cross_kind_moves(
+    tmp_path,
+) -> None:
     database = _database(tmp_path)
     try:
         _sync_bank(database)
@@ -1061,7 +1665,58 @@ def test_correction_rejects_overlaps_and_cross_source_moves(tmp_path) -> None:
                 source.id,
                 SeriesCorrection(operation="move", document_ids=[101], target_series_id=target.id),
             )
+        same_source_target = database.create_series(
+            DocumentSeriesCreate(
+                source_correspondent_id=42,
+                name="Tax documents",
+                kind="tax_document",
+            )
+        )
+        preview = database.preview_series_correction(
+            source.id,
+            SeriesCorrection(
+                operation="move",
+                document_ids=[101],
+                target_series_id=same_source_target.id,
+            ),
+        )
+        assert preview["can_apply"]
         assert database.get_series(source.id).document_ids == [101, 102]
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("member", [True, False])
+def test_removing_a_deleted_document_clears_its_periods(tmp_path, member):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        document_id = 101 if member else 999
+        conn = database.connect()
+        with conn:
+            conn.execute(
+                """INSERT INTO coverage_schedule_matches
+                   (expectation_id, period_key, document_id, document_date, provenance, updated_at)
+                   VALUES (?, '2026-01', ?, '2026-01-05', 'confirmed', 'v1')""",
+                (expectation.id, document_id),
+            )
+
+        removed = database.remove_deleted_document(document_id)
+
+        assert removed["periods"] == [
+            {
+                "series_name": "Checking 1234",
+                "period_key": "2026-01",
+                "is_primary": True,
+                "is_only": True,
+            }
+        ]
+        assert database.get_series(series.id).document_ids == ([102] if member else [101, 102])
+        for table in ("coverage_schedule_matches", "coverage_schedule_documents"):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+        assert database.remove_deleted_document(document_id) == {"series": [], "periods": []}
     finally:
         database.close()
 
@@ -1486,12 +2141,12 @@ def test_coverage_reassignment_preserves_membership_in_other_series(tmp_path) ->
             "semi_annual",
             11,
             [
-                ("2025-S11", date(2025, 11, 5)),
-                ("2026-S05", date(2026, 5, 5)),
-                ("2026-S11", date(2026, 11, 5)),
+                ("2025-H2", date(2025, 11, 5)),
+                ("2026-H1", date(2026, 5, 5)),
+                ("2026-H2", date(2026, 11, 5)),
             ],
         ),
-        ("annual", 1, [("2026", date(2026, 1, 5)), ("2027", date(2027, 1, 5))]),
+        ("annual", 1, [("2025", date(2026, 1, 5)), ("2026", date(2027, 1, 5))]),
         ("annual", 12, [("2025", date(2025, 12, 5)), ("2026", date(2026, 12, 5))]),
     ],
 )
@@ -1512,6 +2167,159 @@ def test_anchored_occurrence_keys_follow_due_cycle_across_years(
             for item in occurrences
             if item.expectation_id == expectation.id
         ] == expected
+    finally:
+        database.close()
+
+
+def test_annual_subscription_periods_start_in_expected_month(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        periods = database.evaluate_coverage(date(2027, 12, 31), horizon_start=date(2026, 1, 1))
+        assert [
+            (p.period_key, p.due_start) for p in periods if p.expectation_id == expectation.id
+        ] == [
+            ("2026", date(2026, 7, 5)),
+            ("2027", date(2027, 7, 5)),
+        ]
+    finally:
+        database.close()
+
+
+def test_annual_period_change_does_not_reinterpret_existing_assignments(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 7, 5), "2025")
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Existing period assignments"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "after"
+    finally:
+        database.close()
+
+
+def test_annual_period_change_blocks_confirmed_schedule_match(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = next(
+            p
+            for p in database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+            if p.expectation_id == expectation.id
+        )
+        _confirm_period(database, period.id, 101, date(2026, 7, 5), 101, None, [])
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Existing period assignments"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.series_assignments(series.id)[0]["confirmed"][0]["period_key"] == "2025"
+    finally:
+        database.close()
+
+
+def test_annual_period_change_blocks_dismissed_suggestions(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.dismiss_period_suggestion(series.id, 101, "2025")
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="dismissed suggestions"):
+            database.update_expectation(expectation.id, DocumentExpectationUpdate(cadence=cadence))
+        assert database.series_assignments(series.id)[0]["dismissed_period_suggestions"] == ["2025"]
+    finally:
+        database.close()
+
+
+def test_annual_period_reset_requires_current_preview_and_preserves_members(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.record_series_member_period(series.id, 101, date(2026, 7, 5), "2025")
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = next(
+            p
+            for p in database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))
+            if p.expectation_id == expectation.id
+        )
+        _confirm_period(database, period.id, 101, date(2026, 7, 5), 101, None, [])
+        database.dismiss_period_suggestion(series.id, 102, "2024")
+        preview = database.annual_period_reset_preview(series.id)
+        assert (
+            preview["schedule_assignments"],
+            preview["legacy_assignments"],
+            preview["dismissed_suggestions"],
+        ) == (1, 1, 1)
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        update = DocumentExpectationUpdate(cadence=cadence)
+        database.dismiss_period_suggestion(series.id, 102, "2023")
+        with pytest.raises(ValueError, match="Period history changed"):
+            database.update_expectation(
+                expectation.id, update, annual_reset_revision=preview["revision"]
+            )
+        assert database.series_assignments(series.id)[0]["confirmed"]
+        preview = database.annual_period_reset_preview(series.id)
+        database.update_expectation(
+            expectation.id, update, annual_reset_revision=preview["revision"]
+        )
+        assignments = database.series_assignments(series.id)
+        assert database.get_series(series.id).document_ids == [101, 102]
+        assert all(
+            not item["confirmed"]
+            and not item["legacy_period"]
+            and not item["dismissed_period_suggestions"]
+            for item in assignments
+        )
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "start"
+        assert (
+            database.connect()
+            .execute(
+                "SELECT count(*) FROM coverage_human_confirmations WHERE expectation_id = ?",
+                (expectation.id,),
+            )
+            .fetchone()[0]
+            == 0
+        )
+    finally:
+        database.close()
+
+
+def test_annual_period_reset_does_not_reinterpret_skipped_periods(tmp_path) -> None:
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id, frequency="annual", anchor_month=7)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        period = database.evaluate_coverage(date(2026, 12, 31), horizon_start=date(2026, 1, 1))[0]
+        with database.connect() as conn:
+            conn.execute(
+                "INSERT INTO coverage_occurrence_skips (occurrence_id, skipped_at) VALUES (?, ?)",
+                (period.id, "2026-12-01"),
+            )
+        preview = database.annual_period_reset_preview(series.id)
+        assert preview["blocked"]
+        cadence = expectation.cadence.model_copy(update={"annual_period_timing": "start"})
+        with pytest.raises(ValueError, match="Resolve skipped periods"):
+            database.update_expectation(
+                expectation.id,
+                DocumentExpectationUpdate(cadence=cadence),
+                annual_reset_revision=preview["revision"],
+            )
+        assert database.get_expectation(expectation.id).cadence.annual_period_timing == "after"
     finally:
         database.close()
 
@@ -1633,8 +2441,8 @@ def test_six_month_occurrences_respect_date_bounds_and_month_end(tmp_path) -> No
         database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
         occurrences = database.evaluate_coverage(date(2025, 12, 31), horizon_start=date(2024, 1, 1))
         assert [(item.period_key, item.due_start) for item in occurrences] == [
-            ("2024-S08", date(2024, 8, 31)),
-            ("2025-S02", date(2025, 2, 28)),
+            ("2024-H2", date(2024, 8, 31)),
+            ("2025-H1", date(2025, 2, 28)),
         ]
     finally:
         database.close()
@@ -1660,7 +2468,7 @@ def test_six_month_schedule_does_not_inherit_monthly_matches(tmp_path) -> None:
             ),
         )
         six_month = database.evaluate_coverage(date(2026, 1, 31), horizon_start=date(2026, 1, 1))[0]
-        assert six_month.period_key == "2026-S01"
+        assert six_month.period_key == "2026-H1"
         assert six_month.fulfilled_document_id is None
         assert six_month.state == "missing"
         _confirm(database, six_month.id, 102, date(2026, 1, 5), as_of=date(2026, 1, 31))
@@ -1985,6 +2793,58 @@ def test_concurrent_guided_setup_retries_create_one_result(tmp_path) -> None:
     database = _database(tmp_path)
     try:
         assert len(database.list_series()) == 1
+    finally:
+        database.close()
+
+
+def test_guided_setup_rejection_serializes_with_concurrent_creation(tmp_path) -> None:
+    database = _database(tmp_path)
+    _sync_bank(database)
+    database.close()
+    setup = GuidedSeriesSetup.model_validate(
+        {
+            "request_id": "concurrent-rejection",
+            "series": {"source_correspondent_id": 42, "name": "New", "kind": "record"},
+        }
+    )
+    barrier = Barrier(2)
+
+    def create():
+        db = _database(tmp_path)
+        try:
+            db.connect()
+            barrier.wait(timeout=10)
+            try:
+                return db.create_guided_setup(setup)
+            except GuidedSetupRejected:
+                return None
+        finally:
+            db.close()
+
+    def reject():
+        db = _database(tmp_path)
+        try:
+            db.connect()
+            barrier.wait(timeout=10)
+            return db.reject_guided_setup(setup, "Membership changed", 409)
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        create_future = pool.submit(create)
+        reject_future = pool.submit(reject)
+        created, existing = create_future.result(), reject_future.result()
+    database = _database(tmp_path)
+    try:
+        if created is None:
+            assert existing is None
+            assert database.list_series() == []
+            with pytest.raises(GuidedSetupRejected):
+                database.create_guided_setup(setup)
+        else:
+            assert existing == created
+            assert len(database.list_series()) == 1
+            assert database.get_guided_setup(setup.request_id) == created
     finally:
         database.close()
 
@@ -3091,6 +3951,233 @@ def test_v4_migration_preserves_human_confirmation_evidence(tmp_path):
         )
         assert json.loads(saved["evidence_json"])["covered_start"] == "2025-12-01"
         assert database.confirmation_evidence(occurrence.id)["covered_end"] == "2025-12-31"
+    finally:
+        database.close()
+
+
+def test_period_confirmation_moves_only_a_tentative_assignment(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm(database, january.id, 101, date(2026, 1, 5))
+        with database.connect() as conn:
+            conn.execute(
+                """INSERT INTO coverage_schedule_documents
+                       (expectation_id, period_key, document_id, document_date, updated_at)
+                   VALUES (?, '2026-01', 102, '2026-02-01', '2026-02-01')""",
+                (expectation.id,),
+            )
+
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
+        _confirm_period(
+            database,
+            february.id,
+            102,
+            date(2026, 2, 1),
+            102,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
+
+        assert database.series_period_documents(series.id, expectation.id) == {
+            "2026-01": [101],
+            "2026-02": [102],
+        }
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
+
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-02"):
+            _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
+    finally:
+        database.close()
+
+
+def test_explicit_move_of_confirmed_nonprimary_preserves_old_primary(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february, march = database.evaluate_coverage(date(2026, 3, 31), date(2026, 1, 1))[
+            :3
+        ]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+        _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
+        with database.connect() as conn:
+            conn.execute(
+                """UPDATE document_series_members_v2 SET period_key = '2026-01'
+                   WHERE series_id = ? AND document_id = 102""",
+                (series.id,),
+            )
+            review = review_recognition(expectation, None, None)
+            conn.execute(
+                """INSERT INTO coverage_recognition_pending
+                   (occurrence_id, document_id, document_date, review_json, created_at, updated_at)
+                   VALUES (?, 102, '2026-02-01', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')""",
+                (january.id, review.model_dump_json()),
+            )
+
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 102, date(2026, 2, 1), 102, None, [])
+        with pytest.raises(CoverageAssignmentConflict, match="previous period changed"):
+            _confirm_period(
+                database,
+                february.id,
+                102,
+                date(2026, 2, 1),
+                102,
+                None,
+                [],
+                move_from_period_key="2025-12",
+            )
+        with pytest.raises(CoverageAssignmentConflict, match="already assigned to 2026-01"):
+            _confirm_period(database, february.id, 101, date(2026, 1, 5), 101, None, [])
+
+        _confirm_period(
+            database,
+            february.id,
+            102,
+            date(2026, 2, 1),
+            102,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
+        assert database.series_period_documents(series.id, expectation.id) == {
+            "2026-01": [101],
+            "2026-02": [102],
+        }
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
+        assert database.confirmation_evidence(january.id)["document_id"] == 101
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
+        assert database.get_occurrence_detail(january.id).pending_match is None
+        assignment = next(
+            item for item in database.series_assignments(series.id) if item["document_id"] == 102
+        )
+        assert assignment["legacy_period"] is None
+        assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
+        with database.connect() as conn:
+            assert (
+                conn.execute(
+                    """SELECT COUNT(*) FROM coverage_schedule_match_events
+                   WHERE expectation_id = ? AND period_key = '2026-01'
+                     AND document_id = 102 AND event_type = 'unmatched'""",
+                    (expectation.id,),
+                ).fetchone()[0]
+                == 1
+            )
+            assert (
+                conn.execute(
+                    """SELECT COUNT(*) FROM coverage_recognition_events
+                   WHERE occurrence_id = ? AND document_id = 102 AND event_type = 'discarded'""",
+                    (january.id,),
+                ).fetchone()[0]
+                == 1
+            )
+        with pytest.raises(CoverageAssignmentConflict, match="previous period changed"):
+            _confirm_period(
+                database,
+                march.id,
+                102,
+                date(2026, 2, 1),
+                102,
+                None,
+                [],
+                move_from_period_key="2026-01",
+            )
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 102
+    finally:
+        database.close()
+
+
+def test_explicit_move_of_confirmed_primary_clears_previous_fulfillment(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+
+        _confirm_period(
+            database,
+            february.id,
+            101,
+            date(2026, 1, 5),
+            101,
+            None,
+            [],
+            move_from_period_key="2026-01",
+        )
+
+        assert database._schedule_fulfillment(expectation.id, "2026-01") is None
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 101
+        assert database.series_period_documents(series.id, expectation.id) == {"2026-02": [101]}
+        assignment = next(
+            item for item in database.series_assignments(series.id) if item["document_id"] == 101
+        )
+        assert [item["period_key"] for item in assignment["confirmed"]] == ["2026-02"]
+        with database.connect() as conn:
+            assert (
+                conn.execute(
+                    """SELECT event_type FROM coverage_schedule_match_events
+                   WHERE expectation_id = ? AND period_key = '2026-01' AND document_id = 101
+                   ORDER BY created_at DESC LIMIT 1""",
+                    (expectation.id,),
+                ).fetchone()["event_type"]
+                == "unmatched"
+            )
+    finally:
+        database.close()
+
+
+def test_move_rolls_back_if_destination_primary_review_is_stale(tmp_path):
+    database = _database(tmp_path)
+    try:
+        _sync_bank(database)
+        series = _series(database)
+        database.add_series_members(series.id, [103])
+        expectation = _expectation(database, series.id)
+        database.update_source(42, DocumentSourceUpdate(disposition="expectations_configured"))
+        january, february = database.evaluate_coverage(date(2026, 2, 28), date(2026, 1, 1))[:2]
+        _confirm_period(database, january.id, 101, date(2026, 1, 5), 101, None, [])
+        _confirm_period(database, january.id, 102, date(2026, 2, 1), 101, 101, [101])
+        _confirm_period(database, february.id, 103, date(2026, 2, 5), 103, None, [])
+        documents = {
+            102: {"id": 102, "correspondent": 42, "created": "2026-02-01"},
+            103: {"id": 103, "correspondent": 42, "created": "2026-02-05"},
+        }
+        dates = {102: date(2026, 2, 1), 103: date(2026, 2, 5)}
+        with pytest.raises(CoverageAssignmentConflict, match="evidence changed"):
+            database.confirm_occurrence_document(
+                february.id,
+                102,
+                103,
+                103,
+                [103],
+                move_from_period_key="2026-01",
+                documents=documents,
+                document_dates=dates,
+                reviewed_recognitions={
+                    102: review_recognition(expectation, documents[102], dates[102]),
+                    103: review_recognition(expectation, None, None),
+                },
+                acknowledged_conflicts={102: [], 103: []},
+                covered_dates={102: None, 103: None},
+            )
+        assert database.series_period_documents(series.id, expectation.id) == {
+            "2026-01": [101, 102],
+            "2026-02": [103],
+        }
+        assert database._schedule_fulfillment(expectation.id, "2026-01")["document_id"] == 101
+        assert database._schedule_fulfillment(expectation.id, "2026-02")["document_id"] == 103
     finally:
         database.close()
 

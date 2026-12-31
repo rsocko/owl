@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Correspondents from './Correspondents';
+import { operations } from '../lib/operations';
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), series: vi.fn(), expectations: vi.fn(), coverage: vi.fn(), sync: vi.fn(), setCategory: vi.fn(), setDisposition: vi.fn() }));
 vi.mock('../lib/api', () => ({ endpoints: {
@@ -24,6 +25,7 @@ const occurrences = [
   { id: 'o2', series_id: 's1', source_correspondent_id: 1, source_name: 'Harbor Bank', series_name: 'Monthly statement', state: 'fulfilled', kind: 'statement', importance: 'routine', period_key: '2026-09', due_start: '2026-09-01', due_end: '2026-09-30' },
 ];
 beforeEach(() => {
+  for (const notice of operations.snapshot()) operations.dismiss(notice.id);
   mocks.list.mockReset().mockResolvedValue(sources);
   mocks.series.mockReset().mockResolvedValue(series);
   mocks.expectations.mockReset().mockResolvedValue(expectations);
@@ -34,6 +36,30 @@ beforeEach(() => {
 });
 
 describe('Correspondents', () => {
+  it('renders the directory while coverage is pending without implying it is healthy', async () => {
+    let resolveCoverage!: (value: typeof occurrences) => void;
+    mocks.coverage.mockReturnValueOnce(new Promise<typeof occurrences>((resolve) => { resolveCoverage = resolve; }));
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Harbor Bank' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading coverage');
+    expect(screen.queryByText('Schedule without evaluated periods')).not.toBeInTheDocument();
+    expect(screen.queryByText('No actionable periods shown')).not.toBeInTheDocument();
+    await act(async () => { resolveCoverage(occurrences); });
+    expect(await screen.findByText('1 missing')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('keeps source reviews available when coverage fails after the directory loads', async () => {
+    let rejectCoverage!: (reason: Error) => void;
+    mocks.coverage.mockReturnValueOnce(new Promise((_, reject) => { rejectCoverage = reject; }));
+    render(<MemoryRouter><Correspondents attention /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Review correspondent' })).toBeInTheDocument();
+    expect(screen.queryByText('No items match these filters.')).not.toBeInTheDocument();
+    await act(async () => { rejectCoverage(new Error('Paperless unavailable')); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless unavailable');
+    expect(screen.getByRole('link', { name: 'Review correspondent' })).toBeInTheDocument();
+  });
+
   it('shows an accessible directory skeleton until correspondents are ready', async () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     const loading = screen.getByRole('status', { name: 'Loading correspondents and coverage…' });
@@ -112,6 +138,61 @@ describe('Correspondents', () => {
     });
   });
 
+  it('reports progress and partial failures without claiming every change was rolled back', async () => {
+    mocks.list.mockResolvedValue([
+      sources[0],
+      { ...sources[0], correspondent_id: 3, current_name: 'Water Works' },
+    ]);
+    let finish!: () => void;
+    mocks.setCategory.mockImplementation((id: number) => id === 1
+      ? new Promise((resolve) => { finish = () => resolve(sources[0]); })
+      : Promise.reject(new Error('Unavailable')));
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Harbor Bank' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Water Works' }));
+    fireEvent.change(screen.getByLabelText('Assign category'), { target: { value: 'Utilities' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply bulk edit' }));
+    await waitFor(() => expect(operations.snapshot().find((item) => item.title === 'Edit correspondents')).toMatchObject({
+      state: 'running', progress: { current: 1, total: 2 },
+    }));
+    await act(async () => finish());
+    await waitFor(() => expect(operations.snapshot().find((item) => item.title === 'Edit correspondents')).toMatchObject({
+      state: 'attention', message: expect.stringContaining('#3; some changes may have been saved'),
+    }));
+  });
+
+  it('offers historical correspondents in their own filter', async () => {
+    mocks.list.mockResolvedValue([...sources, { ...sources[1], correspondent_id: 3, current_name: 'Closed Bank', disposition: 'historical_only' }]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+    expect(screen.queryByRole('link', { name: 'Closed Bank' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'historical_only' } });
+    expect(screen.getByRole('link', { name: 'Closed Bank' })).toBeInTheDocument();
+  });
+
+  it('filters for unset series decisions independently of review state and existing series', async () => {
+    mocks.list.mockResolvedValue([
+      { ...sources[0], disposition: null, review_state: 'resolved' },
+      { ...sources[1], correspondent_id: 3, current_name: 'New Shop', disposition: null, review_state: 'needs_review' },
+      { ...sources[0], correspondent_id: 4, current_name: 'Waiting Bank', disposition: 'waiting_for_history' },
+      sources[1],
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Harbor Bank' });
+
+    fireEvent.change(screen.getByLabelText('Show correspondents'), { target: { value: 'unresolved' } });
+
+    expect(screen.getByRole('option', { name: 'Series decision not set' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Show correspondents')).toHaveValue('unresolved');
+    expect(screen.getByRole('link', { name: 'Harbor Bank' })).toHaveAttribute('href', '/correspondents-home/1?show=unresolved');
+    expect(screen.getByRole('link', { name: 'New Shop' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Waiting Bank' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Old Shop' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all visible correspondents' }));
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+  });
+
   it('keeps directory filters in the URL and carries them into the correspondent workspace', async () => {
     render(<MemoryRouter initialEntries={['/correspondents-home?q=Harbor&sort=name&group=category&category=category%3AFinancial&show=review&activityDate=2026-10-01']}><Correspondents /></MemoryRouter>);
 
@@ -142,6 +223,27 @@ describe('Correspondents', () => {
     expect(attentionHeading.querySelector('.correspondent-icon img')).toHaveAttribute(
       'src', '/api/sources/1/custom-icon?revision=rev%2F1',
     );
+  });
+
+  it('shows assigned and default series icons next to their names in the directory', async () => {
+    mocks.series.mockResolvedValue([
+      { ...series[0], icon: 'upload', updated_at: 'rev/1' },
+      { ...series[0], id: 's2', name: 'Credit card', icon: 'lucide:credit-card@#3b82f6' },
+      { ...series[0], id: 's3', name: 'Credit card default', icon: null },
+      { ...series[0], id: 's4', name: 'Savings' },
+    ]);
+    render(<MemoryRouter><Correspondents /></MemoryRouter>);
+
+    const checking = (await screen.findByRole('link', { name: 'Checking' })).closest('.correspondents-series')!;
+    expect(checking.querySelector('.correspondent-icon img')).toHaveAttribute('src', '/api/series/s1/custom-icon?revision=rev%2F1');
+    const creditCard = screen.getByRole('link', { name: 'Credit card' }).closest('.correspondents-series')!;
+    await waitFor(() => expect(creditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card'));
+    const defaultCreditCard = screen.getByRole('link', { name: 'Credit card default' }).closest('.correspondents-series')!;
+    const savings = screen.getByRole('link', { name: 'Savings' }).closest('.correspondents-series')!;
+    await waitFor(() => {
+      expect(defaultCreditCard.querySelector('.correspondent-icon svg')).toHaveClass('lucide-credit-card');
+      expect(savings.querySelector('.correspondent-icon svg')).toHaveClass('lucide-landmark');
+    });
   });
 
   it('keeps series settings reviewable and hides no-series-expected sources by default', async () => {
@@ -279,7 +381,7 @@ describe('Correspondents', () => {
     render(<MemoryRouter><Correspondents /></MemoryRouter>);
     const checking = (await screen.findByText('Checking')).closest('.correspondents-series') as HTMLElement;
     expect(within(checking).getByText('1 missing')).toBeInTheDocument();
-    expect(within(checking).getByText('1 due soon')).toBeInTheDocument();
+    expect(within(checking).getByText('1 available soon')).toBeInTheDocument();
     expect(within(checking).getByText('1 pending proposal')).toBeInTheDocument();
     expect(within(checking).getByText('Needs schedule review')).toBeInTheDocument();
     expect(within(checking).getByText('Source monitoring off')).toBeInTheDocument();

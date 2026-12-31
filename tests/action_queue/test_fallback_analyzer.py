@@ -1,5 +1,7 @@
 """Tests for the expanded rule-based fallback analyzer."""
 
+from datetime import date, timedelta
+
 import pytest
 
 from doc_intelligence_hub.modules.action_queue import fallback_analyzer
@@ -12,6 +14,32 @@ def analyzer():
 
 
 class TestPayDetection:
+    def test_received_check_is_not_inferred_as_pay(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Insurance statement",
+                "content": "Check number 123. Please detach before depositing.",
+                "tag_names": ["bill"],
+            }
+        )
+        assert result["actions"] == []
+
+    def test_direction_is_not_inferred_from_payee_or_page_language(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Invoice",
+                "document_type": "Check - Paid",
+                "content": "Check number 123. Please detach before depositing. Amount due $42.00",
+            }
+        )
+        assert result["actions"][0]["action_type"] == "PAY"
+
+    def test_deposit_instructions_with_balance_due_require_review(self, analyzer):
+        result = analyzer.analyze_document(
+            {"content": "Check number 123. Please detach before depositing. Balance due $42.00"}
+        )
+        assert result["actions"][0]["action_type"] == "REVIEW"
+
     @pytest.mark.parametrize(
         ("content", "expected"),
         [
@@ -98,6 +126,44 @@ class TestPayDetection:
         action = result["actions"][0]
         assert action["action_type"] == "PAY"
         assert action["amount"] == 1850.00
+
+    @pytest.mark.parametrize("date_format", ["%m/%d/%Y", "%Y-%m-%d", "%B %d, %Y"])
+    def test_payment_due_date_takes_precedence_over_statement_date(self, analyzer, date_format):
+        due_date = date.today() + timedelta(days=20)
+        statement_date = date.today() - timedelta(days=10)
+        result = analyzer.analyze_document(
+            {
+                "title": "Monthly statement",
+                "content": (
+                    f"Statement date: {statement_date:%m/%d/%Y}\n"
+                    "Amount due: $42.00\n"
+                    + (
+                        "What to do if you think you found a mistake: "
+                        "If you think there is an error, dispute the error. " * 12
+                    )
+                    + "Additional information. " * 120
+                    + f"\nPayment due date: {due_date.strftime(date_format)}\n"
+                ),
+            }
+        )
+
+        assert result["actions"][0]["action_type"] == "PAY"
+        assert result["actions"][0]["due_date"] == due_date.isoformat()
+
+    def test_dispute_rights_alone_do_not_create_an_action(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Statement",
+                "content": (
+                    "What To Do If You Think You've Found A Mistake On Your Statement\n"
+                    "If you think there is an error on your statement, write to us. "
+                    "Billing Error Dispute. Describe the suspected error and the "
+                    "dollar amount of the suspected error."
+                ),
+            }
+        )
+
+        assert result["actions"] == []
 
     def test_payment_url_becomes_quick_action(self, analyzer):
         result = analyzer.analyze_document(

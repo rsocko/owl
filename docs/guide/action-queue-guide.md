@@ -44,6 +44,42 @@ Use **Refresh metadata** to check again. If the check fails, the last available 
 visible. When analysis is stale, **Re-evaluate in Inbox** opens the document
 where you can choose to run a new evaluation.
 
+### Priority, sorting, and views
+
+Pending actions are grouped and sorted by **Priority** by default, and each row
+says why it ranks where it does.
+
+| Group | What lands there |
+| --- | --- |
+| **Act now** | 40 or more points, or due within 3 days with no possible payment |
+| **Do soon** | 20–39 points, or overdue with a possible payment to confirm |
+| **Needs details** | Documents tagged TODO that have no action yet |
+| **No rush** | Under 20 points |
+| **Backlog to clear** | Over 90 days overdue with no past-due notice; collapsed until opened or filtered |
+
+Points come from due timing, amount, past-due or final notices, and possible
+payment evidence (which lowers priority). Scores are recalculated daily and never
+complete an action. Select **How priority works** for the point table, or
+**Show score** in an open action's priority panel. The cost of ignoring an item
+and newer statements do not yet affect the score.
+
+**Sort** offers Priority, Due soonest, Highest amount, and Recently added.
+**Group by** offers Priority, Due period, Correspondent, Type, or None. Priority
+sorting and grouping apply only to Pending; other views use due dates.
+
+Quick filters cover **Overdue**, **Due this week**, and **No payment found**.
+**Filter actions** adds priority group, payment evidence, overdue age, and amount.
+
+Use **Split** to work one document at a time, or **List** to scan and select
+several. The list's bulk actions are **Check for payment**, **Mark done**,
+**Won't do**, and **Remind next Monday**, with **Undo** after a status change.
+**Check for payment** is also available for a single open PAY action. It searches
+for evidence only; you decide whether the item is done.
+
+A notice above the queue shows how many proposed actions are still waiting in
+[Needs Review](intake-review-guide.md). Those are not part of the queue or its
+priority groups until accepted.
+
 In Actions, use **Filter actions → Correspondent** to focus on one or more
 correspondents, or **Group by → Correspondent** to organize documents by
 correspondent. The selected sort order applies within each group. Documents with
@@ -102,6 +138,7 @@ Documents are classified into one of these action categories:
 | `WAIT` | Pending external action | Application in progress |
 | `SHARE` | Forward to someone | Document for spouse/accountant |
 | `SCHEDULE` | Calendar event needed | Appointment reminder |
+| `DISPUTE` | Challenge a specific, evidenced problem | Documented unauthorized transaction |
 | `ARCHIVE` | Safe to archive immediately | Duplicate, outdated |
 | `TASK` | General to-do (catch-all) | Create account, register, cancel service |
 
@@ -114,6 +151,20 @@ matched remains a no-action document rather than becoming a speculative payment 
 If receipt metadata conflicts with text indicating a remaining balance or payment
 request, OWL creates a low-confidence `REVIEW` action and routes it to Needs Review
 instead of suppressing it or creating a new `PAY` action.
+
+Generic billing-error and dispute-rights instructions are not evidence that a
+transaction is wrong. The AI considers a payment obligation separately from those
+instructions and prefers review when a possible discrepancy is uncertain. The
+rule-based fallback does not infer a dispute from keywords.
+
+OWL does not create a `PAY` action for a document typed **Check - Received** or for
+a check identified by OCR with recognizable detach-before-depositing or deposit-this-check
+instructions. Deposit status is
+unknown, so OWL does not assume a deposit is still needed. If the same document
+also contains outstanding-payment language, OWL routes it for review. Re-analysis
+updates unreviewed inferred actions; human-corrected classifications are preserved.
+The optional **Extract check details** feature can suggest an existing directional
+check type when it identifies the direction; suggestions require user review.
 
 ### Find related documents
 
@@ -143,13 +194,35 @@ preserve the current work. **Open in Paperless** opens the source document
 when its link is available, while **PDF in new tab** opens only the PDF preview.
 
 Choose **Find related** to search Paperless by text, document ID, or a
-URL from the configured Paperless instance. Editable correspondent, document type,
-amount, and on-or-after date filters help find payment receipts; clear filters to
-broaden the search. Documents with missing filter metadata remain eligible, so
-review the evidence before linking. Search is bounded and reports when results
-may be incomplete.
-General related-document suggestions also consider reference and date proximity,
-without excluding older recurring documents.
+URL from the configured Paperless instance. Searchable correspondent, document type,
+and series selectors, amount, and an inclusive date range help narrow results.
+Paperless receives the selected correspondent, type, dates, and series document IDs.
+When a monetary **Document Amount** field is available, OWL also sends an amount
+constraint while keeping documents with an absent or empty amount eligible; otherwise
+the amount is checked after retrieval. A document ID or trusted Paperless URL can
+look up the document directly, regardless of filters. Search is bounded and reports
+when results may be incomplete.
+
+Suggestions consider document roles, references, amounts, currency, dates, and
+reviewed series payment preferences. Series members can still be related or possible
+duplicates; series membership is not itself a document link. A document in a series
+marked as not requiring payment ranks lower as a receipt match, but remains visible.
+Receipt timing uses the document date and, when available, Document Due Date: a
+receipt after the document or near its due date is a helpful signal, not proof.
+Earlier receipts remain eligible and may be purchases or prepayments. A smaller
+receipt amount may indicate a partial payment or a purchase. When one unambiguous
+PAY obligation has recorded posted payments in a known matching currency, a receipt
+matching the remaining balance gets a separate review hint. Check that the receipt
+does not describe a payment already recorded; no payment is recorded automatically.
+OWL also highlights pairs of same-correspondent, same-currency receipts dated within
+90 days after a bill or statement when their amounts total the balance or recorded remainder.
+The pair is only a numerical clue: verify the documents represent separate payments,
+not purchases, duplicates, or payments already recorded. Other combinations can still
+be related even when no pair is suggested.
+If receipt OCR contains a uniquely matching active Tyrion account name and masked
+suffix on the same line, OWL displays a possible account match and checks its
+already-linked series for related documents. It does not create an account, series,
+or document link. Review suggestions before accepting them.
 
 For an EOB, Related also checks statements and invoices from Medical correspondents
 and correspondents without a category; for a medical or uncategorized bill, it checks
@@ -166,8 +239,8 @@ using their existing date. The new end field is provisioned alongside existing
 medical metadata, subject to the same projection safeguards.
 
 Use **Add to recurring series** to add the current document and a candidate to a
-reviewed series in Sources. A series already containing either document is suggested
-when unambiguous; review it before adding. The Related tab is also available for
+reviewed series in Sources. A series already containing either document is suggested when
+unambiguous; review it before adding. The Related tab is also available for
 TODO-tagged documents without actions and for document-backed action and OCR
 items in Needs Review. Separately, **Recurring series**
 suggests matches for the current document using a matching masked account identifier
@@ -199,21 +272,96 @@ series and coverage counts the period once. A changed primary or set of assigned
 documents requires refreshing and reviewing again. Neither choice deletes a document
 or changes expectation policy.
 
-**Compare documents** opens both PDF previews with available metadata and a Paperless
-checksum check. A checksum difference does not rule out a different scan of the same
-document. Open a document in Paperless to manage or delete it there. For series-period
-comparisons, review a member's period match or dismiss an unassigned period suggestion;
-dismissing a suggestion keeps the document in the series.
-Page counts and available metadata appear without AI. Different comparable values are
-highlighted and labeled; unavailable values are not compared. Matching values do not
-establish that documents are duplicates.
+**Compare documents** opens both PDF previews below a field-by-field table. Matching and
+differing values are labeled, unavailable or uncomparable values are never counted, and
+**Differences only** says so when there are none. A **Text quality** row scores each
+document's machine-readable text from 0 to 100 (higher is better) and names the better
+copy. OWL scores a document on demand from its existing OCR text, without AI calls or
+changes to Paperless. The score describes the text, not how sharp the scan looks. Matching values do not
+establish that documents are duplicates, and a checksum difference does not rule out a
+different scan of the same document.
+
+- With three or more documents in a period, choose either side from a list. The document
+  shown on one side cannot be picked on the other.
+- The **Relationship** row at the top of the table links the two documents, from any place
+  the comparison opens. See [Link or deduplicate documents](#link-or-deduplicate-documents).
+- From a series period, the row below it sets the primary document and keeps both (or all)
+  of them assigned to the period. It does not decide whether they are duplicates.
+- **Delete** under either document asks you to confirm, naming the document and any
+  period it is the primary or only document for. It then deletes the document from
+  Paperless (you can restore it from the Paperless trash, which OWL never empties) and
+  removes it from its series and periods, Action Queue items, pending duplicate pairs
+  and saved comparisons. Linked-document relationships are kept. Delete requires
+  Paperless writes to be enabled.
+- OWL records each deletion attempt before contacting Paperless, then records whether
+  deletion and cleanup completed. Open **Corrections → Document deletions** for the
+  document ID, any available title and affected periods, timestamps, status, and a
+  link to Paperless trash. An interrupted or unconfirmed attempt requires checking
+  Paperless before retrying. Older entries lack enough deployment information for
+  automatic restoration; use Paperless trash for those.
+- After a confirmed deletion, **Restore in Paperless** is available in the comparison,
+  the page notice, and deletion history while the item remains in Paperless trash.
+  Restoring does not restore what OWL removed; review its series, period assignments,
+  and review work separately. A failure to confirm restoration requires checking
+  Paperless before trying again. Paperless permissions and trash retention apply.
+- If a document was deleted directly in Paperless, OWL notices when it rechecks both
+  and offers **Remove from series and periods**, which performs the same OWL cleanup.
+  Nothing is removed until you choose to.
+- The same **Delete** is in the header of the document workspace (Browse, Inbox, Actions
+  and the Needs Review action and OCR views). It is unavailable while you have unsaved
+  edits, and takes you on to another document or back to the list. The quick preview
+  window does not offer it.
+- Dismissing a period suggestion keeps the document in the series.
+
+The **overall match confidence** is an advisory, uncalibrated heuristic, available before
+AI runs. It combines matching title, date, correspondent, page count, amount, due date,
+invoice number and account ending when available, plus file checksum and AI evidence.
+Basic metadata alone produces a lower score. Matching page counts add modest support;
+different counts limit the score. A substantial exact OCR text match (ignoring whitespace)
+is strong positive evidence, while differing OCR or file checksums do not reduce it.
+Short or repetitive OCR is not used as evidence. Expand **Why?** to see the evidence and
+limitations. An amount match does not establish that both values have the same meaning.
+These scores are not probabilities or proof that documents are duplicates.
 
 **Analyze with AI** sends images of up to the first three pages of each document to the
-configured AI model provider for advisory comparison and visible amount and date
-extraction. The result identifies how many pages each document has and does not prove a
-duplicate or modify metadata, documents, or period matches. Automatic analysis can be
-enabled in the comparison view and is off by default. **Stop waiting** cancels the OWL
-request, but the gateway or provider may continue processing it.
+configured AI model provider. The model separately judges whether the supplied images
+appear identical, not just whether extracted fields agree; this is not a pixel-by-pixel
+check and does not cover pages not sent. Its duplicate verdict and confidence contribute
+to the overall score. The result
+is saved and shown again without re-running until either file changes or the analysis
+version changes; **Re-run** forces a new analysis. Values
+found on the page that are missing from a document are marked **Not saved** and can be
+saved to Paperless. A saved value that differs from the page is kept unless you choose
+**Use page value**, and values a person cleared are not refilled unless you select them.
+For credit card statements, the AI is instructed to use the labeled new or statement
+balance, not the minimum payment. Review the suggested amount against the page before
+saving; the model can still make mistakes. Separate metadata extraction only suggests
+a credit card amount when its text evidence matches an unambiguous labeled balance;
+it can therefore leave the amount blank when the text cannot be reliably read.
+**Auto-analyze** is off by default and can be changed in the comparison view or under
+**Settings → Documents & automation → Document comparison**. **Stop waiting** cancels the
+OWL request, but the gateway or provider may continue processing it.
+
+### Link or deduplicate documents
+
+A pair has one relationship: **Duplicate**, **Newer version**, **Follow-up notice**,
+**Supporting document**, **Related**, or **Not related**. Choose it in the comparison's
+**Relationship** row, pick which document is primary, newer, the follow-up, or the
+supporting one where that applies, and save. A suggested value is never saved on its own.
+
+- **Duplicate** keeps the primary copy, tags the other `duplicate-of:{primary id}` in
+  Paperless, moves its EOB matches to the primary, and groups an extra open PAY action
+  under the primary's. No action is completed or marked paid, and no document is
+  deleted; you can choose **Delete** afterwards.
+- Changing a duplicate to anything else removes the tag and separates the PAY actions
+  again. EOB matches that were moved stay on the primary.
+
+In Needs Review, a possible duplicate shows both documents, the match score, and
+**Compare**. The comparison starts on **Duplicate**; save it, choose another
+relationship, or choose **Not related** to close the suggestion. **Review later** and
+**Dismiss** are also available there.
+
+### Payment receipts and evidence
 
 Select **Payment receipt / evidence** to link each receipt to the invoice. OWL
 stores the relationship and attempts to project it to Paperless. Linking evidence
@@ -326,6 +474,15 @@ and an existing editable **Check Number** (or **Cheque Number**) field.
 The suggested title is `{payee} - Check #{number}` only when both are legible.
 Check numbers are best stored in a text field to preserve leading zeroes.
 Missing custom fields are reported rather than created automatically.
+When the correspondent or check number is changed, a paid-check title suggestion
+uses the current draft values (or the extracted number if not yet selected);
+this does not re-run extraction or overwrite the title.
+
+After changing the correspondent, OWL can suggest tags used on its other
+documents, prioritizing the current document type. Suggestions are based on up
+to 200 recent documents and cached for an hour in the running OWL process, so
+changes made in Paperless may take time to appear. Select tags individually;
+they are not applied automatically.
 
 Choose suggestions individually, review the scan, and **Save changes** to apply
 your draft through the normal metadata conflict checks. A new correspondent is
@@ -348,6 +505,21 @@ Extraction does not create an action, confirm payment, or mark anything done.
 A written check copy is evidence of issuance, not proof that the payment cleared.
 After saving, use the existing payment-evidence workflow to review transaction
 matches.
+
+To analyze several documents, select them on the current Documents grid or list
+page and choose **Check image analysis**. Confirm sending each saved first page
+to the configured AI route. OWL warns about documents not classified as
+Check-Paid, but allows them because checks may be misclassified. At most two
+documents are analyzed at once; progress and errors are shown per document.
+Leaving the page cancels unfinished work.
+
+Completed batch suggestions are stored by OWL for later review in each
+document's Details tab. They are not applied automatically. If the source
+document changes, OWL marks the saved result stale and does not offer its
+suggestions; run extraction again to review the current revision. A later batch
+or a single-document extraction where a batch result exists replaces the saved
+result for that document. Saved results remain in OWL's Action Queue database
+until replaced or that database is removed; protect its backups accordingly.
 
 ##### Layout hints and OCR zones
 
@@ -534,11 +706,10 @@ for six hours. Historical suggestions remain available in the scan panel and on
 each document's Actions tab. They do not create an action, obligation, confirmed
 payment, or relationship.
 
-The **Possibly missed payments** order puts overdue and due-within-seven-days
-payments with fresh, complete checks and no known evidence first. Unknown,
-incomplete, truncated, stale, and narrowed searches do not establish absence;
-other items retain due-date ordering. This is a conservative review aid, not
-proof that a payment was missed.
+The **No payment found** filter includes only payments with fresh, complete checks
+and no known evidence. Unknown, incomplete, truncated, stale, and narrowed
+searches do not establish absence. This is a conservative review aid, not proof
+that a payment was missed.
 
 The **Payment evidence** section brings Paperless tags, linked and suggested
 receipts, Tyrion transactions, and relevant evidence from directly linked documents
@@ -562,10 +733,9 @@ incomplete-search warning applies whether or not a receipt is linked; a limited
 search with no current results shows a gray zero count. Transaction
 candidates remain amber even when none meets the automatic match threshold. Badge
 labels distinguish these states and show linked and possible counts separately.
-A receipt suggestion is ranked using available reference, amount, and document-date
-evidence. Suggestions more than 90 days before the invoice are omitted from payment
-evidence unless a reference matches; missing dates are not treated as a mismatch.
-The Related tab and manual search remain available for older receipts and prepayments.
+A receipt suggestion is ranked using available reference, amount, document-date,
+and due-date evidence. Older receipts and prepayments remain eligible, and missing
+dates are not treated as a mismatch.
 Linked and possible documents appear in separate groups, with available invoice numbers,
 amounts, dates, and match reasons for review. Choose **Refresh receipts** to repeat the
 receipt and check-document searches; a suggestion is not proof of payment.
@@ -585,7 +755,17 @@ reason when the transaction payee matches the mapped payee. Account-scoped mappi
 also require the transaction account to match. This corroboration does not change
 Tyrion's numeric score or confirm the candidate.
 Series settings can record an optional **Paid From** Tyrion account and expected
-payment mode (Autopay or Manual). The mode records intent, not payment evidence.
+payment mode (Autopay, Manual, or Not applicable). Not set means the mode is
+unknown or unrecorded; Not applicable means the series does not require payment.
+The mode records intent, not payment evidence. Selecting Not applicable disables
+Paid From; saving clears the series' Paid From setting without changing recorded
+payments. Switching back before saving restores the previous selection.
+**Find from recorded payments** suggests Paid From from posted payments already
+recorded or confirmed for the series' documents; it does not search for new
+transactions. Accounts from different payments are all listed with their supporting
+documents, and OWL can fill the field only when the account name and masked suffix
+match exactly one active Tyrion account. Nothing changes until you save, and finding
+no account does not mean nothing was paid.
 When a document belongs to exactly one series and account name and masked suffix
 uniquely match available Tyrion account details, OWL displays transactions with
 matching details first. This is only a hint: account identity is not verified,
@@ -964,10 +1144,12 @@ curl -X PUT http://service-005.example.invalid/api/admin/schedules/action_queue 
 
 Set `WRITE_TO_PAPERLESS=true` to allow OWL to enrich documents with custom fields. When `false`, OWL operates read-only and actions exist only in OWL's database.
 
-Use **Action Queue Operations → Paperless metadata schema** to validate and provision the
+Use **Settings → Paperless → Metadata schema** to validate and provision the
 complete active OWL metadata registry. The check covers durable document fields, action
-status, generic relationships, and obligation projections; setup is offered only when the
-missing fields or select options can be added safely.
+status, and generic relationships, including **Date of Service End**. Expand **Review field
+status** to see missing or incompatible fields. With Paperless writeback enabled, choose
+**Set up complete metadata schema** to create missing fields or add required select options.
+Resolve duplicate or incompatible fields in Paperless before setup.
 
 The default document source, lookback, and resolution behavior are durable
 settings under **Settings → Action Queue — Document Source**. Tag mode remains

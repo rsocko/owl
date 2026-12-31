@@ -17,6 +17,10 @@
 .guided-series-acquisition-form { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: .5rem; }
 .guided-series-context { margin: 1rem 0; padding: .85rem; border-radius: .5rem; background: var(--accent-bg); }
 .guided-series-hint { font-size: .85rem; }
+.guided-series-title-fields { font-size: .875rem; }
+.guided-series-title-fields dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem .75rem; }
+.guided-series-title-fields dd { margin: 0; color: var(--text-muted); }
+.guided-series-title-fields p { color: var(--text-muted); }
 .guided-series-check { display: flex; align-items: center; gap: .5rem; margin: 1rem 0; }
 .guided-series-actions { display: flex; justify-content: space-between; gap: .75rem; margin-top: 1.5rem; flex-wrap: wrap; }
 .guided-series-warning, .guided-series-error { padding: .75rem; border-radius: .4rem; background: var(--warning-bg); color: var(--text); }

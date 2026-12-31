@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from doc_intelligence_hub.modules.analysis_invalidation.fingerprint import stable_digest
 from doc_intelligence_hub.modules.document_sources.models import (
     Cadence,
     CalendarRule,
@@ -59,7 +60,7 @@ CREATE TABLE IF NOT EXISTS document_sources (
     current_name TEXT NOT NULL,
     review_state TEXT NOT NULL CHECK (review_state IN ('needs_review', 'resolved')),
     disposition TEXT CHECK (disposition IN (
-        'expectations_configured', 'no_series_expected',
+        'expectations_configured', 'no_series_expected', 'historical_only',
         'waiting_for_history', 'ignored_retired'
     )),
     lifecycle TEXT NOT NULL DEFAULT 'active'
@@ -83,6 +84,29 @@ CREATE TABLE IF NOT EXISTS document_sources (
 
 CREATE INDEX IF NOT EXISTS idx_document_sources_queue
     ON document_sources(deployment_id, review_state, disposition, lifecycle);
+
+CREATE TABLE IF NOT EXISTS document_groups (
+    deployment_id TEXT NOT NULL,
+    tag_id INTEGER NOT NULL CHECK (tag_id > 0),
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_group_settings (
+    deployment_id TEXT PRIMARY KEY,
+    root_tag_id INTEGER CHECK (root_tag_id IS NULL OR root_tag_id > 0)
+);
+
+CREATE TABLE IF NOT EXISTS document_group_events (
+    id TEXT PRIMARY KEY,
+    deployment_id TEXT NOT NULL,
+    tag_id INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS document_source_events (
     id TEXT PRIMARY KEY,
@@ -121,6 +145,109 @@ CREATE TABLE IF NOT EXISTS document_series_members_v2 (
     created_at TEXT NOT NULL,
     PRIMARY KEY (series_id, document_id)
 );
+CREATE INDEX IF NOT EXISTS idx_series_members_document
+    ON document_series_members_v2(document_id, series_id);
+
+CREATE TABLE IF NOT EXISTS guided_series_setup_tombstones (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS guided_series_setup_cancellations (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS covered_date_series_queue (
+    deployment_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    generation INTEGER NOT NULL DEFAULT 1,
+    state TEXT NOT NULL DEFAULT 'pending',
+    force INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    PRIMARY KEY (deployment_id, document_id)
+);
+
+CREATE TABLE IF NOT EXISTS covered_date_series_queue_sequence (
+    deployment_id TEXT PRIMARY KEY,
+    generation INTEGER NOT NULL
+);
+
+BEGIN IMMEDIATE;
+INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+SELECT deployment_id, MAX(generation) FROM covered_date_series_queue GROUP BY deployment_id
+ON CONFLICT(deployment_id) DO UPDATE SET generation = excluded.generation
+WHERE excluded.generation > covered_date_series_queue_sequence.generation;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_member_added_v2
+AFTER INSERT ON document_series_members_v2
+BEGIN
+    INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+    SELECT deployment_id, 1 FROM document_series_v2 WHERE id = NEW.series_id
+    ON CONFLICT(deployment_id) DO UPDATE SET generation = generation + 1;
+    INSERT INTO covered_date_series_queue (deployment_id, document_id, generation)
+    SELECT s.deployment_id, NEW.document_id, q.generation FROM document_series_v2 s
+    JOIN covered_date_series_queue_sequence q ON q.deployment_id = s.deployment_id
+    WHERE s.id = NEW.series_id
+    ON CONFLICT(deployment_id, document_id) DO UPDATE SET
+        generation = excluded.generation, state = 'pending', last_error = NULL;
+END;
+DROP TRIGGER IF EXISTS covered_date_series_member_added;
+COMMIT;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_member_removed
+AFTER DELETE ON document_series_members_v2
+BEGIN
+    DELETE FROM covered_date_series_queue
+    WHERE document_id = OLD.document_id
+      AND deployment_id = (SELECT deployment_id FROM document_series_v2 WHERE id = OLD.series_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM document_series_members_v2 m
+          JOIN document_series_v2 s ON s.id = m.series_id
+          WHERE s.deployment_id = covered_date_series_queue.deployment_id
+            AND m.document_id = OLD.document_id
+      );
+END;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_member_moved
+AFTER UPDATE OF series_id, document_id ON document_series_members_v2
+WHEN OLD.series_id != NEW.series_id OR OLD.document_id != NEW.document_id
+BEGIN
+    DELETE FROM covered_date_series_queue
+    WHERE document_id = OLD.document_id
+      AND deployment_id = (SELECT deployment_id FROM document_series_v2 WHERE id = OLD.series_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM document_series_members_v2 m
+          JOIN document_series_v2 s ON s.id = m.series_id
+          WHERE s.deployment_id = covered_date_series_queue.deployment_id
+            AND m.document_id = OLD.document_id
+      );
+    INSERT INTO covered_date_series_queue_sequence (deployment_id, generation)
+    SELECT deployment_id, 1 FROM document_series_v2 WHERE id = NEW.series_id
+    ON CONFLICT(deployment_id) DO UPDATE SET generation = generation + 1;
+    INSERT OR IGNORE INTO covered_date_series_queue (deployment_id, document_id, generation)
+    SELECT s.deployment_id, NEW.document_id, q.generation FROM document_series_v2 s
+    JOIN covered_date_series_queue_sequence q ON q.deployment_id = s.deployment_id
+    WHERE s.id = NEW.series_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS covered_date_series_deleted
+BEFORE DELETE ON document_series_v2
+BEGIN
+    DELETE FROM covered_date_series_queue
+    WHERE deployment_id = OLD.deployment_id
+      AND document_id IN (
+          SELECT document_id FROM document_series_members_v2 WHERE series_id = OLD.id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM document_series_members_v2 m
+          JOIN document_series_v2 s ON s.id = m.series_id
+          WHERE s.deployment_id = OLD.deployment_id AND s.id != OLD.id
+            AND m.document_id = covered_date_series_queue.document_id
+      );
+END;
 
 CREATE TABLE IF NOT EXISTS document_series_period_suggestion_dismissals (
     series_id TEXT NOT NULL,
@@ -207,6 +334,22 @@ CREATE TABLE IF NOT EXISTS guided_series_setup_requests (
     request_json TEXT NOT NULL,
     result_json TEXT NOT NULL,
     PRIMARY KEY (deployment_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS guided_series_setup_rejections (
+    deployment_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    message TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    PRIMARY KEY (deployment_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_series_deletion_receipts (
+    deployment_id TEXT NOT NULL,
+    series_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, series_id, revision)
 );
 
 CREATE TABLE IF NOT EXISTS standalone_occurrence_attachments (
@@ -505,6 +648,14 @@ def _drop_match_document_triggers(conn: sqlite3.Connection) -> list[str]:
     return [trigger["sql"] for trigger in triggers]
 
 
+class GuidedSetupRejected(Exception):
+    """A setup request was rejected and cannot subsequently create a series."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 class SourceDatabase:
     def __init__(self, path: str | Path, deployment_id: str) -> None:
         self.path = str(path)
@@ -661,6 +812,7 @@ class SourceDatabase:
                         )
             self._connection.commit()
             try:
+                self._migrate_source_dispositions(self._connection)
                 with self._connection:
                     self._connection.execute("BEGIN IMMEDIATE")
                     row = self._connection.execute(
@@ -719,9 +871,101 @@ class SourceDatabase:
             if row is not None and row["version"] < SOURCE_SCHEMA_VERSION:
                 self._migrate_series_policy_into_series(self._connection)
             self._migrate_statement_expectations_into_series(self._connection)
-            self._create_series_schedule_view(self._connection)
+            self._snapshot_acquisition_sources(self._connection)
+            columns = {
+                item["name"]
+                for item in self._connection.execute("PRAGMA table_info(source_expectations)")
+            }
+            if columns and "acquisition_json" not in columns:
+                with self._connection:
+                    self._connection.execute("BEGIN IMMEDIATE")
+                    columns = {
+                        item["name"]
+                        for item in self._connection.execute(
+                            "PRAGMA table_info(source_expectations)"
+                        )
+                    }
+                    if "acquisition_json" not in columns:
+                        self._connection.execute("DROP VIEW source_expectations")
+                    self._create_series_schedule_view(self._connection)
+            else:
+                self._create_series_schedule_view(self._connection)
             self._create_document_expectations_compatibility_view(self._connection)
         return self._connection
+
+    @staticmethod
+    def _snapshot_acquisition_sources(conn: sqlite3.Connection) -> None:
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'acquisition_sources'"
+        ).fetchone():
+            return
+        with conn:
+            conn.execute(
+                """UPDATE document_series_v2 AS series
+                   SET schedule_json = json_set(schedule_json, '$.acquisition', json((
+                       SELECT json_object('channel', source.channel,
+                           'delivery_mode', source.delivery_mode,
+                           'instructions', source.instructions, 'portal_url', source.portal_url)
+                       FROM acquisition_sources AS source
+                       WHERE source.deployment_id = series.deployment_id
+                         AND source.id = json_extract(series.schedule_json, '$.acquisition_source_id')
+                   )))
+                   WHERE json_extract(schedule_json, '$.acquisition_source_id') IS NOT NULL
+                     AND json_extract(schedule_json, '$.acquisition') IS NULL
+                     AND EXISTS (
+                       SELECT 1 FROM acquisition_sources AS source
+                       WHERE source.deployment_id = series.deployment_id
+                         AND source.id = json_extract(series.schedule_json, '$.acquisition_source_id')
+                     )"""
+            )
+
+    @staticmethod
+    def _migrate_source_dispositions(conn: sqlite3.Connection) -> None:
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'document_sources'"
+        ).fetchone()["sql"]
+        if "'historical_only'" in sql:
+            return
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                sql = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'document_sources'"
+                ).fetchone()["sql"]
+                if "'historical_only'" in sql:
+                    return
+                compatibility_view = conn.execute(
+                    "SELECT type FROM sqlite_master WHERE name = 'document_expectations'"
+                ).fetchone()
+                if compatibility_view is not None and compatibility_view["type"] == "view":
+                    # Its insert trigger references document_sources during the table rebuild.
+                    conn.execute("DROP VIEW document_expectations")
+                updated = sql.replace(
+                    "CREATE TABLE document_sources", "CREATE TABLE document_sources_migrated", 1
+                ).replace("'no_series_expected'", "'no_series_expected', 'historical_only'", 1)
+                if (
+                    updated == sql
+                    or "CREATE TABLE document_sources_migrated" not in updated
+                    or "'historical_only'" not in updated
+                ):
+                    raise RuntimeError("Cannot migrate the document source disposition constraint")
+                objects = conn.execute(
+                    """SELECT sql FROM sqlite_master WHERE tbl_name = 'document_sources'
+                       AND type IN ('index', 'trigger') AND sql IS NOT NULL"""
+                ).fetchall()
+                conn.execute(updated)
+                conn.execute("INSERT INTO document_sources_migrated SELECT * FROM document_sources")
+                conn.execute("DROP TABLE document_sources")
+                conn.execute("ALTER TABLE document_sources_migrated RENAME TO document_sources")
+                for obj in objects:
+                    conn.execute(obj["sql"])
+                if conn.execute("PRAGMA foreign_key_check").fetchone():
+                    raise RuntimeError(
+                        "Document source disposition migration failed foreign key validation"
+                    )
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
 
     @staticmethod
     def _create_series_schedule_view(conn: sqlite3.Connection) -> None:
@@ -750,6 +994,7 @@ class SourceDatabase:
                       json_extract(s.schedule_json, '$.metadata_policy') AS metadata_policy_json,
                       json_extract(s.schedule_json, '$.acquisition_source_id')
                           AS acquisition_source_id,
+                      json_extract(s.schedule_json, '$.acquisition') AS acquisition_json,
                       json_extract(s.schedule_json, '$.acquisition_notes') AS acquisition_notes,
                       json_extract(s.schedule_json, '$.created_at') AS created_at,
                       json_extract(s.schedule_json, '$.updated_at') AS updated_at
@@ -759,6 +1004,11 @@ class SourceDatabase:
 
     @staticmethod
     def _create_document_expectations_compatibility_view(conn: sqlite3.Connection) -> None:
+        trigger = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'document_expectations_update'"
+        ).fetchone()
+        if trigger and "'acquisition', json_extract(schedule_json" not in trigger["sql"]:
+            conn.execute("DROP TRIGGER document_expectations_update")
         conn.execute(
             """CREATE VIEW IF NOT EXISTS document_expectations AS
                SELECT s.id, s.deployment_id,
@@ -972,6 +1222,7 @@ class SourceDatabase:
                             CASE WHEN NEW.title_convention_json IS NULL THEN NULL
                                  ELSE json(NEW.title_convention_json) END,
                         'metadata_policy', json(NEW.metadata_policy_json),
+                        'acquisition', json_extract(schedule_json, '$.acquisition'),
                         'acquisition_source_id', NEW.acquisition_source_id,
                         'acquisition_notes', NEW.acquisition_notes,
                         'created_at', NEW.created_at,
@@ -2563,6 +2814,8 @@ class SourceDatabase:
                 raise KeyError("document_source_not_found")
             if request.clear_no_series_expected and source.disposition != "no_series_expected":
                 raise ValueError("The no-series-expected decision has changed; refresh the source.")
+            if request.clear_historical_only and source.disposition != "historical_only":
+                raise ValueError("The historical-only decision has changed; refresh the source.")
             reasons = list(dict.fromkeys([*source.reopen_reasons, request.reason]))
             evidence_at = request.evidence_at.isoformat() if request.evidence_at else _now()
             conn.execute(
@@ -2574,7 +2827,9 @@ class SourceDatabase:
                     json.dumps(reasons),
                     evidence_at,
                     _now(),
-                    None if request.clear_no_series_expected else source.disposition,
+                    None
+                    if request.clear_no_series_expected or request.clear_historical_only
+                    else source.disposition,
                     self.deployment_id,
                     correspondent_id,
                 ),
@@ -2663,6 +2918,19 @@ class SourceDatabase:
                 ).fetchone()
             ),
             document_ids=[item["document_id"] for item in members],
+            overlapping_document_ids=[
+                item["document_id"]
+                for item in conn.execute(
+                    """SELECT DISTINCT m.document_id
+                       FROM document_series_members_v2 m
+                       JOIN document_series_members_v2 other ON other.document_id = m.document_id
+                           AND other.series_id != m.series_id
+                       JOIN document_series_v2 s ON s.id = other.series_id
+                       WHERE m.series_id = ? AND s.deployment_id = ?
+                       ORDER BY m.document_id""",
+                    (row["id"], row["deployment_id"]),
+                )
+            ],
             membership_revision=row["membership_revision"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
@@ -2724,6 +2992,7 @@ class SourceDatabase:
         if current is None:
             raise KeyError("document_series_not_found")
         name = current.name if update.name is None else update.name
+        kind = current.kind if update.kind is None else update.kind
         discriminator = (
             current.discriminator
             if "discriminator" not in update.model_fields_set
@@ -2755,7 +3024,7 @@ class SourceDatabase:
                 raise ValueError("The uploaded icon is unavailable; reload the series.")
             conn.execute(
                 """UPDATE document_series_v2
-                   SET name = ?, discriminator = ?, paid_from_account_id = ?,
+                   SET name = ?, kind = ?, discriminator = ?, paid_from_account_id = ?,
                        expected_payment_mode = ?, icon = CASE WHEN ? THEN ? ELSE icon END,
                        icon_image = CASE WHEN ? AND (? IS NULL OR ? != 'upload') THEN NULL ELSE icon_image END,
                        membership_revision = membership_revision + ?,
@@ -2763,6 +3032,7 @@ class SourceDatabase:
                    WHERE deployment_id = ? AND id = ?""",
                 (
                     name,
+                    kind,
                     discriminator,
                     paid_from_account_id,
                     expected_payment_mode,
@@ -2848,12 +3118,7 @@ class SourceDatabase:
             current = self.get_series(series_id)
             if current is None:
                 raise KeyError("document_series_not_found")
-            for other in self.list_series(current.source_correspondent_id):
-                if other.id != series_id and set(other.document_ids).intersection(document_ids):
-                    raise ValueError(
-                        "A selected document already belongs to another reviewed series. "
-                        "Use the membership editor to move or merge it."
-                    )
+            self._guard_membership_overlap(conn, self.deployment_id, series_id, document_ids)
             added = set(document_ids) - set(current.document_ids)
             merged = sorted(set(current.document_ids).union(document_ids))
             if merged != current.document_ids:
@@ -2907,8 +3172,6 @@ class SourceDatabase:
                 raise ValueError("Choose a different target series.")
             if target.source_correspondent_id != source.source_correspondent_id:
                 raise ValueError("Series from different document sources cannot be combined.")
-            if target.kind != source.kind:
-                raise ValueError("Series of different document kinds cannot be combined.")
             if (
                 source.discriminator
                 and target.discriminator
@@ -2981,7 +3244,9 @@ class SourceDatabase:
                WHERE s.deployment_id = ? AND m.series_id != ?""",
             (self.deployment_id, source.id),
         ).fetchall()
-        if any(row["document_id"] in selected for row in overlapping):
+        if correction.operation != "remove" and any(
+            row["document_id"] in selected for row in overlapping
+        ):
             raise ValueError(
                 "A selected document also belongs to another series; resolve the overlap first."
             )
@@ -2999,6 +3264,119 @@ class SourceDatabase:
             "affected_schedule_matches": schedule_matches,
             "can_apply": True,
         }
+
+    def _unmatch_schedule_document_locked(self, match: dict | sqlite3.Row, now: str) -> None:
+        conn = self.connect()
+        key = (match["expectation_id"], match["period_key"], match["document_id"])
+        for table in ("coverage_schedule_documents", "coverage_schedule_matches"):
+            conn.execute(
+                f"""DELETE FROM {table}
+                    WHERE expectation_id = ? AND period_key = ? AND document_id = ?""",
+                key,
+            )
+        conn.execute(
+            """INSERT INTO coverage_schedule_match_events
+               (id, expectation_id, period_key, document_id, document_date,
+                event_type, created_at) VALUES (?, ?, ?, ?, ?, 'unmatched', ?)""",
+            (uuid.uuid4().hex, *key, match["document_date"], now),
+        )
+        occurrence = conn.execute(
+            """SELECT id FROM coverage_occurrences
+               WHERE deployment_id = ? AND expectation_id = ? AND period_key = ?""",
+            (self.deployment_id, match["expectation_id"], match["period_key"]),
+        ).fetchone()
+        if occurrence:
+            self._recalculate_occurrence_locked(occurrence["id"], date.today())
+
+    def document_deletion_impact(self, document_id: int) -> dict:
+        """Describe the series and periods that deleting a document would change."""
+        conn = self.connect()
+        series = conn.execute(
+            """SELECT s.id, s.name FROM document_series_members_v2 m
+               JOIN document_series_v2 s ON s.id = m.series_id
+               WHERE s.deployment_id = ? AND m.document_id = ? ORDER BY s.name""",
+            (self.deployment_id, document_id),
+        ).fetchall()
+        scheduled = conn.execute(
+            """SELECT s.name AS series_name, d.period_key,
+                   EXISTS (SELECT 1 FROM coverage_schedule_matches m
+                           WHERE m.expectation_id = d.expectation_id
+                             AND m.period_key = d.period_key
+                             AND m.document_id = d.document_id) AS is_primary,
+                   (SELECT COUNT(*) FROM coverage_schedule_documents other
+                    WHERE other.expectation_id = d.expectation_id
+                      AND other.period_key = d.period_key) = 1 AS is_only
+               FROM coverage_schedule_documents d
+               JOIN source_expectations e ON e.id = d.expectation_id
+               JOIN document_series_v2 s ON s.id = e.series_id
+               WHERE e.deployment_id = ? AND d.document_id = ?
+               ORDER BY s.name, d.period_key""",
+            (self.deployment_id, document_id),
+        ).fetchall()
+        return {
+            "series": [row["name"] for row in series],
+            "periods": [
+                {
+                    "series_name": row["series_name"],
+                    "period_key": row["period_key"],
+                    "is_primary": bool(row["is_primary"]),
+                    "is_only": bool(row["is_only"]),
+                }
+                for row in scheduled
+            ],
+        }
+
+    def remove_deleted_document(self, document_id: int) -> dict:
+        """Remove a deleted document from every series and period. Safe to repeat."""
+        conn = self.connect()
+        for row in conn.execute(
+            """SELECT p.occurrence_id FROM coverage_recognition_pending p
+               JOIN coverage_occurrences o ON o.id = p.occurrence_id
+               WHERE o.deployment_id = ? AND p.document_id = ?""",
+            (self.deployment_id, document_id),
+        ).fetchall():
+            self.discard_pending_recognition(row["occurrence_id"])
+        impact = self.document_deletion_impact(document_id)
+        series_ids = [
+            row["series_id"]
+            for row in conn.execute(
+                """SELECT m.series_id FROM document_series_members_v2 m
+                   JOIN document_series_v2 s ON s.id = m.series_id
+                   WHERE s.deployment_id = ? AND m.document_id = ?""",
+                (self.deployment_id, document_id),
+            ).fetchall()
+        ]
+        for series_id in series_ids:
+            correction = SeriesCorrection(operation="remove", document_ids=[document_id])
+            preview = self.preview_series_correction(series_id, correction)
+            resolutions = [
+                SeriesMatchResolution(document_id=document_id, action="unmatch")
+                for _ in preview["affected_matches"]
+            ] + [
+                SeriesMatchResolution(
+                    document_id=document_id,
+                    action="unmatch",
+                    expectation_id=match["expectation_id"],
+                    period_key=match["period_key"],
+                )
+                for match in preview["affected_schedule_matches"]
+            ]
+            self.apply_series_correction(series_id, correction, preview, resolutions)
+        # Period evidence can exist without series membership.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for match in conn.execute(
+                """SELECT d.* FROM coverage_schedule_documents d
+                   JOIN source_expectations e ON e.id = d.expectation_id
+                   WHERE e.deployment_id = ? AND d.document_id = ?""",
+                (self.deployment_id, document_id),
+            ).fetchall():
+                self._unmatch_schedule_document_locked(match, _now())
+            conn.execute(
+                "DELETE FROM coverage_period_primaries WHERE deployment_id = ? AND document_id = ?",
+                (self.deployment_id, document_id),
+            )
+        return impact
 
     def apply_series_correction(
         self,
@@ -3072,36 +3450,7 @@ class SourceDatabase:
                     ),
                 )
             for match in affected_schedule.values():
-                conn.execute(
-                    """DELETE FROM coverage_schedule_documents
-                       WHERE expectation_id = ? AND period_key = ? AND document_id = ?""",
-                    (match["expectation_id"], match["period_key"], match["document_id"]),
-                )
-                conn.execute(
-                    """DELETE FROM coverage_schedule_matches
-                       WHERE expectation_id = ? AND period_key = ? AND document_id = ?""",
-                    (match["expectation_id"], match["period_key"], match["document_id"]),
-                )
-                conn.execute(
-                    """INSERT INTO coverage_schedule_match_events
-                       (id, expectation_id, period_key, document_id, document_date,
-                        event_type, created_at) VALUES (?, ?, ?, ?, ?, 'unmatched', ?)""",
-                    (
-                        uuid.uuid4().hex,
-                        match["expectation_id"],
-                        match["period_key"],
-                        match["document_id"],
-                        match["document_date"],
-                        now,
-                    ),
-                )
-                occurrence = conn.execute(
-                    """SELECT id FROM coverage_occurrences
-                       WHERE deployment_id = ? AND expectation_id = ? AND period_key = ?""",
-                    (self.deployment_id, match["expectation_id"], match["period_key"]),
-                ).fetchone()
-                if occurrence:
-                    self._recalculate_occurrence_locked(occurrence["id"], date.today())
+                self._unmatch_schedule_document_locked(match, now)
             for document_id in correction.document_ids:
                 if target_id:
                     conn.execute(
@@ -3187,6 +3536,26 @@ class SourceDatabase:
             )
 
     @staticmethod
+    def _guard_membership_overlap(
+        conn: sqlite3.Connection, deployment_id: str, series_id: str, document_ids: list[int]
+    ) -> None:
+        ids = sorted(set(document_ids))
+        for start in range(0, len(ids), 500):
+            batch = ids[start : start + 500]
+            placeholders = ",".join("?" for _ in batch)
+            if conn.execute(
+                f"""SELECT 1 FROM document_series_members_v2 m
+                    JOIN document_series_v2 s ON s.id = m.series_id
+                    WHERE s.deployment_id = ? AND m.series_id != ?
+                      AND m.document_id IN ({placeholders}) LIMIT 1""",
+                (deployment_id, series_id, *batch),
+            ).fetchone():
+                raise ValueError(
+                    "A selected document already belongs to another reviewed series. "
+                    "Use the membership editor to move or merge it."
+                )
+
+    @staticmethod
     def _replace_members(conn: sqlite3.Connection, series_id: str, document_ids: list[int]) -> None:
         existing = {
             row["document_id"]: row
@@ -3199,19 +3568,9 @@ class SourceDatabase:
             owner = conn.execute(
                 "SELECT deployment_id FROM document_series_v2 WHERE id = ?", (series_id,)
             ).fetchone()
-            placeholders = ",".join("?" for _ in added)
-            overlap = conn.execute(
-                f"""SELECT 1 FROM document_series_members_v2 m
-                    JOIN document_series_v2 s ON s.id = m.series_id
-                    WHERE s.deployment_id = ? AND m.series_id != ?
-                      AND m.document_id IN ({placeholders}) LIMIT 1""",
-                (owner["deployment_id"], series_id, *sorted(added)),
-            ).fetchone()
-            if overlap:
-                raise ValueError(
-                    "A selected document already belongs to another reviewed series. "
-                    "Preview a membership correction instead."
-                )
+            SourceDatabase._guard_membership_overlap(
+                conn, owner["deployment_id"], series_id, list(added)
+            )
         removed = set(existing) - set(document_ids)
         SourceDatabase._guard_pending_recognition(conn, series_id, removed)
         if removed:
@@ -3282,6 +3641,7 @@ class SourceDatabase:
             if row["title_convention_json"]
             else None,
             "metadata_policy": json.loads(row["metadata_policy_json"]),
+            "acquisition": json.loads(row["acquisition_json"]) if row["acquisition_json"] else None,
             "acquisition_source_id": row["acquisition_source_id"],
             "acquisition_notes": row["acquisition_notes"],
             "created_at": row["created_at"],
@@ -3323,6 +3683,7 @@ class SourceDatabase:
                 mode="json",
                 exclude={"source_correspondent_id", "series_id", "kind"},
             )
+            self._copy_legacy_acquisition(schedule)
             schedule["created_at"] = now
             schedule["updated_at"] = now
             conn.execute(
@@ -3362,10 +3723,12 @@ class SourceDatabase:
 
     def dismiss_period_suggestion(self, series_id: str, document_id: int, period_key: str) -> None:
         if not (
-            re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2]|Q[1-4])", period_key)
+            re.fullmatch(
+                r"[0-9]{4}(?:-(?:0[1-9]|1[0-2]|Q[1-4]|H[1-2]|S(?:0[1-9]|1[0-2])))?", period_key
+            )
             and period_key[:4] != "0000"
         ):
-            raise ValueError("Invalid monthly or quarterly period.")
+            raise ValueError("Invalid period key.")
         conn = self.connect()
         with _attachment_transaction(conn):
             assignments = self.series_assignments(series_id)
@@ -3524,6 +3887,8 @@ class SourceDatabase:
                 raise KeyError("document_series_not_found")
             if not series.migration_review_required:
                 raise ValueError("This series does not need migration review.")
+            if series.overlapping_document_ids:
+                raise ValueError("Resolve shared series memberships before completing review.")
             if any(not item["is_member"] for item in self.series_assignments(series_id)):
                 raise ValueError(
                     "Some historical matches or proposals are not series members. "
@@ -3588,7 +3953,229 @@ class SourceDatabase:
                 (self.deployment_id, series_id),
             )
 
+    def preview_series_deletion(self, series_id: str) -> dict:
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            return self._preview_series_deletion_locked(series_id)
+
+    def _preview_series_deletion_locked(self, series_id: str) -> dict:
+        conn = self.connect()
+        series = self.get_series(series_id)
+        if series is None:
+            raise KeyError("document_series_not_found")
+        # Include the exact affected rows, not just counts, in the concurrency token.
+        queries = {
+            "members": ("document_series_members_v2", "series_id = ?", (series_id,)),
+            "occurrences": ("coverage_occurrences", "expectation_id = ?", (series_id,)),
+            "recognition_pending": (
+                "coverage_recognition_pending",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+                (series_id,),
+            ),
+            "recognition_events": (
+                "coverage_recognition_events",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+                (series_id,),
+            ),
+            "occurrence_overrides": (
+                "coverage_occurrence_overrides",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+                (series_id,),
+            ),
+            "occurrence_skips": (
+                "coverage_occurrence_skips",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+                (series_id,),
+            ),
+            "attachments": (
+                "standalone_occurrence_attachments",
+                "series_id = ? OR occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+                (series_id, series_id),
+            ),
+            "matches": ("coverage_schedule_matches", "expectation_id = ?", (series_id,)),
+            "match_documents": ("coverage_schedule_documents", "expectation_id = ?", (series_id,)),
+            "match_events": ("coverage_schedule_match_events", "expectation_id = ?", (series_id,)),
+            "confirmations": ("coverage_human_confirmations", "expectation_id = ?", (series_id,)),
+            "primaries": ("coverage_period_primaries", "expectation_id = ?", (series_id,)),
+            "signal_links": ("external_signal_series_links", "series_id = ?", (series_id,)),
+            "aliases": ("document_series_legacy_aliases", "series_id = ?", (series_id,)),
+            "migration_review": ("series_schedule_migration_review", "series_id = ?", (series_id,)),
+            "title_exceptions": ("source_title_exceptions", "expectation_id = ?", (series_id,)),
+            "suggestion_dismissals": (
+                "document_series_suggestion_dismissals",
+                "series_id = ?",
+                (series_id,),
+            ),
+            "period_dismissals": (
+                "document_series_period_suggestion_dismissals",
+                "series_id = ?",
+                (series_id,),
+            ),
+            "corrections": (
+                "document_series_corrections",
+                "deployment_id = ? AND (source_series_id = ? OR target_series_id = ?)",
+                (self.deployment_id, series_id, series_id),
+            ),
+            "setup_requests": (
+                "guided_series_setup_requests",
+                "deployment_id = ? AND json_extract(result_json, '$.series.id') = ?",
+                (self.deployment_id, series_id),
+            ),
+            "external_candidates": (
+                "external_document_candidates",
+                """deployment_id = ? AND (expectation_id = ? OR id IN (
+                   SELECT candidate_id FROM external_candidate_expectations
+                   WHERE deployment_id = ? AND expectation_id = ?))""",
+                (self.deployment_id, series_id, self.deployment_id, series_id),
+            ),
+            "external_candidate_links": (
+                "external_candidate_expectations",
+                "deployment_id = ? AND expectation_id = ?",
+                (self.deployment_id, series_id),
+            ),
+            "external_candidate_related_links": (
+                "external_candidate_expectations",
+                """deployment_id = ? AND candidate_id IN (
+                   SELECT candidate_id FROM external_candidate_expectations
+                   WHERE deployment_id = ? AND expectation_id = ?) AND expectation_id != ?""",
+                (self.deployment_id, self.deployment_id, series_id, series_id),
+            ),
+            "payee_links": (
+                "tyrion_payee_expectations",
+                "deployment_id = ? AND expectation_id = ?",
+                (self.deployment_id, series_id),
+            ),
+        }
+        tables = {
+            row["name"]
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+        snapshot = {}
+        for key, (table, where, params) in queries.items():
+            rows = (
+                [
+                    dict(row)
+                    for row in conn.execute(f'SELECT * FROM "{table}" WHERE {where}', params)
+                ]
+                if table in tables
+                else []
+            )
+            snapshot[key] = sorted(
+                rows, key=lambda row: json.dumps(row, sort_keys=True, default=str)
+            )
+        return {
+            "series_id": series_id,
+            "member_document_ids": series.document_ids,
+            "impact": {key: len(rows) for key, rows in snapshot.items()},
+            "revision": stable_digest({"series": series.model_dump(mode="json"), "rows": snapshot}),
+        }
+
+    def delete_series(self, series_id: str, revision: str) -> None:
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            receipt = conn.execute(
+                """SELECT 1 FROM document_series_deletion_receipts
+                   WHERE deployment_id = ? AND series_id = ? AND revision = ?""",
+                (self.deployment_id, series_id, revision),
+            ).fetchone()
+            if receipt:
+                return
+            preview = self.preview_series_deletion(series_id)
+            if preview["revision"] != revision:
+                raise ValueError(
+                    "The series or its dependent records changed. Preview deletion again."
+                )
+            series = self.get_series(series_id)
+            assert series is not None
+            occurrence_query = "SELECT id FROM coverage_occurrences WHERE expectation_id = ?"
+            for table in ("coverage_recognition_events", "coverage_recognition_pending"):
+                conn.execute(
+                    f"DELETE FROM {table} WHERE occurrence_id IN ({occurrence_query})", (series_id,)
+                )
+            conn.execute(
+                "DELETE FROM standalone_occurrence_attachments WHERE series_id = ?", (series_id,)
+            )
+            conn.execute("DELETE FROM coverage_occurrences WHERE expectation_id = ?", (series_id,))
+            for table in (
+                "coverage_schedule_matches",
+                "coverage_schedule_documents",
+                "coverage_schedule_match_events",
+            ):
+                conn.execute(f"DELETE FROM {table} WHERE expectation_id = ?", (series_id,))
+            conn.execute(
+                "DELETE FROM external_signal_series_links WHERE series_id = ?", (series_id,)
+            )
+            tables = {
+                row["name"]
+                for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            }
+            for table in ("external_candidate_expectations", "tyrion_payee_expectations"):
+                if table in tables:
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE deployment_id = ? AND expectation_id = ?",
+                        (self.deployment_id, series_id),
+                    )
+            if "external_document_candidates" in tables:
+                conn.execute(
+                    """UPDATE external_document_candidates
+                       SET expectation_id = (
+                           SELECT expectation_id FROM external_candidate_expectations links
+                           WHERE links.deployment_id = external_document_candidates.deployment_id
+                             AND links.candidate_id = external_document_candidates.id
+                           ORDER BY sort_order, expectation_id LIMIT 1
+                       ),
+                       outcome = CASE WHEN EXISTS (
+                           SELECT 1 FROM external_candidate_expectations links
+                           WHERE links.deployment_id = external_document_candidates.deployment_id
+                             AND links.candidate_id = external_document_candidates.id
+                       ) THEN outcome ELSE 'unreviewed' END,
+                       reviewed_at = CASE WHEN EXISTS (
+                           SELECT 1 FROM external_candidate_expectations links
+                           WHERE links.deployment_id = external_document_candidates.deployment_id
+                             AND links.candidate_id = external_document_candidates.id
+                       ) THEN reviewed_at ELSE NULL END,
+                       reviewed_source_generation = CASE WHEN EXISTS (
+                           SELECT 1 FROM external_candidate_expectations links
+                           WHERE links.deployment_id = external_document_candidates.deployment_id
+                             AND links.candidate_id = external_document_candidates.id
+                       ) THEN reviewed_source_generation ELSE NULL END
+                       WHERE deployment_id = ? AND expectation_id = ?""",
+                    (self.deployment_id, series_id),
+                )
+            conn.execute(
+                """DELETE FROM document_series_corrections WHERE deployment_id = ?
+                   AND (source_series_id = ? OR target_series_id = ?)""",
+                (self.deployment_id, series_id, series_id),
+            )
+            conn.execute(
+                """INSERT OR IGNORE INTO guided_series_setup_tombstones (deployment_id, request_id)
+                   SELECT deployment_id, request_id FROM guided_series_setup_requests
+                   WHERE deployment_id = ? AND json_extract(result_json, '$.series.id') = ?""",
+                (self.deployment_id, series_id),
+            )
+            conn.execute(
+                """DELETE FROM guided_series_setup_requests WHERE deployment_id = ?
+                   AND json_extract(result_json, '$.series.id') = ?""",
+                (self.deployment_id, series_id),
+            )
+            conn.execute(
+                "DELETE FROM source_series_analysis WHERE deployment_id = ? AND correspondent_id = ?",
+                (self.deployment_id, series.source_correspondent_id),
+            )
+            conn.execute(
+                "DELETE FROM document_series_v2 WHERE deployment_id = ? AND id = ?",
+                (self.deployment_id, series_id),
+            )
+            conn.execute(
+                "INSERT INTO document_series_deletion_receipts VALUES (?, ?, ?)",
+                (self.deployment_id, series_id, revision),
+            )
+
     def get_guided_setup(self, request_id: str) -> GuidedSeriesSetupResult | None:
+        self._guard_deleted_setup(request_id)
+        rejection = self._guided_setup_rejection(request_id)
+        if rejection:
+            raise GuidedSetupRejected(rejection["message"], rejection["status_code"])
         row = (
             self.connect()
             .execute(
@@ -3601,6 +4188,12 @@ class SourceDatabase:
         return GuidedSeriesSetupResult.model_validate_json(row["result_json"]) if row else None
 
     def find_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult | None:
+        self._guard_deleted_setup(setup.request_id)
+        rejection = self._guided_setup_rejection(setup.request_id)
+        if rejection:
+            if GuidedSeriesSetup.model_validate_json(rejection["request_json"]) != setup:
+                raise ValueError("request_id was already used for a different setup")
+            raise GuidedSetupRejected(rejection["message"], rejection["status_code"])
         row = (
             self.connect()
             .execute(
@@ -3615,6 +4208,89 @@ class SourceDatabase:
         if GuidedSeriesSetup.model_validate_json(row["request_json"]) != setup:
             raise ValueError("request_id was already used for a different setup")
         return GuidedSeriesSetupResult.model_validate_json(row["result_json"])
+
+    def _guided_setup_rejection(self, request_id: str) -> sqlite3.Row | None:
+        return (
+            self.connect()
+            .execute(
+                """SELECT request_json, message, status_code FROM guided_series_setup_rejections
+               WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        )
+
+    def reject_guided_setup(
+        self, setup: GuidedSeriesSetup, message: str, status_code: int
+    ) -> GuidedSeriesSetupResult | None:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = self.find_guided_setup(setup)
+            if existing is not None:
+                return existing
+            conn.execute(
+                """INSERT INTO guided_series_setup_rejections
+                   (deployment_id, request_id, request_json, message, status_code)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    self.deployment_id,
+                    setup.request_id,
+                    setup.model_dump_json(),
+                    message,
+                    status_code,
+                ),
+            )
+        return None
+
+    def _guard_deleted_setup(self, request_id: str) -> None:
+        if (
+            self.connect()
+            .execute(
+                """SELECT 1 FROM guided_series_setup_cancellations
+               WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        ):
+            raise ValueError("This setup request was canceled. Start a new setup.")
+        if (
+            self.connect()
+            .execute(
+                """SELECT 1 FROM guided_series_setup_tombstones
+               WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            )
+            .fetchone()
+        ):
+            raise ValueError(
+                "This setup request belongs to a deleted series. "
+                "Start a new setup to create a new series."
+            )
+
+    def cancel_guided_setup(self, request_id: str) -> None:
+        conn = self.connect()
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                """SELECT 1 FROM guided_series_setup_requests
+                   WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            ).fetchone():
+                raise ValueError("This setup was already saved. Check its result instead.")
+            if self._guided_setup_rejection(request_id):
+                raise ValueError("This setup was rejected. Check its result instead.")
+            if conn.execute(
+                """SELECT 1 FROM guided_series_setup_tombstones
+                   WHERE deployment_id = ? AND request_id = ?""",
+                (self.deployment_id, request_id),
+            ).fetchone():
+                raise ValueError("This setup belongs to a deleted series.")
+            conn.execute(
+                """INSERT OR IGNORE INTO guided_series_setup_cancellations
+                   (deployment_id, request_id) VALUES (?, ?)""",
+                (self.deployment_id, request_id),
+            )
 
     def create_guided_setup(self, setup: GuidedSeriesSetup) -> GuidedSeriesSetupResult:
         conn = self.connect()
@@ -3639,7 +4315,8 @@ class SourceDatabase:
                     candidate is None
                     or source is None
                     or source.lifecycle != "active"
-                    or source.disposition in {"no_series_expected", "ignored_retired"}
+                    or source.disposition
+                    in {"no_series_expected", "historical_only", "ignored_retired"}
                     or relationship is None
                     or relationship.resolution != "linked"
                     or relationship.source_correspondent_id != setup.series.source_correspondent_id
@@ -3655,10 +4332,6 @@ class SourceDatabase:
                 raise ValueError(
                     "guided quarterly, semi-annual, and annual schedules require a confirmed first due month"
                 )
-            selected = set(setup.series.document_ids)
-            for other in self.list_series(setup.series.source_correspondent_id):
-                if selected.intersection(other.document_ids):
-                    raise ValueError("selected document already belongs to another reviewed series")
             series = self.create_series(setup.series)
             if setup.signal_id is not None:
                 now = _now()
@@ -3722,13 +4395,24 @@ class SourceDatabase:
         return [self._expectation(row) for row in self.connect().execute(sql, params).fetchall()]
 
     def update_expectation(
-        self, expectation_id: str, update: DocumentExpectationUpdate
+        self,
+        expectation_id: str,
+        update: DocumentExpectationUpdate,
+        *,
+        expected_updated_at: datetime | None = None,
+        annual_reset_revision: str | None = None,
     ) -> DocumentExpectation:
         current = self.get_expectation(expectation_id)
         if current is None:
             raise KeyError("document_expectation_not_found")
         data = {name: getattr(current, name) for name in DocumentExpectationPolicy.model_fields}
         data.update(update.model_dump(exclude_unset=True))
+        if (
+            "acquisition_source_id" in update.model_fields_set
+            and "acquisition" not in update.model_fields_set
+        ):
+            data["acquisition"] = None
+            self._copy_legacy_acquisition(data)
         validated = DocumentExpectationPolicy.model_validate(data)
         previous = DocumentExpectationPolicy.model_validate(
             {name: getattr(current, name) for name in DocumentExpectationPolicy.model_fields}
@@ -3746,14 +4430,52 @@ class SourceDatabase:
             raise ValueError("series belongs to a different document source")
         if series.kind != current.kind:
             raise ValueError("expectation kind must match its reviewed series")
-        if validated.acquisition_source_id and not self._acquisition_source_exists(
+        if (
             validated.acquisition_source_id
+            and validated.acquisition_source_id != current.acquisition_source_id
+            and validated.acquisition is None
+            and not self._acquisition_source_exists(validated.acquisition_source_id)
         ):
             raise KeyError("acquisition_source_not_found")
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if self.get_expectation(expectation_id) != current:
                 raise ValueError("The schedule changed. Refresh and try again.")
+            if expected_updated_at is not None and current.updated_at != expected_updated_at:
+                raise ValueError("The schedule changed. Refresh and try again.")
+            old_cadence, new_cadence = current.cadence, validated.cadence
+            old_start = bool(
+                old_cadence
+                and old_cadence.frequency == "annual"
+                and old_cadence.annual_period_timing == "start"
+            )
+            new_start = bool(
+                new_cadence
+                and new_cadence.frequency == "annual"
+                and new_cadence.annual_period_timing == "start"
+            )
+            changes_annual_periods = old_start != new_start or (
+                old_start and new_start and old_cadence.anchor != new_cadence.anchor
+            )
+            annual_preview = (
+                self._annual_period_reset_preview_locked(current.series_id)
+                if changes_annual_periods
+                else None
+            )
+            has_annual_history = annual_preview and any(
+                annual_preview[key]
+                for key in (
+                    "schedule_assignments",
+                    "legacy_assignments",
+                    "dismissed_suggestions",
+                    "period_selections",
+                )
+            )
+            if has_annual_history and annual_reset_revision is None:
+                raise ValueError(
+                    "Existing period assignments or dismissed suggestions must be reviewed before "
+                    "changing annual period timing. This change cannot safely reinterpret them."
+                )
             changes_periods = (
                 validated.expectation_mode != current.expectation_mode
                 or validated.cadence != current.cadence
@@ -3770,6 +4492,51 @@ class SourceDatabase:
             ):
                 raise ValueError(
                     "Resolve the pending recognition review before changing the schedule periods."
+                )
+            if annual_preview and annual_preview["blocked"]:
+                raise ValueError(
+                    "Resolve skipped periods, grace extensions, pending recognition, or standalone "
+                    "attachments before changing annual period timing."
+                )
+            if annual_reset_revision is not None:
+                if not changes_annual_periods:
+                    raise ValueError(
+                        "The annual period timing has not changed. Refresh and try again."
+                    )
+                preview = annual_preview
+                assert preview is not None
+                if preview["revision"] != annual_reset_revision:
+                    raise ValueError(
+                        "Period history changed. Review the updated counts before saving."
+                    )
+                if preview["blocked"]:
+                    raise ValueError(
+                        "Resolve skipped periods, grace extensions, pending recognition, or standalone "
+                        "attachments before changing annual period timing."
+                    )
+                now = _now()
+                matches = conn.execute(
+                    "SELECT * FROM coverage_schedule_documents WHERE expectation_id = ?",
+                    (expectation_id,),
+                ).fetchall()
+                for match in matches:
+                    self._unmatch_schedule_document_locked(match, now)
+                for match in conn.execute(
+                    "SELECT * FROM coverage_schedule_matches WHERE expectation_id = ?",
+                    (expectation_id,),
+                ).fetchall():
+                    self._unmatch_schedule_document_locked(match, now)
+                conn.execute(
+                    "DELETE FROM coverage_period_primaries WHERE deployment_id = ? AND expectation_id = ?",
+                    (self.deployment_id, expectation_id),
+                )
+                conn.execute(
+                    "UPDATE document_series_members_v2 SET period_key = NULL WHERE series_id = ?",
+                    (current.series_id,),
+                )
+                conn.execute(
+                    "DELETE FROM document_series_period_suggestion_dismissals WHERE series_id = ?",
+                    (current.series_id,),
                 )
             updated_at = _now()
             schedule = validated.model_dump(mode="json")
@@ -3801,6 +4568,79 @@ class SourceDatabase:
         assert result is not None
         return result
 
+    def annual_period_reset_preview(self, series_id: str) -> dict:
+        conn = self.connect()
+        with _attachment_transaction(conn):
+            return self._annual_period_reset_preview_locked(series_id)
+
+    def _annual_period_reset_preview_locked(self, series_id: str) -> dict:
+        series = self.get_series(series_id)
+        if series is None:
+            raise KeyError("document_series_not_found")
+        conn = self.connect()
+        queries = {
+            "legacy_assignments": (
+                "document_series_members_v2",
+                "series_id = ? AND period_key IS NOT NULL",
+            ),
+            "schedule_assignments": ("coverage_schedule_documents", "expectation_id = ?"),
+            "matches": ("coverage_schedule_matches", "expectation_id = ?"),
+            "confirmations": ("coverage_human_confirmations", "expectation_id = ?"),
+            "primaries": ("coverage_period_primaries", "expectation_id = ?"),
+            "dismissed_suggestions": (
+                "document_series_period_suggestion_dismissals",
+                "series_id = ?",
+            ),
+            "recognition_pending": (
+                "coverage_recognition_pending",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "skips": (
+                "coverage_occurrence_skips",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "overrides": (
+                "coverage_occurrence_overrides",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+            "attachments": (
+                "standalone_occurrence_attachments",
+                "occurrence_id IN (SELECT id FROM coverage_occurrences WHERE expectation_id = ?)",
+            ),
+        }
+        snapshot = {
+            key: sorted(
+                (
+                    dict(row)
+                    for row in conn.execute(f'SELECT * FROM "{table}" WHERE {where}', (series_id,))
+                ),
+                key=lambda row: json.dumps(row, sort_keys=True, default=str),
+            )
+            for key, (table, where) in queries.items()
+        }
+        return {
+            "revision": stable_digest(
+                {
+                    "series_id": series_id,
+                    "schedule_updated_at": series.schedule_updated_at,
+                    "rows": snapshot,
+                }
+            ),
+            "schedule_assignments": len(
+                {
+                    (row["period_key"], row["document_id"])
+                    for row in snapshot["schedule_assignments"] + snapshot["matches"]
+                }
+            ),
+            "legacy_assignments": len(snapshot["legacy_assignments"]),
+            "dismissed_suggestions": len(snapshot["dismissed_suggestions"]),
+            "period_selections": len(snapshot["primaries"]),
+            "blocked": any(
+                snapshot[key]
+                for key in ("recognition_pending", "skips", "overrides", "attachments")
+            ),
+        }
+
     def _acquisition_source_exists(self, source_id: str) -> bool:
         conn = self.connect()
         table = conn.execute(
@@ -3817,6 +4657,22 @@ class SourceDatabase:
             ).fetchone()
             is not None
         )
+
+    def _copy_legacy_acquisition(self, schedule: dict[str, Any]) -> None:
+        source_id = schedule.get("acquisition_source_id")
+        if not source_id or schedule.get("acquisition") is not None:
+            return
+        row = (
+            self.connect()
+            .execute(
+                """SELECT channel, delivery_mode, instructions, portal_url
+               FROM acquisition_sources WHERE deployment_id = ? AND id = ?""",
+                (self.deployment_id, source_id),
+            )
+            .fetchone()
+        )
+        if row is not None:
+            schedule["acquisition"] = dict(row)
 
     def expectation_is_coverage_eligible(self, expectation_id: str) -> bool:
         expectation = self.get_expectation(expectation_id)
@@ -4187,6 +5043,52 @@ class SourceDatabase:
         if cadence is None:
             return []
         periods = []
+        if cadence.frequency == "biweekly":
+            assert cadence.start_date is not None
+            days_from_anchor = (start - cadence.start_date).days
+            step_count = max(0, days_from_anchor // 14)
+            due_date = cadence.start_date + timedelta(days=step_count * 14)
+            while due_date <= end:
+                due_start = due_date + timedelta(days=cadence.availability_delay_days)
+                due_end = due_start + timedelta(days=cadence.grace_period_days)
+                if cadence.end_date and due_start > cadence.end_date:
+                    break
+                if due_end >= start:
+                    periods.append(
+                        (
+                            due_date.isoformat(),
+                            due_start,
+                            due_end,
+                        )
+                    )
+                due_date += timedelta(days=14)
+            return periods
+        if cadence.frequency == "semi_monthly":
+            assert cadence.expected_days is not None
+            cursor = date(start.year, start.month, 1)
+            while cursor <= end:
+                last_day = monthrange(cursor.year, cursor.month)[1]
+                seen_due_dates: set[date] = set()
+                for expected_day in sorted(cadence.expected_days):
+                    due_date = date(cursor.year, cursor.month, min(expected_day, last_day))
+                    if due_date in seen_due_dates:
+                        continue
+                    seen_due_dates.add(due_date)
+                    due_start = due_date + timedelta(days=cadence.availability_delay_days)
+                    if cadence.start_date and due_start < cadence.start_date:
+                        continue
+                    if cadence.end_date and due_start > cadence.end_date:
+                        continue
+                    periods.append(
+                        (
+                            due_date.isoformat(),
+                            due_start,
+                            due_start + timedelta(days=cadence.grace_period_days),
+                        )
+                    )
+                month_index = cursor.year * 12 + cursor.month
+                cursor = date(month_index // 12, month_index % 12 + 1, 1)
+            return periods
         step = {"monthly": 1, "quarterly": 3, "semi_annual": 6, "annual": 12}[cadence.frequency]
         if cadence.anchor and not (rule and rule.rule_type == "quarter"):
             start_month_index = start.year * 12 + start.month - 1
@@ -4219,9 +5121,15 @@ class SourceDatabase:
             elif cadence.frequency == "quarterly":
                 period_key = f"{cursor.year:04d}-Q{((cursor.month - 1) // 3) + 1}"
             elif cadence.frequency == "semi_annual":
-                period_key = f"{cursor.year:04d}-S{cursor.month:02d}"
+                period_key = f"{cursor.year:04d}-H{1 if cursor.month <= 6 else 2}"
             else:
-                period_key = f"{cursor.year:04d}"
+                # Legacy annual periods follow the calendar year except in December.
+                follows_year = (
+                    cadence.annual_period_timing != "start"
+                    and (cadence.anchor and not (rule and rule.rule_type == "quarter"))
+                    and cursor.month != 12
+                )
+                period_key = f"{cursor.year - int(bool(follows_year)):04d}"
             periods.append((period_key, due_start, due_end))
             month_index = cursor.year * 12 + cursor.month - 1 + step
             cursor = date(month_index // 12, month_index % 12 + 1, 1)
@@ -4465,6 +5373,8 @@ class SourceDatabase:
         covered_start: date | None = None,
         covered_end: date | None = None,
         covered_dates: dict[str, Any] | None = None,
+        move_from_period_key: str | None = None,
+        require_move_confirmation: bool = False,
     ) -> CoverageOccurrence:
         if confirm_by_user and reviewed_recognition is None:
             raise ValueError("Human confirmation requires a recognition review.")
@@ -4575,14 +5485,36 @@ class SourceDatabase:
                         "Confirm this document's series membership before matching a period.",
                     )
             elsewhere = conn.execute(
-                """SELECT 1 FROM coverage_schedule_documents
-                   WHERE expectation_id = ? AND document_id = ? AND period_key != ?""",
+                """SELECT d.*, m.document_id IS NOT NULL AS is_primary
+                   FROM coverage_schedule_documents d
+                   LEFT JOIN coverage_schedule_matches m
+                     ON m.expectation_id = d.expectation_id AND m.period_key = d.period_key
+                     AND m.document_id = d.document_id
+                   WHERE d.expectation_id = ? AND d.document_id = ? AND d.period_key != ?""",
                 (expectation.id, document_id, row["period_key"]),
             ).fetchone()
-            if elsewhere:
+            if move_from_period_key is not None and (
+                not elsewhere or elsewhere["period_key"] != move_from_period_key
+            ):
                 raise CoverageAssignmentConflict(
                     "series_period_conflict",
-                    "This document already has a confirmed period for this schedule.",
+                    "The document's previous period changed; refresh and review it again.",
+                )
+            if elsewhere and require_move_confirmation and move_from_period_key is None:
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    f"This document is already assigned to {elsewhere['period_key']} "
+                    "in this schedule. Refresh and confirm the move.",
+                )
+            if (
+                elsewhere
+                and move_from_period_key is None
+                and (elsewhere["is_primary"] or elsewhere["evidence_json"] is not None)
+            ):
+                raise CoverageAssignmentConflict(
+                    "series_period_conflict",
+                    f"This document is already confirmed for {elsewhere['period_key']} "
+                    "in this schedule. Refresh and explicitly confirm the move.",
                 )
             now = _now()
             evidence = {
@@ -4651,6 +5583,41 @@ class SourceDatabase:
             if review.unverified and not confirm_by_user:
                 return self._recalculate_occurrence(occurrence_id, as_of or date.today())
             date_value = document_date.isoformat() if document_date else None
+            if elsewhere:
+                self._unmatch_schedule_document_locked(elsewhere, now)
+                if expectation.series_id:
+                    conn.execute(
+                        """UPDATE document_series_members_v2 SET period_key = NULL
+                           WHERE series_id = ? AND document_id = ? AND period_key = ?""",
+                        (expectation.series_id, document_id, elsewhere["period_key"]),
+                    )
+                previous = conn.execute(
+                    """SELECT p.* FROM coverage_recognition_pending p
+                       JOIN coverage_occurrences o ON o.id = p.occurrence_id
+                       WHERE o.deployment_id = ? AND o.expectation_id = ?
+                         AND o.period_key = ? AND p.document_id = ?""",
+                    (self.deployment_id, expectation.id, elsewhere["period_key"], document_id),
+                ).fetchone()
+                if previous:
+                    conn.execute(
+                        "DELETE FROM coverage_recognition_pending WHERE occurrence_id = ?",
+                        (previous["occurrence_id"],),
+                    )
+                    conn.execute(
+                        """INSERT INTO coverage_recognition_events
+                           (id, occurrence_id, document_id, event_type, decision_json, created_at)
+                           VALUES (?, ?, ?, 'discarded', ?, ?)""",
+                        (
+                            uuid.uuid4().hex,
+                            previous["occurrence_id"],
+                            document_id,
+                            previous["review_json"],
+                            now,
+                        ),
+                    )
+                    self._recalculate_occurrence_locked(
+                        previous["occurrence_id"], as_of or date.today()
+                    )
             conn.execute(
                 """INSERT INTO coverage_schedule_documents
                        (expectation_id, period_key, document_id, document_date, evidence_json, updated_at)
@@ -4757,6 +5724,7 @@ class SourceDatabase:
         expected_primary_document_id: int | None,
         expected_period_document_ids: list[int],
         *,
+        move_from_period_key: str | None = None,
         documents: dict[int, dict[str, Any] | None],
         document_dates: dict[int, date | None],
         reviewed_recognitions: dict[int, RecognitionReview],
@@ -4818,6 +5786,8 @@ class SourceDatabase:
                     if evidence.get("covered_end")
                     else None,
                     covered_dates=covered_dates.get(item),
+                    move_from_period_key=move_from_period_key if item == document_id else None,
+                    require_move_confirmation=True,
                 )
             return self._recalculate_occurrence_locked(occurrence_id, date.today())
 

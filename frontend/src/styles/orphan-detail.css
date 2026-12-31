@@ -301,14 +301,14 @@
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  color: var(--color-accent, #3498db);
+  color: var(--accent);
   transition: all 0.15s;
   white-space: nowrap;
 }
 
 .orphan-action-btn:hover:not(:disabled) {
-  background: #eef6ff;
-  border-color: var(--color-accent, #3498db);
+  background: var(--selected-bg);
+  border-color: var(--accent);
 }
 
 .orphan-action-btn:disabled {
@@ -317,9 +317,9 @@
 }
 
 .orphan-action-btn.primary {
-  background: var(--color-accent, #3498db);
+  background: var(--action-fill);
   color: #fff;
-  border-color: var(--color-accent, #3498db);
+  border-color: var(--action-fill);
 }
 
 .orphan-action-btn.primary:hover:not(:disabled) {

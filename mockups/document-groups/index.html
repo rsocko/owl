@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Document groups · OWL design study</title>
+  <link rel="stylesheet" href="groups.css">
+  <script src="groups.js" defer></script>
+</head>
+<body>
+  <div class="prototype-bar"><a href="../index.html">← OWL mockups</a><span>Interactive design study · synthetic data · no changes are saved</span><button type="button" id="reset">Reset example</button></div>
+  <header class="topbar">
+    <div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5 7.5 5 12 8l4.5-3L20 9.5V15a8 8 0 0 1-16 0Z"/><circle cx="9" cy="13" r="1.5"/><circle cx="15" cy="13" r="1.5"/><path d="m10.5 16 1.5 1.2 1.5-1.2"/></svg><span>OWL</span></div>
+    <nav aria-label="Main navigation"><span>Inbox</span><span>Review</span><span class="active">Sources</span><span>Coverage</span></nav>
+    <span class="connection"><span class="dot"></span> Paperless connected</span>
+  </header>
+  <main>
+    <div class="breadcrumbs"><button type="button" data-screen="correspondent">Correspondents</button><span>/</span><button type="button" data-screen="correspondent">Acme Builders</button><span id="crumb-group" hidden> / Kitchen renovation</span></div>
+
+    <section id="correspondent-screen" aria-labelledby="correspondent-title">
+      <div class="page-head"><div><div class="title-line"><span class="avatar">AB</span><div><h1 id="correspondent-title">Acme Builders</h1><p>Correspondent · Reviewed</p></div></div></div><button class="button secondary" type="button" data-screen="recognition">Manage group tags</button></div>
+      <div class="summary"><div><strong>14</strong><span>documents</span></div><div><strong>1</strong><span>reviewed series</span></div><div><strong id="group-summary">1</strong><span>open document groups</span></div></div>
+      <div class="layout">
+        <div class="main-column">
+          <div class="section-head"><div><h2>Series</h2><p>Documents of the same kind, organized over time.</p></div><span class="small-muted">1 reviewed</span></div>
+          <article class="desk-row">
+            <div class="stack series-stack" aria-hidden="true"><div class="sheet"><span>INVOICE</span><i></i><i></i><i></i></div></div>
+            <div class="desk-copy"><h3>Monthly invoices</h3><p>12 reviewed documents · Monthly</p><span class="badge positive">Monitoring on</span></div>
+            <div class="periods" aria-label="Recent series periods"><div><b>●</b><span>Jun</span></div><div><b>●</b><span>Jul</span></div><div><b>●</b><span>Aug</span></div><div><b>●</b><span>Sep</span></div><div><b>●</b><span>Oct</span></div></div>
+          </article>
+          <div class="section-head group-heading"><div><h2>Document groups</h2><p>Different documents brought together by a shared context.</p></div><div class="actions"><label class="check"><input type="checkbox" id="show-closed"> Show closed</label><button class="button secondary" type="button" data-screen="recognition">Use an existing tag</button></div></div>
+          <article class="desk-row group-row" id="kitchen-row">
+            <button type="button" class="stack group-stack" data-screen="group" aria-label="Open Kitchen renovation group"><span class="sheet"><span>CONTRACT</span><i></i><i></i><i></i></span></button>
+            <div class="desk-copy"><div class="group-title"><h3><button type="button" class="text-link" data-screen="group">Kitchen renovation</button></h3><span class="badge" id="desk-group-status">Group</span></div><p><strong id="local-count">3 here</strong> · <span id="total-count">8 total</span> across correspondents</p><p class="meta">Contract, estimate, invoice <span class="separator">·</span> Includes 1 subgroup</p><button class="inline-link" type="button" data-screen="group">View all documents →</button></div>
+            <div class="desk-side"><span class="label">MISSION CONTROL</span><strong id="project-name-desk">Kitchen renovation</strong><span class="small-muted">Project linked · example</span><button class="inline-link" type="button" data-screen="group">View project link →</button></div>
+          </article>
+          <p id="no-open-groups" class="empty" hidden>No open groups for this correspondent. Select “Show closed” to see historical groups.</p>
+          <article class="desk-row existing-group" id="registered-group" hidden>
+            <div class="stack group-stack" aria-hidden="true"><div class="sheet"><span>RECORD</span><i></i><i></i><i></i></div></div>
+            <div class="desk-copy"><div class="group-title"><h3>Water heater</h3><span class="badge">Group</span></div><p><strong>1 here</strong> · 4 total across correspondents</p><p class="meta">Existing tag · Property › Water heater · includes child-tag documents</p><span class="small-muted">Illustrative registration; no tag was changed.</span></div>
+          </article>
+        </div>
+        <aside class="context"><h2>How groups work</h2><p>A group collects documents about a project, property, or other shared context—even when they have different correspondents.</p><div class="context-rule"><strong>Paperless owns membership</strong><p>Group membership comes from document tags, including changes made in Paperless.</p></div><div class="context-rule"><strong>Relationships stay separate</strong><p>Documents in a group are not automatically linked to one another.</p></div><button class="inline-link" type="button" data-screen="recognition">Explore group tag options →</button></aside>
+      </div>
+    </section>
+
+    <section id="group-screen" hidden aria-labelledby="group-title">
+      <button class="back" type="button" data-screen="correspondent">← Back to Acme Builders</button>
+      <div class="page-head"><div><div class="group-title"><h1 id="group-title">Kitchen renovation</h1><span class="badge" id="detail-group-status">Open group</span></div><p>Paperless tag: <strong>Groups › Kitchen renovation</strong></p></div><div class="actions"><button class="button secondary" type="button" id="close-group">Close group</button><button class="button secondary" type="button" id="reopen-group" hidden>Reopen group</button><button class="button secondary" type="button" data-screen="recognition">Manage group tags</button></div></div>
+      <div class="group-layout">
+        <div class="main-column">
+          <div id="close-panel" class="lifecycle-panel" hidden>
+            <h2>Close Kitchen renovation?</h2>
+            <p>The group will be hidden from OWL’s default group lists and suggestions. Its tag, documents, direct relationships, and Mission Control project will not change.</p>
+            <label class="check"><input type="checkbox" id="close-subgroup"> Also close the separately recognized Cabinetry subgroup</label>
+            <p>Paperless may still apply this tag through matching or workflows. Review matching separately after closing.</p>
+            <div class="actions"><button class="button primary" type="button" id="confirm-close">Close selected groups</button><button class="button secondary" type="button" id="cancel-close">Cancel</button></div>
+          </div>
+          <div id="closed-banner" class="lifecycle-panel" hidden><strong>Closed group</strong><p>Hidden from OWL’s default lists and suggestions. Documents and the Paperless tag remain available. <span id="subgroup-status">Cabinetry remains open.</span></p><button class="inline-link" type="button" id="review-matching">Review Paperless matching →</button></div>
+          <div id="matching-panel" class="lifecycle-panel" hidden><h2>Paperless tag matching</h2><p id="matching-description">Example: this tag’s matching algorithm is enabled. Disabling it is a separate Paperless metadata change; workflows or other tools may still apply the tag.</p><div id="matching-confirm" hidden><p><strong>Disable matching for Kitchen renovation?</strong> Existing assignments will remain. This does not disable Paperless workflows.</p><div class="actions"><button class="button primary" type="button" id="confirm-matching">Confirm disable matching</button><button class="button secondary" type="button" id="cancel-matching">Cancel</button></div></div><div id="matching-actions" class="actions"><button class="button secondary" type="button" id="disable-matching">Disable tag matching…</button><button class="button secondary" type="button" id="hide-matching">Done</button></div><p class="small-muted">Example only; Paperless is not changed.</p></div>
+          <div class="group-overview"><div><strong id="detail-total">8 documents</strong><span id="correspondent-count">across 4 correspondents</span></div><div><strong>1 subgroup</strong><span>Cabinetry</span></div><div><strong>Paperless</strong><span>Membership source</span></div></div>
+          <div class="section-head document-head"><div><h2>Documents</h2><p id="result-summary">8 documents, including subgroup members</p></div><label class="check"><input type="checkbox" id="include-subgroups" checked> Include subgroups</label></div>
+          <div class="table-wrap"><table><thead><tr><th>Document</th><th>Correspondent</th><th>Date</th><th>Membership</th></tr></thead><tbody id="documents"></tbody></table></div>
+          <div id="empty-direct" class="empty" hidden>No direct members in this view.</div>
+          <div id="suggestion-section"><div class="section-head suggestion-heading"><div><h2>Possible additions <span class="count" id="suggestion-count">2</span></h2><p>Suggestions are not members until you confirm them.</p></div></div>
+          <div id="suggestions"></div>
+          <div id="suggestion-empty" class="empty" hidden>No suggestions left to review in this example.</div></div>
+        </div>
+        <aside class="context group-context"><h2>Mission Control project</h2><div id="project-linked"><p><strong id="project-name">Kitchen renovation</strong><br><span class="small-muted">Linked project · example</span></p><button class="button secondary full" type="button" id="open-project">Open project</button><button class="inline-link" type="button" id="change-project">Change project link</button></div><div id="project-picker" hidden><p>Choose an existing project or create one. Tasks remain in Mission Control.</p><label for="project-choice">Project</label><select id="project-choice"><option value="Kitchen renovation">Kitchen renovation</option><option value="Home improvements">Home improvements</option><option value="new">Create “Kitchen renovation”</option></select><p class="small-muted">Confirmation is simulated. No project will be created or linked.</p><div class="actions"><button type="button" class="button primary" id="confirm-project">Confirm link</button><button type="button" class="button secondary" id="cancel-project">Cancel</button></div></div><div class="context-rule"><strong>Separate by design</strong><p>Grouping does not create tasks, pairwise links, or series membership.</p></div><div class="context-rule"><strong>Subgroup</strong><p>Cabinetry<br><span class="small-muted">3 documents · included above</span></p></div></aside>
+      </div>
+    </section>
+
+    <section id="recognition-screen" hidden aria-labelledby="recognition-title">
+      <button class="back" type="button" data-screen="correspondent">← Back to Acme Builders</button>
+      <div class="page-head"><div><h1 id="recognition-title">Manage group tags</h1><p>Choose which Paperless tags OWL presents as document groups.</p></div></div>
+      <div class="recognition-grid">
+        <div class="main-column">
+          <div class="option"><div class="option-heading"><div><span class="badge positive">Automatic recognition</span><h2>Tags under a group parent</h2></div><span class="enabled">Enabled · example</span></div><p>OWL treats tags beneath <strong>Groups</strong> as groups. A nested group can roll up documents from its subgroups.</p><div class="tree"><span>Groups</span><span>└ Kitchen renovation</span><span>　 └ Cabinetry</span></div><p class="small-muted">No tag is moved or added by viewing this tree.</p></div>
+          <div class="option"><div class="option-heading"><div><span class="badge">Explicit recognition</span><h2>Use an existing tag</h2></div></div><p>Choose a tag anywhere in Paperless and mark it as a group in OWL. It stays in its current place, and its existing document assignments stay unchanged.</p>
+            <label for="existing-tag">Existing Paperless tag</label><select id="existing-tag"><option value="water">Property › Water heater · 4 documents</option><option value="tax">Finance › 2025 tax return · 7 documents</option></select>
+            <div class="impact"><strong>Before confirming</strong><p id="existing-preview">OWL will show Water heater as a group with its 4 existing documents, including documents tagged with its child, Warranty. The tag and its parent will not change.</p><p>Child-tag documents are included, but child tags do not automatically become separate groups.</p></div>
+            <button type="button" class="button primary" id="register-tag">Mark as group</button><p class="small-muted" id="register-message" role="status">No changes will be saved in this prototype.</p><div id="registered-tags" class="small-muted" aria-live="polite"></div>
+          </div>
+        </div>
+        <aside class="context"><h2>One membership source</h2><p>Both approaches use Paperless tag assignments as membership. OWL only needs a small recognition setting for individually selected tags.</p><div class="context-rule"><strong>Why not move a tag?</strong><p>Moving it could change an existing hierarchy or how you browse tags in Paperless. Registration avoids that disruption.</p></div><div class="context-rule"><strong>Two ways to recognize groups</strong><p>Groups under the designated parent and individually registered tags appear together. Child-tag documents roll up without making every child a separate group.</p></div></aside>
+      </div>
+    </section>
+    <div id="notice" role="status" hidden></div>
+  </main>
+</body>
+</html>

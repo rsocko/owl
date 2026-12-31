@@ -14,7 +14,23 @@ Open Search OWL in the navigation (or press Ctrl+K / ⌘K) to search with at lea
 
 Document matching uses Paperless search. Correspondents come from OWL's source catalog, series match their name or discriminator, and actions use the Action Queue's searchable fields. Counts are returned or calculated for each category's current search; they are snapshots and may change as underlying data changes. The Action Queue excludes legacy file/archive action types. Results reflect the underlying services and may change between pages.
 
-Use **Browse → Documents** to open all documents. Hover over Documents or use its shortcut button to open pinned Paperless views; on mobile, use the button to expand them. Series and Correspondents are separate entries under Browse.
+Use **Browse → Documents** to open all documents. Hover over Documents or use its shortcut button to open pinned Paperless views; on mobile, use the button to expand them. Series, Document groups, and Correspondents are separate entries under Browse.
+
+## Document groups
+
+Use **Browse → Document groups** to create a Paperless tag as a group or explicitly
+register an existing tag. An optional parent organizes tags but does not make its
+children groups automatically. Group detail includes documents tagged directly or
+with descendant tags, including documents from other correspondents. Select documents
+across searches to add them; removing a direct tag does not remove child tags.
+Groups are independent of series and direct document relationships.
+
+Closing a group hides it from default OWL group lists; documents and Paperless tags
+remain unchanged. Reopen it from the group list after selecting **Show closed**.
+Adding documents from the group page warns when the group is closed and does not
+reopen it. Other Paperless tag-editing workflows, including external changes, may
+still apply the tag without that warning. Disabling Paperless tag matching is a
+separate confirmed action and does not stop other workflows from applying the tag.
 
 ## Core Capabilities
 
@@ -70,6 +86,7 @@ graph LR
 
 - Docker & Docker Compose
 - A running Paperless-ngx instance with API access
+- Paperless-ngx 3.0 or later for Imports and Paperless task attention (API v10)
 - LLM access (Bifrost gateway or direct OpenAI-compatible endpoint)
 
 ### Environment Variables

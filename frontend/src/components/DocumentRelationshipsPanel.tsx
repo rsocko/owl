@@ -28,6 +28,8 @@ import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { SeriesReviewContext, useSeriesReview } from './document-workspace/seriesReview';
 import SeriesPeriodReview from './document-workspace/SeriesPeriodReview';
+import SeriesTitleSuggestion from './document-workspace/SeriesTitleSuggestion';
+import { anchoredSuggestionFrequency } from '../lib/documentDatePeriod';
 import DocumentComparisonDialog from './document-workspace/DocumentComparisonDialog';
 import { Button, ErrorState } from './ui';
 import '../styles/document-workspace-inbox.css';
@@ -80,6 +82,7 @@ interface RelationshipCandidate {
   document: RelatedDocument;
   suggested: boolean;
   payment_evidence_rank?: number | null;
+  partial_payment_partner_ids?: number[];
   related_evidence_rank?: number;
   related_date_distance?: number | null;
   medical_match?: {
@@ -141,6 +144,10 @@ interface CandidateResponse {
   results_truncated?: boolean;
   medical_categories_unavailable?: boolean;
   medical_records_unavailable?: boolean;
+  series_ranking_unavailable?: boolean;
+  payment_coverage_unavailable?: boolean;
+  ocr_account_unavailable?: boolean;
+  ocr_account_hint?: { name: string; last_four: string } | null;
 }
 
 type DuplicateMatch = Awaited<ReturnType<typeof endpoints.duplicates.checkSingle>>['matches'][number];
@@ -259,6 +266,7 @@ export default function DocumentRelationshipsPanel({
   const [suggestionSort, setSuggestionSort] = useState('recommended');
   const mounted = useRef(true);
   const [suggestions, setSuggestions] = useState<RelationshipCandidate[]>([]);
+  const [ocrAccountHint, setOcrAccountHint] = useState<{ name: string; last_four: string } | null>(null);
   const [checkSuggestions, setCheckSuggestions] = useState<RelationshipCandidate[]>([]);
   const [checkLookupError, setCheckLookupError] = useState('');
   const [checkResultsLimited, setCheckResultsLimited] = useState(false);
@@ -266,10 +274,15 @@ export default function DocumentRelationshipsPanel({
   const [receiptRefresh, setReceiptRefresh] = useState(0);
   const [searchResults, setSearchResults] = useState<RelationshipCandidate[]>([]);
   const [query, setQuery] = useState('');
-  const [correspondent, setCorrespondent] = useState('');
-  const [documentType, setDocumentType] = useState('');
+  const [correspondentId, setCorrespondentId] = useState('');
+  const [documentTypeId, setDocumentTypeId] = useState('');
+  const [searchSeriesId, setSearchSeriesId] = useState('');
   const [amount, setAmount] = useState('');
   const [createdAfter, setCreatedAfter] = useState('');
+  const [createdBefore, setCreatedBefore] = useState('');
+  const [searchOptions, setSearchOptions] = useState<Awaited<ReturnType<typeof endpoints.intake.relationshipSearchOptions>> | null>(null);
+  const [searchOptionsError, setSearchOptionsError] = useState('');
+  const [searchOptionsReload, setSearchOptionsReload] = useState(0);
   const [searched, setSearched] = useState(false);
   const [searchWarning, setSearchWarning] = useState('');
   const [suggestionsLimited, setSuggestionsLimited] = useState(false);
@@ -290,7 +303,9 @@ export default function DocumentRelationshipsPanel({
     && (item.documentId === document.id || item.otherId === document.id)) ? 'pending-save' : '');
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
-  const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string } | null>(null);
+  const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string; hasConvention: boolean } | null>(null);
+  const [titleSuggestionRefresh, setTitleSuggestionRefresh] = useState(0);
+  const [periodRetry, setPeriodRetry] = useState<{ documentId: number; seriesId: string; id: string; key: string } | null>(null);
   const [comparisonDocument, setComparisonDocument] = useState<{ id: number; period?: string } | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
   const [autoReceiptError, setAutoReceiptError] = useState('');
@@ -343,6 +358,7 @@ export default function DocumentRelationshipsPanel({
     setSuggestionErrors([]);
     setDismissalError('');
     setSuggestions([]);
+    setOcrAccountHint(null);
     setSuggestionsLimited(false);
     setDismissed(null);
     const linked = (async () => {
@@ -378,6 +394,16 @@ export default function DocumentRelationshipsPanel({
         if (response.medical_records_unavailable) {
           setSuggestionErrors((current) => [...current, 'Extracted medical records are unavailable; suggestions use available Paperless metadata only. Retry to check again.']);
         }
+        if (response.series_ranking_unavailable) {
+          setSuggestionErrors((current) => [...current, 'Series context is unavailable; suggestions do not include series payment preferences.']);
+        }
+        if (response.payment_coverage_unavailable) {
+          setSuggestionErrors((current) => [...current, 'Recorded payment coverage is unavailable; remaining-balance suggestions could not be checked.']);
+        }
+        if (response.ocr_account_unavailable) {
+          setSuggestionErrors((current) => [...current, 'OCR account context is unavailable; account-based suggestions could not be checked.']);
+        }
+        if (response.ocr_account_hint) setOcrAccountHint(response.ocr_account_hint);
         if (response.current_document) setMatchingDocument(response.current_document);
         setSuggestions((current) => {
           const merged = new Map(current.map((candidate) => [candidate.document.id, candidate]));
@@ -419,16 +445,18 @@ export default function DocumentRelationshipsPanel({
       filterDocumentId.current = document.id;
     }
     setQuery('');
-    setCorrespondent('');
+    setCorrespondentId('');
+    setSearchSeriesId('');
     setAmount('');
     setCreatedAfter('');
+    setCreatedBefore('');
     setSearchResults([]);
     setAddOpen(false);
     setCompletionOffer(null);
     autoReceiptAttempts.current.clear();
     setAutoReceiptError('');
     setAutoProjectionError('');
-    setDocumentType('');
+    setDocumentTypeId('');
     setSearched(false);
     setSearchWarning('');
     setDuplicateMatches(null);
@@ -457,6 +485,18 @@ export default function DocumentRelationshipsPanel({
       searchController.current?.abort();
     };
   }, [document.id, load, paymentEvidenceOnly, refreshKey]);
+
+  useEffect(() => {
+    if (!addOpen) return;
+    const controller = new AbortController();
+    setSearchOptionsError('');
+    void endpoints.intake.relationshipSearchOptions(document.id, controller.signal).then((options) => {
+      if (!controller.signal.aborted) setSearchOptions(options);
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) setSearchOptionsError(reason instanceof Error ? reason.message : 'Search options could not be loaded.');
+    });
+    return () => controller.abort();
+  }, [addOpen, document.id, searchOptionsReload]);
 
   useEffect(() => {
     const refresh = (event: Event) => {
@@ -517,7 +557,7 @@ export default function DocumentRelationshipsPanel({
       }
     })();
     return () => controller.abort();
-  }, [document.id, seriesReload, paymentEvidenceOnly]);
+  }, [document.id, seriesReload, paymentEvidenceOnly, refreshKey]);
 
   const related = useMemo(
     () => relationships.filter((relationship) => relationship.related_document),
@@ -615,7 +655,8 @@ export default function DocumentRelationshipsPanel({
       });
     return () => controller.abort();
   }, [displayedSeriesId, displayedSeriesRevision, document.id, recentSeriesReload]);
-  const suggestedCards: Array<{ candidate: RelationshipCandidate | null; duplicate?: DuplicateMatch }> = visibleSuggestions.map((candidate) => ({
+  const suggestedCards: Array<{ candidate: RelationshipCandidate | null; duplicate?: DuplicateMatch }> = visibleSuggestions
+    .map((candidate) => ({
     candidate,
     duplicate: duplicateMatches?.find((match) => match.document_id === candidate.document.id),
   }));
@@ -671,7 +712,7 @@ export default function DocumentRelationshipsPanel({
       const response = await endpoints.intake.relationshipCandidates(
         document.id,
         query.trim(),
-        { correspondent, documentType, amount, createdAfter },
+        { correspondentId, documentTypeId, seriesId: searchSeriesId, amount, createdAfter, createdBefore },
         { signal: controller.signal },
       ) as CandidateResponse;
       if (controller.signal.aborted) return;
@@ -679,7 +720,7 @@ export default function DocumentRelationshipsPanel({
       setSearchResults(response.candidates);
       setSearched(true);
       if (response.scan_truncated) {
-        setSearchWarning('Only the first 200 Paperless results were checked. Add search text to narrow the results.');
+        setSearchWarning('Only the first 200 results per search were checked. Add search text or filters to narrow the results.');
       } else if (response.results_truncated) {
         setSearchWarning('Only the top matches are shown. Add search text or filters to narrow the results.');
       }
@@ -793,7 +834,11 @@ export default function DocumentRelationshipsPanel({
       setSearchResults((current) => current.filter((candidate) => !documentIds.includes(candidate.document.id)));
       setRecentSeriesReload((value) => value + 1);
       if (documentIds.includes(document.id)) seriesReview.refresh();
-      setTitleReviewSeries({ documentId: sourceId, id: updated.id, name: updated.name, message: updated.title_addition?.message ?? 'Titles were not changed.' });
+      if (documentIds.includes(sourceId)) setTitleReviewSeries({
+        documentId: sourceId, id: updated.id, name: updated.name,
+        message: updated.title_addition?.message ?? 'Titles were not changed.',
+        hasConvention: Boolean(updated.schedule?.status === 'confirmed' && updated.schedule.expectation_mode !== 'not_expected' && updated.schedule.title_convention),
+      });
       onToast(`Added to ${updated.name}.`, 'success');
     } catch (reason) {
       if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
@@ -1080,6 +1125,33 @@ export default function DocumentRelationshipsPanel({
             {duplicate ? <span className="related-relationship-badge tone-duplicate">Possible duplicate</span> : null}
           </div>
           <RelatedDocumentDetails document={cardDocument} current={matchingDocument || document} reasons={candidate?.recommendation.reason_codes} />
+          {candidate?.recommendation.reason_codes.includes('possible_receipt_statement')
+            ? <p className="intake-related-search-hint">Receipt and statement: possible relationship; review before linking.</p>
+            : null}
+          {candidate?.recommendation.reason_codes.includes('series_payment_not_applicable')
+            ? <p className="intake-related-search-hint">The related series is marked as not requiring payment, so this match ranks lower.</p>
+            : null}
+          {candidate?.recommendation.reason_codes.includes('ocr_payment_account_series_match')
+            ? <p className="intake-related-search-hint">The receipt mentions an account linked to this document’s series. Review the match.</p>
+            : null}
+          {candidate?.recommendation.reason_codes.includes('currency_mismatch')
+            ? <p className="intake-related-search-hint">Currencies differ; matching amounts may not represent the same payment.</p>
+            : null}
+          {candidate?.recommendation.reason_codes.includes('receipt_near_due_date')
+            ? <p className="intake-related-search-hint">Receipt date is near the document’s due date.</p>
+            : candidate?.recommendation.reason_codes.includes('receipt_after_document_date')
+              ? <p className="intake-related-search-hint">Receipt date follows the document date.</p>
+              : candidate?.recommendation.reason_codes.includes('receipt_before_document_date')
+                ? <p className="intake-related-search-hint">Receipt predates the document; it may still be related.</p>
+                : null}
+          {candidate?.recommendation.reason_codes.includes('matches_recorded_payment_remainder')
+            ? <p className="intake-related-search-hint">The amount matches the balance after recorded payments. Check that this is a separate payment.</p>
+            : candidate?.recommendation.reason_codes.includes('possible_partial_payment') && !candidate.partial_payment_partner_ids?.length
+              ? <p className="intake-related-search-hint">The smaller amount could be a partial payment or a purchase; review the documents.</p>
+              : null}
+          {candidate?.partial_payment_partner_ids?.length
+            ? <p className="intake-related-search-hint">This amount and one of {candidate.partial_payment_partner_ids.map((id) => `#${id}`).join(', ')} add up to the balance. Check they are distinct payments, not purchases or duplicates.</p>
+            : null}
           {candidate?.medical_match ? <details className="related-confidence">
             <summary>Medical match score {Math.round(candidate.medical_match.score)}% · review required</summary>
             <p>EOB: {candidate.medical_match.eob?.provider_name || 'Provider unavailable'} · Service {medicalServiceDate(candidate.medical_match.eob)}</p>
@@ -1510,12 +1582,15 @@ export default function DocumentRelationshipsPanel({
   return (
     <div className="intake-relationships-panel">
       {titleReviewSeries?.documentId === document.id ? (
-        <p className="intake-series-note" role="status">
-          {titleReviewSeries.message}{' '}
-          <a href={`#/coverage/series/${encodeURIComponent(titleReviewSeries.id)}`}>
-            Review titles in {titleReviewSeries.name}
-          </a>
-        </p>
+        <div className="intake-series-note">
+          <p role="status">{titleReviewSeries.message}{' '}
+            <a href={`#/coverage/series/${encodeURIComponent(titleReviewSeries.id)}`}>
+              Review titles in {titleReviewSeries.name}
+            </a>
+          </p>
+          {titleReviewSeries.hasConvention ? <SeriesTitleSuggestion key={`${document.id}-${titleReviewSeries.id}`}
+            documentId={document.id} seriesId={titleReviewSeries.id} refreshKey={titleSuggestionRefresh} /> : null}
+        </div>
       ) : null}
       <div className="intake-relationships-heading">
         <div>
@@ -1582,12 +1657,42 @@ export default function DocumentRelationshipsPanel({
             ) : <Button onClick={() => void runSearch()}>Search</Button>}
           </div>
           <div className="intake-related-filters">
-            <label>Correspondent<input value={correspondent} onChange={(event) => setCorrespondent(event.target.value)} /></label>
-            <label>Document type<input value={documentType} onChange={(event) => setDocumentType(event.target.value)} placeholder="e.g. Receipt" /></label>
+            <label>Correspondent<Select
+              aria-label="Search by correspondent" classNamePrefix="related-select"
+              instanceId={`search-correspondent-${document.id}`} isClearable
+              isDisabled={!searchOptions}
+              options={(searchOptions?.correspondents ?? []).map((item) => ({ value: String(item.id), label: item.name }))}
+              value={searchOptions?.correspondents.filter((item) => String(item.id) === correspondentId).map((item) => ({ value: String(item.id), label: item.name }))[0] ?? null}
+              onChange={(option) => setCorrespondentId(option?.value ?? '')} placeholder="All correspondents"
+            /></label>
+            <label>Document type<Select
+              aria-label="Search by document type" classNamePrefix="related-select"
+              instanceId={`search-type-${document.id}`} isClearable
+              isDisabled={!searchOptions}
+              options={(searchOptions?.document_types ?? []).map((item) => ({ value: String(item.id), label: item.name }))}
+              value={searchOptions?.document_types.filter((item) => String(item.id) === documentTypeId).map((item) => ({ value: String(item.id), label: item.name }))[0] ?? null}
+              onChange={(option) => setDocumentTypeId(option?.value ?? '')} placeholder="All types"
+            /></label>
+            <label>Series<Select
+              aria-label="Search by series" classNamePrefix="related-select"
+              instanceId={`search-series-${document.id}`} isClearable
+              isDisabled={!searchOptions}
+              options={(searchOptions?.series ?? []).map((item) => ({
+                value: item.id,
+                label: `${item.name} · ${searchOptions?.correspondents.find((source) => source.id === item.correspondent_id)?.name ?? `Correspondent #${item.correspondent_id}`}`,
+              }))}
+              value={searchSeriesId ? (() => {
+                const item = searchOptions?.series.find((series) => series.id === searchSeriesId);
+                return item ? { value: item.id, label: `${item.name} · ${searchOptions?.correspondents.find((source) => source.id === item.correspondent_id)?.name ?? `Correspondent #${item.correspondent_id}`}` } : null;
+              })() : null}
+              onChange={(option) => setSearchSeriesId(option?.value ?? '')} placeholder="All series"
+            /></label>
             <label>Amount<input type="number" min="0" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
             <label>On or after<input type="date" value={createdAfter} onChange={(event) => setCreatedAfter(event.target.value)} /></label>
+            <label>On or before<input type="date" value={createdBefore} onChange={(event) => setCreatedBefore(event.target.value)} /></label>
           </div>
-          <p className="intake-related-search-hint">Search full text and supported custom fields. Filters narrow results; documents with missing metadata remain visible. A number also checks the document ID.</p>
+          {searchOptionsError ? <ErrorState message={`Search filters unavailable: ${searchOptionsError}`} onRetry={() => setSearchOptionsReload((value) => value + 1)} /> : null}
+          <p className="intake-related-search-hint">Search full text and supported custom fields. Filters narrow the Paperless search where supported; amounts are also checked afterward and missing amounts remain visible. A document ID or Paperless URL looks up that document directly.</p>
           {searchWarning ? <p role="status" className="intake-related-search-hint">{searchWarning}</p> : null}
           {searchResults.length ? (
             <div className="intake-related-candidates">
@@ -1619,8 +1724,13 @@ export default function DocumentRelationshipsPanel({
                 </div> : null}
                 {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
                   documentDate={document.document_date || document.created} seriesId={currentSeries.id}
+                  initialPeriodId={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.id : undefined}
+                  initialPeriodKey={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.key : undefined}
+                  onConfirmed={() => { setPeriodRetry(null); setTitleSuggestionRefresh((value) => value + 1); }}
                   priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
-                  quarterlyDateSuggestion={currentSeries.schedule?.cadence?.frequency === 'quarterly' && !!currentSeries.schedule.cadence.anchor && !currentSeries.schedule.calendar_rule && !currentSeries.schedule_review_required}
+                  dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
+                  dateSuggestionCadence={currentSeries.schedule?.cadence}
+                  annualStartMonth={currentSeries.schedule?.cadence?.annual_period_timing === 'start' ? currentSeries.schedule.cadence.anchor?.month : undefined}
                   onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
                 {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
                   <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
@@ -1661,17 +1771,42 @@ export default function DocumentRelationshipsPanel({
                 {candidate.possible_overlap ? <p>These documents have the same invoice number and may be duplicates.</p> : null}
                 <div className="intake-related-candidate-actions">
                   <Button size="sm" aria-label={`Confirm membership in ${series.name}`} disabled={Boolean(busyKey)} onClick={() => void addToSeries(series.id, [document.id], document.id, candidate.fingerprint)}>
-                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership'}
+                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership only'}
                   </Button>
                   <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void dismissSeriesSuggestion(series.id, candidate.fingerprint)}>Dismiss suggestion</Button>
                   <Button size="sm" onClick={() => setComparisonDocument({ id: candidate.evidence_document.id })}>Compare documents</Button>
                   {candidate.possible_overlap ? <Button size="sm" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>Check possible duplicates</Button> : null}
                 </div>
-                <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
-                  documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
-                  priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
-                  quarterlyDateSuggestion={series.schedule?.cadence?.frequency === 'quarterly' && !!series.schedule.cadence.anchor && !series.schedule.calendar_rule && !series.schedule_review_required}
-                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
+                <details>
+                  <summary>Choose a period with membership</summary>
+                  <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
+                    documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
+                    membershipBusy={Boolean(busyKey)}
+                    priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
+                    dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
+                    dateSuggestionCadence={series.schedule?.cadence}
+                    annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
+                    onConfirmMembership={() => endpoints.documentSources.confirmSeriesSuggestion(document.id, series.id, candidate.fingerprint)}
+                    onMembershipBusy={(busy) => {
+                      if (mounted.current && currentDocumentId.current === document.id) setBusyKey(busy ? `series-${document.id}` : '');
+                    }}
+                    onMembershipFinished={(updated, period, failure) => {
+                      if (!mounted.current || currentDocumentId.current !== document.id) return;
+                      setSeriesContext((current) => current && ({
+                        ...current, series: current.series.map((item) => item.id === updated.id ? updated : item),
+                      }));
+                      setRecentSeriesReload((value) => value + 1);
+                      seriesReview.refresh();
+                      setTitleReviewSeries({
+                        documentId: document.id, id: updated.id, name: updated.name,
+                        message: updated.title_addition?.message ?? 'Titles were not changed.',
+                        hasConvention: Boolean(updated.schedule?.status === 'confirmed' && updated.schedule.expectation_mode !== 'not_expected' && updated.schedule.title_convention),
+                      });
+                      setPeriodRetry(failure ? { documentId: document.id, seriesId: updated.id, ...period } : null);
+                      onToast(failure ? `Membership saved, but the period confirmation could not be verified. Review the current period before retrying. ${failure}` : `Added to ${updated.name} and confirmed period ${period.key}.`, failure ? 'error' : 'success');
+                    }}
+                    onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
+                </details>
               </div>;
             }) : null}
             <details className="intake-series-manage">
@@ -1699,7 +1834,9 @@ export default function DocumentRelationshipsPanel({
         )}
       </section>
       {comparisonDocument !== null ? <DocumentComparisonDialog documentId={document.id} otherId={comparisonDocument.id}
-        otherPeriod={comparisonDocument.period} onClose={() => setComparisonDocument(null)} /> : null}
+        otherPeriod={comparisonDocument.period} onClose={() => setComparisonDocument(null)}
+        onLinkChanged={async () => { await load(); onChanged?.(); }}
+        onDeleted={async () => { await load(); onChanged?.(); }} /> : null}
 
       <section className="intake-relationship-section">
         <div className="intake-relationship-section-title">
@@ -1795,6 +1932,8 @@ export default function DocumentRelationshipsPanel({
             </div>
           ) : checkStopped ? <p role="status">Check stopped. Existing results are shown.</p> : null}
           {suggestionErrors.map((message) => <p role="alert" key={message}>{message}</p>)}
+          {ocrAccountHint ? <p className="intake-related-search-hint">OCR mentions {ocrAccountHint.name} ending {ocrAccountHint.last_four}. This is a possible account match, not a confirmed link.</p> : null}
+          {!seriesLoading && seriesError ? <p role="status">Series details are unavailable; relationship suggestions remain visible. Retry in Recurring series.</p> : null}
           {!checking && (checkStopped || suggestionErrors.length > 0) ? (
             <Button size="sm" variant="ghost" onClick={() => void load()}>Check again</Button>
           ) : null}

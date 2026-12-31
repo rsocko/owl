@@ -13,9 +13,11 @@ import {
   Toast,
 } from '../../ui';
 import EobMatchDetail from '../../EobMatchDetail';
+import PaperlessImportDetail from '../../PaperlessImportDetail';
 import OrphanDetail from '../../triage/OrphanDetail';
 import DocumentPreview from '../../DocumentPreview';
 import { endpoints } from '../../../lib/api';
+import { importDate } from '../../../lib/paperlessImports';
 import { useCorrespondentData } from '../../../lib/correspondentWorkspace';
 import { buildContextReviews, incompleteAssignmentHistory, type ContextReviewItem } from '../../../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../../../lib/useSeriesAssignmentHistory';
@@ -76,9 +78,10 @@ interface StatsResponse {
   pending: number;
 }
 
-type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review' | 'source_coverage';
+type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review' | 'source_coverage' | 'paperless_import';
 type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
+type ActionTypeFilter = '' | typeof ACTION_TYPES[number];
 type ReviewDocumentTab = 'actions' | 'metadata' | 'ocr' | 'related';
 type ReviewSort = 'oldest' | 'confidence' | 'priority' | 'recent';
 type ToastState = { message: string; tone?: 'success' | 'error'; undoId?: string } | null;
@@ -113,6 +116,7 @@ const ITEM_TYPE_FILTERS: ReadonlySet<ItemTypeFilter> = new Set([
   'ocr_quality_review',
   'naming_review',
   'source_coverage',
+  'paperless_import',
 ]);
 
 function itemTypeFilterFromQuery(value: string | null): ItemTypeFilter {
@@ -190,6 +194,7 @@ function typeLabel(itemType: string): string {
     case 'ocr_quality_review': return 'OCR';
     case 'naming_review': return 'TITLES';
     case 'source_coverage': return 'SERIES';
+    case 'paperless_import': return 'IMPORT';
     default: return itemType.toUpperCase();
   }
 }
@@ -204,6 +209,7 @@ function typeBadgeTone(itemType: string) {
     case 'ocr_quality_review': return 'info' as const;
     case 'naming_review': return 'info' as const;
     case 'source_coverage': return 'info' as const;
+    case 'paperless_import': return 'warning' as const;
     default: return 'muted' as const;
   }
 }
@@ -223,6 +229,7 @@ function priorityBadgeTone(priority: number) {
 function itemTitle(item: TriageItem): string {
   if (item.contextReview) return item.contextReview.title;
   const meta = item.metadata || {};
+  if (item.item_type === 'paperless_import') return String(meta.latest_filename || item.reason || 'Paperless import');
   if (item.item_type === 'naming_review') return `Titles: ${String(meta.name || item.target_id)}`;
   if (item.item_type === 'action_classification') {
     return String(meta.title || meta.document_title || `Action #${meta.action_id ?? item.target_id}`);
@@ -461,12 +468,15 @@ export default function ReviewWorkflow() {
   const query = searchParams.get('q') ?? '';
   const queryStatus = searchParams.get('status');
   const queryOcrReviewStatus = searchParams.get('ocr_review_status');
+  const queryActionType = searchParams.get('action_type');
 
   // Data state
   const [queueItems, setQueueItems] = useState<TriageItem[]>([]);
   const [stats, setStats] = useState<StatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [paperlessWarning, setPaperlessWarning] = useState('');
 
   // Filters
   const typeFilter = queryTypeFilter;
@@ -478,6 +488,9 @@ export default function ReviewWorkflow() {
     || queryOcrReviewStatus === 'REVIEW_RECOMMENDED'
     || queryOcrReviewStatus === 'FAILED'
   ) ? queryOcrReviewStatus : '';
+  const actionType: ActionTypeFilter = ACTION_TYPES.includes(queryActionType as typeof ACTION_TYPES[number])
+    ? queryActionType as ActionTypeFilter
+    : '';
   const contextItems = useMemo(() => !context.loading && !context.error && context.data ? buildContextReviews(context.data, assignments.data ?? []) : [], [assignments.data, context.data, context.error, context.loading]);
   const incompleteAssignments = Boolean(context.data && assignments.data && incompleteAssignmentHistory(context.data, assignments.data));
   const items = useMemo<TriageItem[]>(() => {
@@ -502,6 +515,7 @@ export default function ReviewWorkflow() {
   );
   const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
     ? itemDocumentId(selectedItem) : null);
+  const reloadOcrSummary = ocrSummary.reload;
   const detectedActionCorrection = useMemo(
     () => actionCorrectionDraft(selectedItem),
     [selectedItem],
@@ -515,10 +529,13 @@ export default function ReviewWorkflow() {
   const [collapsed, setCollapsed] = useState(false);
   const [toast, setToast] = useState<ToastState>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [uncertainImports, setUncertainImports] = useState<Record<string, string>>({});
+  const [importDetailBusy, setImportDetailBusy] = useState(false);
   const [populating, setPopulating] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [confirmReviseId, setConfirmReviseId] = useState<string | null>(null);
-  const [reviewSort, setReviewSort] = useState<ReviewSort>('oldest');
+  const [reviewSortOverride, setReviewSort] = useState<ReviewSort | null>(null);
+  const reviewSort = reviewSortOverride ?? (typeFilter === 'paperless_import' ? 'priority' : 'oldest');
 
   // Bulk confirm modal & threshold
   const [pendingBulkAction, setPendingBulkAction] = useState<{ action: string; ids: string[] } | null>(null);
@@ -538,6 +555,7 @@ export default function ReviewWorkflow() {
       nextParams.set('type', nextType);
     }
     if (nextType !== 'ocr_quality_review') nextParams.delete('ocr_review_status');
+    if (nextType !== 'action_classification') nextParams.delete('action_type');
     nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
   };
@@ -578,6 +596,18 @@ export default function ReviewWorkflow() {
     setSearchParams(nextParams, { replace: true });
   };
 
+  const handleActionTypeChange = (value: ActionTypeFilter) => {
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+      return;
+    }
+    const nextParams = new URLSearchParams(searchParams);
+    if (value) nextParams.set('action_type', value);
+    else nextParams.delete('action_type');
+    nextParams.delete('item');
+    setSearchParams(nextParams, { replace: true });
+  };
+
   const selectItem = useCallback((itemId: string | null) => {
     if ((detailsDirty || actionCorrectionIsDirty) && itemId !== selectedId) {
       setToast({ message: 'Save or discard edits before opening another item.', tone: 'error' });
@@ -589,6 +619,16 @@ export default function ReviewWorkflow() {
     else nextParams.delete('item');
     setSearchParams(nextParams, { replace: true });
   }, [actionCorrectionIsDirty, detailsDirty, selectedId, searchParams, setSearchParams]);
+
+  // Deleting dismisses every review item for the document, so skip past all of them.
+  const leaveDeletedDocument = async (deletedId: number, itemId: string) => {
+    setToast({ message: 'Document moved to the Paperless trash.', tone: 'success' });
+    const index = items.findIndex((item) => item.id === itemId);
+    const next = [...items.slice(index + 1), ...items.slice(0, Math.max(index, 0)).reverse()]
+      .find((item) => itemDocumentId(item) !== deletedId);
+    selectItem(next?.id ?? null);
+    await loadData();
+  };
 
   const changeDocumentTab = (key: string) => {
     if (detailsDirty && key !== documentTab) {
@@ -603,11 +643,40 @@ export default function ReviewWorkflow() {
   // ------------------------------------------------------------------
 
   const dataRequest = useRef(0);
-  useEffect(() => () => { dataRequest.current += 1; }, []);
-  const loadData = useCallback(async () => {
+  const statsRequest = useRef(0);
+  useEffect(() => () => { dataRequest.current += 1; statsRequest.current += 1; }, []);
+  const loadStats = useCallback(() => {
+    const requestId = ++statsRequest.current;
+    setStats(null);
+    setStatsError(null);
+    void (endpoints.triage.stats() as Promise<StatsResponse>).then(
+      (result) => {
+        if (requestId === statsRequest.current) setStats(result);
+      },
+      (err: unknown) => {
+        if (requestId === statsRequest.current) {
+          setStatsError(err instanceof Error ? err.message : 'Failed to load review counts.');
+        }
+      },
+    );
+  }, []);
+  const loadData = useCallback(async (refreshStats = true) => {
     const requestId = ++dataRequest.current;
     setLoading(true);
     setError(null);
+    if (typeFilter === 'all' || typeFilter === 'paperless_import') {
+      setPaperlessWarning('Checking Paperless task sync status.');
+      void endpoints.imports.status().then((status) => {
+        if (requestId !== dataRequest.current) return;
+        setPaperlessWarning(!status.configured ? 'Paperless is not configured; task reviews are unavailable.'
+          : !status.available ? `Paperless task sync is unavailable.${status.last_synced_at ? ` Showing data last synced ${importDate(status.last_synced_at)}.` : ' No successful sync has been recorded.'}` : '');
+      }).catch(() => {
+        if (requestId === dataRequest.current) setPaperlessWarning('Paperless task sync status could not be checked.');
+      });
+    } else {
+      setPaperlessWarning('');
+    }
+    if (refreshStats) loadStats();
     try {
       const params = new URLSearchParams();
       if (typeFilter !== 'all' && typeFilter !== 'source_coverage') params.set('type', typeFilter);
@@ -616,18 +685,20 @@ export default function ReviewWorkflow() {
       if (typeFilter === 'ocr_quality_review' && ocrReviewStatus) {
         params.set('ocr_review_status', ocrReviewStatus);
       }
+      if (typeFilter === 'action_classification' && actionType) {
+        params.set('action_type', actionType);
+      }
       params.set('limit', '200');
 
       const dismissedParams = new URLSearchParams(params);
       dismissedParams.set('status', 'dismissed');
-      const [queueRes, dismissedRes, statsRes] = await Promise.all([
+      const [queueRes, dismissedRes] = await Promise.all([
         typeFilter === 'source_coverage'
           ? Promise.resolve(null)
           : endpoints.triage.queue(params.toString()) as Promise<QueueResponse>,
         statusFilter === 'resolved' && typeFilter !== 'source_coverage'
           ? endpoints.triage.queue(dismissedParams.toString()) as Promise<QueueResponse>
           : Promise.resolve(null),
-        endpoints.triage.stats() as Promise<StatsResponse>,
       ]);
 
       if (requestId !== dataRequest.current) return false;
@@ -635,23 +706,22 @@ export default function ReviewWorkflow() {
         ...(queueRes?.items ?? []),
         ...(dismissedRes?.items ?? []),
       ]);
-      setStats(statsRes ?? null);
       return true;
     } catch (err) {
       if (requestId === dataRequest.current) {
         setQueueItems([]);
-        setStats(null);
         setError(err instanceof Error ? err.message : 'Failed to load items needing review.');
       }
       return false;
     } finally {
       if (requestId === dataRequest.current) setLoading(false);
     }
-  }, [ocrReviewStatus, query, statusFilter, typeFilter]);
+  }, [actionType, loadStats, ocrReviewStatus, query, statusFilter, typeFilter]);
 
   const initialLoad = useRef<Promise<boolean> | null>(null);
+  useEffect(() => { loadStats(); }, [loadStats]);
   useEffect(() => {
-    const request = loadData();
+    const request = loadData(false);
     if (!initialLoad.current) initialLoad.current = request;
   }, [loadData]);
   const loadDataRef = useRef(loadData);
@@ -693,10 +763,56 @@ export default function ReviewWorkflow() {
   );
   const bulkEligibleItems = useMemo(
     () => visibleItems.filter(
-      (item) => !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type),
+      (item) => !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(item.item_type),
     ),
     [visibleItems],
   );
+  const routineImports = useMemo(() => visibleItems.filter((item) =>
+    item.item_type === 'paperless_import'
+      && item.status === 'pending'
+      && item.metadata?.kind === 'duplicate'
+      && item.metadata?.document_state === 'live'
+      && !uncertainImports[item.id],
+  ), [visibleItems, uncertainImports]);
+  const clearImportUncertainty = (id: string) => {
+    setUncertainImports((previous) => {
+      if (!previous[id]) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
+  };
+  const dismissImport = async (id: string) => {
+    setBusyAction(`${id}-import-dismiss`);
+    try {
+      await endpoints.imports.dismiss(id);
+      setToast({ message: 'Import dismissed.', tone: 'success' });
+      await loadData();
+    } catch (reason) {
+      const detail = reason instanceof Error ? reason.message : 'Please try again.';
+      setUncertainImports((previous) => ({ ...previous, [id]: `Dismissal could not be confirmed: ${detail}. Open the item and refresh status before trying again.` }));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+  const dismissRoutineImports = async () => {
+    setBusyAction('bulk-imports');
+    try {
+      const result = await endpoints.triage.bulk({ action: 'dismiss', item_ids: routineImports.map((item) => item.id), payload: { routine_only: true } }) as { affected: number; errors?: unknown[] };
+      setToast({
+        message: result.errors?.length
+          ? `Dismissed ${result.affected} imports; ${result.errors.length} could not be dismissed. Refresh Paperless and review them individually.`
+          : `Dismissed ${result.affected} imports.`,
+        tone: result.errors?.length ? 'error' : 'success',
+      });
+      await loadData();
+    } catch (reason) {
+      setToast({ message: `Bulk dismissal could not be confirmed: ${reason instanceof Error ? reason.message : 'Please refresh and review the imports.'}`, tone: 'error' });
+      await loadData();
+    } finally {
+      setBusyAction(null);
+    }
+  };
   const selectedReviewCanResolve = selectedItem?.item_type !== 'action_classification'
     || ['pending', 'deferred'].includes(selectedItem.status);
   const actionCorrectionMissingRequirement = actionCorrection
@@ -735,7 +851,7 @@ export default function ReviewWorkflow() {
         if (startIdx >= 0 && endIdx >= 0) {
           const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
           for (let i = lo; i <= hi; i++) {
-            if (!visibleItems[i].contextReview && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(visibleItems[i].item_type)) {
+            if (!visibleItems[i].contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(visibleItems[i].item_type)) {
               next.add(visibleItems[i].id);
             }
           }
@@ -783,6 +899,7 @@ export default function ReviewWorkflow() {
         review_state?: string;
         reason?: string;
       };
+      if (action === 'mark_reviewed') reloadOcrSummary();
       const isActionClassification = items.find((item) => item.id === itemId)?.item_type === 'action_classification';
       const remainsInReview = isActionClassification && result.action_ready === false;
       setToast({
@@ -806,7 +923,7 @@ export default function ReviewWorkflow() {
     } finally {
       setBusyAction(null);
     }
-  }, [items, loadData]);
+  }, [items, loadData, reloadOcrSummary]);
 
   const correctActionClassification = async (itemId: string) => {
     if (!actionCorrection) return;
@@ -964,10 +1081,12 @@ export default function ReviewWorkflow() {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      // An open dialog (such as the document comparison) owns its own keys
+      if (target?.closest?.('dialog, [role="dialog"]')) return;
 
-      // When an EOB match review item is selected, EobMatchDetail owns Y/N/S/R
-      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review'].includes(
+      // EobMatchDetail owns Y/N/S/R; duplicates are decided in the comparison view
+      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review', 'duplicate_document', 'paperless_import'].includes(
         selectedItem?.item_type ?? '',
       );
 
@@ -1007,7 +1126,7 @@ export default function ReviewWorkflow() {
         e.preventDefault();
         // Skip — move to next
         moveSelection(1);
-      } else if (e.key.toLowerCase() === 'd' && selectedId && !selectedItem?.contextReview) {
+      } else if (e.key.toLowerCase() === 'd' && selectedId && !selectedItem?.contextReview && selectedItem?.item_type !== 'paperless_import') {
         e.preventDefault();
         void handleDefer(selectedId);
       } else if (e.key.toLowerCase() === 'f') {
@@ -1035,7 +1154,8 @@ export default function ReviewWorkflow() {
   // ------------------------------------------------------------------
 
   const pendingCount = (stats?.pending ?? 0) + contextItems.length;
-  const contextUnavailable = Boolean(error || context.loading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
+  const contextUnavailable = Boolean(error || context.loading || context.coverageLoading || !context.data || context.error || context.coverageError || assignments.loading || assignments.error || incompleteAssignments);
+  const queueInitialLoading = loading && !queueItems.length;
   const statusCounts = stats?.by_status ?? {};
   const currentTypeCounts = Object.fromEntries(
     Object.entries(stats?.by_type_status ?? {}).map(([itemType, counts]) => [
@@ -1054,9 +1174,6 @@ export default function ReviewWorkflow() {
 
   return (
     <>
-      {loading && !items.length ? (
-        <SkeletonLoader variant="table" rows={8} />
-      ) : (
         <DocumentWorkspaceFrame
           collapsed={collapsed}
           className="triage-shell document-review-workspace"
@@ -1068,8 +1185,11 @@ export default function ReviewWorkflow() {
               <div className="triage-queue-header-content">
                 <div className="triage-queue-title">
                   <strong>Needs Review</strong>
-                  <span>{contextUnavailable ? 'At least ' : ''}{pendingCount} pending · {visibleItems.length} shown</span>
+                  {stats
+                    ? <span>{contextUnavailable ? 'At least ' : ''}{pendingCount} pending · {visibleItems.length} shown</span>
+                    : <span role="status">{statsError ? 'Review counts unavailable' : 'Loading review counts…'} · {visibleItems.length} shown</span>}
                 </div>
+                {!collapsed && paperlessWarning ? <div className="import-warning" role="status">{paperlessWarning} <Link to="/imports">Open Imports</Link></div> : null}
                 <button
                   type="button"
                   className="document-workspace-collapse"
@@ -1091,12 +1211,12 @@ export default function ReviewWorkflow() {
                       value: statusFilter,
                       ariaLabel: 'Review status',
                       options: [
-                        { value: 'pending', label: 'Pending', count: (statusCounts.pending ?? 0) + contextItems.length },
-                        { value: 'deferred', label: 'Review later', count: statusCounts.deferred ?? 0 },
+                        { value: 'pending', label: 'Pending', count: stats ? (statusCounts.pending ?? 0) + contextItems.length : undefined },
+                        { value: 'deferred', label: 'Review later', count: stats ? statusCounts.deferred ?? 0 : undefined },
                         {
                           value: 'resolved',
                           label: 'Resolved',
-                          count: (statusCounts.resolved ?? 0) + (statusCounts.dismissed ?? 0),
+                          count: stats ? (statusCounts.resolved ?? 0) + (statusCounts.dismissed ?? 0) : undefined,
                         },
                       ],
                       onChange: (value) => handleStatusFilterChange(value as StatusFilter),
@@ -1109,14 +1229,15 @@ export default function ReviewWorkflow() {
                         selected: typeFilter,
                         onSelect: handleTypeFilterChange,
                         options: [
-                          { value: 'all', label: 'All', count: currentTotal },
-                          { value: 'action_classification', label: 'Actions', count: currentTypeCounts.action_classification ?? 0 },
-                          { value: 'eob_match_review', label: 'EOB', count: currentTypeCounts.eob_match_review ?? 0 },
-                          { value: 'ocr_quality_review', label: 'OCR', count: currentTypeCounts.ocr_quality_review ?? 0 },
-                          { value: 'naming_review', label: 'Titles', count: currentTypeCounts.naming_review ?? 0 },
-                          { value: 'grouping_anomaly', label: 'Groups', count: currentTypeCounts.grouping_anomaly ?? 0 },
-                          { value: 'orphan_document', label: 'Orphans', count: currentTypeCounts.orphan_document ?? 0 },
-                          { value: 'duplicate_document', label: 'Duplicates', count: currentTypeCounts.duplicate_document ?? 0 },
+                          { value: 'all', label: 'All', count: stats ? currentTotal : undefined },
+                          { value: 'action_classification', label: 'Actions', count: stats ? currentTypeCounts.action_classification ?? 0 : undefined },
+                          { value: 'eob_match_review', label: 'EOB', count: stats ? currentTypeCounts.eob_match_review ?? 0 : undefined },
+                          { value: 'ocr_quality_review', label: 'OCR', count: stats ? currentTypeCounts.ocr_quality_review ?? 0 : undefined },
+                          { value: 'naming_review', label: 'Titles', count: stats ? currentTypeCounts.naming_review ?? 0 : undefined },
+                          { value: 'grouping_anomaly', label: 'Groups', count: stats ? currentTypeCounts.grouping_anomaly ?? 0 : undefined },
+                          { value: 'orphan_document', label: 'Orphans', count: stats ? currentTypeCounts.orphan_document ?? 0 : undefined },
+                          { value: 'duplicate_document', label: 'Duplicates', count: stats ? currentTypeCounts.duplicate_document ?? 0 : undefined },
+                          { value: 'paperless_import', label: 'Imports', count: stats ? currentTypeCounts.paperless_import ?? 0 : undefined },
                           { value: 'source_coverage', label: 'Series & coverage', count: currentContextCount },
                         ],
                       },
@@ -1132,6 +1253,19 @@ export default function ReviewWorkflow() {
                           { value: 'UNCERTAIN', label: 'Uncertain' },
                         ],
                       }] : []),
+                      ...(typeFilter === 'action_classification' ? [{
+                        label: 'Action subtype',
+                        mode: 'single' as const,
+                        selected: actionType,
+                        onSelect: (value: string) => handleActionTypeChange(value as ActionTypeFilter),
+                        options: [
+                          { value: '', label: 'All actions' },
+                          ...ACTION_TYPES.map((value) => ({
+                            value,
+                            label: value.charAt(0) + value.slice(1).toLowerCase(),
+                          })),
+                        ],
+                      }] : []),
                     ]}
                     activeFilters={[
                       ...(typeFilter !== 'all' ? [{
@@ -1144,9 +1278,10 @@ export default function ReviewWorkflow() {
                           grouping_anomaly: 'Groups',
                           orphan_document: 'Orphans',
                           duplicate_document: 'Duplicates',
+                          paperless_import: 'Imports',
                           source_coverage: 'Series & coverage',
                         }[typeFilter],
-                        count: typeFilter === 'source_coverage' ? currentContextCount : currentTypeCounts[typeFilter] ?? 0,
+                        count: typeFilter === 'source_coverage' ? currentContextCount : stats ? currentTypeCounts[typeFilter] ?? 0 : undefined,
                         onRemove: () => handleTypeFilterChange('all'),
                       }] : []),
                       ...(ocrReviewStatus ? [{
@@ -1158,11 +1293,17 @@ export default function ReviewWorkflow() {
                         }[ocrReviewStatus],
                         onRemove: () => handleOcrReviewStatusChange(''),
                       }] : []),
+                      ...(actionType ? [{
+                        key: `action-${actionType}`,
+                        label: actionType.charAt(0) + actionType.slice(1).toLowerCase(),
+                        onRemove: () => handleActionTypeChange(''),
+                      }] : []),
                     ]}
                     onClearFilters={() => {
                       const nextParams = new URLSearchParams(searchParams);
                       nextParams.delete('type');
                       nextParams.delete('ocr_review_status');
+                      nextParams.delete('action_type');
                       nextParams.delete('item');
                       setSearchParams(nextParams, { replace: true });
                     }}
@@ -1210,10 +1351,14 @@ export default function ReviewWorkflow() {
               </div>
             ) : (
               <>
-                {context.loading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
+                {context.loading || context.coverageLoading ? <p className="triage-context-notice" role="status">Loading series and coverage reviews…</p> : null}
                 {error ? <div className="triage-context-notice" role="alert">
                   Document reviews could not be loaded: {error}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry document reviews</Button>
+                </div> : null}
+                {statsError ? <div className="triage-context-notice" role="alert">
+                  Review counts could not be loaded: {statsError}
+                  {' '}<Button size="sm" onClick={loadStats}>Retry review counts</Button>
                 </div> : null}
                 {context.error || context.coverageError ? <div className="triage-context-notice" role="alert">
                   Series or coverage reviews could not be fully loaded: {context.error ?? context.coverageError}
@@ -1224,7 +1369,7 @@ export default function ReviewWorkflow() {
                   Member period reviews are incomplete: {assignments.error ?? 'Some series or members were missing from assignment history.'}
                   {' '}<Button size="sm" onClick={assignments.retry}>Retry assignment history</Button>
                 </div> : null}
-                {!context.loading && context.data && !context.coverageError ? <p className="triage-context-notice">
+                {!context.loading && !context.coverageLoading && context.data && !context.coverageError ? <p className="triage-context-notice">
                   Series and coverage reviews appear first. Coverage includes the past 12 months. <Link to="/coverage">Browse coverage history</Link>.
                 </p> : null}
                 {/* Bulk action bar — only for pending items (bulk ops target pending status) */}
@@ -1262,6 +1407,11 @@ export default function ReviewWorkflow() {
 
                 {/* Select-all + populate */}
                 <div className="triage-list-toolbar">
+                  {typeFilter === 'paperless_import' && statusFilter === 'pending' && routineImports.length > 0 ? (
+                    <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning)} onClick={() => void dismissRoutineImports()}>
+                      Dismiss {routineImports.length} shown routine duplicate{routineImports.length === 1 ? '' : 's'}
+                    </Button>
+                  ) : null}
                   {statusFilter === 'pending' && bulkEligibleItems.length > 0 ? (
                     <label className="triage-select-all">
                       <input
@@ -1286,7 +1436,8 @@ export default function ReviewWorkflow() {
 
                 {/* Queue list */}
                 <div className="triage-queue-list">
-                  {visibleItems.length === 0 ? (
+                  {queueInitialLoading ? <div className="document-workspace-loading"><SkeletonLoader rows={8} /></div> : null}
+                  {visibleItems.length === 0 && !queueInitialLoading ? (
                     <EmptyState
                       title="Queue is empty"
                       desc={
@@ -1328,7 +1479,7 @@ export default function ReviewWorkflow() {
                         ) : <div className="triage-item-thumbnail-placeholder">{typeLabel(item.item_type).slice(0, 1)}</div>}
                         <div className="triage-item-content">
                           <div className="triage-item-top">
-                            {statusFilter === 'pending' && !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review'].includes(item.item_type) && (
+                            {statusFilter === 'pending' && !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(item.item_type) && (
                               <input
                                 type="checkbox"
                                 checked={checkedIds.has(item.id)}
@@ -1353,7 +1504,9 @@ export default function ReviewWorkflow() {
                               </Badge>
                             ) : null}
                           </div>
-                          <div className="triage-item-title">{itemTitle(item)}</div>
+                          {item.item_type === 'paperless_import'
+                            ? <button type="button" className="triage-item-title triage-import-select" onClick={(event) => { event.stopPropagation(); selectItem(item.id); }}>{itemTitle(item)}</button>
+                            : <div className="triage-item-title">{itemTitle(item)}</div>}
                           <div className="triage-item-reason">{item.reason || 'Flagged for review'}</div>
                           <div className="triage-item-meta">
                             {item.contextReview ? <span>{item.contextReview.correspondent}</span> : <Badge tone={priorityBadgeTone(item.priority)}>{priorityLabel(item.priority)}</Badge>}
@@ -1362,6 +1515,14 @@ export default function ReviewWorkflow() {
                             ) : null}
                             {!item.contextReview ? <span>{timeAgo(item.created_at)}</span> : null}
                           </div>
+                          {item.item_type === 'paperless_import' ? <>
+                            <div className="triage-import-actions" onClick={(event) => event.stopPropagation()}>
+                              {item.metadata?.document_state === 'live' && typeof item.metadata.duplicate_of === 'number' && item.metadata.duplicate_of > 0
+                                ? <Link className="btn sm" to={`/document-views/${item.metadata.duplicate_of}`}>Open document</Link> : null}
+                              {item.status === 'pending' ? <Button size="sm" disabled={busyAction !== null || importDetailBusy || Boolean(paperlessWarning) || Boolean(item.metadata?.unavailable_task_count) || Boolean(uncertainImports[item.id])} onClick={() => void dismissImport(item.id)}>Dismiss</Button> : null}
+                            </div>
+                            {uncertainImports[item.id] ? <p className="import-error" role="alert">{uncertainImports[item.id]}</p> : null}
+                          </> : null}
                         </div>
                       </article>
                     )})
@@ -1394,6 +1555,13 @@ export default function ReviewWorkflow() {
                     {selectedItem.contextReview.seriesHref ? <Link to={selectedItem.contextReview.seriesHref}>Open series timeline</Link> : null}
                   </div>
                 </div>
+              ) : selectedItem.item_type === 'paperless_import' ? (
+                <PaperlessImportDetail key={selectedItem.id} id={selectedItem.id}
+                  requiresRefresh={Boolean(uncertainImports[selectedItem.id])}
+                  externallyBusy={busyAction !== null}
+                  onBusyChange={setImportDetailBusy}
+                  onUncertain={(errorMessage) => setUncertainImports((previous) => ({ ...previous, [selectedItem.id]: errorMessage }))}
+                  onChanged={() => { clearImportUncertainty(selectedItem.id); void loadData(); }} />
               ) : selectedItem.item_type === 'action_classification' ? (
                 <DocumentWorkspaceDocumentView
                   className="document-review-document"
@@ -1408,6 +1576,10 @@ export default function ReviewWorkflow() {
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
                   showCounts={itemDocumentId(selectedItem) !== null}
+                  deleteBlocked={detailsDirty || actionCorrectionIsDirty}
+                  onDeleted={itemDocumentId(selectedItem)
+                    ? () => leaveDeletedDocument(itemDocumentId(selectedItem) as number, selectedItem.id)
+                    : undefined}
                   previewUrl={itemDocumentId(selectedItem)
                     ? `${endpoints.documents.previewUrl(itemDocumentId(selectedItem) as number)}#page=1&view=FitH`
                     : undefined}
@@ -1595,7 +1767,11 @@ export default function ReviewWorkflow() {
                     /> : <p>Document details are unavailable for this review item.</p>
                   ) : null}
                   {documentTab === 'ocr' && itemDocumentId(selectedItem) ? (
-                    <DocumentOcrTab documentId={itemDocumentId(selectedItem) as number} state={ocrSummary} />
+                    <DocumentOcrTab
+                      documentId={itemDocumentId(selectedItem) as number}
+                      state={ocrSummary}
+                      onReviewMarked={() => void loadData()}
+                    />
                   ) : null}
                   {documentTab === 'related' && itemDocumentId(selectedItem) ? (
                     <ReviewRelatedTab item={selectedItem} documentId={itemDocumentId(selectedItem) as number}
@@ -1636,6 +1812,10 @@ export default function ReviewWorkflow() {
                   activeTab={documentTab}
                   onTabChange={changeDocumentTab}
                   showCounts={itemDocumentId(selectedItem) !== null}
+                  deleteBlocked={detailsDirty}
+                  onDeleted={itemDocumentId(selectedItem)
+                    ? () => leaveDeletedDocument(itemDocumentId(selectedItem) as number, selectedItem.id)
+                    : undefined}
                   tabs={[
                     ocrTab(ocrSummary.assessment),
                     { key: 'metadata', label: 'Details' },
@@ -1754,22 +1934,26 @@ export default function ReviewWorkflow() {
                     </div>
                   </div>
                   <div className="btn-group">
-                    <Button
-                      variant="success"
-                      onClick={() => void handleResolve(selectedItem.id, 'confirm')}
-                      disabled={busyAction !== null || selectedItem.status !== 'pending'}
-                      title="Accept (Y)"
-                    >
-                      Accept
-                    </Button>
-                    <Button
-                      variant="danger"
-                      onClick={() => void handleResolve(selectedItem.id, 'reject')}
-                      disabled={busyAction !== null || selectedItem.status !== 'pending'}
-                      title="Reject (N)"
-                    >
-                      Reject
-                    </Button>
+                    {selectedItem.item_type !== 'duplicate_document' && (
+                      <>
+                        <Button
+                          variant="success"
+                          onClick={() => void handleResolve(selectedItem.id, 'confirm')}
+                          disabled={busyAction !== null || selectedItem.status !== 'pending'}
+                          title="Accept (Y)"
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          variant="danger"
+                          onClick={() => void handleResolve(selectedItem.id, 'reject')}
+                          disabled={busyAction !== null || selectedItem.status !== 'pending'}
+                          title="Reject (N)"
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    )}
                     <Button
                       onClick={() => void handleDefer(selectedItem.id)}
                       disabled={busyAction !== null || selectedItem.status !== 'pending'}
@@ -1868,6 +2052,8 @@ export default function ReviewWorkflow() {
                   <DuplicateDetail
                     pairId={selectedItem.metadata.duplicate_pair_id as string}
                     onResolved={() => void loadData()}
+                    onReviewLater={selectedItem.status === 'pending' ? () => void handleDefer(selectedItem.id) : undefined}
+                    onDismiss={selectedItem.status === 'pending' ? () => void handleDismiss(selectedItem.id) : undefined}
                   />
                 ) : (
                   /* Metadata dump — placeholder for remaining detail views */
@@ -1892,6 +2078,8 @@ export default function ReviewWorkflow() {
                 )}
               </>
               )
+            ) : queueInitialLoading ? (
+              <div className="document-workspace-loading"><SkeletonLoader variant="detail-panel" /></div>
             ) : (
               <EmptyState
                 title="No review item selected"
@@ -1900,7 +2088,6 @@ export default function ReviewWorkflow() {
             )}
           </section>
         </DocumentWorkspaceFrame>
-      )}
 
       {/* Confirmation modal for destructive bulk actions */}
       {pendingBulkAction && (
@@ -2018,7 +2205,7 @@ export default function ReviewWorkflow() {
 
       {/* Keyboard hint bar */}
       <div className="triage-keyboard-hint">
-        {!selectedItem?.contextReview ? <><kbd>Y</kbd> Accept · <kbd>N</kbd> Reject · <kbd>D</kbd> Review later · </> : null}
+        {!selectedItem?.contextReview && selectedItem?.item_type !== 'paperless_import' ? <><kbd>Y</kbd> Accept · <kbd>N</kbd> Reject · <kbd>D</kbd> Review later · </> : null}
         <kbd>S</kbd> Skip · <kbd>↑↓</kbd> Navigate · <kbd>F</kbd> Toggle queue ·{' '}
         <button type="button" className="triage-shortcuts-link" onClick={() => setShowShortcuts(true)}>
           <kbd>?</kbd> All shortcuts

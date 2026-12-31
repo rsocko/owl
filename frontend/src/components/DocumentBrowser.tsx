@@ -1,17 +1,24 @@
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import * as Popover from '@radix-ui/react-popover';
 import { ChevronDown, ChevronLeft, ChevronRight, Columns2, ExternalLink, FileText, Grid2X2, List, X } from 'lucide-react';
-import Select from 'react-select';
+import { TagList } from './tags/TagPill';
+import TagSelect from './tags/TagSelect';
 import { ApiError, endpoints, type BulkCustomField, type PaperlessBulkEdit } from '../lib/api';
+import { operations } from '../lib/operations';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../lib/accountIdentifier';
 import { BrowseDocument } from '../pages/BrowseDocumentDetail';
-import type { DocumentSeries } from '../lib/documentSources';
+import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, matchesSeriesDocumentAssignmentFilter, seriesDocumentAssignmentState, type DocumentSeries, type SeriesCoveredDateStatusItem, type SeriesDocumentAssignment, type SeriesDocumentBrowserQuery, type SourceDocument } from '../lib/documentSources';
+import type { PeriodEvidence } from './PeriodEvidenceDetails';
 import WorkspaceQueueControls from './document-workspace/WorkspaceQueueControls';
+import DocumentComparisonDialog from './document-workspace/DocumentComparisonDialog';
 import LoadingSkeleton from './LoadingSkeleton';
+import BrowserPagination from './BrowserPagination';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
+import { Button, Modal } from './ui';
 import '../styles/document-browser.css';
 
 type Named = { id: number; name: string };
@@ -25,7 +32,19 @@ export type SavedViewNavigationMetadata = {
   checked_at: string;
 };
 type SavedViewNavigationMetadataMap = Record<number, SavedViewNavigationMetadata>;
-type Document = { id: number; title: string; created?: string; correspondent?: number | null; document_type?: number | null; tags?: number[]; currency?: string | null; display_fields_configured?: boolean; display_fields?: Array<{ label: string; value: string | number | boolean }> };
+type Document = {
+  id: number;
+  title: string;
+  created?: string;
+  correspondent?: number | null;
+  document_type?: number | null;
+  tags?: number[];
+  currency?: string | null;
+  display_fields_configured?: boolean;
+  display_fields?: Array<{ label: string; value: string | number | boolean }>;
+  detail_fields_configured?: boolean;
+  detail_fields?: Array<{ field_id?: number; label: string; value: string | number | boolean; group_id: string; group_name: string }>;
+};
 type Page = { results: Document[]; count: number; next_page: number | null; custom_fields_available?: boolean };
 type SplitPage = Page & { pageNumber: number };
 type ViewRefinements = { saved_view?: number; search?: string; correspondent?: number; document_type?: number; tag?: number; ordering?: string };
@@ -35,9 +54,419 @@ type GroupBy = 'none' | 'month' | 'correspondent' | 'series' | 'obligation' | 'r
 type GroupValue = { key: string; label: string };
 type DocumentGroup = { key: string; label: string; documents: Document[] };
 type BulkMethod = PaperlessBulkEdit['method'];
+type BatchCheckItem = { id: number; title: string; status: string; done: boolean; success: boolean };
 const EMPTY_DOCUMENTS: Document[] = [];
 const BULK_TASK_KEY = 'owl.document-browser.bulk-task';
 const BULK_UNCONFIRMED_KEY = 'owl.document-browser.bulk-unconfirmed';
+const PAPERLESS_OPERATION = 'paperless-bulk-edit';
+
+function CompareSelectedDocuments({ ids, disabled = false, onDeleted }: {
+  ids: number[]; disabled?: boolean; onDeleted?: (id: number) => void | Promise<void>;
+}) {
+  const [comparison, setComparison] = useState<number[] | null>(null);
+  return <>
+    <Button size="sm" disabled={disabled || ids.length < 2}
+      onClick={() => setComparison([...ids])}>Compare selected</Button>
+    {comparison && comparison.length >= 2 ? <DocumentComparisonDialog
+      documentId={comparison[0]} otherId={comparison[1]} candidates={comparison}
+      currentLabel="First selected" onDeleted={onDeleted} onClose={() => setComparison(null)} /> : null}
+  </>;
+}
+
+export type ContextualDocumentBrowserMode = 'members' | 'add';
+
+export interface ContextualDocumentBrowserProps {
+  mode: ContextualDocumentBrowserMode;
+  series: DocumentSeries;
+  allSeries: DocumentSeries[];
+  correspondentName?: string;
+  documents: SourceDocument[];
+  memberDetailsState?: 'loading' | 'ready' | 'error';
+  memberUnavailableIds?: ReadonlySet<number>;
+  assignments?: SeriesDocumentAssignment[];
+  titleFindings?: ReadonlySet<number>;
+  titleReviewState?: 'loading' | 'ready' | 'error';
+  coveredEvidence?: Record<number, PeriodEvidence | null>;
+  coveredDateStatus?: Record<number, SeriesCoveredDateStatusItem>;
+  coveredDateStatusError?: string | null;
+  onRescanCoveredDates?: () => void;
+  onRescanDocument?: (documentId: number) => void;
+  onRetryCoveredDateStatus?: () => void;
+  rescanError?: string | null;
+  rescanDisabled?: boolean;
+  selectedIds: number[];
+  onSelectionChange: (ids: number[]) => void;
+  onPreview: (document: SourceDocument) => void;
+  onAssignPeriod?: (document: SourceDocument, assignment?: SeriesDocumentAssignment) => void;
+  onReviewTitle?: (document: SourceDocument) => void;
+  renderAssignmentDetails?: (document: SourceDocument | undefined, assignment: SeriesDocumentAssignment | undefined) => ReactNode;
+  onAddSelected?: () => void;
+  onDocumentDeleted?: (id: number) => void | Promise<void>;
+  adding?: boolean;
+  selectionActions?: ReactNode;
+  pagination?: {
+    query: SeriesDocumentBrowserQuery;
+    ids: number[];
+    count: number;
+    loading: boolean;
+    onChange: (query: SeriesDocumentBrowserQuery) => void;
+  };
+}
+
+export interface DocumentBrowserProps {
+  viewMetadata?: SavedViewNavigationMetadataMap;
+  contextual?: ContextualDocumentBrowserProps;
+}
+
+type ContextualRow = {
+  id: number;
+  title: string;
+  document?: SourceDocument;
+  owner?: DocumentSeries;
+  assignment?: SeriesDocumentAssignment;
+};
+
+function coveredDateState(evidence?: PeriodEvidence | null, status?: SeriesCoveredDateStatusItem, statusError?: string | null) {
+  if (status?.state === 'pending') return 'Analysis pending';
+  if (status?.state === 'failed') return status.last_error ? `Analysis failed · ${status.last_error}` : 'Analysis failed';
+  if (statusError) return 'Status unavailable';
+  if (status?.state === 'complete' && !evidence) return 'Evidence unavailable';
+  if (!evidence) return 'Not analyzed';
+  if (evidence.stale) return 'Stale · re-scan';
+  if (evidence.status === 'conclusive' && evidence.candidates.length) return 'Dates found';
+  if (evidence.status === 'error') return 'Analysis failed';
+  return 'Needs review';
+}
+
+function BrowserDocumentCard({ title, selected, disabled, onSelectionChange, thumbnail, children, className = '', selectOnRowClick = false }: {
+  title: string; selected: boolean; disabled: boolean; onSelectionChange: (checked: boolean, event: MouseEvent) => void;
+  thumbnail: ReactNode; children: ReactNode; className?: string; selectOnRowClick?: boolean;
+}) {
+  return <article className={`browser-document ${className}${selectOnRowClick ? ' browser-document-selectable' : ''}${selectOnRowClick && selected ? ' browser-document-selected' : ''}`}
+    onClick={selectOnRowClick ? (event) => {
+      const target = event.target;
+      if (disabled || !(target instanceof Element) || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"], [tabindex]')) return;
+      const checkbox = event.currentTarget.querySelector('input[type="checkbox"]');
+      if (!checkbox || checkbox.matches(':disabled')) return;
+      onSelectionChange(!selected, event.nativeEvent);
+    } : undefined}>
+    <label className="browser-document-select"><input type="checkbox" aria-label={`Select ${title}`}
+      checked={selected} disabled={disabled} onChange={(event) => onSelectionChange(event.target.checked, event.nativeEvent as MouseEvent)} /></label>
+    {thumbnail}
+    <div className="browser-document-body">{children}</div>
+  </article>;
+}
+
+function BrowserLayoutControls({ layout, onChange, showSplit = false }: {
+  layout: 'grid' | 'list' | 'split'; onChange: (value: 'grid' | 'list' | 'split') => void; showSplit?: boolean;
+}) {
+  return <div className="browser-layout-selector" role="group" aria-label="Document layout">
+    <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={layout === 'grid'} onClick={() => onChange('grid')}><Grid2X2 size={16} aria-hidden="true" /></button>
+    <button type="button" aria-label="List view" title="List view" aria-pressed={layout === 'list'} onClick={() => onChange('list')}><List size={16} aria-hidden="true" /></button>
+    {showSplit ? <button type="button" aria-label="Split view" title="Split view" aria-pressed={layout === 'split'} onClick={() => onChange('split')}><Columns2 size={16} aria-hidden="true" /></button> : null}
+  </div>;
+}
+
+export function SeriesDocumentBrowser({
+  mode, series, allSeries, correspondentName, documents, memberDetailsState = 'ready', memberUnavailableIds = new Set(),
+  assignments = [], titleFindings = new Set(), titleReviewState = 'loading',
+  coveredEvidence = {}, coveredDateStatus = {}, coveredDateStatusError, onRescanCoveredDates, onRescanDocument,
+  onRetryCoveredDateStatus, rescanError, rescanDisabled = true,
+  selectedIds, onSelectionChange, onPreview, onAssignPeriod, onReviewTitle, renderAssignmentDetails, onAddSelected,
+  adding = false, selectionActions, pagination, onDocumentDeleted,
+}: ContextualDocumentBrowserProps) {
+  const [localPageQuery, setLocalPageQuery] = useState(DEFAULT_SERIES_DOCUMENT_QUERY);
+  const pageQuery = pagination?.query ?? localPageQuery;
+  const { query, sort, pageSize, pageNumber, periodFilter, titleFilter, availabilityFilter, layout = 'list' } = pageQuery;
+  const updatePageQuery = <K extends keyof SeriesDocumentBrowserQuery>(
+    key: K, value: SeriesDocumentBrowserQuery[K] | ((current: SeriesDocumentBrowserQuery[K]) => SeriesDocumentBrowserQuery[K]),
+    resetPage = true,
+  ) => {
+    const nextValue = typeof value === 'function' ? value(pageQuery[key]) : value;
+    if (nextValue === pageQuery[key]) return;
+    const next = { ...pageQuery, [key]: nextValue, ...(resetPage ? { pageNumber: 1 } : {}) };
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+  };
+  const setQuery = (value: string) => updatePageQuery('query', value);
+  const setSort = (value: SeriesDocumentBrowserQuery['sort']) => updatePageQuery('sort', value);
+  const setPageSize = (value: number) => updatePageQuery('pageSize', value);
+  const setPageNumber = (value: number | ((current: number) => number)) => updatePageQuery('pageNumber', value, false);
+  const setPeriodFilter = (value: string) => updatePageQuery('periodFilter', value);
+  const setTitleFilter = (value: string) => updatePageQuery('titleFilter', value);
+  const setAvailabilityFilter = (value: string) => updatePageQuery('availabilityFilter', value);
+  const [typeFilter, setTypeFilter] = useState('');
+  const [tagFilter, setTagFilter] = useState('');
+  const [accountFilter, setAccountFilter] = useState('');
+  const [createdAfter, setCreatedAfter] = useState('');
+  const [createdBefore, setCreatedBefore] = useState('');
+  const [showAssigned, setShowAssigned] = useState(false);
+  const assignmentById = useMemo(() => new Map(assignments.map((item) => [item.document_id, item])), [assignments]);
+  const documentsById = useMemo(() => new Map(documents.map((item) => [item.id, item])), [documents]);
+  const ownerById = useMemo(() => {
+    const owners = new Map<number, DocumentSeries>();
+    allSeries.forEach((item) => item.document_ids.forEach((id) => owners.set(id, item)));
+    return owners;
+  }, [allSeries]);
+  const accountOptions = useMemo(() => [...new Set(documents.map((item) => item.account_identifier_display?.trim()).filter((item): item is string => Boolean(item)))]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base', numeric: true })), [documents]);
+  const typeOptions = useMemo(() => [...new Set(documents.map((item) => item.document_type?.trim()).filter((item): item is string => Boolean(item)))]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' })), [documents]);
+  const tagOptions = useMemo(() => [...new Set(documents.flatMap((item) => item.tags))]
+    .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' })), [documents]);
+  useEffect(() => {
+    if (mode !== 'members') return;
+    const next = {
+      ...pageQuery,
+      titleFilter: titleReviewState === 'error' ? 'all' : pageQuery.titleFilter,
+      availabilityFilter: memberDetailsState === 'error' ? 'all' : pageQuery.availabilityFilter,
+    };
+    if (next.titleFilter === pageQuery.titleFilter && next.availabilityFilter === pageQuery.availabilityFilter) return;
+    next.pageNumber = 1;
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+  }, [mode, titleReviewState, memberDetailsState, pageQuery, pagination]);
+  const memberIds = pagination?.ids ?? series.document_ids;
+  const memberRows = useMemo<ContextualRow[]>(() => memberIds.map((id) => {
+    const document = documentsById.get(id);
+    const availability = memberUnavailableIds.has(id) ? 'unavailable' : memberDetailsState === 'ready' ? 'not found' : 'details unavailable';
+    return { id, title: document?.title ?? `Document #${id} · ${availability}`, document, assignment: assignmentById.get(id) };
+  }), [memberIds, documentsById, assignmentById, memberDetailsState, memberUnavailableIds]);
+  const candidateRows = useMemo<ContextualRow[]>(() => documents.flatMap((document) => {
+    const owner = ownerById.get(document.id);
+    if (owner?.id === series.id) return [];
+    return [{ id: document.id, title: document.title, document, owner }];
+  }), [documents, ownerById, series.id]);
+  const dateRangeInvalid = Boolean(createdAfter && createdBefore && createdAfter > createdBefore);
+  const baseRows = mode === 'members' ? memberRows : candidateRows;
+  const matchedRows = useMemo(() => {
+    if (pagination) return baseRows;
+    const search = query.trim().toLocaleLowerCase();
+    return baseRows.filter((row) => {
+      const document = row.document;
+      const ownerIsHidden = mode === 'add' && row.owner && !showAssigned;
+      if (ownerIsHidden || dateRangeInvalid) return false;
+      if (mode === 'members') {
+        if (!matchesSeriesDocumentAssignmentFilter(row.assignment, periodFilter, series.schedule?.status === 'confirmed')) return false;
+        if (titleFilter === 'review' && titleReviewState === 'ready' && !titleFindings.has(row.id)) return false;
+        if (titleFilter === 'clear' && titleReviewState === 'ready' && (!document || titleFindings.has(row.id))) return false;
+        if (memberDetailsState === 'ready' && availabilityFilter === 'available' && !document) return false;
+        if (memberDetailsState === 'ready' && availabilityFilter === 'unavailable' && !memberUnavailableIds.has(row.id)) return false;
+      } else {
+        if (typeFilter && document?.document_type !== typeFilter) return false;
+        if (tagFilter && !document?.tags.includes(tagFilter)) return false;
+        if (accountFilter === '__unknown__' && document?.account_identifier_display?.trim()) return false;
+        if (accountFilter && accountFilter !== '__unknown__' && document?.account_identifier_display !== accountFilter) return false;
+        const date = document?.created?.slice(0, 10) ?? '';
+        if (createdAfter && (!date || date < createdAfter)) return false;
+        if (createdBefore && (!date || date > createdBefore)) return false;
+      }
+      const text = [
+        row.title, row.id, document?.created, document?.document_type, document?.account_identifier_display,
+        document?.document_amount, document?.document_currency, ...(document?.tags ?? []), row.owner?.name,
+      ].filter(Boolean).join(' ').toLocaleLowerCase();
+      return !search || text.includes(search);
+    }).sort((left, right) => {
+      if (sort === 'title') return left.title.localeCompare(right.title, undefined, { sensitivity: 'base', numeric: true });
+      if (sort === 'id') return left.id - right.id;
+      const leftDate = left.document?.created ?? '';
+      const rightDate = right.document?.created ?? '';
+      return sort === 'oldest' ? leftDate.localeCompare(rightDate) || left.id - right.id
+        : rightDate.localeCompare(leftDate) || right.id - left.id;
+    });
+  }, [baseRows, mode, query, periodFilter, titleFilter, titleReviewState, titleFindings, availabilityFilter,
+    typeFilter, tagFilter, accountFilter, createdAfter, createdBefore, dateRangeInvalid, showAssigned, sort,
+    memberDetailsState, memberUnavailableIds, pagination, series.schedule?.status]);
+  const matchingCount = pagination?.count ?? matchedRows.length;
+  const totalPages = Math.ceil(matchingCount / pageSize);
+  const boundedPage = Math.max(1, Math.min(pageNumber, Math.max(1, totalPages)));
+  useEffect(() => {
+    if (pagination?.loading || boundedPage === pageNumber) return;
+    const next = { ...pageQuery, pageNumber: boundedPage };
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+  }, [boundedPage, pageNumber, pageQuery, pagination]);
+  const pageRows = pagination ? matchedRows : matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectRange = useDocumentRangeSelection<number>();
+  // Moving is only possible between series of the same source.
+  const canSelect = (row: ContextualRow) => mode === 'members' || !row.owner
+    || row.owner.source_correspondent_id === series.source_correspondent_id;
+  const selectedCandidates = mode === 'add' ? candidateRows.filter((row) => selectedSet.has(row.id) && canSelect(row)) : [];
+  const moveCount = selectedCandidates.filter((row) => row.owner).length;
+  const addCount = selectedCandidates.length - moveCount;
+  const addLabel = !moveCount ? `Add ${selectedIds.length || ''} selected`
+    : addCount ? `Add ${addCount} and move ${moveCount} selected` : `Move ${moveCount} selected here`;
+  const visibleSelectable = pageRows.filter(canSelect).map((row) => row.id);
+  const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((id) => selectedSet.has(id));
+  const matchedIds = new Set(matchedRows.map((row) => row.id));
+  const selectedOutsideFilter = selectedIds.filter((id) => !matchedIds.has(id)).length;
+  const setSelected = (id: number, checked: boolean, event: { shiftKey: boolean }) => {
+    onSelectionChange([...selectRange(id, checked, event, visibleSelectable, selectedSet)]);
+  };
+  const selectPage = () => {
+    const next = new Set(selectedIds);
+    visibleSelectable.forEach((id) => allVisibleSelected ? next.delete(id) : next.add(id));
+    onSelectionChange([...next]);
+  };
+  const clearFilters = () => {
+    const next = { ...pageQuery, query: '', periodFilter: 'all', titleFilter: 'all', availabilityFilter: 'all', pageNumber: 1 };
+    if (pagination) pagination.onChange(next);
+    else setLocalPageQuery(next);
+    setTypeFilter('');
+    setTagFilter('');
+    setAccountFilter('');
+    setCreatedAfter('');
+    setCreatedBefore('');
+  };
+  const assignedElsewhereCount = mode === 'add' ? candidateRows.filter((row) => row.owner).length : 0;
+  const showingStart = matchingCount ? (pageNumber - 1) * pageSize + 1 : 0;
+  const showingEnd = Math.min(pageNumber * pageSize, matchingCount);
+
+  return <section className="series-document-browser" aria-label={mode === 'members' ? 'Series documents' : 'Add documents from correspondent'}>
+    <header className="series-document-browser-heading">
+      <div><h2>{mode === 'members' ? 'Series documents' : `Add from ${correspondentName ?? 'this correspondent'}`}</h2>
+        <p>{mode === 'members'
+          ? 'Complete stored membership, including unavailable IDs. Paperless metadata can change while document pages are loading.'
+          : `Choose documents from this correspondent to add to ${series.name}. Membership does not assign a period.`}</p>
+      </div>
+      {mode === 'add' ? <Button variant="primary" disabled={adding || !selectedCandidates.length}
+        onClick={onAddSelected}>{adding ? 'Adding selected…' : addLabel}</Button> : null}
+    </header>
+    {mode === 'members' ? <div className="series-document-browser-filters">
+      <label>Period review<select value={periodFilter} onChange={(event) => setPeriodFilter(event.target.value)}>
+        <option value="all">All assignments</option><option value="review">Needs review</option><option value="confirmed">Confirmed assignment</option><option value="unassigned">No period assigned</option><option value="no_current">No current schedule assignment</option><option value="unknown">Assignment unavailable</option>
+      </select></label>
+      <label>Title review<select value={titleFilter} disabled={titleReviewState !== 'ready'} onChange={(event) => setTitleFilter(event.target.value)}>
+        <option value="all">All title states</option><option value="review">Needs title review</option><option value="clear">No title finding</option>
+      </select></label>
+      <label>Availability<select value={availabilityFilter} disabled={memberDetailsState !== 'ready'} onChange={(event) => setAvailabilityFilter(event.target.value)}>
+        <option value="all">All documents</option><option value="available">Available</option><option value="unavailable">Unavailable</option>
+      </select></label>
+    </div> : <div className="series-document-browser-filters series-document-browser-filters--add">
+      <label className="series-document-browser-assigned"><input type="checkbox" checked={!showAssigned} onChange={(event) => { setShowAssigned(!event.target.checked); setPageNumber(1); }} />
+        Hide documents assigned to other series{showAssigned && assignedElsewhereCount ? ` (${assignedElsewhereCount} shown)` : ''}
+      </label>
+      <label>Document type<select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPageNumber(1); }}>
+        <option value="">All types</option>{typeOptions.map((type) => <option key={type} value={type}>{type}</option>)}
+      </select></label>
+      <div className="series-document-browser-tag-filter">
+        <span>Tag</span>
+        <TagSelect ariaLabel="Tag" valueKey="name" only={tagOptions} value={tagFilter} emptyLabel="All tags"
+          onChange={(tag) => { setTagFilter(tag); setPageNumber(1); }} />
+      </div>
+      <label>Account evidence<select value={accountFilter} onChange={(event) => { setAccountFilter(event.target.value); setPageNumber(1); }}>
+        <option value="">All account evidence</option><option value="__unknown__">No account evidence</option>
+        {accountOptions.map((account) => <option key={account} value={account}>{account}</option>)}
+      </select></label>
+      <label>Date from<input type="date" value={createdAfter} onChange={(event) => { setCreatedAfter(event.target.value); setPageNumber(1); }} /></label>
+      <label>Date through<input type="date" value={createdBefore} onChange={(event) => { setCreatedBefore(event.target.value); setPageNumber(1); }} /></label>
+    </div>}
+    <div className="series-document-browser-toolbar">
+      <label className="browser-label">{mode === 'members' ? 'Search series documents' : 'Search correspondent documents'}
+        <input type="search" value={query} onChange={(event) => setQuery(event.target.value)}
+          placeholder="Title, document ID, date, type, tag, account or amount" />
+      </label>
+      <label>Sort<select value={sort} onChange={(event) => setSort(event.target.value as typeof sort)}>
+        <option value="newest">Date: newest</option><option value="oldest">Date: oldest</option><option value="title">Title: A–Z</option><option value="id">Document ID</option>
+      </select></label>
+      <label>Rows per page<select value={pageSize} onChange={(event) => setPageSize(Number(event.target.value))}>
+        <option value={25}>25</option><option value={50}>50</option><option value={100}>100</option>
+      </select></label>
+      <Button size="sm" onClick={clearFilters}>Clear filters</Button>
+      <BrowserLayoutControls layout={layout} onChange={(value) => { if (value !== 'split') updatePageQuery('layout', value, false); }} />
+    </div>
+    {dateRangeInvalid ? <p role="alert" className="series-document-browser-error">Start date must not be after the end date.</p> : null}
+    <div className="series-document-browser-selection" aria-live="polite">
+      <strong>{matchingCount.toLocaleString('en-US')} matching · {(pagination ? series.document_ids.length : baseRows.length).toLocaleString('en-US')} total</strong>
+      <span>{selectedIds.length.toLocaleString('en-US')} selected{selectedOutsideFilter ? ` · ${selectedOutsideFilter} ${pagination ? 'on other pages or outside filters' : 'outside filters'}` : ''}</span>
+      <Button size="sm" disabled={!visibleSelectable.length} onClick={selectPage}>{allVisibleSelected ? 'Clear this page' : 'Select this page'}</Button>
+      <CompareSelectedDocuments ids={selectedIds} onDeleted={onDocumentDeleted} />
+      {mode === 'members' && series.kind === 'statement' && onRescanCoveredDates
+        ? <Button size="sm" disabled={rescanDisabled} onClick={onRescanCoveredDates}>Re-scan selected covered dates</Button> : null}
+      {mode === 'members' ? selectionActions : <>
+        <Button size="sm" disabled={!selectedIds.length} onClick={() => onSelectionChange([])}>Clear selection</Button>
+      </>}
+    </div>
+    {mode === 'members' && titleReviewState === 'error' ? <p className="series-document-browser-error" role="alert">Title review status is unavailable. Retry title review to verify these documents.</p> : null}
+    {mode === 'members' && selectedIds.length > 50 ? <p className="series-document-browser-error" role="alert">Manual covered-date analysis and re-scan are limited to 50 selected members at a time.</p> : null}
+    {mode === 'members' && memberDetailsState === 'loading' ? <p role="status">Loading complete series membership and document availability…</p> : null}
+    {mode === 'members' && memberDetailsState === 'error' ? <p className="series-document-browser-error" role="alert">Complete document availability could not be verified. Retry the series document list; unknown records are not marked unavailable.</p> : null}
+    {mode === 'members' && coveredDateStatusError ? <p className="series-document-browser-error" role="alert">Covered-date status is unavailable. <Button size="sm" onClick={onRetryCoveredDateStatus}>Retry status</Button></p> : null}
+    {mode === 'members' && rescanError ? <p className="series-document-browser-error" role="alert">{rescanError}</p> : null}
+    <BrowserPagination pageNumber={pageNumber} totalPages={totalPages} onChange={setPageNumber} numbered top
+      label={mode === 'members' ? 'Series document pages, top' : 'Add document pages, top'} />
+    <div className={`browser-documents ${layout} series-document-browser-list${selectedIds.length ? ' has-selection' : ''}`} aria-live="polite">
+      {pageRows.map((row) => {
+        const document = row.document;
+        const disabled = !canSelect(row);
+        const assignment = row.assignment;
+        const state = seriesDocumentAssignmentState(assignment, series.schedule?.status === 'confirmed');
+        const titleState = titleReviewState === 'error' ? 'Review unavailable'
+          : titleReviewState === 'loading' ? 'Checking title review'
+            : titleFindings.has(row.id) ? 'Title review' : document ? 'Title clear' : 'Title status unknown';
+        const evidence = coveredEvidence[row.id];
+        const coveredStatus = coveredDateStatus[row.id];
+        return <BrowserDocumentCard key={row.id} className="series-document-browser-row"
+          title={row.title} selected={selectedSet.has(row.id)} disabled={disabled} selectOnRowClick={mode === 'add'}
+          onSelectionChange={(checked, event) => setSelected(row.id, checked, event)}
+          thumbnail={document ? <DocumentThumbnail document={document} onPreview={() => onPreview(document)}
+            thumbnailUrl={endpoints.statements.documentThumb(String(row.id))} selectionCount={selectedIds.length} previewAlways={mode === 'add'}
+            selected={selectedSet.has(row.id)} disabled={disabled} onToggle={(event) => setSelected(row.id, !selectedSet.has(row.id), event)} />
+            : <span className="browser-thumbnail unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}>
+            <strong>{row.title}</strong>
+            <div className="series-document-browser-meta">
+              <span>#{row.id}</span><span>{document?.created ? formatDate(document.created) : 'Date unavailable'}</span>
+              {document?.document_type ? <span>{document.document_type}</span> : null}
+              {document?.document_amount ? <span>{document.document_amount} {document.document_currency ?? ''}</span> : null}
+              {document?.account_identifier_display ? <span>Account evidence: {document.account_identifier_display} · advisory only</span> : null}
+            </div>
+            {document?.tags.length ? <TagList tags={document.tags} focusable className="browser-tags" /> : null}
+            {mode === 'members' ? <div className="series-document-browser-status">
+              <span className={`coverage-status ${state}`}>{state === 'unknown' ? 'Assignment unknown' : state === 'confirmed' ? 'Period assigned' : state === 'review' ? 'Period review' : 'No period assigned'}</span>
+              <span className={`coverage-status ${titleFindings.has(row.id) ? 'due_soon' : 'neutral'}`}>{titleState}</span>
+              <span className={`coverage-status ${document ? 'fulfilled' : memberUnavailableIds.has(row.id) ? 'unmonitored' : 'neutral'}`}>
+                {document ? 'Available' : memberUnavailableIds.has(row.id) ? 'Unavailable' : 'Availability unknown'}
+              </span>
+              {series.kind === 'statement' ? <span className="series-document-browser-evidence" title={coveredStatus?.last_error ?? undefined}>
+                Covered dates: {coveredDateState(evidence, coveredStatus, coveredDateStatusError)}
+              </span> : null}
+            </div> : row.owner ? <div className="series-document-browser-owner">
+              Assigned to <Link to={`/coverage/series/${encodeURIComponent(row.owner.id)}`}>{row.owner.name}</Link> · {disabled ? 'cannot move here (different source)' : 'select to move here'}
+            </div> : <small>Account evidence is advisory and does not establish identity.</small>}
+            {mode === 'members' ? renderAssignmentDetails?.(document, assignment) : null}
+          {mode === 'members' && document ? <div className="series-document-browser-actions">
+            {assignment && onAssignPeriod ? <Button size="sm"
+              aria-label={`${state === 'review' && assignment.confirmed.length ? 'Review proposal' : assignment.confirmed.length ? 'Review match' : assignment.pending.length || assignment.candidates.length ? 'Review proposal' : 'Assign period'} for ${document.title}, document ${document.id}`}
+              onClick={() => onAssignPeriod(document, assignment)}>{state === 'review' && assignment.confirmed.length ? 'Review proposal' : assignment.confirmed.length ? 'Review match' : assignment.pending.length || assignment.candidates.length ? 'Review proposal' : 'Assign period'}</Button> : null}
+            {titleFindings.has(row.id) && onReviewTitle ? <Button size="sm" onClick={() => onReviewTitle(document)}>Review title</Button> : null}
+            {series.kind === 'statement' && onRescanDocument ? <Button size="sm" onClick={() => onRescanDocument(row.id)}>Re-scan covered dates</Button> : null}
+            <Link to={`/inbox/${row.id}?tab=actions`}>Actions</Link>
+            <Link to={`/ocr-quality/documents/${row.id}`}>OCR</Link>
+          </div> : null}
+          {mode === 'add' && disabled ? <span className="series-document-browser-owner-disabled">Assigned elsewhere</span> : null}
+        </BrowserDocumentCard>;
+      })}
+      {!pageRows.length && !pagination?.loading ? <div className="series-document-browser-empty" role="status">
+        {mode === 'members' ? 'No series documents match these filters.' : 'No addable documents match these filters.'}
+      </div> : null}
+    </div>
+    <div className="series-document-browser-footer">
+      <span>Showing {showingStart.toLocaleString('en-US')}–{showingEnd.toLocaleString('en-US')} of {matchingCount.toLocaleString('en-US')}</span>
+      <BrowserPagination pageNumber={pageNumber} totalPages={totalPages} onChange={setPageNumber} numbered
+        label={mode === 'members' ? 'Series document pages' : 'Add document pages'} />
+    </div>
+    {mode === 'add' ? <p className="series-document-browser-note">
+      Filters only help find documents; they do not become membership rules. Selecting a document assigned to another series moves it here after you review the change. Adding or moving does not confirm a period.
+    </p> : null}
+  </section>;
+}
+
+export default function DocumentBrowser({ contextual, viewMetadata }: DocumentBrowserProps) {
+  return contextual
+    ? <SeriesDocumentBrowser {...contextual} />
+    : <StandaloneDocumentBrowser viewMetadata={viewMetadata} />;
+}
 
 function parseBulkCustomValue(field: BulkCustomField, raw: string): string | number | boolean | null {
   const value = raw.trim();
@@ -120,13 +549,6 @@ function groupDocuments(
 }
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'The request failed.';
-const tagColour = (tag?: Tag) => {
-  const raw = tag?.colour || tag?.color || '';
-  const match = raw.trim().match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!match) return undefined;
-  const hex = match[1].length === 3 ? match[1].split('').map((digit) => digit + digit).join('') : match[1];
-  return `#${hex}`;
-};
 function documentEvidence(document: Document, tagNames: Map<number, string>, documentType: string) {
   const paidTag = document.tags?.some((id) => tagNames.get(id)?.trim().toLocaleLowerCase() === 'paid');
   const paidField = document.display_fields?.some((field) => field.label === 'Paid' && field.value === true);
@@ -137,21 +559,56 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   return { paidTag, paidField, fields };
 }
 
-function DocumentThumbnail({ document, target }: { document: Document; target: string }) {
+function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectionCount, selected, disabled, onToggle, previewAlways = false }: {
+  document: Pick<Document, 'id' | 'title'>;
+  target?: string;
+  onPreview?: () => void;
+  thumbnailUrl?: string;
+  selectionCount: number;
+  selected: boolean;
+  disabled: boolean;
+  onToggle: (event: { shiftKey: boolean }) => void;
+  previewAlways?: boolean;
+}) {
   const [unavailable, setUnavailable] = useState(false);
-  return <Link className="browser-thumbnail" to={target} aria-label={`Open ${document.title} in document review`}>
-    {unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
-      : <img src={endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />}
-  </Link>;
+  const linkRef = useRef<HTMLAnchorElement>(null);
+  const previewRef = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (selectionCount === 0 && restoreFocus.current) {
+      (linkRef.current ?? previewRef.current)?.focus();
+      restoreFocus.current = false;
+    }
+  }, [selectionCount]);
+  const preview = unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
+    : <img src={thumbnailUrl ?? endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />;
+  return selectionCount > 0 && !previewAlways
+    ? <button type="button" className="browser-thumbnail" aria-label={`Select ${document.title} using thumbnail`}
+        aria-pressed={selected} disabled={disabled} onClick={(event) => {
+          restoreFocus.current = selected && selectionCount === 1 && event.currentTarget === event.currentTarget.ownerDocument.activeElement;
+          onToggle(event);
+        }}>{preview}</button>
+    : onPreview ? <button ref={previewRef} type="button" className="browser-thumbnail" onClick={(event) => {
+      if (!disabled && (event.shiftKey || event.ctrlKey || event.metaKey)) onToggle(event);
+      else onPreview();
+    }}
+      aria-label={`Preview ${document.title}`}>{preview}</button>
+      : <Link ref={linkRef} className="browser-thumbnail" to={target ?? `/document-views/${document.id}`}
+       onClick={(event) => {
+         if (!disabled && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+           event.preventDefault();
+           onToggle(event);
+         }
+       }} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
 }
 
-function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagColours, needsAttention, ocrAttention, onSelect }: {
+function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagCatalog, needsAttention, ocrAttention, onSelect }: {
   document: Document;
   selected: boolean;
   correspondent: string;
   documentType: string;
   tagNames: Map<number, string>;
-  tagColours: Map<number, string | undefined>;
+  tagCatalog?: Tag[];
   needsAttention: boolean;
   ocrAttention: boolean;
   onSelect: () => void;
@@ -174,14 +631,14 @@ function DocumentQueueItem({ document, selected, correspondent, documentType, ta
       {paidTag ? <small>PAID tag in Paperless</small> : paidField ? <small>Paid · Paperless field</small> : null}
       {fields.map((field) => <small key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
         ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</small>)}
-      {document.tags?.length ? <span>{document.tags.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: tagColours.get(id) }} />{tagNames.get(id) || `Tag #${id}`}</span>)}</span> : null}
+      {document.tags?.length ? <TagList tags={document.tags} catalog={tagCatalog} className="browser-tags" /> : null}
       {unavailable ? <small>Thumbnail unavailable</small> : null}
     </span>
     <ChevronRight size={17} aria-hidden="true" />
   </button>;
 }
 
-export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: SavedViewNavigationMetadataMap }) {
+function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: SavedViewNavigationMetadataMap }) {
   const { defaultCurrency } = useCurrencySettings();
   const [params, setParams] = useSearchParams();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -193,7 +650,12 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const [bulkSeriesRevision, setBulkSeriesRevision] = useState(0);
   const [bulkSeriesError, setBulkSeriesError] = useState('');
   const [bulkSeriesId, setBulkSeriesId] = useState('');
-  const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | 'paperless' | null>(null);
+  const [bulkBusy, setBulkBusy] = useState<'series' | 'metadata' | 'actions' | 'paperless' | 'checks' | null>(null);
+  const [confirmBulkChecks, setConfirmBulkChecks] = useState(false);
+  const [batchChecks, setBatchChecks] = useState<BatchCheckItem[]>([]);
+  const batchCheckController = useRef<AbortController | null>(null);
+  const batchCheckOperation = useRef<{ id: string; finished: number; total: number } | null>(null);
+  const browserMounted = useRef(true);
   const [bulkMessage, setBulkMessage] = useState('');
   const [bulkMethod, setBulkMethod] = useState<BulkMethod>('set_correspondent');
   const [bulkValue, setBulkValue] = useState('');
@@ -253,6 +715,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const filter = viewSearch.trim().toLocaleLowerCase();
   const view = catalog?.views.find((item) => String(item.id) === selectedView);
   const requestQuery = params.toString();
+  const documentQuery = new URLSearchParams(requestQuery);
+  documentQuery.set('browse_context', '1');
   const currentQuery = useRef(requestQuery);
   currentQuery.current = requestQuery;
   const detailDirtyRef = useRef(detailDirty);
@@ -515,7 +979,6 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     correspondents: new Map(catalog?.correspondents.map((item) => [item.id, item.name])),
     types: new Map(catalog?.document_types.map((item) => [item.id, item.name])),
     tags: new Map(catalog?.tags.map((item) => [item.id, item.name])),
-    tagColours: new Map(catalog?.tags.map((item) => [item.id, tagColour(item)])),
   }), [catalog]);
   const groupingReady = !groupingUsesMetadata
     || (loadedQuery === requestQuery && groupingData.key === groupingKey);
@@ -540,6 +1003,13 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const eligibleBulkSeries = (bulkSeries ?? []).filter((item) => item.source_correspondent_id === bulkSeriesCorrespondent);
   const allPageSelected = Boolean(page?.results.length && page.results.every((item) => selectedDocumentIds.has(item.id)));
   const bulkDisabled = bulkBusy !== null || bulkTaskId !== null || bulkUnconfirmed;
+  const selectDocumentRange = useDocumentRangeSelection<number>();
+  const setDocumentSelection = (id: number, selected: boolean, event: { shiftKey: boolean }) => {
+    const visibleIds = groupedDocuments
+      .filter((group) => activeGroupBy === 'none' || !collapsedGroupKeys.has(`${groupBy}:${group.key}`))
+      .flatMap((group) => group.documents.map((document) => document.id));
+    setSelectedDocumentIds(selectDocumentRange(id, selected, event, visibleIds, selectedDocumentIds));
+  };
   const isCustomMethod = bulkMethod === 'set_custom_field' || bulkMethod === 'remove_custom_field';
   const bulkOptions = bulkMethod === 'set_correspondent' ? catalog?.correspondents ?? []
     : bulkMethod === 'set_document_type' ? catalog?.document_types ?? []
@@ -551,6 +1021,37 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
   const canApplyPaperless = isCustomMethod
     ? Boolean(selectedCustomField && (bulkMethod === 'remove_custom_field' || parsedCustomValue !== null))
     : Boolean(bulkValue);
+  const nonCheckPaidCount = selectedDocuments.filter((document) =>
+    names.types.get(document.document_type ?? -1)?.trim().toLowerCase() !== 'check-paid').length;
+
+  useEffect(() => {
+    browserMounted.current = true;
+    return () => {
+      browserMounted.current = false;
+      if (batchCheckController.current) {
+        batchCheckController.current.abort();
+        const batch = batchCheckOperation.current;
+        if (batch) operations.update(batch.id, {
+          state: 'attention',
+          message: `Stopped on leaving Documents & Views. ${batch.finished} of ${batch.total} finished; unfinished analyses were canceled. Review saved suggestions in the documents.`,
+        });
+      }
+      if (operations.get(PAPERLESS_OPERATION)?.state === 'running') {
+        operations.update(PAPERLESS_OPERATION, {
+          state: 'attention',
+          message: 'Status checking is paused. Return to Documents & Views to check Paperless; the task may still be running.',
+        });
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (bulkUnconfirmed) operations.start({
+      title: 'Paperless bulk edit',
+      message: 'The edit may have been submitted. Check the documents and Paperless tasks before trying again.',
+      state: 'attention', detailsPath: '/document-views',
+    }, PAPERLESS_OPERATION);
+  }, [bulkUnconfirmed]);
 
   useEffect(() => {
     if (layout === 'split' || bulkSeriesCorrespondent === null || bulkSeries !== null) return undefined;
@@ -586,6 +1087,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
 
   useEffect(() => {
     if (!bulkTaskId) return undefined;
+    operations.start({
+      title: 'Paperless bulk edit',
+      message: 'Queued in Paperless. Waiting for completion.',
+      state: 'running', detailsPath: '/document-views',
+    }, PAPERLESS_OPERATION);
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     const check = async () => {
@@ -599,14 +1105,19 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           setBulkTaskId(null);
           if (result.status === 'success') {
             setBulkMessage('Paperless completed the bulk edit.');
+            operations.update(PAPERLESS_OPERATION, { state: 'success', message: 'Paperless completed the bulk edit.' });
             setSelectedDocumentIds(new Set());
             setPageRevision((current) => current + 1);
           } else {
             setBulkMessage(`Paperless reported that bulk edit task ${bulkTaskId} failed or was revoked. Check Paperless before retrying.`);
+            operations.update(PAPERLESS_OPERATION, { state: 'attention', message: `Paperless task ${bulkTaskId} failed or was revoked. Check Paperless before retrying.` });
           }
         }
       } catch (error) {
-        if (active) setBulkTaskError(`Could not check the Paperless task: ${message(error)}`);
+        if (active) {
+          setBulkTaskError(`Could not check the Paperless task: ${message(error)}`);
+          operations.update(PAPERLESS_OPERATION, { state: 'attention', message: `Could not check the Paperless task: ${message(error)}. Return to check again.` });
+        }
       }
     };
     setBulkTaskError('');
@@ -630,6 +1141,10 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     }
     setBulkBusy('paperless');
     setBulkMessage('');
+    operations.start({
+      title: 'Paperless bulk edit', message: 'Submitting to Paperless.',
+      state: 'running', detailsPath: '/document-views',
+    }, PAPERLESS_OPERATION);
     sessionStorage.setItem(BULK_UNCONFIRMED_KEY, 'true');
     try {
       const result = await endpoints.documentViews.bulkEdit(request);
@@ -637,8 +1152,13 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
         sessionStorage.setItem(BULK_TASK_KEY, result.task_id);
         setBulkTaskId(result.task_id);
         setBulkMessage('');
+        if (!browserMounted.current) operations.update(PAPERLESS_OPERATION, {
+          state: 'attention',
+          message: 'Queued in Paperless. Return to Documents & Views to check its status.',
+        });
       } else {
         setBulkMessage('Paperless completed the bulk edit.');
+        operations.update(PAPERLESS_OPERATION, { state: 'success', message: 'Paperless completed the bulk edit.' });
         setSelectedDocumentIds(new Set());
         setPageRevision((current) => current + 1);
       }
@@ -649,9 +1169,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       if (!(error instanceof ApiError) || (error.status >= 500 && errorCode !== 'custom_field_catalog_unavailable')) {
         setBulkUnconfirmed(true);
         setBulkMessage('The bulk edit may have been submitted. Check the documents and Paperless tasks before trying again.');
+        operations.update(PAPERLESS_OPERATION, { state: 'attention', message: 'The edit may have been submitted. Check the documents and Paperless tasks before trying again.' });
       } else {
         sessionStorage.removeItem(BULK_UNCONFIRMED_KEY);
         setBulkMessage(`Paperless rejected the bulk edit: ${message(error)}`);
+        operations.update(PAPERLESS_OPERATION, { state: 'attention', message: `Paperless rejected the bulk edit: ${message(error)}` });
       }
     } finally {
       setBulkBusy(null);
@@ -663,7 +1185,13 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     if (!documents.length || bulkBusy) return;
     setBulkBusy(kind);
     setBulkMessage('');
+    const title = kind === 'metadata' ? 'Metadata analysis' : 'Action analysis';
+    const operationId = operations.start({
+      title, message: `0 of ${documents.length} documents processed. Keep this tab open.`,
+      state: 'running', detailsPath: '/document-views', progress: { current: 0, total: documents.length },
+    });
     let completed = 0;
+    let processed = 0;
     const failures: string[] = [];
     for (const document of documents) {
       try {
@@ -677,12 +1205,82 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
       } catch {
         failures.push(document.title);
       }
+      processed += 1;
+      operations.update(operationId, {
+        message: `${processed} of ${documents.length} documents processed. Keep this tab open.`,
+        progress: { current: processed, total: documents.length },
+      });
     }
-    setBulkMessage(failures.length
+    const resultMessage = failures.length
       ? `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} of ${documents.length} documents. Could not analyze: ${failures.join(', ')}.${kind === 'metadata' ? ' Review suggestions to apply; no metadata was changed.' : ''}`
-      : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`);
+      : `${kind === 'metadata' ? 'Metadata' : 'Action'} analysis completed for ${completed} ${completed === 1 ? 'document' : 'documents'}.${kind === 'metadata' ? ' Review suggestions in each document; no metadata was changed.' : ''}`;
+    setBulkMessage(resultMessage);
+    operations.update(operationId, { state: failures.length ? 'attention' : 'success', message: resultMessage });
     if (kind === 'actions') setIndicatorRevision((current) => current + 1);
     setBulkBusy(null);
+  };
+
+  const runBulkChecks = async () => {
+    const documents = selectedDocuments;
+    if (!documents.length || bulkDisabled || batchCheckController.current) return;
+    setConfirmBulkChecks(false);
+    setBulkBusy('checks');
+    setBulkMessage('');
+    setBatchChecks(documents.map(({ id, title }) => ({ id, title, status: 'Waiting', done: false, success: false })));
+    const operationId = operations.start({
+      title: 'Check image analysis', message: `0 of ${documents.length} finished. Leaving this page cancels unfinished analyses.`,
+      state: 'running', detailsPath: '/document-views', progress: { current: 0, total: documents.length },
+    });
+    batchCheckOperation.current = { id: operationId, finished: 0, total: documents.length };
+    const controller = new AbortController();
+    batchCheckController.current = controller;
+    let next = 0;
+    const failures: string[] = [];
+    const update = (id: number, patch: Partial<BatchCheckItem>) => {
+      if (!controller.signal.aborted) {
+        setBatchChecks((items) => items.map((item) => item.id === id ? { ...item, ...patch } : item));
+      }
+    };
+    const worker = async () => {
+      while (!controller.signal.aborted && next < documents.length) {
+        const document = documents[next++];
+        try {
+          update(document.id, { status: 'Loading document revision' });
+          const core = await endpoints.intake.documentCore(document.id) as { document: { id: number; modified: string } };
+          if (controller.signal.aborted) return;
+          if (core.document.id !== document.id || !core.document.modified) throw new Error('Could not verify the document revision.');
+          const result = await endpoints.intake.extractCheck(document.id, core.document.modified,
+            (progress) => update(document.id, { status: progress.message }), controller.signal, true);
+          if (result.document_id !== document.id || result.source_modified !== core.document.modified) {
+            throw new Error('The result does not match the document revision.');
+          }
+          update(document.id, { status: 'Ready to review', done: true, success: true });
+        } catch (error) {
+          if (!controller.signal.aborted) failures.push(`${document.title}: ${message(error)}`);
+          update(document.id, { status: message(error), done: true, success: false });
+        }
+        if (!controller.signal.aborted && batchCheckOperation.current) {
+          const batch = batchCheckOperation.current;
+          batch.finished += 1;
+          operations.update(operationId, {
+            message: `${batch.finished} of ${batch.total} finished. Leaving this page cancels unfinished analyses.`,
+            progress: { current: batch.finished, total: batch.total },
+          });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(2, documents.length) }, () => worker()));
+    if (!controller.signal.aborted) {
+      batchCheckController.current = null;
+      batchCheckOperation.current = null;
+      setBulkBusy(null);
+      operations.update(operationId, {
+        state: failures.length ? 'attention' : 'success',
+        message: failures.length
+          ? `${documents.length - failures.length} of ${documents.length} analyses completed. Failed: ${failures.join('; ')}.`
+          : `${documents.length} ${documents.length === 1 ? 'analysis' : 'analyses'} completed. Review saved suggestions in the documents.`,
+      });
+    }
   };
 
   const assignBulkSeries = async () => {
@@ -690,14 +1288,20 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     const documents = selectedDocuments;
     setBulkBusy('series');
     setBulkMessage('');
+    const operationId = operations.start({
+      title: 'Assign documents to series', message: 'Assigning selected documents. Keep this tab open.',
+      state: 'running', detailsPath: '/document-views',
+    });
     try {
       await endpoints.documentSources.addSeriesMembers(bulkSeriesId, documents.map((item) => item.id));
       setBulkMessage(`Added ${documents.length} ${documents.length === 1 ? 'document' : 'documents'} to ${eligibleBulkSeries.find((item) => item.id === bulkSeriesId)?.name ?? 'the series'}.`);
+      operations.update(operationId, { state: 'success', message: `Added ${documents.length} ${documents.length === 1 ? 'document' : 'documents'} to the series.` });
       setSelectedDocumentIds(new Set());
       setBulkSeriesId('');
       setPageRevision((current) => current + 1);
     } catch (error) {
       setBulkMessage(`Could not assign documents to the series: ${message(error)}`);
+      operations.update(operationId, { state: 'attention', message: `Could not assign documents to the series: ${message(error)}` });
     } finally {
       setBulkBusy(null);
     }
@@ -753,6 +1357,13 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
         void loadSplitPage('next');
       }
     }
+  };
+  const removeDeletedDocument = (documentId: number) => {
+    const neighbour = orderedDocuments[selectedIndex + 1] ?? orderedDocuments[selectedIndex - 1];
+    setDetailDirty(false);
+    setSelectedDocument(neighbour?.id ?? null);
+    setSelectedDocumentIds((current) => new Set([...current].filter((id) => id !== documentId)));
+    setPageRevision((current) => current + 1);
   };
   useEffect(() => {
     if (!page || loading || loadedQuery !== requestQuery || !groupingReady
@@ -840,10 +1451,6 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
     { key: 'correspondent', label: 'Correspondent', items: catalog?.correspondents ?? [] },
     { key: 'document_type', label: 'Type', items: catalog?.document_types ?? [] },
     { key: 'tag', label: 'Tag', items: catalog?.tags ?? [] },
-  ];
-  const tagOptions = [
-    { value: '', label: 'All tags', colour: undefined },
-    ...(catalog?.tags ?? []).map((tag) => ({ value: String(tag.id), label: tag.name, colour: tagColour(tag) })),
   ];
   const selectedTag = params.get('tag') || '';
   const showAllDocumentsCount = Boolean(page && loadedQuery === requestQuery && !selectedView
@@ -938,23 +1545,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
             </select></label>
             <div className="browser-tag-filter">
               <label htmlFor="browser-tag-filter">Tag</label>
-              <Select
-                inputId="browser-tag-filter"
-                className="browser-tag-select"
-                classNamePrefix="browser-tag-select"
-                unstyled
-                options={tagOptions}
-                value={tagOptions.find((option) => option.value === selectedTag)
-                  ?? { value: selectedTag, label: `Tag #${selectedTag}`, colour: undefined }}
-                onChange={(option) => { if (option) update({ tag: option.value }); }}
-                formatOptionLabel={(option) => <span className="browser-tag-select-label">
-                  {option.colour ? <span className="browser-tag-select-swatch" aria-hidden="true" style={{ backgroundColor: option.colour }} /> : null}
-                  {option.label}
-                </span>}
-                menuPortalTarget={document.body}
-                styles={{ menuPortal: (base) => ({ ...base, zIndex: 100 }) }}
-                noOptionsMessage={() => 'No matching tags'}
-              />
+              <TagSelect inputId="browser-tag-filter" catalog={catalog?.tags} value={selectedTag}
+                emptyLabel="All tags" onChange={(tag) => update({ tag })} />
             </div>
             <label>Sort <select value={params.get('ordering') || ''} onChange={(event) => update({ ordering: event.target.value })}>
               <option value="">Created · newest (Default)</option><option value="-created">Created · newest</option><option value="created">Created · oldest</option>
@@ -1010,17 +1602,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 const option = GROUPING_OPTIONS.find((item) => item.value === event.target.value);
                 if (option) setGroupBy(option.value);
               }}>{GROUPING_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label> : null}
-              <div className="browser-layout-selector" role="group" aria-label="Document layout">
-                <button type="button" aria-label="Grid view" title="Grid view" aria-pressed={layout === 'grid'} onClick={() => changeLayout('grid')}>
-                  <Grid2X2 size={16} aria-hidden="true" />
-                </button>
-                <button type="button" aria-label="List view" title="List view" aria-pressed={layout === 'list'} onClick={() => changeLayout('list')}>
-                  <List size={16} aria-hidden="true" />
-                </button>
-                <button type="button" aria-label="Split view" title="Split view" aria-pressed={layout === 'split'} onClick={() => changeLayout('split')}>
-                  <Columns2 size={16} aria-hidden="true" />
-                </button>
-              </div>
+              <BrowserLayoutControls layout={layout} onChange={changeLayout} showSplit />
             </div>
           </div>
           {layout !== 'split' && page?.results.length ? (
@@ -1031,6 +1613,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                     ? new Set()
                     : new Set(page.results.map((item) => item.id)))}>{allPageSelected ? 'Clear page selection' : 'Select page'}</button>
                 <span>{selectedDocumentIds.size} selected on this page</span>
+                <CompareSelectedDocuments ids={[...selectedDocumentIds].filter((id) => selectedDocuments.some((item) => item.id === id))} disabled={bulkDisabled}
+                  onDeleted={(id) => {
+                    setSelectedDocumentIds((current) => new Set([...current].filter((item) => item !== id)));
+                    setPageRevision((current) => current + 1);
+                  }} />
               </div>
               {selectedDocumentIds.size ? (
                 <>
@@ -1048,7 +1635,11 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                       <option value="remove_custom_field">Remove custom field</option>
                     </select>
                   </label>
-                  <label>
+                  {bulkMethod === 'add_tag' || bulkMethod === 'remove_tag' ? <div className="browser-tag-filter">
+                    <span>Value</span>
+                    <TagSelect ariaLabel="Paperless action value" catalog={catalog?.tags} value={bulkValue} disabled={bulkDisabled}
+                      emptyLabel="Choose a value" onChange={setBulkValue} />
+                  </div> : <label>
                     {isCustomMethod ? 'Custom field' : 'Value'}
                     <select aria-label={isCustomMethod ? 'Custom field' : 'Paperless action value'} value={bulkValue}
                       disabled={bulkDisabled || (bulkMethod === 'set_storage_path' && storagePaths === null) || (isCustomMethod && bulkCustomFields === null)}
@@ -1059,7 +1650,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                         ? bulkCustomFields?.map((item) => <option key={item.id} value={item.id} disabled={!item.editable}>{item.name}{item.editable ? '' : item.data_type === 'documentlink' ? ' (not available for bulk editing)' : ' (read-only in OWL)'}</option>)
                         : bulkOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                     </select>
-                  </label>
+                  </label>}
                   {bulkMethod === 'set_custom_field' && selectedCustomField ? (
                     <>
                       <label>
@@ -1138,9 +1729,32 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                     onClick={() => void runBulkAnalysis('metadata')}>{bulkBusy === 'metadata' ? 'Analyzing metadata…' : 'Analyze metadata'}</button>
                   <button type="button" className="btn" disabled={bulkBusy !== null}
                     onClick={() => void runBulkAnalysis('actions')}>{bulkBusy === 'actions' ? 'Analyzing actions…' : 'Analyze actions'}</button>
+                  <button type="button" className="btn" disabled={bulkDisabled}
+                    onClick={() => setConfirmBulkChecks(true)}>{bulkBusy === 'checks' ? 'Analyzing checks…' : 'Check image analysis'}</button>
                 </div>
                 </>
               ) : null}
+              {confirmBulkChecks ? <Modal title="Analyze check images" onClose={() => setConfirmBulkChecks(false)} footer={<>
+                <Button onClick={() => setConfirmBulkChecks(false)}>Cancel</Button>
+                <Button variant="primary" onClick={() => void runBulkChecks()}>Send first pages to AI</Button>
+              </>}>
+                <p>This sends the saved first-page image of each of {selectedDocuments.length} selected documents,
+                  including sensitive information visible on it, to OWL&apos;s configured AI gateway and its model provider.
+                  Only use a route you trust.</p>
+                {nonCheckPaidCount ? <p>{nonCheckPaidCount} selected {nonCheckPaidCount === 1 ? 'document is' : 'documents are'} not
+                  classified as Check-Paid or have no known type. Continue only if they contain checks.</p> : null}
+                <p>Suggestions are saved for later review and do not change metadata or complete payments. Leaving this page
+                  cancels unfinished extractions. Only one identifiable check on each first page can be analyzed.</p>
+              </Modal> : null}
+              {batchChecks.length ? <section aria-label="Check image analysis results">
+                <p role="status" aria-live="polite">
+                  Check image analysis: {batchChecks.filter((item) => item.done).length} of {batchChecks.length} finished.
+                </p>
+                <ul>{batchChecks.map((item) => <li key={item.id}>
+                  {item.success ? <Link to={`/document-views/${item.id}`}>Review {item.title}</Link> : <strong>{item.title}</strong>}
+                  {' — '}{item.status}
+                </li>)}</ul>
+              </section> : null}
             </div>
           ) : null}
           {bulkTaskId ? <p role="status">Paperless bulk edit queued (task {bulkTaskId}). Waiting for completion.</p> : null}
@@ -1148,7 +1762,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           {bulkTaskError ? <p role="alert">{bulkTaskError} <button type="button" className="btn"
             onClick={() => setBulkTaskRevision((current) => current + 1)}>Check task again</button></p> : null}
           {bulkUnconfirmed && !bulkMessage ? <p role="alert">A Paperless bulk edit may have been submitted. Check Paperless tasks before trying again.</p> : null}
-          {bulkUnconfirmed ? <button type="button" className="btn" onClick={() => { sessionStorage.removeItem(BULK_UNCONFIRMED_KEY); setBulkUnconfirmed(false); setBulkMessage(''); }}>
+          {bulkUnconfirmed ? <button type="button" className="btn" onClick={() => { sessionStorage.removeItem(BULK_UNCONFIRMED_KEY); setBulkUnconfirmed(false); setBulkMessage(''); operations.dismiss(PAPERLESS_OPERATION); }}>
             I checked Paperless
           </button> : null}
           {layout !== 'split' && pageError ? <div role="alert"><p>{pageError}</p><button className="btn" onClick={() => setPageRevision((current) => current + 1)}>Retry documents</button></div> : null}
@@ -1162,7 +1776,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
           {layout !== 'split' && loading ? <LoadingSkeleton label="Loading documents…" variant={layout === 'grid' ? 'cards' : 'documents'} /> : null}
           {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
-          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
+          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}${selectedDocumentIds.size ? ' has-selection' : ''}`}>
             {groupedDocuments.map((group) => <Fragment key={group.key}>
               {activeGroupBy !== 'none' ? <h3 className="browser-group-heading">
                 <button type="button" aria-expanded={!groupCollapsed(group.key)}
@@ -1177,20 +1791,13 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 className="browser-group-items" hidden={activeGroupBy !== 'none' && groupCollapsed(group.key)}>
                 {group.documents.map((document) => {
               const { paidTag, paidField, fields } = documentEvidence(document, names.tags, document.document_type ? names.types.get(document.document_type) || '' : '');
-              return <article className="browser-document" key={document.id}>
-              <label className="browser-document-select">
-                <input type="checkbox" aria-label={`Select ${document.title}`} checked={selectedDocumentIds.has(document.id)}
-                  disabled={bulkDisabled}
-                  onChange={(event) => setSelectedDocumentIds((current) => {
-                    const next = new Set(current);
-                    if (event.target.checked) next.add(document.id);
-                    else next.delete(document.id);
-                    return next;
-                  })} />
-              </label>
-              <DocumentThumbnail document={document} target={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`} />
-              <div className="browser-document-body">
-                <Link className="browser-document-title" to={`/document-views/${document.id}${requestQuery ? `?${requestQuery}` : ''}`}>{document.title}</Link>
+              return <BrowserDocumentCard key={document.id} title={document.title}
+                selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
+                onSelectionChange={(checked, event) => setDocumentSelection(document.id, checked, event)}
+                thumbnail={<DocumentThumbnail document={document} target={`/document-views/${document.id}?${documentQuery.toString()}`}
+                selectionCount={selectedDocumentIds.size} selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
+                onToggle={(event) => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id), event)} />}>
+                <Link className="browser-document-title" to={`/document-views/${document.id}?${documentQuery.toString()}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}
                 <p>{document.created || 'Date not set'}{document.document_type ? ` · ${names.types.get(document.document_type) || `Type #${document.document_type}`}` : ''}</p>
@@ -1200,9 +1807,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                   <p key={`${field.label}-${String(field.value)}`}>{field.label}: {field.label === 'Amount'
                     ? formatDocumentCurrency(String(field.value), document.currency, defaultCurrency) || String(field.value) : String(field.value)}</p>
                 ))}
-                <div>{document.tags?.map((id) => <span className="browser-tag" key={id}><i aria-hidden="true" style={{ backgroundColor: names.tagColours.get(id) }} />{names.tags.get(id) || `Tag #${id}`}</span>)}</div>
-              </div>
-            </article>;
+                {document.tags?.length ? <TagList tags={document.tags} catalog={catalog?.tags} focusable className="browser-tags" /> : null}
+            </BrowserDocumentCard>;
               })}
               </div>
             </Fragment>)}
@@ -1220,6 +1826,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                     label, mode: 'single' as const, selected: params.get(key) || '',
                     options: [{ value: '', label: `All ${label.toLowerCase()}s` }, ...items.map((item) => ({ value: String(item.id), label: item.name }))],
                     onSelect: (value: string) => update({ [key]: value }),
+                    content: key === 'tag' ? <TagSelect ariaLabel="Tag filter" catalog={catalog?.tags} value={selectedTag}
+                      emptyLabel="All tags" onChange={(tag) => update({ tag })} /> : undefined,
                   }))}
                   activeFilters={filters.flatMap(({ key, label, items }) => {
                     const value = params.get(key);
@@ -1257,7 +1865,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                     key={document.id} document={document} selected={selectedDocument === document.id}
                     correspondent={document.correspondent ? names.correspondents.get(document.correspondent) || `Correspondent #${document.correspondent}` : 'Correspondent not set'}
                     documentType={document.document_type ? names.types.get(document.document_type) || `Type #${document.document_type}` : 'Type not set'}
-                    tagNames={names.tags} tagColours={names.tagColours} needsAttention={attention.includes(document.id)}
+                    tagNames={names.tags} tagCatalog={catalog?.tags} needsAttention={attention.includes(document.id)}
                     ocrAttention={ocrIndicators.attention.has(document.id)}
                     onSelect={() => { if (document.id !== selectedDocument && canLeaveDetail()) setSelectedDocument(document.id); }}
                   />)}
@@ -1274,6 +1882,7 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
             <div className="browser-split-detail">
               {!loading && !pageError && selectedDocument !== null && orderedDocuments.some((item) => item.id === selectedDocument)
                 ? <BrowseDocument key={selectedDocument} documentId={selectedDocument} embedded onDirtyChange={setDetailDirty}
+                  onDeleted={() => removeDeletedDocument(selectedDocument)}
                   navigation={{
                     previous: selectedIndex > 0 || splitFirstPage > 1,
                     next: selectedIndex < orderedDocuments.length - 1 || Boolean(splitNextPage),
@@ -1283,11 +1892,8 @@ export default function DocumentBrowser({ viewMetadata = {} }: { viewMetadata?: 
                 : <p className="browser-split-placeholder">Select a document to see its details.</p>}
             </div>
           </div> : null}
-          {layout !== 'split' && !loading && page ? <nav className="browser-pagination" aria-label="Document pages">
-            <button className="btn" disabled={selectedPage <= 1} onClick={() => update({ page: String(selectedPage - 1) }, false)}>Previous</button>
-            <span>{totalPages ? `Page ${selectedPage.toLocaleString('en-US')} of ${totalPages.toLocaleString('en-US')}` : 'No pages'}</span>
-            <button className="btn" disabled={!page.next_page} onClick={() => update({ page: String(page.next_page) }, false)}>Next</button>
-          </nav> : null}
+          {layout !== 'split' && !loading && page ? <BrowserPagination pageNumber={selectedPage} totalPages={totalPages}
+            nextPage={page.next_page ?? null} label="Document pages" onChange={(value) => update({ page: String(value) }, false)} /> : null}
         </div>
       </div>
     </section>

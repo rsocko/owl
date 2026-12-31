@@ -9,14 +9,17 @@ export interface SeriesProposal {
   savedId?: string;
 }
 
-const kinds: DocumentKind[] = ['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'other'];
+const kinds: DocumentKind[] = ['statement', 'tax_document', 'renewal', 'invoice', 'bill', 'record', 'receipt', 'paycheck', 'other'];
 
 export function proposeSeries(documents: SourceDocument[], sourceName: string): SeriesProposal[] {
   const groups = new Map<string, SeriesProposal>();
   for (const document of documents) {
     const account = document.account_identifier_display?.trim();
     const type = document.document_type?.trim().toLowerCase();
-    const kind = kinds.find((item) => humanize(item).toLowerCase() === type);
+    const compactType = type?.replace(/[\s_-]/g, '');
+    const kind = compactType && ['paystub', 'payslip'].includes(compactType)
+      ? 'paycheck'
+      : kinds.find((item) => humanize(item).toLowerCase().replace(/[\s_-]/g, '') === compactType);
     if (!account || document.account_identifier_source === 'extraction_failed' || !kind) continue;
     const key = JSON.stringify([account.toLowerCase(), kind]);
     const group = groups.get(key);

@@ -2,6 +2,7 @@ from datetime import date
 
 import pytest
 
+from doc_intelligence_hub.core.paperless.tags import TagNames
 from doc_intelligence_hub.modules.statements.correspondent_models import (
     Cadence,
     DocumentExpectation,
@@ -75,6 +76,78 @@ def test_title_only_preview_never_assumes_other_policy_repairs() -> None:
     assert finding.proposed.document_type_id == 4
 
 
+def test_title_review_custom_fields_and_ambiguous_optional_tags() -> None:
+    convention = TitleConvention(
+        template="{series}{custom_invoice| - %s}{tag_person| (%s)}",
+        date_basis="document_date",
+        example="Checking - 123 (Avery)",
+        custom_field_bindings=[{"name": "invoice", "field_id": 12}],
+        tag_bindings=[{"name": "person", "parent": "Family"}],
+    )
+    expectation = _expectation(title_convention=convention)
+    tags = TagNames({1: "Family", 2: "Avery", 3: "Quinn"}, parents={2: 1, 3: 1})
+
+    def preview(document):
+        return evaluate_expectation_titles(
+            expectation,
+            "Bank",
+            [document],
+            tag_names=tags,
+            document_type_names={},
+            confirmed_periods={},
+        ).findings[0]
+
+    assert (
+        preview(
+            _document(tag_ids=[2], custom_fields=[{"field": 12, "value": "123"}])
+        ).proposed.title
+        == "Checking - 123 (Avery)"
+    )
+    assert preview(_document(tag_ids=[], custom_fields=[])).proposed.title == "Checking"
+    assert preview(_document(tag_ids=[2, 3], custom_fields=[])).missing_title_fields == [
+        "tag_person"
+    ]
+    assert preview(_document(tag_ids=[], custom_fields=None)).missing_title_fields == [
+        "custom_invoice"
+    ]
+    assert preview(
+        _document(tag_ids=[], custom_fields=[{"field": 12, "value": [1]}])
+    ).missing_title_fields == ["custom_invoice"]
+
+
+def test_title_review_requires_review_when_optional_fields_render_empty() -> None:
+    expectation = _expectation(
+        title_convention=TitleConvention(
+            template="{custom_invoice|%s}",
+            date_basis="document_date",
+            example="123",
+            custom_field_bindings=[{"name": "invoice", "field_id": 12}],
+        )
+    )
+    preview = evaluate_expectation_titles(
+        expectation,
+        "Bank",
+        [_document(custom_fields=[])],
+        tag_names={},
+        document_type_names={},
+        confirmed_periods={},
+    )
+    assert preview.findings[0].missing_title_fields == ["custom_invoice"]
+    assert preview.findings[0].unresolved_violations == ["title_missing_fields"]
+
+
+def test_title_only_preview_uses_confirmed_annual_year() -> None:
+    preview = evaluate_expectation_titles(
+        _expectation(cadence=Cadence(frequency="annual")),
+        "Example Bank",
+        [_document()],
+        tag_names={},
+        document_type_names={},
+        confirmed_periods={101: "2025"},
+    )
+    assert preview.findings[0].operation.patch.title == "Checking - Statement - 2025"
+
+
 def test_title_only_uses_the_current_paperless_document_type() -> None:
     expectation = _expectation(
         title_convention=TitleConvention(
@@ -138,7 +211,10 @@ def test_title_tag_bindings_require_one_assigned_descendant(tags, expected, miss
         expectation,
         "Example Bank",
         [_document(tag_ids=tags)],
-        tag_names={11: "Tax Form: W-2", 12: "Family/Avery", 13: "Tax Form: 1099"},
+        tag_names=TagNames(
+            {10: "Tax Form", 11: "Tax Form: W-2", 12: "Avery", 13: "Tax Form: 1099", 14: "Family"},
+            parents={11: 10, 13: 10, 12: 14},
+        ),
         document_type_names={4: "Invoice"},
         confirmed_periods={},
     )
@@ -160,7 +236,7 @@ def test_title_tag_binding_can_preserve_the_full_path() -> None:
         expectation,
         "Example Bank",
         [_document(tag_ids=[11])],
-        tag_names={11: "Tax Form: W-2"},
+        tag_names=TagNames({10: "Tax Form", 11: "W-2"}, parents={11: 10}),
         document_type_names={4: "Invoice"},
         confirmed_periods={},
     )

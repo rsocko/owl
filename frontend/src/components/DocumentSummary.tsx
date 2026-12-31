@@ -4,6 +4,7 @@ import {
   formatDocumentSummaryDate,
 } from './documentSummaryFormat';
 import './document-summary.css';
+import { TagList } from './tags/TagPill';
 
 export interface DocumentSummaryProps {
   summary: DocumentSummaryModel;
@@ -43,9 +44,7 @@ export default function DocumentSummary({
         <div className="document-summary-sensitive">Patient {summary.patient_name}</div>
       )}
       {summary.tags && summary.tags.length > 0 && (
-        <div className="document-summary-tags" aria-label="Document tags">
-          {summary.tags.map((tag) => <span key={tag}>{tag}</span>)}
-        </div>
+        <TagList tags={summary.tags} className="document-summary-tags" label="Document tags" />
       )}
     </div>
   );

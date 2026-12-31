@@ -40,13 +40,27 @@ def _evidence_row(db: Session, document_id: int) -> PaymentTagEvidence:
     return evidence
 
 
-def payment_tag_status(db: Session, action: Action) -> dict[str, Any] | None:
+def payment_tag_status(
+    db: Session,
+    action: Action,
+    *,
+    evidence_by_document: dict[int, PaymentTagEvidence] | None = None,
+    dismissals_by_action: dict[int, PaymentTagDismissal] | None = None,
+) -> dict[str, Any] | None:
     if (action.action_type or "").upper() != "PAY" or action.status not in ACTIVE_STATUSES:
         return None
-    evidence = db.get(PaymentTagEvidence, action.document_id)
+    evidence = (
+        db.get(PaymentTagEvidence, action.document_id)
+        if evidence_by_document is None
+        else evidence_by_document.get(action.document_id)
+    )
     if evidence is None:
         return {"state": "unchecked", "suggested": False, "dismissed": False, "checked_at": None}
-    dismissal = db.get(PaymentTagDismissal, action.id)
+    dismissal = (
+        db.get(PaymentTagDismissal, action.id)
+        if dismissals_by_action is None
+        else dismissals_by_action.get(action.id)
+    )
     dismissed = bool(
         dismissal
         and dismissal.document_id == action.document_id
@@ -65,16 +79,20 @@ def payment_tag_status(db: Session, action: Action) -> dict[str, Any] | None:
     }
 
 
-def duplicate_document_ids(document_id: int) -> list[int]:
+def duplicate_document_ids(
+    document_id: int, relationships: list[dict[str, Any]] | None = None
+) -> list[int]:
     """Return directly confirmed possible-duplicate links, not inferred neighbors."""
     from doc_intelligence_hub.modules.triage.relationships import list_document_relationships
 
+    if relationships is None:
+        relationships = list_document_relationships(document_id)
     return sorted(
         {
             relationship["target_document_id"]
             if relationship["source_document_id"] == document_id
             else relationship["source_document_id"]
-            for relationship in list_document_relationships(document_id)
+            for relationship in relationships
             if relationship["relationship_type"] == "possible_duplicate"
         }
     )
@@ -94,18 +112,22 @@ def related_document_ids(document_id: int) -> list[int]:
     )
 
 
-def related_payment_evidence(db: Session, action: Action) -> list[dict[str, Any]]:
+def related_payment_evidence(
+    db: Session, action: Action, relationships: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     """Return advisory payment signals on directly linked documents."""
     if action.status not in ACTIVE_STATUSES or (action.action_type or "").upper() != "PAY":
         return []
     from doc_intelligence_hub.modules.triage.relationships import list_document_relationships
 
+    if relationships is None:
+        relationships = list_document_relationships(action.document_id)
     document_ids = sorted(
         {
             relationship["target_document_id"]
             if relationship["source_document_id"] == action.document_id
             else relationship["source_document_id"]
-            for relationship in list_document_relationships(action.document_id)
+            for relationship in relationships
             if relationship["provenance"] != "automatic"
         }
     )
@@ -225,10 +247,12 @@ def related_payment_evidence(db: Session, action: Action) -> list[dict[str, Any]
     return results
 
 
-def related_duplicate_evidence(db: Session, action: Action) -> list[dict[str, Any]]:
+def related_duplicate_evidence(
+    db: Session, action: Action, relationships: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     if action.status not in ACTIVE_STATUSES:
         return []
-    document_ids = duplicate_document_ids(action.document_id)
+    document_ids = duplicate_document_ids(action.document_id, relationships)
     if not document_ids:
         return []
     actions = (

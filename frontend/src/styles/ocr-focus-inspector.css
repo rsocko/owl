@@ -142,7 +142,7 @@
 }
 
 .ocr-focus-view-tabs button.active {
-  background: var(--accent);
+  background: var(--action-fill);
   color: white;
 }
 

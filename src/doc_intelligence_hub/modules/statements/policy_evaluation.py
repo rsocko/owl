@@ -3,12 +3,17 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import re
 from datetime import date
-from string import Formatter
 
+from doc_intelligence_hub.core.paperless.metadata import ordinary_select_options
+from doc_intelligence_hub.core.paperless.tags import (
+    tag_ancestors,
+    tag_full_name,
+    tag_leaf_name,
+)
 from doc_intelligence_hub.modules.statements.correspondent_analysis import period_label
 from doc_intelligence_hub.modules.statements.correspondent_models import (
+    TITLE_VALUE_UNAVAILABLE,
     DocumentExpectation,
     DocumentMetadataSnapshot,
     ExpectationPolicyPreview,
@@ -17,6 +22,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     PolicyViolationCode,
     PolicyViolationPreview,
     TitleConvention,
+    title_fields,
 )
 from doc_intelligence_hub.modules.statements.models import DocumentRecord
 
@@ -30,6 +36,7 @@ def evaluate_expectation_policy(
     document_type_names: dict[int, str],
     series_documents: dict[int, dict] | None = None,
     preview_signing_key: str | None = None,
+    custom_field_definitions: dict[int, dict] | None = None,
 ) -> ExpectationPolicyPreview:
     """Evaluate a confirmed expectation without mutating Paperless or OWL state."""
     if expectation.status != "confirmed":
@@ -49,6 +56,7 @@ def evaluate_expectation_policy(
             document_type_names=document_type_names,
             series_document=series_documents.get(document.id),
             preview_signing_key=preview_signing_key,
+            custom_field_definitions=custom_field_definitions,
         )
         if finding is None:
             compliant += 1
@@ -70,8 +78,9 @@ def evaluate_expectation_titles(
     *,
     tag_names: dict[int, str],
     document_type_names: dict[int, str],
-    confirmed_periods: dict[int, str],
+    confirmed_periods: dict[int, object],
     preview_signing_key: str | None = None,
+    custom_field_definitions: dict[int, dict] | None = None,
 ) -> ExpectationPolicyPreview:
     """Preview title changes without proposing or assuming metadata corrections."""
     if expectation.status != "confirmed" or expectation.expectation_mode == "not_expected":
@@ -89,6 +98,7 @@ def evaluate_expectation_titles(
             series_document={"period_label": period} if period else {},
             preview_signing_key=preview_signing_key,
             title_only=True,
+            custom_field_definitions=custom_field_definitions,
         )
         if finding is None:
             compliant += 1
@@ -113,6 +123,7 @@ def _evaluate_document(
     series_document: dict | None,
     preview_signing_key: str | None,
     title_only: bool = False,
+    custom_field_definitions: dict[int, dict] | None = None,
 ) -> PolicyViolationPreview | None:
     policy = expectation.metadata_policy
     current_tags = set(document.tag_ids)
@@ -158,10 +169,9 @@ def _evaluate_document(
             proposed_tags,
             document_type_names,
             proposed_type,
+            custom_field_definitions,
         )
-        missing_title_fields = _required_missing_fields(
-            expectation.title_convention.template, values
-        )
+        missing_title_fields = expectation.title_convention.missing_fields(values)
         if missing_title_fields:
             violations.append("title_missing_fields")
             unresolved.append("title_missing_fields")
@@ -169,10 +179,21 @@ def _evaluate_document(
             try:
                 proposed_title = expectation.title_convention.render(values)
             except ValueError as exc:
-                if "128-character" not in str(exc):
+                if "cannot be empty" in str(exc):
+                    missing_title_fields = sorted(
+                        {
+                            field
+                            for field, _ in title_fields(expectation.title_convention.template)
+                            if values.get(field) in (None, "")
+                        }
+                    )
+                    violations.append("title_missing_fields")
+                    unresolved.append("title_missing_fields")
+                elif "128-character" in str(exc):
+                    violations.append("title_too_long")
+                    unresolved.append("title_too_long")
+                else:
                     raise
-                violations.append("title_too_long")
-                unresolved.append("title_too_long")
             else:
                 if proposed_title != document.title:
                     violations.append("title_mismatch")
@@ -229,54 +250,117 @@ def _title_values(
     proposed_tag_ids: list[int],
     document_type_names: dict[int, str],
     proposed_type: int | None,
-) -> dict[str, str | date | None]:
+    custom_field_definitions: dict[int, dict] | None,
+) -> dict[str, object]:
     period = _document_period(document, expectation, series_document)
     subject = _subject_from_any_of(expectation.metadata_policy.any_of, proposed_tag_ids, tag_names)
     values = {
         "correspondent": correspondent_name,
         "series": expectation.series_discriminator,
         "kind": expectation.kind.replace("_", " ").title(),
-        "document_type": document_type_names.get(proposed_type) if proposed_type else None,
+        "document_type": document_type_names.get(proposed_type, TITLE_VALUE_UNAVAILABLE)
+        if proposed_type
+        else None,
         "period": period,
         "document_date": document.created,
         "subject": subject,
     }
     if expectation.title_convention:
         values.update(title_tag_values(expectation.title_convention, proposed_tag_ids, tag_names))
+        values.update(
+            title_custom_values(
+                expectation.title_convention, document.custom_fields, custom_field_definitions
+            )
+        )
+    return values
+
+
+def title_custom_values(
+    convention: TitleConvention,
+    custom_fields: list[dict] | None,
+    custom_field_definitions: dict[int, dict] | None = None,
+) -> dict[str, object]:
+    values: dict[str, object] = {}
+    for binding in convention.custom_field_bindings:
+        key = f"custom_{binding.name}"
+        if (
+            custom_fields is None
+            or (
+                custom_field_definitions is not None
+                and binding.field_id not in custom_field_definitions
+            )
+            or any(
+                not isinstance(item, dict)
+                or not isinstance(item.get("field"), int)
+                or isinstance(item["field"], bool)
+                or "value" not in item
+                for item in custom_fields
+            )
+        ):
+            values[key] = TITLE_VALUE_UNAVAILABLE
+            continue
+        matches = [
+            item.get("value") for item in custom_fields if item.get("field") == binding.field_id
+        ]
+        if len(matches) > 1:
+            values[key] = TITLE_VALUE_UNAVAILABLE
+        elif not matches or matches[0] is None or matches[0] == "":
+            values[key] = None
+        elif (
+            custom_field_definitions
+            and custom_field_definitions[binding.field_id].get("data_type") == "select"
+        ):
+            options = ordinary_select_options(custom_field_definitions[binding.field_id])
+            labels = [option["label"] for option in options if str(option["id"]) == str(matches[0])]
+            values[key] = labels[0] if len(labels) == 1 else TITLE_VALUE_UNAVAILABLE
+        elif isinstance(matches[0], bool):
+            values[key] = str(matches[0]).lower()
+        elif isinstance(matches[0], (str, int, float)):
+            values[key] = str(matches[0])
+        else:
+            values[key] = TITLE_VALUE_UNAVAILABLE
     return values
 
 
 def title_tag_values(
     convention: TitleConvention, tag_ids: list[int], tag_names: dict[int, str]
-) -> dict[str, str | None]:
-    values: dict[str, str | None] = {}
+) -> dict[str, object]:
+    values: dict[str, object] = {}
     for binding in convention.tag_bindings:
-        parent = _tag_path(binding.parent)
+        parent = binding.parent.strip().casefold()
         matches = []
         for tag_id in set(tag_ids):
-            name = tag_names.get(tag_id)
-            if not name:
+            if not tag_names.get(tag_id):
                 continue
-            path = _tag_path(name)
-            if len(path) > len(parent) and [part.casefold() for part in path[: len(parent)]] == [
-                part.casefold() for part in parent
-            ]:
-                matches.append(name if binding.mode == "full_path" else path[-1])
-        values[f"tag_{binding.name}"] = matches[0] if len(matches) == 1 else None
+            if any(
+                tag_names.get(ancestor, "").strip().casefold() == parent
+                for ancestor in tag_ancestors(tag_names, tag_id)
+            ):
+                matches.append(
+                    tag_full_name(tag_names, tag_id)
+                    if binding.mode == "full_path"
+                    else tag_leaf_name(tag_names, tag_id)
+                )
+        if (
+            len(matches) > 1
+            or any(tag_id not in tag_names for tag_id in tag_ids)
+            or not any(name.strip().casefold() == parent for name in tag_names.values())
+        ):
+            values[f"tag_{binding.name}"] = TITLE_VALUE_UNAVAILABLE
+        else:
+            values[f"tag_{binding.name}"] = matches[0] if matches else None
     return values
-
-
-def _tag_path(name: str) -> list[str]:
-    return [part.strip() for part in re.split(r"::|:|/|>|›", name) if part.strip()]
 
 
 def _document_period(
     document: DocumentRecord,
     expectation: DocumentExpectation,
     series_document: dict | None,
-) -> str | None:
+) -> object:
     if series_document is not None:
         if series_document.get("period_label"):
+            if series_document["period_label"] is TITLE_VALUE_UNAVAILABLE:
+                return TITLE_VALUE_UNAVAILABLE
             return str(series_document["period_label"])
         if series_document.get("statement_date"):
             return period_label(
@@ -291,21 +375,13 @@ def _document_period(
 
 def _subject_from_any_of(
     allowed_tag_ids: list[int], assigned_tag_ids: list[int], tag_names: dict[int, str]
-) -> str | None:
+) -> object:
     matches = sorted(set(allowed_tag_ids) & set(assigned_tag_ids))
-    if len(matches) != 1:
+    if not matches:
         return None
-    name = tag_names.get(matches[0])
-    if not name:
-        return None
-    return name.split(":", 1)[1].strip() if ":" in name else name
-
-
-def _required_missing_fields(template: str, values: dict[str, str | date | None]) -> list[str]:
-    required = {
-        field_name for _, field_name, _, _ in Formatter().parse(template) if field_name is not None
-    }
-    return sorted(field for field in required if values.get(field) in (None, ""))
+    if len(matches) != 1 or not tag_names.get(matches[0]):
+        return TITLE_VALUE_UNAVAILABLE
+    return tag_leaf_name(tag_names, matches[0])
 
 
 def _snapshot(

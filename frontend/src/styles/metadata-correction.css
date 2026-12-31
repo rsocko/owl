@@ -208,7 +208,7 @@
 
 .meta-edit-btn:hover {
   border-color: var(--accent, #3498db);
-  background: rgba(52, 152, 219, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .meta-confirm-btn {
@@ -477,7 +477,7 @@
 }
 
 .meta-map-table .highlighted-row {
-  background: rgba(52, 152, 219, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 /* ── Info box ── */

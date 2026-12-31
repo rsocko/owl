@@ -629,6 +629,28 @@ def _select_options(field_definition: Mapping[str, Any]) -> tuple[dict[str, Any]
     return tuple(option for option in options if isinstance(option, dict))
 
 
+def ordinary_select_options(definition: Mapping[str, Any]) -> list[dict[str, Any]]:
+    extra = definition.get("extra_data")
+    options = extra.get("select_options") if isinstance(extra, dict) else None
+    if not isinstance(options, list) or not options:
+        return []
+    result = []
+    for option in options:
+        if not isinstance(option, dict):
+            return []
+        option_id, label = option.get("id"), option.get("label")
+        if (
+            isinstance(option_id, bool)
+            or not isinstance(option_id, (int, str))
+            or not str(option_id).strip()
+            or not isinstance(label, str)
+            or not label.strip()
+        ):
+            return []
+        result.append({"id": option_id, "label": label})
+    return result if len({str(item["id"]) for item in result}) == len(result) else []
+
+
 def resolve_metadata_schema(
     field_definitions: Sequence[Mapping[str, Any]],
     keys: Iterable[MetadataFieldKey | str] | None = None,
@@ -1030,8 +1052,13 @@ def mask_account_identifier(
     if not normalized:
         return None
     suffix_match = re.search(r"([A-Za-z0-9]{2,4})$", normalized)
-    if suffix_match is None:
-        return None
+    if suffix_match is not None:
+        suffix = suffix_match.group(1)
+    else:
+        characters = re.sub(r"[^A-Za-z0-9]", "", normalized)
+        if len(characters) <= 4:
+            return None
+        suffix = characters[-4:]
     try:
         classification = AccountIdentifierClass(identifier_class) if identifier_class else None
     except ValueError:
@@ -1042,7 +1069,7 @@ def mask_account_identifier(
         AccountIdentifierClass.BANK_ACCOUNT: "bank account ",
         AccountIdentifierClass.PAYMENT_CARD: "card ",
     }.get(classification, "")
-    return f"{prefix}ending {suffix_match.group(1).upper()}"
+    return f"{prefix}ending {suffix.upper()}"
 
 
 def govern_account_identifier(
@@ -1071,14 +1098,14 @@ def govern_account_identifier(
             True,
             "Ambiguous identifier label",
         )
-    if display_value is None:
+    if value is None or not str(value).strip():
         return AccountIdentifierProjection(
             classification,
             None,
             None,
             confidence,
             True,
-            "Identifier cannot be safely masked",
+            "Account Identifier cannot be blank",
         )
     if confidence < 0.95:
         return AccountIdentifierProjection(

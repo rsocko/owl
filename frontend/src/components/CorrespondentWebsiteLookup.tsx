@@ -17,8 +17,13 @@ export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, 
   const [error, setError] = useState('');
   const [settingsError, setSettingsError] = useState('');
   const [locked, setLocked] = useState(false);
+  const [logo, setLogo] = useState<{ image: string; correspondentId: number; website: string; revision: string } | null>(null);
+  const [logoError, setLogoError] = useState('');
+  const [logoSearching, setLogoSearching] = useState(false);
 
   useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+
+  useEffect(() => { setLogo(null); setLogoError(''); }, [source.correspondent_id, source.website_url, source.updated_at]);
 
   useEffect(() => {
     let active = true;
@@ -79,8 +84,44 @@ export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, 
     } finally { setBusy(false); }
   }
 
+  async function searchLogo() {
+    if (!source.website_url) return;
+    setBusy(true); setLogoSearching(true); setLogoError(''); setLogo(null);
+    try {
+      const result = await endpoints.documentSources.searchLogo(source.correspondent_id);
+      setLogo({ image: result.image, correspondentId: source.correspondent_id, website: source.website_url, revision: source.updated_at });
+    } catch (reason) {
+      setLogoError(reason instanceof Error ? reason.message : 'Logo search failed.');
+    } finally { setBusy(false); setLogoSearching(false); }
+  }
+
+  async function saveLogo() {
+    if (!logo || logo.correspondentId !== source.correspondent_id || logo.website !== source.website_url || logo.revision !== source.updated_at) return;
+    setBusy(true); setLogoError('');
+    try {
+      const bytes = Uint8Array.from(atob(logo.image), (character) => character.charCodeAt(0));
+      const saved = await endpoints.documentSources.uploadCustomIcon(
+        source.correspondent_id, source.updated_at, new File([bytes], 'logo.png', { type: 'image/png' }),
+      );
+      setLogo(null);
+      onSaved(saved);
+    } catch (reason) {
+      setLocked(true);
+      setLogoError(`${reason instanceof Error ? reason.message : 'Logo could not be saved.'} Reload the correspondent before retrying.`);
+    } finally { setBusy(false); }
+  }
+
   return <details className="correspondent-website-lookup">
-    <summary>Website metadata lookup</summary>
+    <summary>Website metadata lookup and logo search</summary>
+    <p>Logo.dev searches the saved website domain. The domain is sent to Logo.dev and the lookup may use API credits.</p>
+    <Button disabled={disabled || busy || locked || !source.website_url} onClick={() => void searchLogo()}>Search Logo.dev</Button>
+    {logoSearching ? <p role="status">Searching Logo.dev...</p> : null}
+    {logoError ? <p role="alert">{logoError}</p> : null}
+    {logo && logo.correspondentId === source.correspondent_id && logo.website === source.website_url && logo.revision === source.updated_at ? <div className="correspondent-icon-choice">
+      <img className="correspondent-uploaded-icon" alt="Logo.dev suggestion" src={`data:image/png;base64,${logo.image}`} />
+      <Button disabled={disabled || busy || locked || Boolean(source.icon)} onClick={() => void saveLogo()}>Use Logo.dev logo</Button>
+      {source.icon ? <span>Your existing icon will not be replaced.</span> : null}
+    </div> : null}
     <p>Lookup contacts the saved website and its advertised icon host. Suggestions are never applied automatically.</p>
     <label className="correspondent-settings-check"><input type="checkbox" checked={enabled ?? false} disabled={disabled || busy || enabled === null}
       onChange={(event) => void changeSetting(event.target.checked)} /> Automatically look up new or changed websites for all correspondents</label>

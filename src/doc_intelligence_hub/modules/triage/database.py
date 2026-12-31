@@ -58,6 +58,32 @@ class TriageQueueItem(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(UTC))
 
 
+class PaperlessImportTask(Base):
+    __tablename__ = "paperless_import_tasks"
+
+    deployment = Column(String, primary_key=True)
+    task_id = Column(Integer, primary_key=True)
+    item_id = Column(String, nullable=False, index=True)
+    record_json = Column(Text, nullable=False)
+
+
+class PaperlessImportSync(Base):
+    __tablename__ = "paperless_import_sync"
+
+    deployment = Column(String, primary_key=True)
+    last_synced_at = Column(DateTime, nullable=True)
+    available = Column(Integer, nullable=False, default=0)
+
+
+class PaperlessImportEvent(Base):
+    __tablename__ = "paperless_import_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id = Column(String, nullable=False, index=True)
+    action = Column(String, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+
+
 class DocumentDuplicate(Base):
     """A detected pair of potentially duplicate documents."""
 
@@ -264,6 +290,22 @@ class MetadataExtractionRun(Base):
     error = Column(Text, nullable=True)
 
 
+class DocumentComparisonAnalysis(Base):
+    """Saved AI comparison of a document pair, ordered by document ID."""
+
+    __tablename__ = "document_comparison_analyses"
+
+    low_id = Column(Integer, primary_key=True)
+    high_id = Column(Integer, primary_key=True)
+    low_hash = Column(String, nullable=False)
+    high_hash = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    prompt_version = Column(String, nullable=False)
+    result_json = Column(Text, nullable=False)
+    page_counts_json = Column(Text, nullable=False)
+    analyzed_at = Column(DateTime, nullable=False)
+
+
 # ------------------------------------------------------------------
 # Engine / session helpers
 # ------------------------------------------------------------------
@@ -361,7 +403,7 @@ def _migrate_missing_columns(engine):
 
 def _naming_deployment_filter(deployment: str | None):
     if deployment is None:
-        return TriageQueueItem.item_type != "naming_review"
+        return TriageQueueItem.item_type.notin_(("naming_review", "paperless_import"))
     stored = case(
         (
             func.json_valid(TriageQueueItem.metadata_json),
@@ -369,12 +411,44 @@ def _naming_deployment_filter(deployment: str | None):
         ),
         else_=None,
     )
-    return (TriageQueueItem.item_type != "naming_review") | (stored == deployment)
+    return TriageQueueItem.item_type.notin_(("naming_review", "paperless_import")) | (
+        stored == deployment
+    )
+
+
+def clear_paperless_import_deferrals() -> int:
+    """Migrate old Paperless snoozes to the last observed Paperless status."""
+    session = get_session()
+    try:
+        items = (
+            session.query(TriageQueueItem)
+            .filter(
+                TriageQueueItem.item_type == "paperless_import",
+                TriageQueueItem.status == "deferred",
+            )
+            .all()
+        )
+        for item in items:
+            records = session.query(PaperlessImportTask).filter_by(item_id=item.id).all()
+            if not records:
+                continue
+            acknowledged = all(json.loads(record.record_json)["acknowledged"] for record in records)
+            item.status = "resolved" if acknowledged else "pending"
+            item.deferred_until = None
+            item.resolved_at = datetime.now(UTC).replace(tzinfo=None) if acknowledged else None
+            item.resolved_action = "already_acknowledged" if acknowledged else None
+            session.add(PaperlessImportEvent(item_id=item.id, action="snooze_removed"))
+        if items:
+            session.commit()
+        return len(items)
+    finally:
+        session.close()
 
 
 def list_queue_items(
     *,
     item_type: str | None = None,
+    action_type: str | None = None,
     status: str | None = None,
     search: str | None = None,
     ocr_review_status: str | None = None,
@@ -384,6 +458,7 @@ def list_queue_items(
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> list[dict[str, Any]]:
     """List triage queue items with optional filters."""
+    clear_paperless_import_deferrals()
     session = get_session()
     try:
         query = session.query(TriageQueueItem)
@@ -392,6 +467,11 @@ def list_queue_items(
 
         if item_type:
             query = query.filter(TriageQueueItem.item_type == item_type)
+        if action_type:
+            query = query.filter(
+                TriageQueueItem.item_type == "action_classification",
+                TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
+            )
         if status:
             query = query.filter(TriageQueueItem.status == status)
         else:
@@ -430,6 +510,55 @@ def get_queue_item(item_id: str) -> dict[str, Any] | None:
     try:
         item = session.query(TriageQueueItem).filter(TriageQueueItem.id == item_id).first()
         return _item_to_dict(item) if item else None
+    finally:
+        session.close()
+
+
+def get_ocr_review_states(
+    assessment_ids: dict[int, int],
+) -> dict[int, dict[str, str | bool | None]]:
+    """Return the current OCR review item state for each assessment."""
+    if not assessment_ids:
+        return {}
+
+    session = get_session()
+    try:
+        items = (
+            session.query(TriageQueueItem)
+            .filter(
+                TriageQueueItem.item_type == "ocr_quality_review",
+                TriageQueueItem.target_type == "document",
+                TriageQueueItem.target_id.in_([str(document_id) for document_id in assessment_ids]),
+            )
+            .order_by(TriageQueueItem.created_at.desc())
+            .all()
+        )
+        states: dict[int, dict[str, str | bool | None]] = {}
+        seen: set[int] = set()
+        for item in items:
+            document_id = int(item.target_id)
+            if document_id in seen:
+                continue
+            seen.add(document_id)
+
+            metadata: dict[str, Any] = {}
+            if item.metadata_json:
+                with contextlib.suppress(json.JSONDecodeError, TypeError):
+                    parsed = json.loads(item.metadata_json)
+                    if isinstance(parsed, dict):
+                        metadata = parsed
+            if metadata.get("assessment_id") != assessment_ids[document_id]:
+                continue
+
+            active_item_id = item.id if item.status in {"pending", "deferred"} else None
+            states[document_id] = {
+                "review_item_id": active_item_id,
+                "review_cleared": (
+                    item.status == "dismissed"
+                    or (item.status == "resolved" and item.resolved_action == "mark_reviewed")
+                ),
+            }
+        return states
     finally:
         session.close()
 
@@ -565,6 +694,7 @@ def dismiss_queue_item(item_id: str) -> dict[str, Any] | None:
 
 def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict[str, Any]:
     """Get counts of queue items by type and status."""
+    clear_paperless_import_deferrals()
     session = get_session()
     try:
         query = session.query(
@@ -601,12 +731,14 @@ def get_queue_stats(*, naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS) -> dict
 def count_queue_items(
     *,
     item_type: str | None = None,
+    action_type: str | None = None,
     status: str = "pending",
     search: str | None = None,
     ocr_review_status: str | None = None,
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> int:
     """Count queue items matching one exact OWL-native view contract."""
+    clear_paperless_import_deferrals()
     session = get_session()
     try:
         query = session.query(func.count(TriageQueueItem.id)).filter(
@@ -616,6 +748,11 @@ def count_queue_items(
             query = query.filter(_naming_deployment_filter(naming_deployment))
         if item_type is not None:
             query = query.filter(TriageQueueItem.item_type == item_type)
+        if action_type:
+            query = query.filter(
+                TriageQueueItem.item_type == "action_classification",
+                TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
+            )
         if search:
             needle = f"%{search.strip()}%"
             query = query.filter(
@@ -1041,6 +1178,177 @@ def resolve_duplicate_pair(
         session.close()
 
 
+def start_document_deletion(
+    document_id: int, deployment_id: str, impact: dict[str, Any], origin: str
+) -> str:
+    """Persist an attempt before making the destructive Paperless request."""
+    session = get_session()
+    try:
+        event = CorrectionEvent(
+            event_type="document_deleted",
+            target_type="paperless_document",
+            target_id=str(document_id),
+            payload_json=json.dumps(
+                {
+                    "source": "owl",
+                    "deployment_id": deployment_id,
+                    "status": "started",
+                    "origin": origin,
+                    **impact,
+                }
+            ),
+        )
+        session.add(event)
+        session.commit()
+        return event.id
+    finally:
+        session.close()
+
+
+def update_document_deletion(event_id: str, **changes: Any) -> None:
+    session = get_session()
+    try:
+        event = session.query(CorrectionEvent).filter_by(id=event_id).one()
+        payload = json.loads(event.payload_json)
+        payload.update(changes)
+        now = datetime.now(UTC).isoformat()
+        payload["updated_at"] = now
+        if "status" in changes:
+            payload[f"{changes['status']}_at"] = now
+        event.payload_json = json.dumps(payload, sort_keys=True)
+        session.commit()
+    finally:
+        session.close()
+
+
+def claim_document_restore(event_id: str, deployment_id: str) -> int:
+    """Claim the current completed deletion, once, for its original deployment."""
+    session = get_session()
+    try:
+        event = (
+            session.query(CorrectionEvent)
+            .filter_by(id=event_id, event_type="document_deleted", target_type="paperless_document")
+            .first()
+        )
+        if not event:
+            raise ValueError("Deletion history entry not found.")
+        payload = json.loads(event.payload_json)
+        restorable = payload.get("status") == "completed" or (
+            payload.get("status") == "cleanup_failed" and "paperless_deleted_at" in payload
+        )
+        if payload.get("deployment_id") != deployment_id or not restorable:
+            raise ValueError("This deletion is not available for automatic restoration.")
+        newer = (
+            session.query(CorrectionEvent)
+            .filter(
+                CorrectionEvent.event_type == "document_deleted",
+                CorrectionEvent.target_type == "paperless_document",
+                CorrectionEvent.target_id == event.target_id,
+                CorrectionEvent.created_at > event.created_at,
+            )
+            .all()
+        )
+        if any(
+            (data := json.loads(item.payload_json)).get("deployment_id") in (None, deployment_id)
+            and data.get("status") not in {"already_missing", "blocked"}
+            for item in newer
+        ):
+            raise ValueError("A newer deletion exists. Review the most recent history entry.")
+        old_payload = event.payload_json
+        now = datetime.now(UTC).isoformat()
+        payload.update(status="restoring", restoring_at=now, updated_at=now)
+        changed = (
+            session.query(CorrectionEvent)
+            .filter(CorrectionEvent.id == event_id, CorrectionEvent.payload_json == old_payload)
+            .update({CorrectionEvent.payload_json: json.dumps(payload, sort_keys=True)})
+        )
+        if changed != 1:
+            raise ValueError("This deletion is already being restored. Refresh history.")
+        session.commit()
+        return int(event.target_id)
+    finally:
+        session.close()
+
+
+def record_document_deletion(
+    document_id: int,
+    payload: dict[str, Any],
+    action_ids: list[int],
+    event_id: str | None = None,
+) -> None:
+    """Drop open review work for a deleted document and record the deletion.
+
+    Resolved duplicate decisions and relationships are kept, since the document can be restored.
+    """
+    session = get_session()
+    try:
+        pairs = (
+            session.query(DocumentDuplicate)
+            .filter(
+                (DocumentDuplicate.doc_a_id == document_id)
+                | (DocumentDuplicate.doc_b_id == document_id),
+                DocumentDuplicate.status == "pending",
+            )
+            .all()
+        )
+        pair_ids = [pair.id for pair in pairs]
+        session.query(TriageQueueItem).filter(
+            TriageQueueItem.status.in_(["pending", "deferred"]),
+            (
+                (TriageQueueItem.target_type == "document_duplicate")
+                & TriageQueueItem.target_id.in_(pair_ids)
+            )
+            | (
+                (TriageQueueItem.target_type == "document")
+                & (TriageQueueItem.target_id == str(document_id))
+            )
+            | (
+                (TriageQueueItem.target_type == "action")
+                & TriageQueueItem.target_id.in_([str(action_id) for action_id in action_ids])
+            ),
+        ).update(
+            {
+                "status": "dismissed",
+                "resolved_at": datetime.now(UTC),
+                "resolved_action": "document_deleted",
+            },
+            synchronize_session=False,
+        )
+        for pair in pairs:
+            session.delete(pair)
+        session.query(DocumentComparisonAnalysis).filter(
+            (DocumentComparisonAnalysis.low_id == document_id)
+            | (DocumentComparisonAnalysis.high_id == document_id)
+        ).delete(synchronize_session=False)
+        for model in (RelationshipSuggestionSnapshot, RelationshipPrefetchState):
+            session.query(model).filter(model.document_id == document_id).delete(
+                synchronize_session=False
+            )
+        if event_id:
+            event = session.query(CorrectionEvent).filter_by(id=event_id).one()
+            data = json.loads(event.payload_json)
+            now = datetime.now(UTC).isoformat()
+            data.update(payload, updated_at=now)
+            data[f"{payload['status']}_at"] = now
+            event.payload_json = json.dumps(data, sort_keys=True)
+            event.paperless_synced = 1
+            event.paperless_synced_at = datetime.now(UTC)
+        else:
+            session.add(
+                CorrectionEvent(
+                    event_type="document_deleted",
+                    target_type="paperless_document",
+                    target_id=str(document_id),
+                    payload_json=json.dumps(payload, sort_keys=True),
+                    paperless_synced=1,
+                    paperless_synced_at=datetime.now(UTC),
+                )
+            )
+        session.commit()
+    finally:
+        session.close()
+
+
 def find_existing_duplicate_pair(doc_a_id: int, doc_b_id: int) -> dict[str, Any] | None:
     """Check if a duplicate pair already exists for the two document IDs (in either order)."""
     session = get_session()
@@ -1136,6 +1444,25 @@ def create_extraction_correction(
         session.commit()
         session.refresh(correction)
         return _correction_to_dict(correction)
+    finally:
+        session.close()
+
+
+def get_corrections_for_documents(document_ids: set[int]) -> dict[int, list[dict[str, Any]]]:
+    """Get extraction corrections for several documents in one query, newest first."""
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    if not document_ids:
+        return grouped
+    session = get_session()
+    try:
+        rows = (
+            session.query(ExtractionCorrection)
+            .filter(ExtractionCorrection.document_id.in_(document_ids))
+            .order_by(ExtractionCorrection.created_at.desc())
+        )
+        for row in rows:
+            grouped.setdefault(row.document_id, []).append(_correction_to_dict(row))
+        return grouped
     finally:
         session.close()
 
@@ -1597,6 +1924,10 @@ def undo_correction_event(event_id: str) -> dict[str, Any] | None:
         event = session.query(CorrectionEvent).filter(CorrectionEvent.id == event_id).first()
         if not event:
             return None
+        if event.event_type == "document_deleted":
+            raise ValueError(
+                "A document deletion must be restored in Paperless, not marked undone."
+            )
 
         # Guard: already undone
         if event.undone:
@@ -1843,6 +2174,56 @@ def get_triage_setting(key: str, default: str | None = None) -> str | None:
     try:
         row = session.query(TriageSetting).filter(TriageSetting.key == key).first()
         return row.value if row else default
+    finally:
+        session.close()
+
+
+def get_comparison_analysis(low_id: int, high_id: int) -> dict[str, Any] | None:
+    """Return the saved AI comparison for an ordered document pair."""
+    session = get_session()
+    try:
+        row = session.get(DocumentComparisonAnalysis, (low_id, high_id))
+        if row is None:
+            return None
+        return {
+            "low_hash": row.low_hash,
+            "high_hash": row.high_hash,
+            "model": row.model,
+            "prompt_version": row.prompt_version,
+            "result": json.loads(row.result_json),
+            "page_counts": json.loads(row.page_counts_json),
+            "analyzed_at": row.analyzed_at.replace(tzinfo=UTC).isoformat(),
+        }
+    finally:
+        session.close()
+
+
+def save_comparison_analysis(
+    *,
+    low_id: int,
+    high_id: int,
+    low_hash: str,
+    high_hash: str,
+    model: str,
+    prompt_version: str,
+    result: dict[str, Any],
+    page_counts: list[int],
+) -> None:
+    """Replace the saved AI comparison for an ordered document pair."""
+    session = get_session()
+    try:
+        row = session.get(DocumentComparisonAnalysis, (low_id, high_id))
+        if row is None:
+            row = DocumentComparisonAnalysis(low_id=low_id, high_id=high_id)
+            session.add(row)
+        row.low_hash = low_hash
+        row.high_hash = high_hash
+        row.model = model
+        row.prompt_version = prompt_version
+        row.result_json = json.dumps(result)
+        row.page_counts_json = json.dumps(page_counts)
+        row.analyzed_at = datetime.now(UTC)
+        session.commit()
     finally:
         session.close()
 

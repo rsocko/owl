@@ -6,8 +6,8 @@ import { endpoints } from '../lib/api';
 import Settings from './Settings';
 import { CurrencySettingsProvider } from '../components/CurrencySettings';
 
-function render(ui: ReactElement) {
-  return rtlRender(ui, { wrapper: MemoryRouter });
+function render(ui: ReactElement, path = '/settings#currency') {
+  return rtlRender(<MemoryRouter initialEntries={[path]}>{ui}</MemoryRouter>);
 }
 
 const {
@@ -36,7 +36,7 @@ vi.mock('../lib/api', () => ({
   },
   endpoints: {
     settings: {
-      get: vi.fn().mockResolvedValue({ write_to_paperless: true }),
+      get: vi.fn().mockResolvedValue({ write_to_paperless: true, investigations_enabled: false }),
       update: vi.fn(),
     },
     currencySettings: {
@@ -105,6 +105,10 @@ vi.mock('../lib/api', () => ({
         ],
       }),
       metadataSavedViews: vi.fn().mockResolvedValue({ saved_views: [] }),
+      checkMetadataSchema: vi.fn().mockResolvedValue({
+        status: 'ready', can_setup: false, ready_count: 16, total_count: 16, fields: [],
+      }),
+      setupMetadataSchema: vi.fn(),
     },
   },
 }));
@@ -137,18 +141,58 @@ beforeEach(() => {
 });
 
 describe('Action Queue settings', () => {
+  it('saves the persistent document investigation setting', async () => {
+    render(<Settings />, '/settings#document-investigations');
+    const checkbox = await screen.findByRole('checkbox', { name: 'Allow document investigations' });
+    expect(checkbox).not.toBeChecked();
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: 'Save investigation setting' }));
+
+    await waitFor(() => expect(endpoints.settings.update).toHaveBeenCalledWith({
+      investigations_enabled: true,
+    }));
+    expect(await screen.findByText('Document investigation setting saved.')).toBeInTheDocument();
+  });
+
   it('saves an explicit saved-view field override', async () => {
-    render(<Settings />);
+    render(<Settings />, '/settings#document-fields');
     fireEvent.change(await screen.findByLabelText('Configure'), { target: { value: 'saved_views' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value: '7' } });
     fireEvent.click(screen.getByLabelText('Invoice number · string'));
-    fireEvent.click(screen.getByRole('button', { name: 'Save fields' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save browse fields' }));
 
-    expect(await screen.findByText('Display fields saved.')).toBeInTheDocument();
+    expect(await screen.findByText('Browse fields saved.')).toBeInTheDocument();
     expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith({
       document_types: [],
       saved_views: [{ subject_id: 7, field_ids: [3] }],
+      detail_default: [],
+      detail_default_configured: false,
+      detail_document_types: [],
     });
+  });
+
+  it('saves an ordered, type-specific detail group', async () => {
+    render(<Settings />, '/settings#document-fields');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Detail layout' }));
+    fireEvent.change(screen.getByLabelText('Detail document type'), { target: { value: '11' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add detail group' }));
+    fireEvent.change(screen.getByLabelText('Group name for New group'), { target: { value: 'Account' } });
+    fireEvent.change(screen.getByLabelText('Add field to Account'), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save detail layout' }));
+
+    expect(await screen.findByText('Document-type detail layout saved.')).toBeInTheDocument();
+    expect(endpoints.documentViews.saveFieldSettings).toHaveBeenCalledWith(expect.objectContaining({
+      detail_default: [],
+      detail_default_configured: false,
+      detail_document_types: [{
+        subject_id: 11,
+        groups: [expect.objectContaining({
+          name: 'Account',
+          field_ids: [3],
+          visible: true,
+        })],
+      }],
+    }));
   });
 
   it('finds settings by their controls and links to the matching section', async () => {
@@ -170,24 +214,51 @@ describe('Action Queue settings', () => {
   it('keeps unsaved settings when navigating between sections', async () => {
     render(<CurrencySettingsProvider><Settings /></CurrencySettingsProvider>);
     const currency = await screen.findByLabelText('Default currency');
-    const tyrionSection = document.getElementById('tyrion');
-    const scrollIntoView = vi.fn();
-    expect(tyrionSection).not.toBeNull();
-    Object.defineProperty(tyrionSection!, 'scrollIntoView', { value: scrollIntoView });
     await waitFor(() => expect(currency).toHaveValue('USD'));
     fireEvent.change(currency, { target: { value: 'EUR' } });
     fireEvent.click(screen.getByRole('link', { name: /^Tyrion$/ }));
+    expect(document.getElementById('currency')).not.toBeVisible();
+    expect(await screen.findByLabelText('Tyrion base URL')).toBeInTheDocument();
     expect(currency).toHaveValue('EUR');
-    expect(screen.getByRole('link', { name: /^Tyrion$/ })).toHaveAttribute('aria-current', 'location');
-    scrollIntoView.mockClear();
-    fireEvent.click(screen.getByRole('link', { name: /^Tyrion$/ }));
-    expect(scrollIntoView).toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: /^Tyrion$/ })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByRole('link', { name: 'Currency' }));
+    expect(screen.getByLabelText('Default currency')).toHaveValue('EUR');
   });
 
   it('recognizes existing settings deep links', async () => {
     rtlRender(<MemoryRouter initialEntries={['/settings#view-groups']}><Settings /></MemoryRouter>);
-    await screen.findByLabelText('Default currency');
-    expect(screen.getByRole('link', { name: 'View groups' })).toHaveAttribute('aria-current', 'location');
+    expect(await screen.findByRole('link', { name: 'View groups' })).toHaveAttribute('aria-current', 'page');
+    expect(document.getElementById('currency')).not.toBeVisible();
+  });
+
+  it('opens metadata setup from its deep link and provisions missing fields', async () => {
+    vi.mocked(endpoints.actionQueue.checkMetadataSchema).mockResolvedValueOnce({
+      status: 'missing', can_setup: true, ready_count: 15, total_count: 16,
+      fields: [{ key: 'patient', name: 'Patient Name', type: 'string', options: [], status: 'missing' }],
+    });
+    vi.mocked(endpoints.actionQueue.setupMetadataSchema).mockResolvedValueOnce({
+      status: 'ready', can_setup: false, ready_count: 16, total_count: 16, fields: [],
+    });
+    render(<Settings />, '/settings#paperless-schema');
+
+    expect(await screen.findByRole('link', { name: 'Metadata schema' })).toHaveAttribute('aria-current', 'location');
+    expect(screen.getByLabelText('Paperless URL')).toBeVisible();
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up complete metadata schema' }));
+    expect(await screen.findByText('Complete Paperless metadata schema is ready.')).toBeVisible();
+    expect(endpoints.actionQueue.setupMetadataSchema).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Set up complete metadata schema' })).not.toBeInTheDocument();
+  });
+
+  it('reports a metadata check failure without offering stale setup', async () => {
+    vi.mocked(endpoints.actionQueue.checkMetadataSchema)
+      .mockResolvedValueOnce({ status: 'missing', can_setup: true, ready_count: 0, total_count: 1, fields: [] })
+      .mockRejectedValueOnce(new Error('Paperless is unavailable'));
+    render(<Settings />, '/settings#paperless');
+
+    expect(await screen.findByRole('button', { name: 'Set up complete metadata schema' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Check metadata schema' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Paperless is unavailable');
+    expect(screen.queryByRole('button', { name: 'Set up complete metadata schema' })).not.toBeInTheDocument();
   });
 
   it('saves the default currency and loads it again', async () => {
@@ -208,7 +279,7 @@ describe('Action Queue settings', () => {
   });
 
   it('can disable scheduled relationship prefetch', async () => {
-    render(<Settings />);
+    render(<Settings />, '/settings#schedules');
     const heading = await screen.findByText('Related-document suggestions');
     const card = heading.parentElement?.parentElement;
     expect(card).not.toBeNull();
@@ -222,7 +293,7 @@ describe('Action Queue settings', () => {
   });
 
   it('lets the user enable and save background payment checks', async () => {
-    render(<Settings />);
+    render(<Settings />, '/settings#schedules');
     const checkbox = await screen.findByRole('checkbox', { name: /enable background payment checks/i });
     expect(checkbox).not.toBeChecked();
     fireEvent.click(checkbox);
@@ -237,7 +308,7 @@ describe('Action Queue settings', () => {
   });
 
   it('saves the source-tag removal preference', async () => {
-    render(<Settings />);
+    render(<Settings />, '/settings#action-source');
 
     const checkbox = await screen.findByRole('checkbox', {
       name: /remove intake tags when resolved/i,
@@ -259,7 +330,7 @@ describe('Action Queue settings', () => {
   });
 
   it('saves the action and payment lookback', async () => {
-    render(<Settings />);
+    render(<Settings />, '/settings#action-source');
 
     const lookback = await screen.findByLabelText('Action/payment lookback');
     fireEvent.change(lookback, { target: { value: '365' } });
@@ -282,7 +353,7 @@ describe('Action Queue settings', () => {
         verify_ssl: true,
         timeout_seconds: 30,
       });
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
 
       const link = await screen.findByRole('link', { name: 'Open Tyrion (new tab)' });
       expect(link).toHaveAttribute('href', 'https://tyrion.test/');
@@ -307,7 +378,7 @@ describe('Action Queue settings', () => {
         verify_ssl: true,
         timeout_seconds: 30,
       });
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
 
       expect(await screen.findAllByText('Saved · not tested this session')).toHaveLength(3);
       expect(screen.getAllByText('Connected')).toHaveLength(1);
@@ -339,7 +410,7 @@ describe('Action Queue settings', () => {
         monarch_message: 'The Monarch session has expired. Sign in again in Tyrion.',
         monarch_mode: 'demo',
       });
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
       await screen.findAllByText('Saved · not tested this session');
       fireEvent.click(screen.getAllByRole('button', { name: /test connection/i })[0]);
       expect(await screen.findByText(/Session expired/)).toBeInTheDocument();
@@ -360,7 +431,7 @@ describe('Action Queue settings', () => {
         last_test_status: 'connected',
         last_source_as_of: '2026-08-24T12:00:00Z',
       });
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
       expect(await screen.findByText(/Last test started.*OWL reached Tyrion.*previous result/)).toBeInTheDocument();
       expect(screen.getAllByText('Saved · not tested this session')).toHaveLength(3);
       expect(screen.getByText(/Document signals snapshot from/)).toHaveTextContent(
@@ -381,7 +452,7 @@ describe('Action Queue settings', () => {
         timeout_seconds: 30,
       });
       syncTyrionMock.mockResolvedValueOnce({ idempotent: true });
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
       fireEvent.click(await screen.findByRole('button', { name: 'Sync document signals' }));
       expect(await screen.findByText('Tyrion returned no newer document signals.')).toBeInTheDocument();
       expect(syncTyrionMock).toHaveBeenCalledOnce();
@@ -389,7 +460,7 @@ describe('Action Queue settings', () => {
     });
 
     it('saves a user-managed Tyrion connection and verifies it server-side', async () => {
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
 
       fireEvent.change(await screen.findByLabelText('Tyrion base URL'), {
         target: { value: 'https://tyrion.test' },
@@ -417,7 +488,7 @@ describe('Action Queue settings', () => {
       testTyrionMock.mockRejectedValueOnce(
         new Error("Tyrion's candidate endpoint was not found. Check the Tyrion base URL and version."),
       );
-      render(<Settings />);
+      render(<Settings />, '/settings#tyrion');
 
       fireEvent.change(await screen.findByLabelText('Tyrion base URL'), {
         target: { value: 'https://tyrion.test' },
@@ -431,7 +502,7 @@ describe('Action Queue settings', () => {
   });
 
   it('searches, adds, and removes source tags by name', async () => {
-    render(<Settings />);
+    render(<Settings />, '/settings#action-source');
 
     const typeahead = await screen.findByRole('combobox', { name: 'Monitor tags' });
     fireEvent.change(typeahead, { target: { value: 'fin' } });
@@ -439,6 +510,7 @@ describe('Action Queue settings', () => {
     expect(screen.getByText('Finance')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove Finance' }));
-    expect(screen.queryByText('Finance')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Finance' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Inbox' })).toBeDisabled();
   });
 });

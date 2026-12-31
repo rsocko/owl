@@ -5,6 +5,7 @@ export function errorMessage(error: unknown): string {
 }
 
 export function stateLabel(state: CoverageState): string {
+  if (state === 'due_soon') return 'Available soon';
   if (state === 'fulfilled_late') return 'Fulfilled late';
   if (state === 'skipped') return 'Skipped by operator';
   if (state === 'unmonitored') return 'Unmonitored';

@@ -26,18 +26,20 @@ the configuration problem instead of showing an empty or broader queue.
 ## Read-only document investigation pilot
 
 The investigation API answers a question using Paperless OCR for one primary
-document and up to four explicitly selected, directly linked OWL documents.
-Links must be active, and all selected documents must be accessible through
-OWL's configured Paperless account. Suggested but unconfirmed links are not
-included. The question is limited to 2,000 characters; at most 12,000 OCR
+document and up to four explicitly selected additional documents. The document
+workspace can offer active OWL links or search Paperless by title or content.
+Nothing is selected automatically and choosing a document does not create an
+OWL relationship. All selected documents must be accessible through OWL's
+configured Paperless account. The question is limited to 2,000 characters; at most 12,000 OCR
 characters per document are sent to the configured LLM. The report identifies
 the sources and discloses empty or truncated OCR. Answers and citations are
 AI-generated and may be wrong; check the original documents. OWL does not
 execute model-requested tools or change Paperless documents.
 
-The pilot is disabled by default; configure Paperless and the existing
-`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings, then set
-`OWL_INVESTIGATIONS_ENABLED=true` to opt in. Each POST must include explicit
+The pilot is disabled by default. Configure Paperless and the existing
+`LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` settings, then enable **Document
+investigations** in OWL Settings. This app-wide setting is stored in OWL's
+database and survives server restarts. Each POST must include explicit
 `provider_consent: true`. Questions and bounded OCR are sent to the configured
 LLM service, so use a service appropriate for the documents' sensitivity and
 consider its own logging and retention policies. The LLM must support
@@ -45,8 +47,7 @@ OpenAI-compatible JSON chat completions. OWL sends the same empty Bifrost MCP
 filters used for check extraction, but gateways can ignore these headers.
 **Before enabling**, verify that the configured gateway actually honors these
 filters and does not inject or execute MCP tools; otherwise do not enable the
-pilot. For Docker Compose, set the opt-in variable in the environment or
-`.env` file and recreate the OWL container.
+pilot.
 
 Restrict OWL and its database to a trusted network or authenticated reverse
 proxy. Investigation endpoints do not authenticate individual users. Paperless
@@ -67,12 +68,41 @@ still queued or running after five minutes as failed; submit a new investigation
 to retry. Completed reports remain available only while their database and all
 source documents remain accessible.
 
+The investigation API also provides `POST /api/investigations/discovery` for
+read-only candidate selection in the document workspace. It accepts a nonblank
+`query` and an optional `limit` from 1 to 50, returning candidate IDs, titles,
+dates and a `limited` flag. The query is submitted to Paperless and may search
+its content index; this endpoint does not send the query, metadata or OCR to the
+LLM. It does not create relationships or add documents to an investigation.
+The operator may use the question as search terms and then explicitly choose
+the results. The investigation POST accepts `evidence_scope: "selected"` for
+these choices; omitting it preserves the original linked-only behavior.
+
+For follow-ups, `POST /api/investigations/{job_id}/follow-ups` accepts a new
+question, explicit provider consent, and up to five recent question-and-answer
+exchanges totaling at most 24,000 characters. It reuses the original report's
+document scope and rechecks access; no documents can be added in this request.
+The question, conversation context, and selected OCR are sent to the configured
+provider. Earlier answers are untrusted and may be incorrect.
+
+Follow-up jobs and answers are held in server memory for at most 24 hours and
+are lost on restart; follow-up questions are not stored by the server. They are
+not part of a saved report. A process holds at most 1,000 temporary follow-ups;
+multi-worker deployments need sticky routing to the worker that started the
+follow-up. The original pilot report keeps its separate 30-day retention
+described above.
+
 ## Mobile Triage
 
-Open **Mobile Triage** from navigation for a card-by-card review. **Ready to
-review** shows stored relationship suggestions and existing payment indicators;
-opening it does not start a relationship scan or a Tyrion payment check. Dated
-items come first, with evidence cards ahead of manual work when dates match.
+Open **Triage** from navigation and choose a category for card-by-card review.
+**Actions** includes ready payment and other ready actions; **Payment review** is a
+shortcut to payments with existing evidence or indicators. **Related documents**
+shows stored relationship and duplicate suggestions. Opening these categories
+does not start a relationship scan or a Tyrion payment check. Action and payment
+cards are ordered by the same [priority](action-queue-guide.md#priority-sorting-and-views)
+as Actions by default, showing the level and reason on each card. Filter them with
+**Priority level**, or sort by due date or most recent instead. Related and Inbox
+cards default to due date; Needs Review uses its own priority.
 Suggestions can be stale or limited, and neither a receipt nor a PAID tag
 alone proves settlement. View the original documents before deciding.
 Relationship choices match the Related workspace, including adding both
@@ -80,12 +110,23 @@ documents to an existing reviewed recurring series. When OWL can infer a
 specific notice relationship, accepting its Related suggestion preserves that
 underlying relationship type.
 
-Choose **View all items** for manual action and Inbox review. Inbox cards open
+Category buttons show queue counts and are disabled when their count is zero.
+Choose **Needs Review**, then a subtype to see its pending count and focus on
+that kind of decision; **All pending reviews** includes every subtype. Use
+**Load more reviews** when more results are available. Inbox is also loaded in pages.
+Counts describe the underlying queues, not cards skipped during this session.
+The sort control orders loaded cards, not the entire server-side queue.
+Each category and Needs Review subtype has its own icon and color; these show the
+kind of work, never its status or urgency. The progress line follows your current
+selection: decisions made this session, items remaining, and items skipped.
+On phone and desktop, the decision buttons stay at the bottom of the screen
+while you read a card, and sit at the end of the card on very short screens.
+Inbox cards open
 the existing Inbox workspace for metadata correction and filing, preserving its
 conflict handling and separate action decisions. Action cards allow editing or
 marking an action done; transaction confirmation follows the existing payment
-review safeguards. Manual payment and relationship checks are available only in
-the all-items path. Skips last for the current session, and a dismissed
+review safeguards. Manual payment checks are available from the Actions category,
+not the Payment review shortcut. Skips last for the current session, and a dismissed
 relationship suggestion can be undone; links and payment decisions are not
 silently reversed.
 
@@ -116,6 +157,15 @@ Related-tab review badge separately identifies a series decision. Confirming mem
 coverage period, reviewing possible duplicates, and comparing documents remain
 separate decisions. See [Document relationships and series](action-queue-guide.md)
 for details.
+
+In a series' Coverage timeline, use **Find periods with multiple documents** to
+jump to possible overlaps across available assignment and date-suggestion
+history. The **Multiple documents** filter narrows the current timeline window.
+Multiple documents in a period are not necessarily duplicates; compare and
+review them before making changes.
+Selecting or inspecting a period updates the URL, so it can be bookmarked or
+shared and restored on refresh. The period links in the overlap list also open
+the corresponding coverage window.
 
 In **Related**, a confirmed or suggested series shows its monitored coverage
 periods and their states. A possible match to the document-date month is only
@@ -220,12 +270,25 @@ and select **Re-check metadata** to request them. Saved results are marked
 potentially out of date after six hours or when the Paperless document changes.
 Re-checking explicitly replaces them with new results.
 
+In **Document → Details**, use the dismiss button beside a suggestion or
+**Dismiss all suggestions** to hide Paperless and OWL suggestions for that
+document. Dismissal persists across visits and does not change stored document
+values. **Undo** restores the suggestions dismissed by the last action. A
+successful **Re-check metadata** resets dismissals so its suggestions can be
+reviewed again.
+
 Durable review fields such as Document Amount, Document Due Date, and Account
 Identifier are editable in the metadata panel. Account Identifier shows the
 exact Paperless value in this trusted review flow and requires an identifier
 type when changed so OWL can validate the value before writing it back. For
 legacy masked Paperless values, OWL restores a single confidently labeled exact
 match from the document text and stages it for review and save.
+
+Paperless stores the full identifier, including separators. OWL masks identifiers
+in general-purpose responses and correction history and excludes exact values
+from external projections. A value that cannot produce a masked suffix can still
+be saved to Paperless; its masked display is omitted. Automatic extraction still
+requires a confident, unambiguous classification.
 
 ## Action editing and audit history
 
@@ -328,6 +391,7 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
 | `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true` requests new Paperless suggestions |
+| `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |
 | `GET /api/intake/documents/{id}/ocr` | Load current searchable text (legacy quality fields remain compatibility-only) |
 | `GET /api/ocr-quality/documents/{id}` | Load the authoritative multidimensional OCR assessment |

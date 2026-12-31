@@ -9,6 +9,7 @@ import { needsScheduleReview, seriesHealth, useCorrespondentData } from '../lib/
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
 import { useSeriesAssignmentHistory } from '../lib/useSeriesAssignmentHistory';
 import { endpoints } from '../lib/api';
+import { documentDateRange, type DocumentDateLookup } from '../lib/seriesDocumentDates';
 import '../styles/correspondents.css';
 
 export default function SeriesList() {
@@ -19,12 +20,36 @@ export default function SeriesList() {
   const [obligations, setObligations] = useState<Record<string, Record<string, string>> | null>(null);
   const [obligationError, setObligationError] = useState(false);
   const [obligationRevision, setObligationRevision] = useState(0);
+  const [documentLookups, setDocumentLookups] = useState<Record<number, DocumentDateLookup>>({});
+  const [inventoryRevision, setInventoryRevision] = useState(0);
+  const seriesInventory = data?.series;
   useEffect(() => {
-    if (!data) return;
+    if (!seriesInventory) return;
+    let active = true;
+    setDocumentLookups({});
+    const sourceIds = [...new Set(seriesInventory.filter((series) => series.document_ids.length).map((series) => series.source_correspondent_id))];
+    async function loadDocuments() {
+      for (let index = 0; index < sourceIds.length && active; index += 4) {
+        await Promise.all(sourceIds.slice(index, index + 4).map(async (id) => {
+          let result: DocumentDateLookup;
+          try {
+            result = { documents: await endpoints.documentSources.documentDates(id) };
+          } catch {
+            result = { error: true };
+          }
+          if (active) setDocumentLookups((current) => ({ ...current, [id]: result }));
+        }));
+      }
+    }
+    void loadDocuments();
+    return () => { active = false; };
+  }, [seriesInventory, inventoryRevision]);
+  useEffect(() => {
+    if (!seriesInventory) return;
     let active = true;
     setObligations(null);
     setObligationError(false);
-    const ids = [...new Set(data.series.flatMap((series) => series.document_ids))];
+    const ids = [...new Set(seriesInventory.flatMap((series) => series.document_ids))];
     const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) => ids.slice(index * 100, (index + 1) * 100));
     void Promise.all(batches.map((batch) => endpoints.documentViews.browseObligations(batch)))
       .then((responses) => {
@@ -32,7 +57,7 @@ export default function SeriesList() {
       })
       .catch(() => { if (active) setObligationError(true); });
     return () => { active = false; };
-  }, [data, obligationRevision]);
+  }, [seriesInventory, obligationRevision]);
   const memberReviews = useMemo(() => new Map(
     (data && assignments.data ? buildContextReviews(data, assignments.data) : [])
       .filter((item) => item.target_type === 'member_review')
@@ -68,14 +93,17 @@ export default function SeriesList() {
     {obligationError ? <div className="correspondents-notice" role="alert">
       Obligation statuses are unavailable. <Button size="sm" onClick={() => setObligationRevision((value) => value + 1)}>Retry obligation statuses</Button>
     </div> : null}
+    {Object.values(documentLookups).some((lookup) => 'error' in lookup) ? <div className="correspondents-notice" role="alert">
+      Some series inventory details are unavailable. <Button size="sm" onClick={() => setInventoryRevision((value) => value + 1)}>Retry inventory details</Button>
+    </div> : null}
     {!loading && !error && data ? <>
       <div className="correspondents-toolbar">
         <label>Search series<input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Series or correspondent" /></label>
         <label>Show<select value={show} onChange={(event) => setShow(event.target.value)}><option value="all">All series</option><option value="attention">Needs attention</option></select></label>
       </div>
-      <p className="correspondents-hint">Coverage indicators use the past 12 months. A series without a schedule is valid; coverage cannot be assessed when it is unavailable.</p>
-      {!rows.length ? <p className="correspondents-empty">{show === 'attention' && (assignments.loading || assignments.error || incompleteAssignments)
-        ? 'No known series match. Member review data is incomplete.' : 'No series match these filters.'}</p> : null}
+      <p className="correspondents-hint">Document dates show the range of stored members, not continuous coverage. Coverage indicators use the past 12 months. A series without a schedule is valid; coverage cannot be assessed when it is unavailable.</p>
+      {!rows.length ? <p className="correspondents-empty">{show === 'attention' && (data.coverageLoading || coverageError || assignments.loading || assignments.error || incompleteAssignments)
+        ? 'No known series match. Coverage or member review data is incomplete.' : 'No series match these filters.'}</p> : null}
       <section className="correspondents-group" aria-label="Series list">
         {rows.map(({ series, source, sourceName, periods }) => {
           const memberReview = memberReviews.get(series.id);
@@ -88,14 +116,20 @@ export default function SeriesList() {
           }).filter(Boolean);
           const otherCount = statuses.filter((value) => !['settled', 'payment_detected', 'open'].includes(value)).length;
           if (otherCount) obligationLabels.push(`${otherCount} other status`);
+          const acquisition = series.schedule?.acquisition;
+          const acquisitionLabel = acquisition ? humanize(acquisition.channel)
+            : series.schedule?.acquisition_source_id ? 'Source unavailable' : 'Source not configured';
           return <article className="correspondents-row" key={series.id}>
-          <div><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
-            <p className="correspondents-source-line">
+          <div><div className="correspondents-icon-line series-list-heading"><SeriesIcon series={series} /><Link className="correspondents-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
+              <span className="series-list-correspondent">
               {source ? <CorrespondentIcon value={source.icon} correspondentId={source.correspondent_id} revision={source.updated_at} /> : null}
               <Link to={`/correspondents-home/${series.source_correspondent_id}`}>{sourceName}</Link>
-              <span> · {humanize(series.kind)} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}</span>
+              </span>
+            </div>
+            <p className="series-list-summary">
+              {humanize(series.kind)} · {series.schedule?.cadence ? humanize(series.schedule.cadence.frequency) : 'No cadence'} · {acquisitionLabel} · {documentDateRange(series.document_ids, documentLookups[series.source_correspondent_id])} · {series.document_ids.length} member{series.document_ids.length === 1 ? '' : 's'}
             </p>
-            <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
+            <div className="correspondents-series-health">{source ? seriesHealth(source, series, periods, coverageError, data.coverageLoading).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>) : <span>Correspondent unavailable</span>}</div>
             {obligations && statuses.length ? <p>Linked obligations: {obligationLabels.join(' · ')}</p> : null}
             {series.migration_review_required ? <p>Series migration needs review before coverage monitoring can resume.</p> : null}
             {series.schedule_review_required ? <p>Schedule needs review.</p> : null}

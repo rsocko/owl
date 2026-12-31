@@ -28,6 +28,9 @@ export interface OcrDocumentProfile {
 
 export interface OcrAssessment {
   document_id: number;
+  assessment_id?: number;
+  review_item_id?: string | null;
+  review_cleared?: boolean;
   overlay_score?: number | null;
   machine_score?: number | null;
   review_status?: OcrAssessmentStatus | string | null;
@@ -43,7 +46,14 @@ export interface OcrAssessment {
 
 export type OcrIndicatorAssessment = Pick<OcrAssessment,
   'document_id' | 'review_status' | 'assessed_at' | 'has_accepted_ocr_candidate'
-  | 'accepted_candidate_at' | 'accepted_candidate_pending_invalidation'>;
+  | 'accepted_candidate_at' | 'accepted_candidate_pending_invalidation'> & {
+    review_cleared?: boolean;
+  };
+
+export interface OcrDocumentIndicator extends OcrIndicatorAssessment {
+  assessment_id?: number;
+  review_item_id?: string | null;
+}
 
 export interface OcrCandidateSummary {
   candidate_id: string;

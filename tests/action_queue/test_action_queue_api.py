@@ -107,6 +107,74 @@ def seeded_client(client):
 
 
 class TestListActions:
+    def test_metadata_schema_checks_and_creates_service_date_end(self, client):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from doc_intelligence_hub.core.paperless import (
+            MetadataFieldKey,
+            get_metadata_field_spec,
+            provisioned_metadata_field_keys,
+        )
+
+        end_key = MetadataFieldKey.DATE_OF_SERVICE_END
+        definitions = []
+        for index, key in enumerate(provisioned_metadata_field_keys(), start=1):
+            if key == end_key:
+                continue
+            definition = {"id": index, **get_metadata_field_spec(key).create_definition()}
+            if definition["data_type"] == "select":
+                definition["extra_data"]["select_options"] = [
+                    {"id": option_id, **option}
+                    for option_id, option in enumerate(
+                        definition["extra_data"]["select_options"], start=1
+                    )
+                ]
+            definitions.append(definition)
+
+        async def create_field(definition):
+            created = {"id": 1000, **definition}
+            definitions.append(created)
+            return created
+
+        paperless = MagicMock()
+        paperless.list_custom_fields = AsyncMock(side_effect=lambda: definitions)
+        paperless.create_custom_field = AsyncMock(side_effect=create_field)
+        paperless.update_custom_field = AsyncMock()
+        paperless.aclose = AsyncMock()
+        with patch(
+            "doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
+            return_value=paperless,
+        ):
+            checked = client.get("/api/queue/metadata/schema")
+            assert checked.status_code == 200
+            assert checked.json()["status"] == "missing"
+            assert checked.json()["can_setup"] is True
+            end_field = next(
+                field for field in checked.json()["fields"] if field["key"] == end_key.value
+            )
+            assert (end_field["name"], end_field["type"], end_field["status"]) == (
+                "Date of Service End",
+                "date",
+                "missing",
+            )
+
+            setup = client.post("/api/queue/metadata/schema/setup")
+            assert setup.status_code == 200
+            assert setup.json()["status"] == "ready"
+            assert (
+                next(field for field in setup.json()["fields"] if field["key"] == end_key.value)[
+                    "status"
+                ]
+                == "ready"
+            )
+            paperless.create_custom_field.assert_awaited_once_with(
+                {"name": "Date of Service End", "data_type": "date"}
+            )
+            paperless.update_custom_field.assert_not_awaited()
+
+            assert client.post("/api/queue/metadata/schema/setup").json()["status"] == "ready"
+            paperless.create_custom_field.assert_awaited_once()
+
     def test_metadata_schema_readiness_reports_all_missing_active_fields(self, client):
         from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -848,17 +916,8 @@ class TestCanonicalCorrectionOverlay:
 
         monkeypatch.setattr(
             triage_db,
-            "get_corrections_for_document",
-            lambda document_id: (
-                [
-                    {
-                        "field_name": "document_amount",
-                        "corrected_value": "999.99",
-                    }
-                ]
-                if document_id == 42
-                else []
-            ),
+            "get_corrections_for_documents",
+            lambda ids: {42: [{"field_name": "document_amount", "corrected_value": "999.99"}]},
         )
 
         resp = seeded_client.get("/api/queue/actions?status=pending")
@@ -875,17 +934,10 @@ class TestCanonicalCorrectionOverlay:
 
         monkeypatch.setattr(
             triage_db,
-            "get_corrections_for_document",
-            lambda document_id: (
-                [
-                    {
-                        "field_name": "account_identifier",
-                        "corrected_value": "1234567890",
-                    }
-                ]
-                if document_id == 42
-                else []
-            ),
+            "get_corrections_for_documents",
+            lambda ids: {
+                42: [{"field_name": "account_identifier", "corrected_value": "1234567890"}]
+            },
         )
 
         resp = seeded_client.get("/api/queue/actions?status=pending")
@@ -900,7 +952,7 @@ class TestCanonicalCorrectionOverlay:
     ):
         from doc_intelligence_hub.modules.triage import database as triage_db
 
-        monkeypatch.setattr(triage_db, "get_corrections_for_document", lambda document_id: [])
+        monkeypatch.setattr(triage_db, "get_corrections_for_documents", lambda ids: {})
 
         resp = seeded_client.get("/api/queue/actions?status=pending")
         action = resp.json()["actions"][0]
@@ -917,12 +969,8 @@ class TestCanonicalCorrectionOverlay:
 
         monkeypatch.setattr(
             triage_db,
-            "get_corrections_for_document",
-            lambda document_id: (
-                [{"field_name": "document_amount", "corrected_value": None}]
-                if document_id == 42
-                else []
-            ),
+            "get_corrections_for_documents",
+            lambda ids: {42: [{"field_name": "document_amount", "corrected_value": None}]},
         )
 
         resp = seeded_client.get("/api/queue/actions?status=pending")
@@ -940,12 +988,8 @@ class TestCanonicalCorrectionOverlay:
 
         monkeypatch.setattr(
             triage_db,
-            "get_corrections_for_document",
-            lambda document_id: (
-                [{"field_name": "document_due_date", "corrected_value": None}]
-                if document_id == 42
-                else []
-            ),
+            "get_corrections_for_documents",
+            lambda ids: {42: [{"field_name": "document_due_date", "corrected_value": None}]},
         )
 
         resp = seeded_client.get("/api/queue/actions?status=pending")
@@ -957,22 +1001,20 @@ class TestCanonicalCorrectionOverlay:
     def test_newest_clear_correction_takes_precedence_over_older_value_correction(
         self, seeded_client, monkeypatch
     ):
-        """get_corrections_for_document returns newest-first; a later clear
+        """get_corrections_for_documents returns newest-first; a later clear
         must win over an earlier non-null correction rather than being
         skipped because its corrected_value is None."""
         from doc_intelligence_hub.modules.triage import database as triage_db
 
         monkeypatch.setattr(
             triage_db,
-            "get_corrections_for_document",
-            lambda document_id: (
-                [
+            "get_corrections_for_documents",
+            lambda ids: {
+                42: [
                     {"field_name": "document_amount", "corrected_value": None},
                     {"field_name": "document_amount", "corrected_value": "50.0"},
                 ]
-                if document_id == 42
-                else []
-            ),
+            },
         )
 
         resp = seeded_client.get("/api/queue/actions?status=pending")

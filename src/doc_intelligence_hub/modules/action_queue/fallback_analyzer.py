@@ -6,7 +6,7 @@ ensures the pipeline still produces useful results without AI.
 """
 
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from doc_intelligence_hub.core.extractors.correction_hints import pick_nearest_to_anchor
 
@@ -16,6 +16,7 @@ from .analyzer import (
     credit_card_statement_amount,
     normalize_extracted_data,
     receipt_classification_result,
+    received_check_classification_result,
 )
 
 # Field name used for stored correction hints on the extracted dollar amount. Matches
@@ -43,7 +44,7 @@ def _get_amount_hint_anchor(correspondent: str) -> str | None:
 
 # Keyword patterns for action type detection
 _PAY_KEYWORDS = re.compile(
-    r"\b(invoice|bill|statement|payment\s*due|balance\s*due|amount\s*due|"
+    r"\b(invoice|bill|payment\s*due|balance\s*due|amount\s*due|"
     r"pay\s*by|remit|overdue|past\s*due|total\s*due|account\s*balance|"
     r"minimum\s*payment|autopay|payment\s*plan|installment|"
     r"copay|co[\s-]?pay|deductible|premium\s*due|"
@@ -112,19 +113,19 @@ _RENEW_KEYWORDS = re.compile(
     r"re[\s-]?enroll|re[\s-]?register|reinstate|continuation)\b",
     re.IGNORECASE,
 )
-_DISPUTE_KEYWORDS = re.compile(
-    r"\b(dispute|overcharge|error|discrepancy|incorrect|"
-    r"billing\s*error|wrong\s*amount|charge\s*back|"
-    r"appeal|grievance|challenge|protest|contest|"
-    r"not\s*authorized|fraud(ulent)?|unauthorized\s*charge)\b",
-    re.IGNORECASE,
-)
-
 # Amount extraction
 _AMOUNT_PATTERN = re.compile(r"\$\s*([\d,]+\.?\d{0,2})")
 
 # Date extraction (simple patterns)
 _DATE_PATTERN = re.compile(r"\b(\d{1,2})[/\-](\d{1,2})[/\-](20\d{2})\b")
+_LABELED_DUE_DATE = re.compile(
+    r"\b(?:payment\s+due(?:\s+date|\s+by)?|due\s+date|pay\s+by)\s*[:\-]?\s*"
+    r"(?P<date>\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+    r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|"
+    r"Dec(?:ember)?)\s+\d{1,2},?\s+\d{4})\b",
+    re.IGNORECASE,
+)
 _URL_PATTERN = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>{}\[\]\"']+")
 _EMAIL_PATTERN = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.IGNORECASE)
 
@@ -137,7 +138,9 @@ class RuleBasedAnalyzer:
 
         Returns the same format as OllamaAnalyzer for compatibility.
         """
-        receipt_result = receipt_classification_result(document)
+        receipt_result = received_check_classification_result(
+            document
+        ) or receipt_classification_result(document)
         if receipt_result:
             return receipt_result
 
@@ -175,7 +178,7 @@ class RuleBasedAnalyzer:
             amount = statement_amount if is_card else self._extract_amount(text, correspondent)
 
         # Extract due date
-        due_date = self._extract_due_date(text)
+        due_date = self._extract_due_date(f"{title}\n{content}")
 
         # Determine urgency
         urgency = self._determine_urgency(text, due_date)
@@ -255,7 +258,6 @@ class RuleBasedAnalyzer:
             "TASK": len(_TASK_KEYWORDS.findall(text)) * 15,
             "CANCEL": len(_CANCEL_KEYWORDS.findall(text)) * 18,
             "RENEW": len(_RENEW_KEYWORDS.findall(text)) * 17,
-            "DISPUTE": len(_DISPUTE_KEYWORDS.findall(text)) * 19,
         }
         if _OUTSTANDING_PAYMENT_REQUEST.search(text):
             scores["PAY"] += 25
@@ -327,7 +329,15 @@ class RuleBasedAnalyzer:
         return _get_amount_hint_anchor(correspondent)
 
     def _extract_due_date(self, text: str) -> date | None:
-        """Extract the first plausible future date from text."""
+        """Prefer an explicitly labeled due date over other document dates."""
+        for match in _LABELED_DUE_DATE.finditer(text):
+            value = match.group("date").replace(",", "")
+            for date_format in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%B %d %Y", "%b %d %Y"):
+                try:
+                    return datetime.strptime(value, date_format).date()
+                except ValueError:
+                    continue
+
         matches = _DATE_PATTERN.findall(text)
         today = date.today()
         for month, day, year in matches:

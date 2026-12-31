@@ -6,16 +6,12 @@ const {
   projectionHealthMock,
   reconcileProjectionsMock,
   projectionSyncRunsMock,
-  metadataSchemaMock,
-  setupMetadataSchemaMock,
   refreshMetadataMock,
   runMock,
 } = vi.hoisted(() => ({
   projectionHealthMock: vi.fn(),
   reconcileProjectionsMock: vi.fn(),
   projectionSyncRunsMock: vi.fn(),
-  metadataSchemaMock: vi.fn(),
-  setupMetadataSchemaMock: vi.fn(),
   refreshMetadataMock: vi.fn(),
   runMock: vi.fn(),
 }));
@@ -25,8 +21,6 @@ vi.mock('../lib/api', () => ({
     actionQueue: {
       run: runMock,
       check: vi.fn(),
-      checkMetadataSchema: metadataSchemaMock,
-      setupMetadataSchema: setupMetadataSchemaMock,
       backfill: vi.fn(),
       refreshMetadata: refreshMetadataMock,
     },
@@ -60,26 +54,6 @@ describe('ActionQueueOperations', () => {
       failed: 0,
       remaining: 0,
       errors: [],
-    });
-    metadataSchemaMock.mockReset();
-    metadataSchemaMock.mockResolvedValue({
-      status: 'ready',
-      category: null,
-      write_enabled: true,
-      can_setup: false,
-      ready_count: 16,
-      total_count: 16,
-      fields: [],
-    });
-    setupMetadataSchemaMock.mockReset();
-    setupMetadataSchemaMock.mockResolvedValue({
-      status: 'ready',
-      category: null,
-      write_enabled: true,
-      can_setup: false,
-      ready_count: 16,
-      total_count: 16,
-      fields: [],
     });
   });
 
@@ -237,37 +211,9 @@ describe('ActionQueueOperations', () => {
     window.location.hash = '';
   });
 
-  it('offers one complete setup when any active metadata field is missing', async () => {
-    metadataSchemaMock.mockResolvedValue({
-      status: 'missing',
-      category: 'paperless_schema_setup_required',
-      write_enabled: true,
-      can_setup: true,
-      ready_count: 15,
-      total_count: 16,
-      fields: [
-        {
-          key: 'patient_name',
-          name: 'Patient Name',
-          type: 'string',
-          options: [],
-          status: 'missing',
-          diagnostics: ['missing_field'],
-        },
-      ],
-    });
+  it('links metadata setup to Paperless settings', () => {
     render(<ActionQueueOperations />);
-
-    const setup = await screen.findByRole(
-      'button',
-      { name: 'Set up complete metadata schema' },
-    );
-    fireEvent.click(setup);
-
-    await waitFor(() => expect(setupMetadataSchemaMock).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(projectionHealthMock).toHaveBeenCalledTimes(2));
-    expect(
-      await screen.findByText('Complete Paperless metadata schema is ready.'),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open Paperless metadata settings' }))
+      .toHaveAttribute('href', '#/settings#paperless-schema');
   });
 });

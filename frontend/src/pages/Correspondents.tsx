@@ -3,9 +3,12 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/ui';
 import { CorrespondentIcon } from '../components/CorrespondentIcon';
 import { CorrespondentsSkeleton } from '../components/CorrespondentsSkeleton';
+import { SeriesIcon } from '../components/SeriesIcon';
 import { endpoints } from '../lib/api';
+import { operations } from '../lib/operations';
 import { correspondentTarget } from '../lib/routeTargets';
-import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries } from '../lib/documentSources';
+import { stateLabel } from '../lib/coverageReview';
+import { formatDate, humanize, type CoverageOccurrence, type CoverageState, type DocumentSeries } from '../lib/documentSources';
 import { isActionable, needsScheduleReview, scheduleLink, scheduleMonitoringEligible, seriesHealth, useCorrespondentData, type CorrespondentData } from '../lib/correspondentWorkspace';
 import '../styles/correspondents.css';
 
@@ -16,6 +19,7 @@ export function Status({ data, loading, error, coverageError, retry, variant = '
 }) {
   if (loading) return <CorrespondentsSkeleton label={loadingLabel} variant={variant} />;
   if (error || !data) return <div role="alert" className="correspondents-notice"><strong>Correspondents could not load.</strong> {error} <Button onClick={retry}>Retry</Button></div>;
+  if (data.coverageLoading) return <p role="status">Loading coverage… Correspondents and series are available.</p>;
   return coverageError ? <div role="alert" className="correspondents-notice"><strong>Coverage is unavailable.</strong> {coverageError} Series and review information remains available; missing coverage cannot be assessed. <Button onClick={retry}>Retry</Button></div> : null;
 }
 
@@ -85,7 +89,12 @@ export default function Correspondents({ attention = false }: { attention?: bool
       : categoryName || undefined;
     setBulkBusy(true);
     setBulkStatus(null);
-    const failures: unknown[] = [];
+    const operationId = operations.start({
+      title: 'Edit correspondents', message: `0 of ${ids.length} correspondents processed. Keep this tab open.`,
+      state: 'running', detailsPath: '/correspondents-home', progress: { current: 0, total: ids.length },
+    });
+    const failures: number[] = [];
+    let processed = 0;
     await Promise.all(ids.map(async (correspondentId) => {
       try {
         if (category !== undefined) {
@@ -98,8 +107,14 @@ export default function Correspondents({ attention = false }: { attention?: bool
             notes: null,
           });
         }
-      } catch (reason) {
-        failures.push(reason);
+      } catch {
+        failures.push(correspondentId);
+      } finally {
+        processed += 1;
+        operations.update(operationId, {
+          message: `${processed} of ${ids.length} correspondents processed. Keep this tab open.`,
+          progress: { current: processed, total: ids.length },
+        });
       }
     }));
     setBulkBusy(false);
@@ -111,6 +126,12 @@ export default function Correspondents({ attention = false }: { attention?: bool
     setBulkStatus(failures.length
       ? { message: `Bulk edit saved for ${ids.length - failures.length} correspondents; ${failures.length} failed.`, error: true }
       : { message: `Bulk edit applied to ${ids.length} correspondent${ids.length === 1 ? '' : 's'}.`, error: false });
+    operations.update(operationId, {
+      state: failures.length ? 'attention' : 'success',
+      message: failures.length
+        ? `Edit completed for ${ids.length - failures.length} of ${ids.length} correspondents. Check correspondents ${failures.map((id) => `#${id}`).join(', ')}; some changes may have been saved.`
+        : `Bulk edit applied to ${ids.length} correspondent${ids.length === 1 ? '' : 's'}.`,
+    });
   }
 
   const visibleSources = useMemo(() => {
@@ -121,7 +142,10 @@ export default function Correspondents({ attention = false }: { attention?: bool
       if (category === 'uncategorized' && source.category) return false;
       if (category.startsWith('category:') && source.category !== category.slice(9)) return false;
       if (show !== 'not_expected' && source.disposition === 'no_series_expected' && source.review_state !== 'needs_review') return false;
+      if (show !== 'historical_only' && source.disposition === 'historical_only' && source.review_state !== 'needs_review') return false;
       if (show === 'not_expected' && source.disposition !== 'no_series_expected') return false;
+      if (show === 'historical_only' && source.disposition !== 'historical_only') return false;
+      if (show === 'unresolved' && source.disposition !== null) return false;
       if (show === 'review' && source.review_state !== 'needs_review') return false;
       if (show === 'monitored' && !sourceSeries.some((item) => scheduleMonitoringEligible(source, item))) return false;
       const needsSetup = sourceSeries.some(needsScheduleReview);
@@ -205,7 +229,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
     <Status data={data} loading={loading} error={error} coverageError={coverageError} retry={retry} variant={attention ? 'list' : 'directory'} />
     {!loading && !error && data ? attention ? <>
       <div className="correspondents-toolbar">
-        <label>Show<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'].map((state) => <option key={state} value={state}>{humanize(state)}</option>)}</select></label>
+        <label>Show<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Actionable coverage and reviews</option><option value="all">All coverage periods</option>{(['unverified', 'missing', 'due_soon', 'fulfilled', 'fulfilled_late', 'upcoming', 'unmonitored', 'skipped', 'cancelled'] as CoverageState[]).map((state) => <option key={state} value={state}>{stateLabel(state)}</option>)}</select></label>
         <label>Correspondent<select value={sourceId} onChange={(event) => setFilter('source', event.target.value)}><option value="">All correspondents</option>{data.sources.map((source) => <option key={source.correspondent_id} value={source.correspondent_id}>{source.current_name}</option>)}</select></label>
         <label>Document kind<select value={kind} onChange={(event) => setFilter('kind', event.target.value)}><option value="">All kinds</option>{kinds.map((value) => <option key={value} value={value}>{humanize(value)}</option>)}</select></label>
         <label>Importance<select value={importance} onChange={(event) => setFilter('importance', event.target.value)}><option value="">All importance</option><option value="critical">Critical</option><option value="important">Important</option><option value="routine">Routine</option></select></label>
@@ -225,14 +249,14 @@ export default function Correspondents({ attention = false }: { attention?: bool
           <div><span className={`correspondents-status ${item.state}`}>{humanize(item.state)}</span>{item.confirmed_by_user ? <p>Confirmed by you{item.confirmation_review_required ? ' · Evidence changed; review needed' : ''}</p> : null}{item.pending_document_id && item.state !== 'unverified' ? <p>Unverified proposal: Paperless #{item.pending_document_id}</p> : null}<p><Link to={`/coverage?occurrence=${encodeURIComponent(item.id)}`}>Inspect coverage</Link></p></div>
         </article>;
       })}</section>)}
-      {!coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
+      {!data.coverageLoading && !coverageError && !attentionGroups.length && (show !== '' || kind || importance || !reviews.length) ? <p className="correspondents-empty">No items match these filters.</p> : null}
     </> : <>
       <div className="correspondents-toolbar">
         <label>Search correspondents or series<input type="search" value={search} onChange={(event) => setFilter('q', event.target.value)} placeholder="Name, category, series or account ending" /></label>
         <label>Sort by<select value={sort} onChange={(event) => setFilter('sort', event.target.value)}><option value="activity">Latest evidence recorded</option><option value="name">Name</option></select></label>
         <label>Group by<select value={group} onChange={(event) => setFilter('group', event.target.value)}><option value="none">No grouping</option><option value="category">Category</option><option value="review">Review state</option></select></label>
         <label>Category<select value={category} onChange={(event) => setFilter('category', event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((value) => <option key={value} value={`category:${value}`}>{value === 'Uncategorized' ? 'Uncategorized (category)' : value}</option>)}</select></label>
-        <label>Show correspondents<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option></select></label>
+        <label>Show correspondents<select value={show} onChange={(event) => setFilter('show', event.target.value)}><option value="">Current and older</option><option value="attention">With warnings or review</option><option value="review">Correspondent review needed</option><option value="unresolved">Series decision not set</option><option value="monitored">At least one monitored series</option><option value="not_expected">No series expected</option><option value="historical_only">Historical only</option></select></label>
         <label>Evidence recorded on or after<input type="date" value={activityDate} onChange={(event) => setFilter('activityDate', event.target.value)} aria-describedby="directory-evidence-scope" /></label>
       </div>
       <p id="directory-evidence-scope" className="correspondents-hint">Categories are stored in OWL only. Sorting and the date filter use when source evidence was recorded, not the newest document date. Series membership changes, relationship changes and scheduled revisits can also update it; missing counts do not affect the sort. Coverage uses the last 12 months and the current evaluation.</p>
@@ -254,6 +278,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
           <label>Change expectations<select value={bulkExpectation} disabled={bulkBusy} onChange={(event) => setBulkExpectation(event.target.value)}>
             <option value="">Keep expectations unchanged</option>
             <option value="no_series_expected">No series expected</option>
+            <option value="historical_only">Historical only — no future series expected</option>
             <option value="waiting_for_history">Waiting for more history</option>
             <option value="expectations_configured">Expectations configured</option>
           </select></label>
@@ -297,8 +322,8 @@ export default function Correspondents({ attention = false }: { attention?: bool
             <div className="correspondents-directory-series">
               {sourceSeries.map((series) => {
                 const periods = data.occurrences.filter((item) => item.series_id === series.id);
-                return <div className="correspondents-series" key={series.id}><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link>
-                  <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
+                return <div className="correspondents-series" key={series.id}><div className="correspondents-icon-line"><SeriesIcon series={series} /><Link className="correspondents-series-name" to={`/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</Link></div>
+                  <div className="correspondents-series-health">{seriesHealth(source, series, periods, coverageError, data.coverageLoading).map((label) => <span className={`correspondents-status ${label.tone}`} key={label.text}>{label.text}</span>)}</div>
                   {series.schedule ? <p className="correspondents-schedule-summary">{humanize(series.schedule.status)}</p> : null}
                   <Link className="correspondents-schedule-link" aria-label={`${series.schedule ? 'Review series settings' : 'Configure schedule'} for ${series.name}`} to={scheduleLink(series.id)}>{series.schedule ? 'Review series settings' : 'Configure schedule'}</Link></div>;
               })}

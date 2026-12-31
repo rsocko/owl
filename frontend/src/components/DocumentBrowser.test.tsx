@@ -2,9 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../lib/api';
+import { operations } from '../lib/operations';
 import DocumentBrowser from './DocumentBrowser';
 import { CurrencySettingsProvider } from './CurrencySettings';
 import ViewGroupSettings from './ViewGroupSettings';
+import { pickTag } from './tags/testUtils';
 
 vi.mock('../pages/BrowseDocumentDetail', () => ({
   BrowseDocument: ({ documentId, onDirtyChange, navigation }: {
@@ -13,6 +15,15 @@ vi.mock('../pages/BrowseDocumentDetail', () => ({
   }) => <div>Document details {documentId}<button onClick={() => onDirtyChange(true)}>Edit document</button>
     <button disabled={!navigation?.previous} onClick={navigation?.onPrevious}>Previous document</button>
     <button disabled={!navigation?.next} onClick={navigation?.onNext}>Next document</button></div>,
+}));
+
+vi.mock('./document-workspace/DocumentComparisonDialog', () => ({
+  default: ({ documentId, otherId, candidates, onDeleted, onClose }: {
+    documentId: number; otherId: number; candidates: number[];
+    onDeleted?: (id: number) => void; onClose: () => void;
+  }) => <div role="dialog">Comparing {documentId} with {otherId}; choices {candidates.join(', ')}
+    <button onClick={() => onDeleted?.(otherId)}>Delete compared document</button>
+    <button onClick={onClose}>Close comparison</button></div>,
 }));
 
 vi.mock('../lib/api', () => ({
@@ -30,7 +41,7 @@ vi.mock('../lib/api', () => ({
     documentViews: { browseCatalog: vi.fn(), browseDocuments: vi.fn(), browseIndicators: vi.fn(), browseGroupingValues: vi.fn(), browseStoragePaths: vi.fn(), bulkCustomFields: vi.fn(), bulkEdit: vi.fn(), bulkEditTask: vi.fn(), groups: vi.fn(), saveGroups: vi.fn(), previewView: vi.fn(), createView: vi.fn(), updateView: vi.fn() },
     ocrQuality: { indicators: vi.fn() },
     documentSources: { series: vi.fn(), addSeriesMembers: vi.fn() },
-    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn() },
+    intake: { documentSuggestions: vi.fn(), documentCore: vi.fn(), refresh: vi.fn(), extractCheck: vi.fn() },
     documents: { thumbnailUrl: (id: number) => `/thumb/${id}` },
   },
 }));
@@ -38,6 +49,7 @@ vi.mock('../lib/api', () => ({
 describe('DocumentBrowser', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    for (const notice of operations.snapshot()) operations.dismiss(notice.id);
     sessionStorage.clear();
     vi.mocked(endpoints.documentViews.bulkCustomFields).mockResolvedValue({ custom_fields: [] });
     vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
@@ -115,11 +127,12 @@ describe('DocumentBrowser', () => {
 
   it('browses a view, submits refinements, pages, and links to the existing document and correspondent workflows', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42?browse_context=1');
     expect(await screen.findByText('Needs attention · Open OWL action')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Energy' })).toHaveAttribute('href', '/correspondents-home/3');
     fireEvent.click(await screen.findByRole('button', { name: 'Invoices' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7'));
+    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42?saved_view=7&browse_context=1');
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search within Invoices' }), { target: { value: 'electric' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('saved_view=7&search=electric'));
@@ -151,11 +164,167 @@ describe('DocumentBrowser', () => {
 
   it('selects in grid and preserves the selection when switching to list', async () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select Bill' });
+    const grid = checkbox.closest('.browser-documents.grid');
+    expect(grid).toBeInTheDocument();
+    expect(grid).not.toHaveClass('has-selection');
+    fireEvent.click(checkbox);
     expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    expect(grid).toHaveClass('has-selection');
     fireEvent.click(screen.getByRole('button', { name: 'List view' }));
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
+  });
+
+  it.each(['Grid', 'List'])('selects a visible range and toggles individual thumbnails in %s view', async (layout) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],
+      count: 3, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Open Bill in document review' });
+    if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Open Bill in document review' }), { ctrlKey: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Select Letter using thumbnail' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }), { metaKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).not.toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Letter' }), { shiftKey: true });
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
+  });
+
+  it('compares selected documents and retains the selection after closing', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],
+      count: 3, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const compare = await screen.findByRole('button', { name: 'Compare selected' });
+    expect(compare).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
+    expect(compare).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }));
+    expect(compare).toBeEnabled();
+    fireEvent.click(compare);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 42 with 43; choices 42, 43');
+    fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Letter' }));
+    fireEvent.click(compare);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Comparing 42 with 43; choices 42, 43, 44');
+    fireEvent.click(screen.getByRole('button', { name: 'Close comparison' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Select Letter' })).toBeChecked();
+  });
+
+  it('reloads the list and drops the selection when a compared document is deleted', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Statement' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Compare selected' }));
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }], count: 1, next_page: null,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete compared document' }));
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'Select Statement' })).not.toBeInTheDocument());
+    expect(screen.getByText('1 selected on this page')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it.each(['Grid', 'List'])('toggles thumbnail selection in %s view and restores open behavior', async (layout) => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }], count: 2, next_page: null,
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    expect(await screen.findByRole('link', { name: 'Open Bill in document review' })).toHaveAttribute('href', '/document-views/42?browse_context=1');
+    if (layout === 'List') fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Bill' }));
+    expect(screen.getByRole('link', { name: 'Bill' })).toHaveAttribute('href', '/document-views/42?browse_context=1');
+    const statement = screen.getByRole('button', { name: 'Select Statement using thumbnail' });
+    expect(statement).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(statement);
+    expect(screen.getByRole('checkbox', { name: 'Select Statement' })).toBeChecked();
+    expect(statement).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Select Bill using thumbnail' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+    statement.focus();
+    fireEvent.click(statement);
+    expect(screen.getByRole('link', { name: 'Open Statement in document review' })).toHaveFocus();
+    expect(screen.getByText('0 selected on this page')).toBeInTheDocument();
+  });
+
+  it('warns about other document types and reports each batch result without blocking them', async () => {
+    vi.mocked(endpoints.documentViews.browseCatalog).mockResolvedValue({
+      views: [], correspondents: [], document_types: [{ id: 1, name: 'Check-Paid' }, { id: 2, name: 'Letter' }], tags: [],
+    });
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Check', document_type: 1 }, { id: 43, title: 'Letter', document_type: 2 }],
+      count: 2, next_page: null,
+    });
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({ document: { id, modified: 'v1' } }));
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation(async (id) => {
+      if (id === 43) throw new Error('No check found');
+      return { document_id: 42, source_modified: 'v1', page: 1, direction: 'unknown', suggestions: [], warnings: [] };
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check image analysis' }));
+    expect(screen.getByText(/1 selected document is not classified as Check-Paid/)).toBeInTheDocument();
+    expect(endpoints.intake.extractCheck).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send first pages to AI' }));
+    expect(await screen.findByRole('link', { name: 'Review Check' })).toHaveAttribute('href', '/document-views/42');
+    expect(await screen.findByText(/No check found/)).toBeInTheDocument();
+    expect(endpoints.intake.extractCheck).toHaveBeenCalledWith(42, 'v1', expect.any(Function), expect.any(AbortSignal), true);
+    expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2);
+  });
+
+  it('limits concurrent check extractions to two and cancels them on navigation', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [42, 43, 44].map((id) => ({ id, title: `Check ${id}` })), count: 3, next_page: null,
+    });
+    vi.mocked(endpoints.intake.documentCore).mockImplementation(async (id) => ({ document: { id, modified: 'v1' } }));
+    let finish!: (value: Awaited<ReturnType<typeof endpoints.intake.extractCheck>>) => void;
+    vi.mocked(endpoints.intake.extractCheck).mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const { unmount } = render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check image analysis' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send first pages to AI' }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(2));
+    const calls = vi.mocked(endpoints.intake.extractCheck).mock.calls;
+    const second = calls[1][0];
+    await act(async () => finish({ document_id: Number(second), source_modified: 'v1', page: 1, direction: 'unknown', suggestions: [], warnings: [] }));
+    await waitFor(() => expect(endpoints.intake.extractCheck).toHaveBeenCalledTimes(3));
+    const signal = calls[0][3];
+    unmount();
+    expect(signal?.aborted).toBe(true);
+    expect(operations.snapshot().find((item) => item.title === 'Check image analysis')).toMatchObject({
+      state: 'attention', message: expect.stringContaining('unfinished analyses were canceled'),
+    });
+  });
+
+  it('reports partial analysis failures with actual finished counts', async () => {
+    vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
+      results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Receipt' }], count: 2, next_page: null,
+    });
+    let finish!: () => void;
+    vi.mocked(endpoints.intake.documentSuggestions)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({}); }))
+      .mockRejectedValueOnce(new Error('Unavailable'));
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Select page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze metadata' }));
+    expect(operations.snapshot().find((item) => item.title === 'Metadata analysis')).toMatchObject({
+      state: 'running', progress: { current: 0, total: 2 },
+    });
+    await act(async () => finish());
+    await waitFor(() => expect(operations.snapshot().find((item) => item.title === 'Metadata analysis')).toMatchObject({
+      state: 'attention', progress: { current: 2, total: 2 }, message: expect.stringContaining('Could not analyze: Receipt'),
+    }));
   });
 
   it('submits a Paperless tag edit and refreshes only after task completion', async () => {
@@ -168,13 +337,14 @@ describe('DocumentBrowser', () => {
     render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
     fireEvent.change(screen.getByLabelText('Paperless action'), { target: { value: 'add_tag' } });
-    fireEvent.change(screen.getByLabelText('Paperless action value'), { target: { value: '8' } });
+    pickTag('Paperless action value', 'Review');
     fireEvent.click(screen.getByRole('button', { name: 'Apply Paperless action' }));
     await waitFor(() => expect(endpoints.documentViews.bulkEdit).toHaveBeenCalledWith({
       document_ids: [42], method: 'add_tag', value: 8,
     }));
     expect(await screen.findByText(/Waiting for completion/)).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: 'Select Bill' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Select Bill using thumbnail' })).toBeDisabled();
     await waitFor(() => expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledWith('task-1'));
     await act(async () => finish({ status: 'success' }));
     expect(await screen.findByText('Paperless completed the bulk edit.')).toBeInTheDocument();
@@ -300,6 +470,23 @@ describe('DocumentBrowser', () => {
     expect(await screen.findByText(/bulk edit task task-resume failed or was revoked/)).toBeInTheDocument();
     expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledWith('task-resume');
     expect(sessionStorage.getItem('owl.document-browser.bulk-task')).toBeNull();
+  });
+
+  it('pauses Paperless task checks on navigation and resumes without resubmitting', async () => {
+    sessionStorage.setItem('owl.document-browser.bulk-task', 'task-resume');
+    vi.mocked(endpoints.documentViews.bulkEditTask)
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce({ status: 'success' });
+    const browser = render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await waitFor(() => expect(endpoints.documentViews.bulkEditTask).toHaveBeenCalledTimes(1));
+    expect(operations.get('paperless-bulk-edit')).toMatchObject({ state: 'running' });
+    browser.unmount();
+    expect(operations.get('paperless-bulk-edit')).toMatchObject({
+      state: 'attention', message: expect.stringContaining('Status checking is paused'),
+    });
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    await waitFor(() => expect(operations.get('paperless-bulk-edit')).toMatchObject({ state: 'success' }));
+    expect(endpoints.documentViews.bulkEdit).not.toHaveBeenCalled();
   });
 
   it('shows and retries a task status check without resubmitting the edit', async () => {
@@ -516,7 +703,7 @@ describe('DocumentBrowser', () => {
     const option = await screen.findByRole('option', { name: 'Car: Atlas' });
     expect(screen.queryByRole('option', { name: 'Apartment' })).not.toBeInTheDocument();
     expect(option).not.toHaveStyle({ backgroundColor: '#123456' });
-    expect(option.querySelector('.browser-tag-select-swatch')).toHaveStyle({ backgroundColor: '#123456' });
+    expect(option.querySelector('.tag-option-dot')).toHaveStyle({ backgroundColor: '#123456' });
     fireEvent.keyDown(tag, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(endpoints.documentViews.browseDocuments).toHaveBeenLastCalledWith('tag=8'));
     fireEvent.click(screen.getByRole('button', { name: 'Clear tag: Car: Atlas' }));

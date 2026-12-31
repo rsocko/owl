@@ -1,4 +1,5 @@
 import { isActionable, needsScheduleReview, type CorrespondentData } from './correspondentWorkspace';
+import { stateLabel } from './coverageReview';
 import { humanize, type SeriesAssignmentHistory } from './documentSources';
 import { correspondentTarget } from './routeTargets';
 
@@ -71,7 +72,7 @@ export function buildContextReviews(data: CorrespondentData, histories: SeriesAs
       && item.source_correspondent_id === occurrence.source_correspondent_id);
     if (series?.migration_review_required && occurrence.pending_document_id == null && !occurrence.confirmation_review_required) continue;
     const reasons = [
-      !series?.migration_review_required && (occurrence.state === 'missing' || occurrence.state === 'due_soon' || occurrence.state === 'unverified') ? humanize(occurrence.state) : '',
+      !series?.migration_review_required && (occurrence.state === 'missing' || occurrence.state === 'due_soon' || occurrence.state === 'unverified') ? stateLabel(occurrence.state) : '',
       occurrence.pending_document_id != null ? 'Potential document needs review' : '',
       occurrence.confirmation_review_required ? 'Confirmation evidence needs review' : '',
     ].filter(Boolean);

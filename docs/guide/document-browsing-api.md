@@ -3,9 +3,20 @@
 Grid and List layouts support selecting individual documents or the current
 page. Selection is preserved when switching between those layouts, but cleared
 when the page or filters change or Split layout opens. Selected documents can
+be added or removed by clicking their thumbnails while any selection is active;
+when nothing is selected, thumbnails open documents. Document titles always
+open documents. Ctrl-click (Command-click on macOS) a thumbnail to toggle a
+document without opening it. Shift-click a checkbox or thumbnail to select or
+deselect the visible range from the last individually selected document;
+collapsed groups and other pages are excluded. Selected documents can
 be assigned to an existing series for their shared correspondent, analyzed by
 OWL, or edited in Paperless: set or clear correspondent, document type, or
 storage path, add or remove a tag, or set or remove an editable custom field.
+Use **Compare selected** with at least two documents to open the shared
+side-by-side comparison. When more are selected, choose which two to display
+in the comparison; the selection is not changed.
+The comparison honors the existing auto-analyze setting, which can run AI
+analysis when it opens or when the displayed pair changes.
 Paperless tag hierarchy rules apply: removing a tag also removes descendants.
 OWL-managed read-only fields remain protected. Document-link fields cannot be
 edited in bulk because Paperless also changes reciprocal links and older
@@ -18,6 +29,15 @@ and waits for the result; older Paperless releases complete edits synchronously.
 The results refresh on success. A pending task or an unconfirmed submission is
 remembered in the current browser tab. If a submission cannot be confirmed,
 check the documents and Paperless tasks before attempting it again.
+
+Bulk operations also show an app-wide notice with their status and a link back
+to the relevant workflow. Paperless tasks show indeterminate progress because
+their status does not include a completion count; status checking pauses when
+you leave Documents & Views and resumes when you return in the same tab.
+Document analysis and correspondent bulk edits show counts as items finish.
+Check image analysis cancels unfinished work when leaving the page; saved
+suggestions remain available on the affected documents. Notices do not make
+browser-side work durable across a tab close or reload.
 
 In Documents & Views, the optional Split layout keeps an Actions-style document
 queue beside the selected document's preview and details. The saved-view rail
@@ -50,6 +70,16 @@ account and its permissions; they do not use the launcher's allowlist.
   storage paths as a list of IDs and names.
 * `GET /api/document-views/browse/bulk-custom-fields` returns field definitions,
   editable status and select options for the configured Paperless account.
+* `GET` and `PUT /api/document-views/browse/field-settings` read and save
+  browse-field selections and detail groups. Document-type browse selections
+  are defaults; a saved-view selection replaces them for every document in
+  that view. Those browse fields are shared by Grid, List and Split. Detail
+  groups are configured separately for all document types by default, with
+  optional per-type overrides. In the editable detail form, visible groups
+  contain their configured fields even when empty. Populated fields outside
+  visible groups, including hidden-group fields, appear in “Other fields”;
+  empty fields can be added there. OWL-managed fields remain read-only.
+  Changing the layout never changes Paperless values.
 * `POST /api/document-views/browse/bulk-edit` accepts 1–100 distinct document
   IDs, a `method` (`set_correspondent`, `set_document_type`,
   `set_storage_path`, `add_tag`, `remove_tag`, `set_custom_field`, or
@@ -68,10 +98,15 @@ account and its permissions; they do not use the launcher's allowlist.
   or `title`, optionally prefixed by `+` for ascending or `-` for descending.
   When omitted, Paperless chooses its default ordering. `page` defaults to 1 and
   `page_size` defaults to 25 (range 1–100). The response is
-  `{"results":[{"id":123,"title":"Invoice","created":"2026-01-01","added":"2026-01-02","correspondent":1,"document_type":2,"tags":[3],"display_fields":[{"label":"Due date","value":"2026-02-01"}]}],"count":123,"next_page":2,"custom_fields_available":true}`.
-  Alongside the basic document fields, `display_fields` includes only supported
-  amount, due date, invoice/check number and paid custom fields. Unrelated
-  custom-field values and OCR content are excluded. When field metadata is
+  `{"results":[{"id":123,"title":"Invoice","created":"2026-01-01","added":"2026-01-02","correspondent":1,"document_type":2,"tags":[3],"display_fields":[{"label":"Due date","value":"2026-02-01"}],"detail_fields_configured":true,"detail_fields":[{"field_id":8,"label":"Account number","value":"4821","group_id":"account","group_name":"Account"}]}],"count":123,"next_page":2,"custom_fields_available":true}`.
+  `display_fields` contains the selected browse fields in configured order.
+  When a detail layout is configured, `detail_fields` contains supported
+  custom-field values with their group IDs and labels; fields not assigned to a
+  group use “Other fields”; fields assigned to hidden groups are omitted from
+  this browse projection. The editable detail form uses the full document
+  metadata instead. Select values use their option labels, document
+  links are represented by document IDs, and values longer than 2,000 characters
+  are excluded. Unrelated OCR content is excluded. When field metadata is
   unavailable, `custom_fields_available` is false. Use
   `include_custom_fields=false` to skip this projection; its status is then null.
   `next_page` is null on the last page. An out-of-range Paperless page is 404.

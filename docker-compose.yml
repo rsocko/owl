@@ -26,7 +26,7 @@ services:
       STATEMENT_TRACKER_CONFIG: /app/config/config.docker.yaml
       DOCUMENT_VIEWS_CONFIG: ${DOCUMENT_VIEWS_CONFIG:-}
       WRITE_TO_PAPERLESS: ${WRITE_TO_PAPERLESS:-true}
-      OWL_INVESTIGATIONS_ENABLED: ${OWL_INVESTIGATIONS_ENABLED:-false}
+      OWL_LOGO_DEV_API_KEY: ${OWL_LOGO_DEV_API_KEY:-}
       OWL_TYRION_API_TOKEN: ${OWL_TYRION_API_TOKEN:-}
       OWL_TYRION_BILL_MATCHING_URL: ${OWL_TYRION_BILL_MATCHING_URL:-}
       OWL_TYRION_BILL_MATCHING_CONNECTOR_REF: ${OWL_TYRION_BILL_MATCHING_CONNECTOR_REF:-tyrion-bill-matching-v2}
@@ -53,7 +53,7 @@ services:
       - "${STATEMENT_TRACKER_PORT:-8071}:8001"
     volumes:
       - ./config:/app/config:ro
-      - hub-data:/app/data
+      - owl-data:/app/data
     networks:
       - doc-intelligence
 
@@ -77,7 +77,7 @@ services:
       LLM_MODEL: ${LLM_MODEL:-phi3:mini}
       LOG_FORMAT: ${LOG_FORMAT:-json}
     volumes:
-      - hub-data:/app/data
+      - owl-data:/app/data
     networks:
       - doc-intelligence
     profiles:
@@ -102,7 +102,7 @@ services:
       WRITE_TO_PAPERLESS: ${WRITE_TO_PAPERLESS:-true}
       LOG_FORMAT: ${LOG_FORMAT:-json}
     volumes:
-      - hub-data:/app/data
+      - owl-data:/app/data
     networks:
       - doc-intelligence
     profiles:
@@ -129,15 +129,14 @@ services:
       LLM_MODEL: ${LLM_MODEL:-phi3:mini}
       LOG_FORMAT: ${LOG_FORMAT:-json}
     volumes:
-      - hub-data:/app/data
+      - owl-data:/app/data
     networks:
       - doc-intelligence
     profiles:
       - scheduled
 
 volumes:
-  hub-data:
-    name: doc-intelligence-data
+  owl-data:
 
 networks:
   doc-intelligence:

@@ -9,12 +9,13 @@ import { SeriesIcon } from './SeriesIcon';
 import { Button } from './ui';
 import '../styles/correspondents.css';
 
-export default function SeriesIconSettings({ series, saving, setSaving, onSaved, onReload }: {
+export default function SeriesIconSettings({ series, saving, setSaving, onSaved, onReload, onDraftChange }: {
   series: DocumentSeries;
   saving: boolean;
   setSaving: (value: boolean) => void;
   onSaved: (series: DocumentSeries) => void;
   onReload: () => void;
+  onDraftChange?: (dirty: boolean) => void;
 }) {
   const [icon, setIcon] = useState(series.icon ?? null);
   const [file, setFile] = useState<File | null>(null);
@@ -28,6 +29,7 @@ export default function SeriesIconSettings({ series, saving, setSaving, onSaved,
   const title = useId();
   const hint = useId();
   const dirty = icon !== (series.icon ?? null);
+  useEffect(() => { onDraftChange?.(dirty); }, [dirty, onDraftChange]);
 
   useEffect(() => {
     const element = dialog.current;

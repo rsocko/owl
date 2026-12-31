@@ -1,0 +1,38 @@
+.app-operation-notices {
+  position: fixed;
+  z-index: 1100;
+  top: calc(var(--topnav-height) + 16px);
+  right: 24px;
+  display: grid;
+  gap: .5rem;
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100dvh - var(--topnav-height) - 32px);
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.operation-notices {
+  display: grid;
+  gap: .5rem;
+  pointer-events: auto;
+}
+
+.relationship-operation-notices { pointer-events: auto; }
+
+.operation-notice {
+  display: grid;
+  gap: .5rem;
+  padding: .75rem .9rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 15%);
+  overflow-wrap: anywhere;
+}
+
+.operation-notice.is-attention { border-color: var(--danger); }
+.operation-notice p { margin: .2rem 0 0; }
+.operation-notice progress { display: block; width: 100%; height: .4rem; margin-top: .5rem; accent-color: var(--accent); }
+.operation-notice-actions { display: flex; align-items: center; gap: .75rem; }
+.operation-notice-actions a { color: var(--accent); }

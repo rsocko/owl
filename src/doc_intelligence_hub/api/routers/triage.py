@@ -56,10 +56,23 @@ _VALID_ITEM_TYPES = {
     "naming_review",
     "ocr_quality_review",
     "orphan_document",
+    "paperless_import",
 }
 _VALID_STATUSES = {"pending", "deferred", "resolved", "dismissed"}
 _VALID_SORTS = {"priority", "created_at", "type"}
 _VALID_OCR_REVIEW_STATUSES = {"UNCERTAIN", "REVIEW_RECOMMENDED", "FAILED"}
+_VALID_ACTION_TYPES = {
+    "PAY",
+    "RESPOND",
+    "SIGN",
+    "SCHEDULE",
+    "TASK",
+    "REVIEW",
+    "SHARE",
+    "CANCEL",
+    "RENEW",
+    "DISPUTE",
+}
 
 # Orphan deferral period (days)
 _ORPHAN_DEFER_DAYS = 30
@@ -105,21 +118,13 @@ class BulkConfirmThresholdRequest(BaseModel):
 
 
 def _naming_deployment(request: Request) -> str | None:
-    from doc_intelligence_hub.api.routers.document_sources import (
-        load_statement_config_from_request,
-        paperless_deployment_identity,
-    )
+    from doc_intelligence_hub.api.routers.imports import deployment_for_request
 
-    try:
-        config = load_statement_config_from_request(request)
-    except HTTPException:
-        return None
-    url = request.app.state.hub_settings.paperless_url or config.source.paperless_url
-    return paperless_deployment_identity(url) if url else None
+    return deployment_for_request(request)
 
 
 def _check_naming_visibility(item: dict[str, Any] | None, request: Request) -> None:
-    if item and item["item_type"] == "naming_review":
+    if item and item["item_type"] in {"naming_review", "paperless_import"}:
         deployment = _naming_deployment(request)
         if not deployment or (item.get("metadata") or {}).get("deployment_id") != deployment:
             raise HTTPException(status_code=404, detail="Triage item not found")
@@ -129,6 +134,10 @@ def _check_naming_visibility(item: dict[str, Any] | None, request: Request) -> N
 async def list_queue(
     request: Request,
     type: str | None = Query(default=None, description="Filter by item type"),
+    subtype: str | None = Query(default=None, description="Filter by item subtype"),
+    action_type: str | None = Query(
+        default=None, description="Filter action classifications by action type"
+    ),
     status: str | None = Query(default=None, description="Filter by status"),
     search: str | None = Query(
         default=None, max_length=200, description="Search safe summary fields"
@@ -145,6 +154,25 @@ async def list_queue(
         raise HTTPException(
             status_code=400,
             detail=f"Invalid type '{type}'. Must be one of: {', '.join(sorted(_VALID_ITEM_TYPES))}",
+        )
+    effective_action_type = action_type or (subtype if subtype in _VALID_ACTION_TYPES else None)
+    effective_ocr_review_status = ocr_review_status or (
+        subtype if type == "ocr_quality_review" and subtype in _VALID_OCR_REVIEW_STATUSES else None
+    )
+    if subtype and effective_action_type is None and effective_ocr_review_status is None:
+        raise HTTPException(status_code=400, detail=f"Invalid subtype '{subtype}'.")
+    if (
+        effective_ocr_review_status
+        and effective_ocr_review_status not in _VALID_OCR_REVIEW_STATUSES
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid OCR review status '{effective_ocr_review_status}'.",
+        )
+    if effective_action_type and effective_action_type not in _VALID_ACTION_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid action type '{effective_action_type}'.",
         )
     if status and status not in _VALID_STATUSES:
         raise HTTPException(
@@ -168,9 +196,10 @@ async def list_queue(
     deployment = _naming_deployment(request)
     items = list_queue_items(
         item_type=type,
+        action_type=effective_action_type,
         status=status,
         search=search,
-        ocr_review_status=ocr_review_status,
+        ocr_review_status=effective_ocr_review_status,
         sort=sort,
         limit=limit,
         offset=offset,
@@ -179,9 +208,10 @@ async def list_queue(
     effective_status = status or "pending"
     total = count_queue_items(
         item_type=type,
+        action_type=effective_action_type,
         status=effective_status,
         search=search,
-        ocr_review_status=ocr_review_status,
+        ocr_review_status=effective_ocr_review_status,
         naming_deployment=deployment,
     )
     return {
@@ -214,13 +244,34 @@ async def scan_title_findings(request: Request) -> dict[str, Any]:
 # NOTE: /queue/bulk* MUST be registered BEFORE /queue/{item_id} to avoid
 # FastAPI matching "bulk" as an item_id path parameter.
 @router.post("/queue/bulk")
-async def bulk_action(body: BulkActionRequest) -> dict[str, Any]:
+async def bulk_action(body: BulkActionRequest, request: Request) -> dict[str, Any]:
     """Apply an action to multiple triage queue items at once."""
     if not body.item_ids:
         raise HTTPException(status_code=400, detail="item_ids must not be empty")
     item_types = {
         item_id: (get_queue_item(item_id) or {}).get("item_type") for item_id in body.item_ids
     }
+    if "paperless_import" in item_types.values():
+        if any(value != "paperless_import" for value in item_types.values()):
+            raise HTTPException(status_code=422, detail="Imports require a separate bulk action.")
+        if body.action == "dismiss":
+            from doc_intelligence_hub.api.routers.imports import perform_action
+
+            affected = 0
+            errors = []
+            for item_id in dict.fromkeys(body.item_ids):
+                try:
+                    await perform_action(
+                        item_id,
+                        "dismiss",
+                        request,
+                        routine_only=(body.payload or {}).get("routine_only") is True,
+                    )
+                    affected += 1
+                except HTTPException as exc:
+                    errors.append({"id": item_id, "error": exc.detail})
+            return {"affected": affected, "errors": errors}
+        raise HTTPException(status_code=422, detail="Paperless tasks support only bulk dismiss.")
     if any(
         item_type in {"ocr_quality_review", "naming_review"} for item_type in item_types.values()
     ):
@@ -283,6 +334,8 @@ async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> 
         raise HTTPException(status_code=404, detail=f"Triage item {item_id} not found")
     if current["item_type"] == "naming_review":
         raise HTTPException(status_code=422, detail="Review naming findings in their source.")
+    if current["item_type"] == "paperless_import":
+        raise HTTPException(status_code=422, detail="Use the import dismiss or restore action.")
     if current["item_type"] == "action_classification":
         if current["status"] not in {"pending", "deferred"}:
             raise HTTPException(
@@ -594,7 +647,10 @@ async def defer_item(
     item_id: str, request: Request, body: DeferRequest | None = None
 ) -> dict[str, Any]:
     """Defer a triage queue item."""
-    _check_naming_visibility(get_queue_item(item_id), request)
+    current = get_queue_item(item_id)
+    _check_naming_visibility(current, request)
+    if current and current["item_type"] == "paperless_import":
+        raise HTTPException(status_code=422, detail="Paperless tasks cannot be snoozed.")
     until = body.until if body else None
     item = defer_queue_item(item_id, until)
     if not item:
@@ -603,9 +659,14 @@ async def defer_item(
 
 
 @router.post("/queue/{item_id}/dismiss")
-async def dismiss_item(item_id: str) -> dict[str, Any]:
+async def dismiss_item(item_id: str, request: Request) -> dict[str, Any]:
     """Dismiss a triage queue item."""
     current = get_queue_item(item_id)
+    if current and current["item_type"] == "paperless_import":
+        from doc_intelligence_hub.api.routers.imports import perform_action
+
+        await perform_action(item_id, "dismiss", request)
+        return get_queue_item(item_id)
     if current and current["item_type"] == "naming_review":
         raise HTTPException(status_code=422, detail="Review naming findings in their source.")
     if current and current["item_type"] == "action_classification":
@@ -624,6 +685,8 @@ async def undo_item(item_id: str, request: Request) -> dict[str, Any]:
     """Undo a resolution — reset item back to pending."""
     current = get_queue_item(item_id)
     _check_naming_visibility(current, request)
+    if current and current["item_type"] == "paperless_import":
+        raise HTTPException(status_code=422, detail="Paperless tasks cannot be reopened.")
     if current and current["item_type"] == "action_classification":
         from doc_intelligence_hub.modules.action_queue.database import Action
         from doc_intelligence_hub.modules.action_queue.database import (

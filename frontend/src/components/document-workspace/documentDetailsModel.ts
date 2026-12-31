@@ -8,21 +8,20 @@ export interface TaxonomyValue {
   colour?: string | null;
   color?: string | null;
   data_type?: string | null;
+  extra_data?: { select_options?: Array<{ id: number | string; label: string }> } | null;
 }
 
-export function normalizeTagColour(tag?: TaxonomyValue): string | null {
-  const raw = tag?.colour || tag?.color;
-  const match = raw?.trim().match(/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i);
-  if (!match) return null;
-  const hex = match[1].length === 3 ? match[1].split('').map((value) => value + value).join('') : match[1];
-  return `#${hex}`;
+export interface DetailGroup {
+  id: string;
+  name: string;
+  field_ids: number[];
+  visible: boolean;
 }
 
-export function contrastText(colour: string | null): string {
-  if (!colour) return '#243147';
-  const hex = colour.slice(1);
-  const [r, g, b] = [0, 2, 4].map((index) => Number.parseInt(hex.slice(index, index + 2), 16));
-  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#172033' : '#ffffff';
+export interface DetailLayoutSettings {
+  detail_default: DetailGroup[];
+  detail_default_configured: boolean;
+  detail_document_types: Array<{ subject_id: number; groups: DetailGroup[] }>;
 }
 
 export interface Suggestion {
@@ -34,6 +33,16 @@ export interface Suggestion {
   create?: boolean;
   possible_match?: boolean;
   label?: string;
+}
+
+export function suggestionKey(suggestion: Suggestion): string {
+  if (suggestion.field === 'custom_fields') {
+    return JSON.stringify([suggestion.field, suggestion.id, suggestion.value]);
+  }
+  if (suggestion.field === 'title' || suggestion.field === 'created') {
+    return JSON.stringify([suggestion.field, suggestion.value || suggestion.name]);
+  }
+  return JSON.stringify([suggestion.field, suggestion.id ?? suggestion.name.trim().toLowerCase()]);
 }
 
 export interface CheckExtractionResult {
@@ -72,6 +81,7 @@ export interface IntakeCore {
     storage_path?: number | null;
     tags?: number[];
     review_fields?: ReviewField[];
+    custom_fields?: Array<{ field: number; value: unknown }>;
   };
   taxonomies: {
     tags: TaxonomyValue[];
@@ -108,6 +118,22 @@ export interface MetadataDraft {
   storage_path: string;
   tags: string[];
   customFields: Record<string, string>;
+}
+
+export function namingCustomFields(core: IntakeCore, metadata: MetadataDraft): Array<{ field: number; value: unknown }> | null {
+  if (!core.document.custom_fields) return null;
+  const values = new Map(core.document.custom_fields.map(item => [item.field, item.value]));
+  for (const [id, value] of Object.entries(metadata.customFields)) {
+    const field = Number(id);
+    const stored = values.get(field);
+    if (stored != null && !Array.isArray(stored) && typeof stored !== 'object' && String(stored) === value) continue;
+    if (core.taxonomies.custom_fields.find(item => item.id === field)?.data_type === 'documentlink') {
+      values.set(field, value ? [value] : null);
+    } else {
+      values.set(field, value);
+    }
+  }
+  return Array.from(values, ([field, value]) => ({ field, value })).sort((a, b) => a.field - b.field);
 }
 
 export type ConflictChoice = 'paperless' | 'owl';

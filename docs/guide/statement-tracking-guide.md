@@ -114,18 +114,38 @@ curl -X PUT http://service-005.example.invalid/api/statements/providers/chase-vi
 
 ### Confirming a series period
 
+The Series list shows each correspondent alongside the series name, with the
+configured cadence and acquisition source, member count, and the date range of
+available member documents. Document dates are not confirmed covered periods,
+and the range does not imply continuous coverage. An incomplete range means
+some members or their dates were unavailable. Coverage indicators reflect the
+past 12 months; schedule start and end dates are not the stored date range.
+
+In series settings, Monitoring suggests the earliest and latest available
+member document dates for the schedule bounds. Select a suggestion and save to
+use it; document dates are not confirmed boundaries, and the latest document
+does not mean the series has ended. A start or end date filters occurrences by
+when their expected window starts. For a biweekly schedule, the first expected
+payday also anchors its two-week cycle.
+
 The Series list summarizes distinct obligations linked to its member documents.
 Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
 that a document has no payment due.
 
 When choosing documents to add to a series, tap the checkbox or the document
-row to select or deselect it. The thumbnail and **View** open a preview without
-changing the selection.
+row to select or deselect it. The thumbnail and, where available, **View**
+open a preview without changing the selection.
 
-Adding a document to a series does not assign it to a period. On the Series
-page, use **Review unassigned members**, or inspect a period and choose a
-series member. Quarterly setup defaults to March, June, September and December;
+Adding a document to a series does not assign it to a period. On the series
+page, **Period review** opens **Series documents** with its review filter applied.
+Choose **Assign period** beside a member needing period review, or
+inspect a period and choose a series member. Period matching requires an active
+monitoring schedule. If migration review is required, follow **Review migrated
+series** to expand the migration signals and complete the review above the
+workspace tabs first; monitoring and period matching remain paused until then.
+Quarterly setup defaults to March,
+June, September and December;
 six-month setup defaults to June and December. Choose a different expected month
 if the document dates follow another cycle. These months set the expected window
 used for monitoring and document-date comparisons, not a payment due date or a
@@ -138,16 +158,46 @@ when the document date is on the first; otherwise it suggests the calendar
 month. Other monthly series use the document's calendar month. For anchored
 quarterly schedules it suggests the calendar quarter containing the date. Quarterly labels
 use calendar quarters (Q1 is January–March), independently of the due month.
+By default, each annual period covers one calendar year, and the expected month follows it:
+January–November means that month after the year ends (a January schedule expects
+the 2025 document in January 2026); December means December of that year. OWL
+suggests annual periods from the document date the same way. For an annual
+subscription, choose **A year starting in the expected month** instead. A
+July 2026 invoice is then suggested for the period July 2026–June 2027, labeled
+2026. These month-level ranges are not exact subscription renewal dates. The
+expected document date and missing alert remain separate from the covered dates.
+Existing annual schedules retain their previous behavior. When changing the timing
+or a subscription's expected month, review the counts and confirm clearing existing
+period assignments and dismissed suggestions. Documents remain in the series and
+need to be assigned again. Resolve any skipped periods, grace extensions, pending
+recognition or standalone attachments first.
 This is only a hint, not proof of the covered dates or an assignment. No
 background scan is required to show these hints.
 
-Select series documents in the period review to load their saved covered-date
-evidence or preview and analyze up to 50 selected documents. Fresh, conclusive
+The coverage timeline pages six months at a time. Annual and tax-year schedules
+page three calendar years at a time, so each window includes several periods.
+
+The status strip and migration explanation remain available across all tabs.
+Series documents includes assignment history, suggestions, overlaps and
+review-required confirmations; Coverage retains only period-specific document
+rows. Use its filters and top or bottom pager to review the full membership.
+List and grid layouts use the shared document browser and do not reload the page
+of metadata.
+
+Select series documents in **Series documents** or a period review to load their
+saved covered-date evidence or preview and analyze up to 50 selected documents. Fresh, conclusive
 covered dates can suggest a month when the monthly schedule has a supported
 covered-period convention; otherwise the date hint remains advisory. The review
 shows possible overlaps and gaps among loaded, conclusive ranges and warns when
 other members suggest or already cover the same month. Other documents may fill
 an apparent gap, and an overlap does not establish a duplicate.
+
+The optional covered-range labeling setting is for monthly periods: a range
+January 12–February 11 can suggest January using its start or February using its
+end. It does not choose whether an invoice is paid in advance and does not
+change annual period suggestions. OWL can extract explicit covered dates from
+recognized Paperless date fields or document OCR, with optional AI assistance.
+Evidence may be absent, ambiguous, or stale and never confirms a match by itself.
 
 The timeline counts documents assigned or suggested for a period. Review each
 suggestion and compare its date, amount and type with another document when
@@ -160,6 +210,11 @@ All documents remain attached; choosing a primary does not resolve duplicates,
 and the period counts only once. The same review is available in the document
 workspace. A series has at most one schedule, and membership alone never confirms
 a period.
+
+To move a non-primary document to another period, acknowledge that its previous
+assignment will be removed, then confirm the new period. The previous period's
+primary and other documents remain in place. A document that is primary for
+another period cannot be moved this way.
 
 For a later invoice that belongs to the same quarterly or six-month period,
 choose that original period manually. Keep both documents and choose the newer
@@ -195,6 +250,77 @@ submissions but does not cancel already queued Paperless tasks. Once projection
 history exists, changing the selected tag is not supported; disabling
 projection does not remove any tags.
 
+### Series workspace
+
+The Series page opens on **Coverage**. **Series documents** lists complete
+stored membership, including IDs whose Paperless metadata is unavailable. Use
+search, sorting, period-review, title-review, and availability filters, then
+select a page or keep a selection while moving between pages and filters.
+Shift-click selects or deselects a range on the current page; Ctrl-click
+(Command-click on macOS) a thumbnail toggles one document without previewing it.
+Counts describe the full matching set. Adding a member does not assign a
+covered period or confirm a match.
+In **Series documents** and **Add from correspondent**, use **Compare
+selected** with at least two selected IDs to compare them side by side. With
+more than two selected, choose either side in the comparison.
+Click a comparison field to edit a value, including one the AI did not find.
+Selected values are written only when you choose **Save to Paperless**.
+Document pages load on demand rather than preloading the entire series.
+Paperless lookups are restricted to member IDs in bounded batches, not a scan
+of every document in the deployment. Coverage loads only the metadata needed
+for its visible periods. Cross-period member review belongs in Series documents.
+
+**Add from correspondent** searches documents from the series' correspondent.
+Documents already assigned to another series are hidden by default. Show them
+and select any to move them into this series; a correction preview lets you
+review and apply the change (one preview per owning series). Series with a
+different document kind cannot be moved from. Moving does not apply automatic
+title changes. Account evidence is advisory, and search or filter criteria
+never become automatic membership rules.
+
+From Coverage or Series documents, use **Manage selected** for **Move selected**,
+**Split selected**, or **Preview removal**. Move and Split display their forms
+without changing tabs, then open a correction preview before applying membership
+changes. Review affected period matches and legacy period metadata and choose
+the requested resolutions; cancellation leaves the series unchanged. Merging
+uses the separate **Merge entire series** action: it previews the entire source
+series regardless of the current selection. The emptied source series and its policy remain available until
+explicitly deleted.
+
+**Schedule & settings** embeds General, Icon, Payment, Monitoring, Recognition,
+Acquisition & retrieval, and Naming & filing. One section is visible at a time.
+Save or discard each section independently; unsaved drafts in other sections
+remain local, including when switching to another main Series tab.
+Schedule saves use a revision guard. If another change makes the saved schedule
+stale, choose **Reload saved schedule; keep drafts**. This updates the saved
+revision and unchanged fields while retaining edits in every schedule section.
+Review the latest saved policy and your retained edits before saving again;
+nothing is automatically resubmitted. Renaming a series or changing its policy does
+not rewrite membership, period assignments, or history.
+In **Acquisition & retrieval**, choose how this series arrives and optionally
+record its portal URL and retrieval guidance. These details belong to the
+series; changing them does not affect other series. Existing shared source
+details are copied to each series, including any separate retrieval guidance.
+This records guidance only; it does not configure automatic downloads.
+
+For statement series, covered-date evidence is shown as a concise status.
+Select up to 50 members and choose **Re-scan selected covered dates** to queue
+work, or re-scan one member from its row. Pending, found, review, and failed
+states are evidence only: they do not confirm a covered period. Review
+supporting evidence and uncertainty in **Assign period** or **Review match**.
+Pending status continues refreshing while work remains queued. Saved evidence
+loads for the visible documents and refreshes when their background work completes.
+
+If a migrated series needs review, the page identifies known blocking member
+IDs and links to their review. Completing the review removes only the migration
+hold; it does not change members or period assignments. Deletion requires a
+fresh preview of every stored member ID and related-record impact, including
+unavailable members. Confirming the preview removes series records and
+membership, but never deletes the underlying Paperless documents.
+A minimal setup-request tombstone prevents a delayed retry of an old setup from
+recreating the deleted series. Deliberately starting a new setup uses a new request
+ID and can reuse the documents; it is not blocked by that tombstone.
+
 ## API Reference
 
 | Endpoint | Method | Description |
@@ -206,6 +332,15 @@ projection does not remove any tags.
 | `/api/statements/series/{id}/rename` | POST | Rename a detected series |
 | `/api/statements/series/{id}/merge` | POST | Merge two series that represent the same provider |
 | `/api/statements/series/{id}/split` | POST | Split a series that was incorrectly grouped |
+| `/api/document-views/browse/documents?series={id}&page={n}&page_size=100` | GET | Page through complete Series membership, including unavailable IDs |
+| `/api/series/{id}/correction/preview` | POST | Preview a selected-member move, split, or removal |
+| `/api/series/{id}/correction/apply` | POST | Apply a reviewed membership correction |
+| `/api/series/{id}/schedule/guarded` | PATCH | Save schedule fields against the current `schedule_updated_at` revision |
+| `/api/series/{id}/migration-review` | POST | Remove the migration review hold without changing members or period assignments |
+| `/api/series/{id}/deletion-preview` | GET | Preview all member IDs and related deletion impact |
+| `/api/series/{id}/delete` | POST | Delete the series using the preview revision; Paperless documents remain untouched |
+| `/api/covered-date-evidence/series/{id}/status` | POST | Read covered-date status for 1–50 current members |
+| `/api/covered-date-evidence/series/{id}/rescan` | POST | Queue a covered-date re-scan for 1–50 current members |
 
 ### Optional AI series proposals
 
@@ -253,10 +388,38 @@ include every match. After assigning documents, use **Review period** to
 open each document's related-workflow view; period confirmation remains
 optional and separate.
 
-The correspondent workspace puts **Needs attention**, **Series**, and
-**Recent documents** in the main column. Series and recent documents appear
-side by side when the available column is wide enough and stack otherwise.
-Recent tiles show their reviewed series and document type when available.
+The correspondent workspace is a single page for day-to-day work: **To do**,
+then **Filed here** (**Series** beside **Loose documents**), then settings,
+Tyrion relationships and recent activity. On narrow screens everything stacks.
+
+**Filed here** has three views. **Desk** shows each series as a stack with its
+recent periods, **Ledger** shows one slot per period, and **Amounts** charts the
+amounts read from statements. **Show amounts** overlays them on documents.
+**Amount not extracted** means there is no saved amount and no successful metadata
+extraction result recorded for the document; an earlier attempt may have failed.
+It does not mean you haven't opened the document. These amounts are left out
+of averages. Use **Extract amount** to open metadata review with that document
+selected, or the bulk extraction controls to select several. Other metadata can
+also be suggested; nothing runs or saves until you choose to proceed. Close an
+open review before opening another. Paper stacks animate while loading and stop
+on success or failure; reduced-motion settings keep them still. Period colors
+are red for missing, amber for due or unverified, blue for upcoming, green for
+matched and grey when not evaluated; hatching marks a possible match that still
+needs confirmation.
+
+Unpaid bills from the Action Queue appear in **To do**, on the series and above
+the matching month. **Mark paid** completes the action (with **Undo**) and only
+then stamps the document **Paid**. **Link to a bill** attaches a receipt as
+evidence; it does not mark anything paid. A matching amount is shown only as a
+hint. When a statement is expected and the series records how you get it, a
+prompt such as **Ready to download** shows the saved instructions. OWL does not
+download statements for you.
+
+**Loose documents** lists documents outside every series, six per page, with
+search, type and receipt filters. **Mark standalone** stops a receipt being
+offered for matching. **Suggest where these go** checks for series candidates;
+review each suggestion before adding it.
+
 Opening a document from a series or correspondent shows the centered document
 preview. Use **Previous** and **Next** to browse the current preview list, or
 **View side by side** to inspect a document while selecting or reviewing
@@ -266,9 +429,7 @@ Payment indicators link to review and distinguish possible matches from
 recorded matches; the activity feed is limited and may be stale, so no indicator
 does not establish that no payment exists. **View all documents** opens the
 correspondent-filtered document browser, including its paging and filters.
-On wide screens, Paperless source
-details, Tyrion relationships, and recent activity sit beside them; on narrow
-screens, that context follows the main column. A series page shows
+A series page shows
 the past year's evaluated periods and their associated document counts; open
 a period in Coverage to inspect evidence and confirm it. Series membership
 alone is not a period confirmation. A series filter cannot be saved as a
@@ -287,26 +448,49 @@ An edited title, including the current title, is recorded as an accepted
 variation after a successful review. You can reopen it for review later; changes
 to relevant evidence, convention, title, or membership can also invalidate
 the acceptance. By default, adding a series member does not rename it.
+When you confirm or choose a series from a document's Related tab, OWL shows
+the document's proposed series title when its confirmed convention has enough
+evidence. Follow the title review link to apply it; missing information, such as
+an unconfirmed period, must be resolved first.
 
-In Series settings, add, edit or remove a schedule's convention and expand
-**Available placeholders** to see the fields the current renderer supports.
+In series setup and Series settings, expand **Available placeholders** to see
+the fields the current renderer supports. In Series settings, add, edit or remove a
+schedule's convention.
+New conventions default to `{period} - {series}`. The illustrative example
+updates as you edit the template; you can also edit the example in settings.
+If a series setup save has an unknown result, check the result or cancel the
+pending request to return to editing. Cancellation cannot discard a completed
+setup, and prevents a delayed request from creating a series.
 Saving settings does not rename documents. You can explicitly opt in to
 automatic title updates when newly confirmed members join a series. OWL only
 updates titles with complete, unambiguous evidence and Paperless writes enabled;
 membership remains saved if a title cannot be checked or changed.
-Under **Tag-derived placeholders**, name a binding such as `form`, enter its
-parent tag path (for example `Tax Form`), and use `{tag_form}` in the template.
+Under **Tag-derived placeholders**, name a binding such as `form`, pick its
+parent tag (for example `Tax Form`), and use `{tag_form}` in the template.
 Choose either the descendant's leaf name (`W-2`) or its full tag path
-(`Tax Form: W-2`). Each binding requires exactly one assigned descendant tag;
-none or multiple require review. Tag names included in titles can also appear in
+(`Tax Form: W-2`). Hierarchy comes only from the parent set on each tag in
+Paperless; `:` or `/` in a tag name is never read as a path. Each binding
+requires exactly one assigned descendant tag;
+none or multiple require review unless the missing value is optional. Tag names included in titles can also appear in
 downloads and storage paths.
+
+Under **Custom field placeholders**, bind a name such as `invoice` to a
+Paperless custom field, then use `{custom_invoice}` in the pattern. Field IDs
+keep bindings stable across renames. Scalar values are supported; unavailable,
+deleted, ambiguous, or complex values require review. Values in titles can
+also appear in downloads and storage paths.
+
+To make a placeholder optional, include a format containing one `%s` marker:
+`{custom_invoice| - Invoice: %s}` adds ` - Invoice: 123` when the field is
+`123`, and nothing when it is missing. This syntax works with other
+placeholders too. Unavailable or ambiguous evidence still requires review.
 
 For documents that are not in a series, use **Settings → Documents &
 automation → Document naming rules** to create a rule for a correspondent, a
 Paperless document type, tag, or a combination. All specified conditions must
 match; a tag condition can require an exact tag or any descendant under a
 selected parent (not the parent itself). Available fields are `{document_date}`,
-`{correspondent}`, `{document_type}`, and named tag placeholders. In Inbox,
+`{correspondent}`, `{document_type}`, and named tag and custom field placeholders. In Inbox,
 OWL checks the current metadata draft and offers a complete, unambiguous
 suggestion. Choosing it changes the draft only; save or file to write it.
 Manual title edits are never replaced unless you choose the suggestion.
@@ -336,17 +520,24 @@ rules do not automatically rename documents.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
-settings from the series. Confirm suggested schedules or reactivate retired
+settings from the series. To triage correspondents without a recorded series
+decision, choose **Show correspondents → Series decision not set**. This includes
+correspondents with existing series and excludes recorded decisions such as
+waiting for more history. Confirm suggested schedules or reactivate retired
 ones explicitly in Series settings; confirming can resume monitoring when the
 correspondent is eligible. A migrated series remains paused until its separate
 migration review is complete. Guided policy setup is also available for
 selected schedule fields; it preserves other stored policy. Tyrion links are
 visible and editable from the correspondent workspace.
 
-**Needs attention** shows five items at a time, with due or missing items before
-other reviews. Sort by due date or type within each group, and expand **Preview
-evidence** on an item to inspect its documents. On-demand payee suggestions are
-under **Tyrion relationships**, separate from the attention count.
+**To do** shows five cards at a time. By default, actions and payment reviews
+come first in due-date order, with undated items last; coverage and other
+reviews follow. Urgent actions come first when dates match. Missing or due
+coverage comes before other coverage. Coverage dates describe expected periods,
+not payment deadlines.
+Sort by due date or type within each group, and expand **Preview evidence** on
+an item to inspect its documents. On-demand payee suggestions are under
+**Tyrion relationships**, separate from the attention count.
 
 Open **Documents → Tyrion relationships** to review all signals, including
 unassociated accounts and obligations. Choose an existing Paperless correspondent
@@ -363,6 +554,29 @@ links each created series to the selected account. This account describes the
 documents and is separate from the **Paid From** funding account in series
 settings.
 
+The setup wizard displays loaded, unassigned candidates in pages of 25, 50, or
+100. **Select this page** and **Deselect this page** affect only that page;
+selections on other pages or hidden by filters remain selected. Use **Review
+selected** to inspect selected eligible documents across filters, or **Clear
+all** to start over. A series accepts at most 5,000 documents; an operation
+that would exceed the limit leaves the selection unchanged. Changing pages or
+filters does not replace the required review acknowledgement.
+
+If OWL confirms a setup was rejected without creating a series, the wizard
+restores the draft so you can correct it and submit a new request. An
+interrupted or otherwise uncertain save stays in recovery: check its result or
+retry the same request before starting another setup. Recovery checks compare
+the saved request, not just its ID. Rejected request IDs are retained so a
+delayed retry cannot create a series after the rejection. Older recovery records
+without a saved request cannot be verified automatically.
+
+The correspondent workspace shows all associated relationships. **Add account
+relationships** finds Tyrion accounts, showing accounts without a Paperless
+correspondent first, and lets you associate multiple unreviewed accounts without
+creating a series or schedule. Accounts already assigned to another correspondent
+show its name and must be changed through relationship review: a signal has only
+one correspondent.
+
 Timing suggestions are advisory and are applied only when you choose **Use timing
 suggestion**. Suggested extra days include a seven-day minimum buffer, which you
 can change, including to zero. Extra days are saved even if monitoring is off.
@@ -374,23 +588,39 @@ does not change the correspondent's overall disposition or delete any series or
 schedules. A correspondent-wide **No series expected** decision separately
 suppresses account setup prompts for that correspondent.
 
+For a closed account or another correspondent whose past documents may form a
+series but from which nothing further is expected, choose **Historical only —
+no future series expected** in correspondent settings. You do not need to
+create a historical series. Existing documents and schedules remain intact,
+but monitoring stops. You can add a review note and later clear the decision;
+monitoring stays off until explicitly configured. Find reviewed historical
+correspondents using the **Historical only** directory filter.
+
 Correspondent settings combine OWL's category, website, and icon with
 Paperless's name and automatic-matching settings. Paperless changes require
 write access and a fresh settings revision; another writer can still change
 Paperless between OWL's check and the update. If a save cannot be confirmed,
 reload the affected settings before trying again. **Choose icon** opens the
 picker directly. Search can send terms to public icon providers; do not enter
-private data. Select a preset color or use the theme color for icons that
-support tinting. Emoji and Dashboard Icons retain their original colors.
+private data. Select a preset color or use Auto for icons that support
+tinting. Auto uses the brand color for Brands and the theme color for other
+tintable icons. Emoji and Dashboard Icons retain their original colors.
 Selected icons and colors are applied when you save settings. PNG, JPEG, or
 WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
 immediately; other settings remain drafts until saved.
 Correspondent categories remain OWL-owned text, with an optional link to a
 Paperless tag. Configure the available tag choices under **Settings →
 Documents & automation → Correspondent categories**; an empty curated list
-offers all Paperless tags. In correspondent settings, choose a tag explicitly
-or use **Create and link tag** to create one in Paperless. OWL never creates a
-tag silently. During document review, a linked tag is a suggestion only; apply
+offers all Paperless tags. In correspondent settings, the single **Category**
+field is a hierarchical tag picker; search also matches parent names. Select an
+existing tag to link it, or type a new name and press Enter to keep an OWL-only
+category without creating a tag. The linked tag pill shows its parent, with the
+full path in its tooltip, only when that hierarchy exists in Paperless.
+**No category** clears both the category and its link.
+For a new category, **Create in Paperless** creates the tag immediately; save
+settings to keep the link. Changing the category removes the previous link
+unless the new category matches another tag. OWL never creates a tag silently.
+During document review, a linked tag is a suggestion only; apply
 it explicitly to add it alongside existing tags. OWL does not automatically
 tag documents, remove tags, or backfill existing documents. Renaming or
 deleting a linked Paperless tag does not erase the OWL category text.
@@ -400,6 +630,13 @@ may start a lookup; you can also run one manually. Lookup contacts the public
 website and any advertised icon provider. Review and explicitly apply suggested
 metadata. A selected or uploaded icon is never replaced by lookup, and an
 automatic lookup is skipped when an icon is already set.
+
+For an alternative logo, configure `OWL_LOGO_DEV_API_KEY` with a Logo.dev
+secret API key, save the company's website, and choose **Search Logo.dev**.
+OWL sends the website domain to Logo.dev; the lookup can consume API credits.
+Review the result before selecting it. OWL stores the approved image locally
+and does not replace an existing icon. Logo.dev may return an indexing or
+not-found response; website lookup and manual upload remain available.
 
 The overview groups coverage, action, saved series-analysis, and possible
 payment reviews by urgency. Counts may be partial while data loads or a source

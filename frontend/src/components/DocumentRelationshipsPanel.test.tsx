@@ -4,13 +4,14 @@ import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
 import RelationshipOperationNotices from './RelationshipOperationNotices';
 import { relationshipOperations } from '../lib/relationshipOperations';
 
-const { linked, candidates, create, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions } = vi.hoisted(() => ({
-  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(),
+const { linked, candidates, create, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions, seriesContext, searchOptions } = vi.hoisted(() => ({
+  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(), seriesContext: vi.fn(), searchOptions: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({ endpoints: {
   intake: { documentRelationships: linked, relationshipCandidates: candidates,
-    relationshipMetadata, relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions },
-  documentSources: { seriesContext: vi.fn().mockResolvedValue({ correspondent_id: null, series: [] }) },
+    relationshipMetadata, relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions,
+    relationshipSearchOptions: searchOptions },
+  documentSources: { seriesContext },
   relationships: { create },
   actionQueue: { reviewLegacyReceipt },
   documents: { thumbnailUrl: (id: number) => `/thumb/${id}`, previewUrl: (id: number) => `/preview/${id}` },
@@ -30,6 +31,8 @@ beforeEach(() => {
   candidates.mockResolvedValue({ candidates: [] });
   relationshipMetadata.mockResolvedValue({ amount: null });
   duplicateSuggestions.mockResolvedValue({ matches: null, fetched_at: null, stale: false, limited: false });
+  seriesContext.mockResolvedValue({ correspondent_id: null, series: [] });
+  searchOptions.mockResolvedValue({ correspondents: [], document_types: [], series: [] });
   create.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
 });
 afterEach(() => {
@@ -38,6 +41,98 @@ afterEach(() => {
 });
 
 describe('document relationship UX', () => {
+  it('searches by selected series, document type, correspondent and date range', async () => {
+    searchOptions.mockResolvedValue({
+      correspondents: [{ id: 3, name: 'Acme' }],
+      document_types: [{ id: 4, name: 'Statement' }],
+      series: [{ id: 's1', name: 'Monthly statement', correspondent_id: 3 }],
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Find related' }));
+    await waitFor(() => expect(screen.getByLabelText('Search by series')).not.toBeDisabled());
+    fireEvent.keyDown(screen.getByLabelText('Search by series'), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Monthly statement · Acme' }));
+    fireEvent.keyDown(screen.getByLabelText('Search by correspondent'), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Acme' }));
+    fireEvent.keyDown(screen.getByLabelText('Search by document type'), { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.click(screen.getByRole('option', { name: 'Statement' }));
+    fireEvent.change(screen.getByLabelText('On or after'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('On or before'), { target: { value: '2026-02-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(candidates).toHaveBeenLastCalledWith(101, '', {
+      correspondentId: '3', documentTypeId: '4', seriesId: 's1', amount: '',
+      createdAfter: '2026-01-01', createdBefore: '2026-02-01',
+    }, { signal: expect.any(AbortSignal) }));
+  });
+
+  it('shows related suggestions while series membership is loading', async () => {
+    let finish!: (value: unknown) => void;
+    seriesContext.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+    await act(async () => finish({ correspondent_id: 1, series: [{ id: 's1', name: 'Statements', document_ids: [301] }] }));
+    expect(screen.getByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+  });
+
+  it('shows suggestions when series membership is unavailable', async () => {
+    seriesContext.mockRejectedValueOnce(new Error('Series offline'));
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText(/relationship suggestions remain visible/)).toBeInTheDocument();
+    expect(screen.getByText(/Series unavailable: Series offline/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+  });
+
+  it('explains an OCR account hint and its possible series match', async () => {
+    candidates.mockResolvedValue({
+      ocr_account_hint: { name: 'Example card', last_four: '4827' },
+      candidates: [{
+        ...candidate(301),
+        recommendation: { ...candidate(301).recommendation, reason_codes: ['ocr_payment_account_series_match'] },
+      }],
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText(/OCR mentions Example card ending 4827/)).toHaveTextContent('not a confirmed link');
+    expect(screen.getByText(/account linked to this document’s series/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('explains date and recorded-balance signals without confirming a payment', async () => {
+    candidates.mockResolvedValue({
+      candidates: [{
+        ...candidate(301),
+        partial_payment_partner_ids: [302],
+        recommendation: { ...candidate(301).recommendation,
+          reason_codes: ['receipt_near_due_date', 'matches_recorded_payment_remainder'] },
+      }],
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText(/Receipt date is near the document’s due date/)).toBeInTheDocument();
+    expect(screen.getByText(/Check that this is a separate payment/)).toBeInTheDocument();
+    expect(screen.getByText(/one of #302 add up to the balance/)).toBeInTheDocument();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('shows series members in related and duplicate suggestions and keeps linked documents', async () => {
+    seriesContext.mockResolvedValue({
+      correspondent_id: 1,
+      series: [{ id: 's1', name: 'Statements', document_ids: [301, 302, 305] }],
+    });
+    candidates.mockResolvedValue({ candidates: [candidate(301), candidate(303)] });
+    linked.mockResolvedValue({ relationships: [relationship(305)] });
+    duplicateSuggestions.mockResolvedValue({
+      matches: [302, 304].map((id) => ({ document_id: id, title: `Copy ${id}`, document_date: '2026-01-01', reasons: ['Same content'], actions: [] })),
+      fetched_at: null, stale: false, limited: false,
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: 'View Receipt 303' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Copy 304' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Copy 302' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View Receipt 305' })).toBeInTheDocument();
+  });
+
   it('uses the refreshed Paperless amount for linked receipt evidence', async () => {
     relationshipMetadata.mockResolvedValueOnce({ amount: 0 }).mockResolvedValueOnce({ amount: 30, currency: 'EUR' });
     const receipt = {
