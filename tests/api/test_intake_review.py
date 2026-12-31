@@ -2128,7 +2128,12 @@ def test_cached_suggestions_are_reused_without_retry(client, mock_paperless, rea
         db = get_action_session()
         try:
             snapshot = db.get(IntakeSuggestionSnapshot, 42)
-            snapshot.fetched_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=7)
+            states = {name: dict(state) for name, state in snapshot.source_states.items()}
+            for state in states.values():
+                state["fetched_at"] = (
+                    datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=7)
+                ).isoformat()
+            snapshot.source_states = states
             db.commit()
         finally:
             db.close()
@@ -2139,7 +2144,7 @@ def test_cached_suggestions_are_reused_without_retry(client, mock_paperless, rea
     detail = client.get("/api/intake/documents/42")
 
     assert response.json()["cached"] is True
-    assert response.json()["stale"] is (reason != "unavailable")
+    assert response.json()["stale"] is True
     assert response.json()["suggestions"][0]["name"] == "Aetna"
     assert detail.json()["suggestions_cached"] is True
     mock_paperless.get_document_suggestions.assert_not_awaited()
@@ -2148,6 +2153,155 @@ def test_cached_suggestions_are_reused_without_retry(client, mock_paperless, rea
     client.get("/api/intake/documents/42/suggestions?refresh=true")
     mock_paperless.get_document_suggestions.assert_awaited_once_with(42)
     mock_paperless.get_document_ai_suggestions.assert_awaited_once_with(42)
+
+
+def test_source_checks_are_independent_and_preserve_dismissals(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.get_document_suggestions.return_value = {"correspondents": [2]}
+    mock_paperless.get_document_ai_suggestions.return_value = {"title": "AI title"}
+    url = "/api/intake/documents/42/suggestions"
+    client.post(
+        "/api/intake/documents/42/suggestion-dismissals", json={"add": ['["title","AI title"]']}
+    )
+
+    ml = client.get(f"{url}?refresh=true&source=ml&if_stale=true").json()
+    assert [item["source"] for item in ml["suggestions"]] == ["paperless_ml"]
+    mock_paperless.get_document_ai_suggestions.assert_not_awaited()
+    client.get(f"{url}?refresh=true&source=ml&if_stale=true")
+    mock_paperless.get_document_suggestions.assert_awaited_once()
+
+    ai = client.get(f"{url}?refresh=true&source=ai").json()
+    assert {item["source"] for item in ai["suggestions"]} == {"paperless_ml", "paperless_ai"}
+    assert ai["dismissed_suggestions"] == ['["title","AI title"]']
+    assert not ai["suggestion_sources"]["paperless_ml"]["stale"]
+    mock_paperless.update_document.assert_not_awaited()
+
+    mock_paperless.get_document_ai_suggestions.side_effect = RuntimeError("AI unavailable")
+    failed = client.get(f"{url}?refresh=true&source=ai").json()
+    assert failed["suggestion_sources"]["paperless_ai"]["available"] is False
+    assert {item["source"] for item in failed["suggestions"]} == {"paperless_ml", "paperless_ai"}
+    assert failed["dismissed_suggestions"] == ai["dismissed_suggestions"]
+
+
+def test_suggestion_acceptance_metrics_only_log_saved_selections(caplog):
+    selections = [
+        intake_review.IntakeSuggestionSelection(
+            source="paperless_ml", key='["title","Private title"]'
+        ),
+        intake_review.IntakeSuggestionSelection(source="paperless_ai", key='["tags",5]'),
+        intake_review.IntakeSuggestionSelection(source="paperless_ai", key='["tags",6]'),
+        intake_review.IntakeSuggestionSelection(source="paperless_ai", key='[[],"bad"]'),
+    ]
+    with caplog.at_level("INFO", logger=intake_review.__name__):
+        intake_review._log_saved_suggestion_selections(
+            selections, {"title": "Private title", "tags": [5, 6]}, {"tags": [6]}
+        )
+    messages = [record.message for record in caplog.records]
+    assert len(messages) == 2
+    assert "source=paperless_ml field=title" in messages[0]
+    assert "source=paperless_ai field=tags" in messages[1]
+    assert all("Private title" not in message for message in messages)
+
+
+def test_source_freshness_is_independent_after_revision_change(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.get_document_suggestions.return_value = {"correspondents": [2]}
+    mock_paperless.get_document_ai_suggestions.return_value = {"title": "AI title"}
+    url = "/api/intake/documents/42/suggestions"
+    client.get(f"{url}?refresh=true")
+    mock_paperless.get_document.return_value = _document(modified="new-revision")
+    result = client.get(f"{url}?refresh=true&source=ml&if_stale=true").json()
+    assert result["suggestion_sources"]["paperless_ml"]["stale"] is False
+    assert result["suggestion_sources"]["paperless_ai"]["stale"] is True
+    assert mock_paperless.get_document_ai_suggestions.await_count == 1
+
+
+def test_automatic_ml_failure_is_backed_off_but_manual_retry_is_allowed(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    mock_paperless.get_document_suggestions.side_effect = RuntimeError("unavailable")
+    url = "/api/intake/documents/42/suggestions"
+    first = client.get(f"{url}?refresh=true&source=ml&if_stale=true").json()
+    assert first["suggestion_sources"]["paperless_ml"]["available"] is False
+    client.get(f"{url}?refresh=true&source=ml&if_stale=true")
+    mock_paperless.get_document_suggestions.assert_awaited_once()
+    mock_paperless.get_document_suggestions.side_effect = None
+    mock_paperless.get_document_suggestions.return_value = {}
+    retried = client.get(f"{url}?refresh=true&source=ml").json()
+    assert retried["suggestion_sources"]["paperless_ml"]["available"] is True
+    assert mock_paperless.get_document_suggestions.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_slow_ai_does_not_block_or_overwrite_deduplicated_ml(client, mock_paperless):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_ai(_document_id):
+        entered.set()
+        await release.wait()
+        return {"title": "AI title"}
+
+    mock_paperless.get_document_ai_suggestions.side_effect = slow_ai
+    mock_paperless.get_document_suggestions.return_value = {"correspondents": [2]}
+    taxonomies = await intake_review._load_taxonomies(mock_paperless)
+    document = _document()
+    ai_task = asyncio.create_task(
+        intake_review._suggestions_for_document(
+            mock_paperless, document, taxonomies, force=True, source="ai"
+        )
+    )
+    await entered.wait()
+    try:
+        ml_results = await asyncio.wait_for(
+            asyncio.gather(
+                *(
+                    intake_review._suggestions_for_document(
+                        mock_paperless, document, taxonomies, force=True, source="ml", if_stale=True
+                    )
+                    for _ in range(2)
+                )
+            ),
+            timeout=2,
+        )
+        assert any(item["source"] == "paperless_ml" for item in ml_results[0][0])
+        mock_paperless.get_document_suggestions.assert_awaited_once()
+    finally:
+        release.set()
+        await ai_task
+    saved, states, _, _ = await intake_review._suggestions_for_document(
+        mock_paperless, document, taxonomies
+    )
+    assert {item["source"] for item in saved} == {"paperless_ml", "paperless_ai"}
+    assert states["paperless_ml"]["available"] and states["paperless_ai"]["available"]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_explicit_ml_requests_share_one_check(client, mock_paperless):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_ml(_document_id):
+        entered.set()
+        await release.wait()
+        return {"correspondents": [2]}
+
+    mock_paperless.get_document_suggestions.side_effect = slow_ml
+    taxonomies = await intake_review._load_taxonomies(mock_paperless)
+    first = asyncio.create_task(
+        intake_review._suggestions_for_document(
+            mock_paperless, _document(), taxonomies, force=True, source="ml"
+        )
+    )
+    await entered.wait()
+    second = asyncio.create_task(
+        intake_review._suggestions_for_document(
+            mock_paperless, _document(), taxonomies, force=True, source="ml"
+        )
+    )
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(first, second)
+    mock_paperless.get_document_suggestions.assert_awaited_once()
 
 
 def test_cached_suggestions_hide_values_already_applied(client, mock_paperless):

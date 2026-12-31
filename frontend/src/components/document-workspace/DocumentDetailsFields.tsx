@@ -12,7 +12,7 @@ import { suggestionKey } from './documentDetailsModel';
 import { TagList } from '../tags/TagPill';
 import TagSelect from '../tags/TagSelect';
 
-export type MetadataCheck = 'paperless' | 'owl' | 'both';
+export type MetadataCheck = 'ml' | 'ai' | 'paperless' | 'owl' | 'both';
 
 function InlineField({ label, value, disabled, children, preview }: {
   label: string;
@@ -72,6 +72,10 @@ function SuggestionLinks({
                 : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}>
             {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
           </button>
+          <small>{suggestion.source === 'paperless_ml' ? 'Paperless ML'
+            : suggestion.source === 'paperless_ai' ? 'Paperless AI'
+              : suggestion.source === 'correspondent_category' ? 'Correspondent'
+                : 'OWL'}</small>
           {onDismiss ? <button type="button" className="intake-dismiss-suggestion" disabled={dismissalDisabled}
             aria-label={`Dismiss ${suggestion.name} suggestion for ${field === 'custom_fields' ? suggestion.label || 'document field' : field.replace('_', ' ')}`}
             onClick={() => onDismiss([suggestionKey(suggestion)])}>
@@ -258,7 +262,7 @@ export default function DocumentDetailsFields({
   suggestions: Suggestion[];
   recognizedCorrespondent?: string | null;
   checkDirection?: 'issued' | 'received' | 'unknown';
-  suggestionSources: Record<string, { available: boolean; error?: string | null }>;
+  suggestionSources: Record<string, { available: boolean; error?: string | null; stale?: boolean; fetched_at?: string }>;
   suggestionsCached: boolean;
   suggestionsAvailable: boolean;
   suggestionsStale: boolean;
@@ -278,7 +282,7 @@ export default function DocumentDetailsFields({
 }) {
   const { defaultCurrency } = useCurrencySettings();
   const [addedFields, setAddedFields] = useState<string[]>([]);
-  const [check, setCheck] = useState<MetadataCheck>('both');
+  const [check, setCheck] = useState<MetadataCheck>('ml');
   const [tagHistory, setTagHistory] = useState<{
     key: string;
     tags?: { id: number; same_type_count: number; count: number }[];
@@ -426,6 +430,8 @@ export default function DocumentDetailsFields({
                         {onRefreshSuggestions ? <div className="intake-metadata-check">
                           <label>Check with
                             <select value={check} disabled={loadingSuggestions || Boolean(busyKey)} onChange={(event) => setCheck(event.target.value as MetadataCheck)}>
+                              <option value="ml">Paperless ML only</option>
+                              <option value="ai">Paperless AI only</option>
                               <option value="both">Paperless AI/ML and OWL AI</option>
                               <option value="paperless">Paperless AI/ML only</option>
                               <option value="owl">OWL AI only</option>
@@ -450,7 +456,7 @@ export default function DocumentDetailsFields({
                         {loadingSuggestions ? <div className="intake-inline-state" role="status"><RefreshCw className="intake-spin" size={15} aria-hidden="true" /> Loading Paperless suggestions…</div> : null}
                         {suggestionError ? <div className="intake-inline-error" role="alert">Suggestions unavailable: {suggestionError}</div> : null}
                         {!loadingSuggestions && !suggestionError && !suggestionsAvailable ? (
-                          <div className="intake-inline-state">No saved Paperless suggestions. Select Paperless and re-check metadata to get suggestions.</div>
+                          <div className="intake-inline-state">No saved Paperless suggestions. Choose a source and re-check metadata.</div>
                         ) : null}
                         {!loadingSuggestions && !suggestionError && suggestionsAvailable && suggestionsCached ? (
                           <div className="intake-inline-state">
@@ -462,8 +468,16 @@ export default function DocumentDetailsFields({
                             No unapplied suggestions.
                           </div>
                         ) : null}
-                        {!loadingSuggestions && !suggestionError && Object.values(suggestionSources).some((state) => !state.available)
-                          ? <div className="intake-inline-state">One or more suggestion services are unavailable.</div> : null}
+                        {Object.entries(suggestionSources).filter(([, state]) => !state.available).map(([source, state]) =>
+                          <div className="intake-inline-error" role="status" key={source}>
+                            {source === 'paperless_ml' ? 'Paperless ML' : source === 'paperless_ai' ? 'Paperless AI' : source} unavailable: {state.error || 'Check the source and retry.'}
+                          </div>)}
+                        {Object.entries(suggestionSources).filter(([source, state]) =>
+                          (source === 'paperless_ml' || source === 'paperless_ai') && state.available).map(([source, state]) =>
+                          <div className="intake-inline-state" key={source}>
+                            {source === 'paperless_ml' ? 'Paperless ML' : 'Paperless AI'}: {state.stale ? 'potentially out of date' : 'current'}
+                            {state.fetched_at ? ` · checked ${new Date(`${state.fetched_at}Z`).toLocaleString()}` : ''}
+                          </div>)}
 
                         <div className="intake-form-grid">
                           <div>

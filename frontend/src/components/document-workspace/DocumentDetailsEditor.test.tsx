@@ -213,6 +213,7 @@ describe('metadata re-check feedback', () => {
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
     const button = await screen.findByRole('button', { name: 'Re-check metadata' });
     await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'both' } });
     fireEvent.click(button);
     expect(await screen.findByText('Metadata analysis refreshed. Review and save or discard the pending metadata changes.')).toBeInTheDocument();
     expect(screen.getByText(/Recovered from document text, not yet saved: Document Amount/)).toBeInTheDocument();
@@ -226,6 +227,7 @@ describe('metadata re-check feedback', () => {
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={onSaved} />);
     const button = await screen.findByRole('button', { name: 'Re-check metadata' });
     await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'both' } });
     fireEvent.click(button);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not check metadata: AI gateway unavailable');
     expect(screen.getByRole('button', { name: 'Edit Title: Old title' })).toBeInTheDocument();
@@ -246,6 +248,7 @@ describe('metadata re-check feedback', () => {
     render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
     const button = await screen.findByRole('button', { name: 'Re-check metadata' });
     await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'both' } });
     expect(screen.getByText(/Recovered from document text, not yet saved: Document Amount/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
     fireEvent.click(button);
@@ -361,7 +364,7 @@ describe('saved Paperless suggestions', () => {
     expect(screen.queryByRole('button', { name: 'Tag 6 (1)' })).not.toBeInTheDocument();
   });
 
-  it('restores dismissed suggestions after a successful metadata re-check', async () => {
+  it('preserves dismissed suggestions after a successful metadata re-check', async () => {
     const key = JSON.stringify(['title', 'Paperless title']);
     vi.mocked(endpoints.intake.documentSuggestions).mockResolvedValue({
       suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Paperless title', value: 'Paperless title' }],
@@ -374,8 +377,9 @@ describe('saved Paperless suggestions', () => {
     expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'paperless' } });
     fireEvent.click(recheck);
-    expect(await screen.findByRole('button', { name: 'Paperless title' })).toBeVisible();
-    expect(endpoints.intake.changeSuggestionDismissals).toHaveBeenCalledWith(42, { clear: true });
+    await waitFor(() => expect(screen.getByText(/Paperless metadata checked/)).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument();
+    expect(endpoints.intake.changeSuggestionDismissals).not.toHaveBeenCalled();
   });
 
   it('keeps dismissals when all Paperless suggestion services fail', async () => {
@@ -447,6 +451,9 @@ describe('saved Paperless suggestions', () => {
     expect(saving).toHaveAttribute('aria-busy', 'true');
     if (split) expect(screen.getByRole('button', { name: 'Choose save action' })).toBeDisabled();
     expect(endpoints.intake.saveDocument).toHaveBeenCalledOnce();
+    expect(endpoints.intake.saveDocument).toHaveBeenCalledWith(42, expect.objectContaining({
+      suggestion_selections: [{ source: 'paperless_ai', key: JSON.stringify(['title', 'Paperless title']) }],
+    }));
 
     await act(async () => finish({}));
     expect(await screen.findByRole('button', { name: 'Save changes' })).toBeDisabled();

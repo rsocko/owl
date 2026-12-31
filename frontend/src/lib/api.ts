@@ -803,8 +803,14 @@ export const endpoints = {
       const suffix = params.toString();
       return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`, options?.signal);
     },
-    documentSuggestions: (id: string | number, refresh = false) =>
-      api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    documentSuggestions: (id: string | number, refresh = false, source: 'both' | 'ml' | 'ai' = 'both', ifStale = false) => {
+      const params = new URLSearchParams();
+      if (refresh) params.set('refresh', 'true');
+      if (source !== 'both') params.set('source', source);
+      if (ifStale) params.set('if_stale', 'true');
+      const query = params.toString();
+      return api.get(`/api/intake/documents/${id}/suggestions${query ? `?${query}` : ''}`);
+    },
     changeSuggestionDismissals: (id: string | number, change: { add?: string[]; remove?: string[]; clear?: boolean }) =>
       api.post<{ dismissed_suggestions: string[]; added_suggestions: string[] }>(`/api/intake/documents/${id}/suggestion-dismissals`, change),
     correspondentCommonTags: (correspondentId: string, documentId: number, documentTypeId: string) => {
