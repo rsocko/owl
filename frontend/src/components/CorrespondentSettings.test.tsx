@@ -178,15 +178,36 @@ describe('Correspondent settings', () => {
     const { onSaved, container } = renderSettings();
     await edit();
     typeCategory('Utilities');
-    const file = new File(['image'], 'icon.png', { type: 'image/png' });
     fireEvent.click(screen.getByText('Upload a custom icon'));
-    fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
+    expect(screen.getByRole('button', { name: 'Upload icon now' })).toBeDisabled();
+    const input = screen.getByLabelText('Custom icon') as HTMLInputElement;
+    const openFileDialog = vi.spyOn(input, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Choose file' }));
+    expect(openFileDialog).toHaveBeenCalledOnce();
+    const file = new File(['image'], 'icon.png', { type: 'image/png' });
+    fireEvent.change(input, { target: { files: [file] } });
+    expect(screen.getByText('icon.png')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload icon now' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(7, source.updated_at, file));
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ icon: 'upload' }));
     expect(shownCategory()).toHaveTextContent('Utilities');
     expect(screen.getByRole('status')).toHaveTextContent('Other changes still need to be saved');
+    expect(screen.getByText('No file selected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload icon now' })).toBeDisabled();
     expect(container.querySelector('img')).toHaveAttribute('src', expect.stringContaining('/api/sources/7/custom-icon'));
+  });
+
+  it('discards the selected upload on cancel', async () => {
+    renderSettings();
+    await edit();
+    fireEvent.click(screen.getByText('Upload a custom icon'));
+    fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [new File(['image'], 'icon.png', { type: 'image/png' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    fireEvent.click(screen.getByText('Upload a custom icon'));
+    expect(screen.getByText('No file selected')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upload icon now' })).toBeDisabled();
   });
 
   it('rejects icons over 1 MB without uploading', async () => {

@@ -218,7 +218,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       || local.categoryTagId !== (baseline.category_tag_id ?? null)
       || website !== (baseline.website_url ?? '') || local.icon !== (baseline.icon ?? null);
     const remoteChanged = paperless && paperlessValue && JSON.stringify(paperlessDraft(paperless)) !== JSON.stringify(paperlessValue);
-    if (!localChanged && !remoteChanged && !decision.decision) { setEditing(false); onComplete?.(); return; }
+    if (!localChanged && !remoteChanged && !decision.decision) { setIconError(''); setEditing(false); onComplete?.(); return; }
     if (remoteChanged && !paperless?.writes_enabled) { setError('Paperless writes are disabled.'); return; }
     setBusy(true); setError(''); setNotice('');
     let currentBaseline = baseline;
@@ -287,7 +287,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         return;
       }
     }
-    setBusy(false); setEditing(false); setPickerOpen(false);
+    setBusy(false); setEditing(false); setPickerOpen(false); setIconFile(null); setIconError('');
     setNotice('Correspondent settings saved.');
     onComplete?.();
   }
@@ -344,10 +344,14 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button ref={pickerTrigger} type="button" aria-haspopup="dialog" onClick={() => { setPickerColor(splitIcon(local.icon).color); setPickerError(''); setPickerOpen(true); }}>Choose icon</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
       <details className="correspondent-icon-upload">
         <summary>Upload a custom icon</summary>
-        <label>Custom icon <input ref={iconFileInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
-        <p className="settings-field-hint">PNG, JPEG, or WebP up to 1 MB. Uploading saves the icon immediately.</p>
-        <div className="correspondent-icon-upload-actions"><Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
-        {iconFile ? <Button type="button" onClick={() => { setIconFile(null); setIconError(''); if (iconFileInput.current) iconFileInput.current.value = ''; }}>Clear selected file</Button> : null}</div>
+        <div className="correspondent-icon-upload-controls">
+          <input ref={iconFileInput} type="file" aria-label="Custom icon" hidden accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} />
+          <Button type="button" onClick={() => iconFileInput.current?.click()}>Choose file</Button>
+          <span className="correspondent-icon-upload-filename" title={iconFile?.name} aria-live="polite">{iconFile?.name ?? 'No file selected'}</span>
+          <Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
+          {iconFile ? <Button type="button" onClick={() => { setIconFile(null); setIconError(''); if (iconFileInput.current) iconFileInput.current.value = ''; }}>Clear selected file</Button> : null}
+        </div>
+        <p className="settings-field-hint">PNG, JPEG, or WebP up to 1 MB. Upload saves immediately; other changes remain unsaved.</p>
         {iconError ? <p role="alert">{iconError}</p> : null}
       </details>
       </fieldset>
@@ -369,7 +373,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       {localLocked && !syncFailed ? <Button type="button" onClick={onReload}>Reload correspondent (discard draft)</Button> : null}
       {syncFailed ? <Link to={correspondentTarget()}>Open Correspondents to sync</Link> : null}
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
-      <div className="correspondent-category-actions correspondent-settings-actions">{error ? <p role="alert">{error}</p> : null}<Button type="submit" variant="primary" disabled={busy || lookupBusy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || lookupBusy || reopening || localLocked || remoteLocked} onClick={() => { if (onCancel) { onCancel(); return; } decision.reset(); setEditing(false); setPickerOpen(false); setError(''); }}>Cancel</Button></div>
+      <div className="correspondent-category-actions correspondent-settings-actions">{error ? <p role="alert">{error}</p> : null}<Button type="submit" variant="primary" disabled={busy || lookupBusy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || lookupBusy || reopening || localLocked || remoteLocked} onClick={() => { if (onCancel) { onCancel(); return; } decision.reset(); setEditing(false); setPickerOpen(false); setIconFile(null); setIconError(''); setError(''); }}>Cancel</Button></div>
     </form> : null}
     {pickerOpen ? <dialog ref={pickerDialog} className="correspondent-icon-picker" aria-labelledby={pickerTitle} aria-describedby={pickerHint} onErrorCapture={recoverPickerBrand}
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); }}>
