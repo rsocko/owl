@@ -1,4 +1,4 @@
-import { Check, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { Check, Info, Pencil, Plus, RefreshCw, Search, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import CurrencyInput from '../CurrencyInput';
 import { ACCOUNT_IDENTIFIER_CLASSES, type AccountIdentifierClass } from '../../lib/accountIdentifier';
@@ -66,16 +66,9 @@ function SuggestionLinks({
       <span>Suggested:</span>
       {matches.map((suggestion) => (
         <span className="intake-suggestion" key={`${suggestion.source}-${suggestion.id ?? suggestion.name}`}>
-          <button type="button" disabled={busy} onClick={() => onApply(suggestion)}
-            title={suggestion.source === 'check_extraction' ? 'OWL check extraction suggestion'
-              : suggestion.source === 'correspondent_category' ? 'Linked correspondent category tag'
-                : suggestion.source === 'paperless_ai' ? 'Paperless AI suggestion' : 'Paperless suggestion'}>
+          <button type="button" disabled={busy} onClick={() => onApply(suggestion)} title="Apply suggested value">
             {suggestion.name}{suggestion.create ? ' (new)' : suggestion.possible_match ? ' (possible match)' : ''}
           </button>
-          <small>{suggestion.source === 'paperless_ml' ? 'Paperless ML'
-            : suggestion.source === 'paperless_ai' ? 'Paperless AI'
-              : suggestion.source === 'correspondent_category' ? 'Correspondent'
-                : 'OWL'}</small>
           {onDismiss ? <button type="button" className="intake-dismiss-suggestion" disabled={dismissalDisabled}
             aria-label={`Dismiss ${suggestion.name} suggestion for ${field === 'custom_fields' ? suggestion.label || 'document field' : field.replace('_', ' ')}`}
             onClick={() => onDismiss([suggestionKey(suggestion)])}>
@@ -455,29 +448,34 @@ export default function DocumentDetailsFields({
                         </div> : metadataCheckNotice}
                         {loadingSuggestions ? <div className="intake-inline-state" role="status"><RefreshCw className="intake-spin" size={15} aria-hidden="true" /> Loading Paperless suggestions…</div> : null}
                         {suggestionError ? <div className="intake-inline-error" role="alert">Suggestions unavailable: {suggestionError}</div> : null}
-                        {!loadingSuggestions && !suggestionError && !suggestionsAvailable ? (
-                          <div className="intake-inline-state">No saved Paperless suggestions. Choose a source and re-check metadata.</div>
-                        ) : null}
-                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && suggestionsCached ? (
-                          <div className="intake-inline-state">
-                            {suggestionsStale ? 'Saved Paperless suggestions may be out of date. Re-check metadata to update them.' : 'Showing saved Paperless suggestions.'}
-                          </div>
-                        ) : null}
-                        {!loadingSuggestions && !suggestionError && suggestionsAvailable && !visibleSuggestions.length && !visibleTitleSuggestions.length ? (
-                          <div className="intake-inline-state">
-                            No unapplied suggestions.
-                          </div>
-                        ) : null}
-                        {Object.entries(suggestionSources).filter(([, state]) => !state.available).map(([source, state]) =>
-                          <div className="intake-inline-error" role="status" key={source}>
-                            {source === 'paperless_ml' ? 'Paperless ML' : source === 'paperless_ai' ? 'Paperless AI' : source} unavailable: {state.error || 'Check the source and retry.'}
-                          </div>)}
-                        {Object.entries(suggestionSources).filter(([source, state]) =>
-                          (source === 'paperless_ml' || source === 'paperless_ai') && state.available).map(([source, state]) =>
-                          <div className="intake-inline-state" key={source}>
-                            {source === 'paperless_ml' ? 'Paperless ML' : 'Paperless AI'}: {state.stale ? 'potentially out of date' : 'current'}
-                            {state.fetched_at ? ` · checked ${new Date(`${state.fetched_at}Z`).toLocaleString()}` : ''}
-                          </div>)}
+                        {!loadingSuggestions && !suggestionError && (
+                          <details className="intake-metadata-details">
+                            <summary aria-label="Metadata suggestion details">
+                              <Info size={15} aria-hidden="true" />
+                            </summary>
+                            <div className="intake-metadata-details-content">
+                              {!suggestionsAvailable ? (
+                                <p>No saved Paperless suggestions. Choose a source and re-check metadata.</p>
+                              ) : null}
+                              {suggestionsAvailable && suggestionsCached ? (
+                                <p>{suggestionsStale ? 'Saved Paperless suggestions may be out of date. Re-check metadata to update them.' : 'Showing saved Paperless suggestions.'}</p>
+                              ) : null}
+                              {suggestionsAvailable && !visibleSuggestions.length && !visibleTitleSuggestions.length ? (
+                                <p>No unapplied suggestions.</p>
+                              ) : null}
+                              {Object.entries(suggestionSources).filter(([, state]) => !state.available).map(([source, state]) =>
+                                <p className="intake-metadata-source-error" role="status" key={source}>
+                                  {source === 'paperless_ml' ? 'Paperless ML' : source === 'paperless_ai' ? 'Paperless AI' : source} unavailable: {state.error || 'Check the source and retry.'}
+                                </p>)}
+                              {Object.entries(suggestionSources).filter(([source, state]) =>
+                                (source === 'paperless_ml' || source === 'paperless_ai') && state.available).map(([source, state]) =>
+                                <p key={source}>
+                                  {source === 'paperless_ml' ? 'Paperless ML' : 'Paperless AI'}: {state.stale ? 'potentially out of date' : 'current'}
+                                  {state.fetched_at ? ` · checked ${new Date(`${state.fetched_at}Z`).toLocaleString()}` : ''}
+                                </p>)}
+                            </div>
+                          </details>
+                        )}
 
                         <div className="intake-form-grid">
                           <div>

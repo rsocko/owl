@@ -311,6 +311,7 @@ describe('saved Paperless suggestions', () => {
     const view = render(<DocumentDetailsEditor documentId={42} onDirtyChange={vi.fn()} onSaved={vi.fn()} />);
     const dismiss = await screen.findByRole('button', { name: 'Dismiss Paperless title suggestion for title' });
     await waitFor(() => expect(dismiss).toBeEnabled());
+    expect(within(dismiss.closest('.intake-suggestion') as HTMLElement).queryByText(/Paperless AI|Paperless ML|Correspondent|OWL/i)).not.toBeInTheDocument();
     fireEvent.click(dismiss);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Paperless title' })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'OWL title' })).toBeVisible();

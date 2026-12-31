@@ -1759,6 +1759,48 @@
 .intake-metadata-check { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 .intake-metadata-check label { display: grid; gap: .25rem; color: var(--text-muted); font-size: .75rem; }
 .intake-metadata-check select { max-width: 100%; }
+.intake-metadata-details {
+  width: max-content;
+  max-width: 100%;
+  margin: -0.15rem 0 0.55rem;
+  color: var(--text-muted);
+}
+.intake-metadata-details summary {
+  width: 1.5rem;
+  height: 1.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  cursor: pointer;
+  list-style: none;
+}
+.intake-metadata-details summary::-webkit-details-marker { display: none; }
+.intake-metadata-details summary:hover,
+.intake-metadata-details summary:focus-visible {
+  background: var(--muted-bg);
+  color: var(--accent);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.intake-metadata-details-content {
+  width: min(32rem, 100%);
+  margin-top: 0.25rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  font-size: 0.72rem;
+}
+.intake-metadata-details-content p {
+  margin: 0;
+}
+.intake-metadata-details-content p + p {
+  margin-top: 0.35rem;
+}
+.intake-metadata-source-error {
+  color: var(--danger);
+}
 
 .intake-review-fields > .intake-field {
   align-content: start;
