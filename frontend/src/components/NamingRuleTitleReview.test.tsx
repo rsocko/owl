@@ -69,3 +69,35 @@ it('requires explicit selection for a one-time manual pattern', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Apply 1 selected' }));
   await waitFor(() => expect(namingRules.applyReview).toHaveBeenCalledWith(manual, [{ document_id: 1, preview_id: 'signed', title: 'New name' }]));
 });
+
+it('requires each ambiguous field and preserves choices after a failed apply', async () => {
+  const ambiguous = {
+    ...review, findings: [{
+      document_id: 1, current_title: 'Old name', status: 'needs_choice' as const, preview_id: 'signed',
+      title_resolution: {
+        template: '{tag_person}{tag_form| - %s}', values: {},
+        choices: { tag_person: ['Avery', 'Quinn'], tag_form: ['1099', 'W-2'] },
+      },
+    }],
+  };
+  vi.mocked(namingRules.review).mockResolvedValue(ambiguous);
+  vi.mocked(namingRules.applyReview).mockResolvedValue({ results: [{ document_id: 1, status: 'failed', message: 'Try again.' }] });
+  render(<NamingRuleTitleReview rule={rule} onClose={vi.fn()} />);
+  const checkbox = await screen.findByLabelText('Select document 1');
+  expect(checkbox).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Choose tag person'), { target: { value: 'Avery' } });
+  expect(checkbox).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Choose tag form'), { target: { value: 'W-2' } });
+  expect(screen.getByText('Avery - W-2')).toBeInTheDocument();
+  expect(checkbox).not.toBeChecked();
+  fireEvent.click(checkbox);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply 1 selected' }));
+  await waitFor(() => expect(namingRules.applyReview).toHaveBeenCalledWith(rule, [{
+    document_id: 1, preview_id: 'signed', title: 'Avery - W-2',
+    title_choices: { tag_person: 'Avery', tag_form: 'W-2' },
+  }]));
+  expect(await screen.findByText(/Try again/)).toBeInTheDocument();
+  expect(screen.getByLabelText('Select document 1')).toBeChecked();
+  expect(screen.getByLabelText('Choose tag form')).toHaveValue('W-2');
+});

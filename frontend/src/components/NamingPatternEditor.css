@@ -1,0 +1,44 @@
+.naming-pattern { min-width: 0; }
+.naming-pattern > label { display: block; margin-bottom: .35rem; }
+.naming-pattern-anchor { position: relative; }
+.naming-pattern-row { display: flex; align-items: stretch; gap: .4rem; }
+.naming-pattern-input-wrap { position: relative; flex: 1; min-width: 0; background: var(--card); border-radius: var(--radius-sm); }
+.naming-pattern .naming-pattern-input-wrap input:not([type=checkbox]),
+.naming-pattern-highlight {
+  width: 100%;
+  padding: 8px 12px;
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre;
+}
+.naming-pattern .naming-pattern-input-wrap input:not([type=checkbox]) { position: relative; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: transparent; caret-color: var(--text); }
+.naming-pattern-input-wrap input::placeholder { color: color-mix(in srgb, var(--text-muted) 90%, var(--card)); opacity: 1; }
+.naming-pattern-input-wrap input::selection { background: var(--selected-bg); }
+.naming-pattern-highlight { position: absolute; inset: 0; overflow: hidden; border: 1px solid transparent; pointer-events: none; }
+.naming-pattern-highlight .token { color: var(--tone-blue-ink); background: var(--tone-blue-bg); }
+.naming-pattern-highlight .alternate { color: var(--tone-teal-ink); background: var(--tone-teal-bg); }
+.naming-pattern-highlight .invalid { color: var(--danger); background: var(--danger-bg); text-decoration: underline wavy; text-underline-offset: 3px; }
+.naming-pattern-add { display: grid; place-items: center; flex: none; width: 2.5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--accent); cursor: pointer; }
+.naming-pattern-add:hover { background: var(--surface-hover); }
+.naming-pattern-context { position: absolute; z-index: 4; top: 100%; padding: .25rem .5rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--accent); cursor: pointer; white-space: nowrap; }
+.naming-pattern-anchor:has(.naming-pattern-context) { margin-bottom: 2rem; }
+.naming-pattern-popover { position: absolute; top: calc(100% + .25rem); left: 0; right: 0; z-index: 5; display: flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); box-shadow: 0 8px 18px rgba(24, 38, 60, .18); }
+.naming-pattern-choices { flex: 1 1 12rem; min-width: 0; max-height: 14rem; margin: 0; padding: .25rem; overflow: auto; list-style: none; }
+.naming-pattern-choices li { font-size: inherit; }
+.naming-pattern-choices button[role=option] { display: flex; justify-content: space-between; gap: .5rem; width: 100%; padding: .35rem .5rem; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); cursor: pointer; text-align: left; }
+.naming-pattern-choices button[aria-selected=true] { background: var(--selected-bg); }
+.naming-pattern-choices small { color: var(--text-muted); }
+.naming-pattern-options { flex: 1 1 14rem; min-width: 0; padding: .75rem; border-left: 1px solid var(--border); font-size: .85rem; }
+.naming-pattern-options > label:not(.naming-pattern-check) { display: block; margin-top: .5rem; }
+.naming-pattern-options select,
+.naming-pattern-options input:not([type=checkbox]) { width: 100%; }
+.naming-pattern-multiple { display: flex; gap: .5rem; margin-top: .5rem; }
+.naming-pattern-multiple label { flex: 1; min-width: 0; }
+.naming-pattern-check { display: flex; align-items: center; gap: .4rem; margin-top: .65rem; }
+.naming-pattern-actions { display: flex; gap: .5rem; margin-top: .75rem; }
+.naming-pattern-error { margin-top: .5rem; padding: .5rem .75rem; border: 1px solid var(--danger); border-radius: var(--radius-sm); background: var(--danger-bg); color: var(--danger); font-size: .85rem; }
+.naming-pattern-error > div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.naming-pattern-error > div + div { margin-top: .4rem; }
+@media (forced-colors: active) {
+  .naming-pattern-highlight { display: none; }
+  .naming-pattern .naming-pattern-input-wrap input:not([type=checkbox]) { color: FieldText; caret-color: auto; }
+}

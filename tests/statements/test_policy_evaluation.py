@@ -74,6 +74,21 @@ def test_title_only_preview_never_assumes_other_policy_repairs() -> None:
     assert finding.operation.patch.model_dump() == {"title": "Checking - Statement - 2026-07"}
     assert finding.proposed.tag_ids == [10, 99]
     assert finding.proposed.document_type_id == 4
+    assert "title_context" not in finding.operation.model_dump()
+    assert "title_resolution" not in finding.model_dump()
+
+
+def test_legacy_tag_binding_serializes_without_new_defaults() -> None:
+    convention = TitleConvention(
+        template="{tag_form}",
+        date_basis="document_date",
+        example="W-2",
+        tag_bindings=[{"name": "form", "parent": "Tax Form", "mode": "leaf"}],
+    )
+    serialized = convention.model_dump()
+    assert serialized["tag_bindings"] == [{"name": "form", "parent": "Tax Form", "mode": "leaf"}]
+    assert "subject_binding" not in serialized
+    assert TitleConvention.model_validate(serialized).tag_bindings[0].multiple == "ask"
 
 
 def test_title_review_custom_fields_and_ambiguous_optional_tags() -> None:
@@ -113,6 +128,66 @@ def test_title_review_custom_fields_and_ambiguous_optional_tags() -> None:
     assert preview(
         _document(tag_ids=[], custom_fields=[{"field": 12, "value": [1]}])
     ).missing_title_fields == ["custom_invoice"]
+
+
+def test_title_joins_matching_tags_and_naming_only_subjects() -> None:
+    convention = TitleConvention(
+        template="{subject}{tag_form| - %s}",
+        date_basis="document_date",
+        example="Avery & Quinn - 1099, W-2",
+        subject_binding={"tag_ids": [2, 3], "multiple": "join", "separator": " & "},
+        tag_bindings=[
+            {"name": "form", "parent": "Tax Form", "multiple": "join", "separator": ", "}
+        ],
+    )
+    expectation = _expectation(
+        title_convention=convention, metadata_policy=MetadataPolicy(any_of=[99])
+    )
+    tags = TagNames(
+        {1: "Family", 2: "Quinn", 3: "Avery", 4: "Tax Form", 5: "W-2", 6: "1099"},
+        parents={2: 1, 3: 1, 5: 4, 6: 4},
+    )
+    finding = evaluate_expectation_titles(
+        expectation,
+        "Bank",
+        [_document(tag_ids=[2, 3, 5, 6])],
+        tag_names=tags,
+        document_type_names={},
+        confirmed_periods={},
+    ).findings[0]
+    assert finding.proposed.title == "Avery & Quinn - 1099, W-2"
+    assert convention.subject_binding.separator == " & "
+    assert convention.tag_bindings[0].separator == ", "
+
+
+@pytest.mark.parametrize(
+    ("assigned", "expected", "missing"),
+    [
+        ([], "Checking", []),
+        ([2], "Checking - W-2", []),
+        ([3, 2], "Checking - 1099, W-2", []),
+        ([2, 99], "Old title", ["tag_form"]),
+    ],
+)
+def test_joined_optional_tag_requires_known_evidence(assigned, expected, missing) -> None:
+    convention = TitleConvention(
+        template="{series}{tag_form| - %s}",
+        date_basis="document_date",
+        example="Checking - W-2",
+        tag_bindings=[
+            {"name": "form", "parent": "Tax Form", "multiple": "join", "separator": ", "}
+        ],
+    )
+    finding = evaluate_expectation_titles(
+        _expectation(title_convention=convention),
+        "Bank",
+        [_document(tag_ids=assigned)],
+        tag_names=TagNames({1: "Tax Form", 2: "W-2", 3: "1099"}, parents={2: 1, 3: 1}),
+        document_type_names={},
+        confirmed_periods={},
+    ).findings[0]
+    assert finding.proposed.title == expected
+    assert finding.missing_title_fields == missing
 
 
 def test_title_review_requires_review_when_optional_fields_render_empty() -> None:

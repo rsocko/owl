@@ -171,8 +171,10 @@ from doc_intelligence_hub.modules.statements.policy_evaluation import (
     evaluate_expectation_policy,
     evaluate_expectation_titles,
     policy_operation_id,
+    resolved_title,
     title_custom_values,
-    title_tag_values,
+    title_resolution,
+    title_tag_matches,
 )
 from doc_intelligence_hub.modules.statements.utils import normalize_title
 
@@ -1290,6 +1292,7 @@ async def _preview_naming_rule(
                 await client.aclose()
         custom_definitions = cache["definitions"]
     correspondents, tags, document_types = metadata
+    tag_values, tag_choices = title_tag_matches(rule.convention, body.tag_ids, tags)
     values = {
         "correspondent": correspondents.get(body.correspondent_id, TITLE_VALUE_UNAVAILABLE)
         if body.correspondent_id
@@ -1298,7 +1301,7 @@ async def _preview_naming_rule(
         if body.document_type_id
         else None,
         "document_date": body.document_date,
-        **title_tag_values(rule.convention, body.tag_ids, tags),
+        **tag_values,
         **title_custom_values(rule.convention, body.custom_fields, custom_definitions),
     }
     missing = rule.convention.missing_fields(values)
@@ -1308,6 +1311,7 @@ async def _preview_naming_rule(
             "rule_id": rule.id,
             "rule_name": rule.name,
             "missing_fields": missing,
+            "title_resolution": title_resolution(rule.convention, values, tag_choices),
         }
     try:
         title = rule.convention.render(values)
@@ -1350,6 +1354,7 @@ def _naming_operation(
     suggested: str,
     tags: dict[int, str],
     document_types: dict[int, str],
+    title_context: dict | None = None,
 ) -> PolicyPatchOperation:
     tag_ids = sorted(draft.tag_ids)
     type_id = draft.document_type_id
@@ -1365,6 +1370,7 @@ def _naming_operation(
         document_id=draft.document_id,
         expected=expected,
         patch=PaperlessDocumentPatch(title=suggested),
+        title_context=title_context,
     )
 
 
@@ -1424,7 +1430,40 @@ async def review_naming_rule(request: Request, rule_id: str, body: NamingRuleRev
                 "current_title": document.get("title") or "",
                 "status": resolved["status"],
             }
-            if resolved["status"] != "suggestion":
+            if (
+                resolved["status"] == "missing"
+                and resolved.get("title_resolution")
+                and resolved.get("rule_id") == rule.id
+            ):
+                operation = _naming_operation(
+                    rule,
+                    draft,
+                    document,
+                    row["current_title"],
+                    metadata[1],
+                    metadata[2],
+                    resolved["title_resolution"],
+                )
+                preview_id = policy_operation_id(operation, signing_key=client.token)
+                accepted = (
+                    None
+                    if rule.mode == "manual"
+                    else database.connect()
+                    .execute(
+                        """SELECT preview_id FROM document_title_rule_exceptions
+                           WHERE deployment_id = ? AND rule_id = ? AND document_id = ?""",
+                        (database.deployment_id, rule.id, draft.document_id),
+                    )
+                    .fetchone()
+                )
+                row.update(
+                    status="accepted"
+                    if accepted is not None and accepted["preview_id"] == preview_id
+                    else "needs_choice",
+                    preview_id=preview_id,
+                    title_resolution=resolved["title_resolution"],
+                )
+            elif resolved["status"] != "suggestion":
                 row["reason"] = resolved.get("reason") or ", ".join(
                     resolved.get("missing_fields", [])
                 )
@@ -1510,14 +1549,32 @@ async def apply_naming_rule_review(
                     custom_field_cache=custom_field_cache,
                 )
                 current_rule = _get_naming_rule(database, rule_id)
+                needs_choice = resolved["status"] == "missing" and resolved.get("title_resolution")
                 if (
                     current_rule.updated_at != rule.updated_at
-                    or resolved["status"] != "suggestion"
+                    or (resolved["status"] != "suggestion" and not needs_choice)
                     or resolved["rule_id"] != rule_id
                 ):
                     raise ValueError("The applicable rule or evidence changed.")
+                if needs_choice:
+                    if (
+                        resolved_title(resolved["title_resolution"], item.title_choices).strip()
+                        != item.title
+                    ):
+                        raise ValueError("The selected title or evidence changed.")
+                    suggested_title = document.get("title") or ""
+                else:
+                    if item.title_choices:
+                        raise ValueError("Unexpected title choices.")
+                    suggested_title = resolved["title"]
                 operation = _naming_operation(
-                    rule, draft, document, resolved["title"], metadata[1], metadata[2]
+                    rule,
+                    draft,
+                    document,
+                    suggested_title,
+                    metadata[1],
+                    metadata[2],
+                    resolved["title_resolution"] if needs_choice else None,
                 )
                 if policy_operation_id(operation, signing_key=client.token) != item.preview_id:
                     raise ValueError("The title or its evidence changed.")
@@ -1580,7 +1637,7 @@ async def apply_naming_rule_review(
                     )
                     continue
                 with database.connect() as conn:
-                    if item.title == resolved["title"]:
+                    if not needs_choice and item.title == resolved["title"]:
                         conn.execute(
                             "DELETE FROM document_title_rule_exceptions WHERE deployment_id = ? AND rule_id = ? AND document_id = ?",
                             (database.deployment_id, rule_id, item.document_id),
@@ -1590,6 +1647,11 @@ async def apply_naming_rule_review(
                             update={
                                 "expected": operation.expected.model_copy(
                                     update={"title": item.title}
+                                ),
+                                **(
+                                    {"patch": PaperlessDocumentPatch(title=item.title)}
+                                    if needs_choice
+                                    else {}
                                 ),
                             }
                         )
@@ -3296,6 +3358,22 @@ async def preview_title_review(request: Request, expectation_id: str) -> TitleRe
 async def apply_title_review(
     request: Request, expectation_id: str, body: TitleReviewApply
 ) -> PolicyApplyResponse:
+    def valid_selection(finding: Any, selected: Any) -> bool:
+        if not finding.unresolved_violations:
+            return "title_mismatch" in finding.violations and not selected.title_choices
+        if (
+            finding.unresolved_violations != ["title_missing_fields"]
+            or not finding.title_resolution
+        ):
+            return False
+        try:
+            return (
+                resolved_title(finding.title_resolution, selected.title_choices).strip()
+                == selected.title
+            )
+        except ValueError:
+            return False
+
     preview = await preview_title_review(request, expectation_id)
     if (
         preview.expectation_updated_at != body.expectation_updated_at
@@ -3310,8 +3388,7 @@ async def apply_title_review(
         if (
             finding is None
             or finding.preview_id != selected.preview_id
-            or finding.unresolved_violations
-            or "title_mismatch" not in finding.violations
+            or not valid_selection(finding, selected)
         ):
             raise_api_error(409, "title_review_stale", "A title or its evidence changed; refresh.")
         if selected.title != finding.operation.expected.title and not preview.writes_enabled:
@@ -3383,7 +3460,7 @@ async def apply_title_review(
                 or current_competing
                 or latest_finding is None
                 or latest_finding.preview_id != selected.preview_id
-                or latest_finding.unresolved_violations
+                or not valid_selection(latest_finding, selected)
             ):
                 results.append(
                     PolicyOperationResult(
@@ -3453,7 +3530,7 @@ async def apply_title_review(
             if result.status == "succeeded":
                 try:
                     with database.connect() as conn:
-                        if new_title == finding.proposed.title:
+                        if new_title == finding.proposed.title and not finding.title_resolution:
                             conn.execute(
                                 """DELETE FROM source_title_exceptions
                                    WHERE deployment_id = ? AND expectation_id = ? AND document_id = ?""",

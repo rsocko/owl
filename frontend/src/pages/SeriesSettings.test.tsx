@@ -1,13 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { endpoints } from '../lib/api';
+import { api, endpoints } from '../lib/api';
 import type { DocumentSeries, SeriesSchedule } from '../lib/documentSources';
 import SeriesSettings, { SeriesSettingsPanel } from './SeriesSettings';
 import { TagCatalogContext } from '../components/tags/tagCatalog';
 import { pickTag } from '../components/tags/testUtils';
 
 vi.mock('../lib/api', () => ({
+  api: { get: vi.fn().mockResolvedValue({ custom_fields: [] }) },
   endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), annualPeriodResetPreview: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
 }));
 
@@ -46,6 +47,7 @@ async function openSettingsSection(name: string) {
 beforeEach(() => {
   initialSettingsTabReady = false;
   vi.resetAllMocks();
+  vi.mocked(api.get).mockResolvedValue({ custom_fields: [] });
   vi.mocked(endpoints.documentSources.updateSeriesScheduleGuarded).mockImplementation((_seriesId, _expectedUpdatedAt, update) =>
     endpoints.documentSources.updateSeriesSchedule(_seriesId, update));
   vi.mocked(endpoints.documentSources.series).mockResolvedValue([{ ...series, schedule: first }]);
@@ -253,16 +255,15 @@ describe('Series settings', () => {
     await openSettingsSection('Naming & filing');
     fireEvent.change(await screen.findByLabelText('Paperless title convention'), { target: { value: '{period} - {tag_form}' } });
     expect(screen.getByRole('button', { name: 'Save this schedule' })).toBeDisabled();
-    fireEvent.click(screen.getByText('Tag-derived placeholders'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add tag placeholder' }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'form' } });
-    pickTag('Parent tag', 'Tax Form');
-    fireEvent.change(screen.getByLabelText('Insert'), { target: { value: 'full_path' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Configure tag' }));
+    pickTag('Under parent tag', 'Tax Form');
+    fireEvent.change(screen.getByLabelText('Use in title'), { target: { value: 'full_path' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save field' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save this schedule' }));
     await waitFor(() => expect(endpoints.documentSources.updateSeriesSchedule).toHaveBeenCalledWith('series-1', {
       title_convention: {
         template: '{period} - {tag_form}', date_basis: 'period', example: '2026-01 - Example',
-        tag_bindings: [{ name: 'form', parent: 'Tax Form', mode: 'full_path' }],
+        tag_bindings: [{ name: 'form', parent: 'Tax Form', mode: 'full_path', multiple: 'ask', separator: ' & ' }],
       },
     }));
   });

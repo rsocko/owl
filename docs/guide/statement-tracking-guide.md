@@ -458,9 +458,11 @@ the document's proposed series title when its confirmed convention has enough
 evidence. Follow the title review link to apply it; missing information, such as
 an unconfirmed period, must be resolved first.
 
-In series setup and Series settings, expand **Available placeholders** to see
-the fields the current renderer supports. In Series settings, add, edit or remove a
-schedule's convention.
+In series setup, Series settings, and document naming rules, type `{` or use
+the **+** button to choose a field and its settings. Place the cursor on a
+placeholder to edit its settings. A manually typed tag or custom field must
+be configured before saving; use the **Configure** button beside its warning.
+In Series settings, add, edit or remove a schedule's convention.
 New conventions default to `{period} - {series}`. The illustrative example
 updates as you edit the template; you can also edit the example in settings.
 If a series setup save has an unknown result, check the result or cancel the
@@ -470,25 +472,37 @@ Saving settings does not rename documents. You can explicitly opt in to
 automatic title updates when newly confirmed members join a series. OWL only
 updates titles with complete, unambiguous evidence and Paperless writes enabled;
 membership remains saved if a title cannot be checked or changed.
-Under **Tag-derived placeholders**, name a binding such as `form`, pick its
-parent tag (for example `Tax Form`), and use `{tag_form}` in the template.
+Choose **Tag** and pick a parent tag (for example `Tax Form`); OWL inserts a
+placeholder such as `{tag_tax_form}`. Its settings belong only to that
+convention or naming rule. Repeated uses of the same placeholder share its
+tag settings, although optional text can differ for each occurrence.
 Choose either the descendant's leaf name (`W-2`) or its full tag path
 (`Tax Form: W-2`). Hierarchy comes only from the parent set on each tag in
-Paperless; `:` or `/` in a tag name is never read as a path. Each binding
-requires exactly one assigned descendant tag;
-none or multiple require review unless the missing value is optional. Tag names included in titles can also appear in
+Paperless; `:` or `/` in a tag name is never read as a path. The parent itself
+is not a match. If multiple descendants are assigned, choose **Ask me** to
+select a value during title review, or **Join all** to use all matching
+values in sorted order with your separator. If none are assigned, a required
+field needs review; an optional field is omitted. Tag names included in titles can also appear in
 downloads and storage paths.
 
-Under **Custom field placeholders**, bind a name such as `invoice` to a
-Paperless custom field, then use `{custom_invoice}` in the pattern. Field IDs
+Choose a Paperless custom field from the same picker to insert a placeholder
+such as `{custom_invoice}`. Field IDs
 keep bindings stable across renames. Scalar values are supported; unavailable,
 deleted, ambiguous, or complex values require review. Values in titles can
 also appear in downloads and storage paths.
 
-To make a placeholder optional, include a format containing one `%s` marker:
+For a series, choose **Subject** and select the tags it may use for naming.
+This selection is separate from the series metadata policy. When multiple
+subject tags match, choose a value during review or join them, as with tags.
+Older conventions without a naming-specific Subject selection continue to use
+the series metadata policy.
+
+To make a placeholder optional, use **Only include when present** and specify
+the text to include around it. The resulting format contains one `%s` marker:
 `{custom_invoice| - Invoice: %s}` adds ` - Invoice: 123` when the field is
 `123`, and nothing when it is missing. This syntax works with other
-placeholders too. Unavailable or ambiguous evidence still requires review.
+placeholders too. Unavailable evidence still requires review; ambiguous tags
+can be selected or joined as described above.
 
 For documents that are not in a series, use **Settings → Documents &
 automation → Document naming rules** to create a rule for a correspondent, a

@@ -355,8 +355,9 @@ export interface DocumentExpectation {
     template: string;
     date_basis: string;
     example?: string | null;
-    tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
+    tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path'; multiple?: 'ask' | 'join'; separator?: string }[];
     custom_field_bindings?: { name: string; field_id: number }[];
+    subject_binding?: { tag_ids: number[]; multiple?: 'ask' | 'join'; separator?: string } | null;
     on_add?: 'review' | 'automatic';
     queue_enabled?: boolean;
   } | null;
@@ -385,6 +386,7 @@ export interface SeriesTitleFinding {
   violations: string[];
   unresolved_violations: string[];
   missing_title_fields: string[];
+  title_resolution?: import('./namingRules').TitleResolution | null;
 }
 
 export interface SeriesTitleReview {

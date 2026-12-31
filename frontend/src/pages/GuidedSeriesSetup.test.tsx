@@ -64,12 +64,11 @@ describe('Guided series setup', () => {
     fireEvent.change(await screen.findByLabelText('What document do you expect?'), { target: { value: 'Invoices' } });
     fireEvent.click(screen.getByRole('button', { name: 'Continue without history' }));
     fireEvent.click(screen.getByText('More options: filing and retrieval'));
-    fireEvent.click(screen.getByText('Custom field placeholders'));
-    fireEvent.click(screen.getByRole('button', { name: 'Add custom field placeholder' }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'invoice' } });
-    await screen.findByRole('option', { name: 'Invoice number' });
-    fireEvent.change(screen.getByLabelText('Paperless field'), { target: { value: '12' } });
     fireEvent.change(screen.getByLabelText('Paperless title convention'), { target: { value: '{series}{custom_invoice| - %s}' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Configure field' }));
+    await screen.findByRole('option', { name: 'Invoice number' });
+    fireEvent.change(screen.getByLabelText('Custom field'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save field' }));
     expect(screen.getByText('Example title: Invoices - Example')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Create series' }));
     await waitFor(() => expect(mocks.setupSeries).toHaveBeenCalledWith(expect.objectContaining({
@@ -338,14 +337,13 @@ describe('Guided series setup', () => {
     const template = screen.getByLabelText('Paperless title convention');
     expect(template).toHaveValue('{period} - {series}');
     expect(screen.getByText('Example title: 2026-01 - Checking')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Available placeholders'));
-    for (const field of ['period', 'series', 'correspondent', 'kind', 'document_type', 'document_date', 'subject']) {
-      expect(screen.getByText(`{${field}}`)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Insert field' }));
+    for (const field of ['Covered period', 'Series', 'Correspondent', 'Document kind', 'Document type', 'Document date', 'Subject', 'Tag']) {
+      expect(within(screen.getByRole('listbox', { name: 'Available fields' })).getByText(field, { exact: true, selector: 'span' })).toBeVisible();
     }
-    expect(screen.getByText('{custom_invoice}')).toBeVisible();
-    expect(screen.getByText(/Tag-derived placeholders can be configured later/)).toBeVisible();
+    expect(await screen.findByRole('option', { name: /Invoice number/ })).toBeVisible();
     fireEvent.change(template, { target: { value: '{invoice_number}' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('Unsupported placeholder: {invoice_number}');
+    expect(screen.getByRole('status')).toHaveTextContent('Unknown field {invoice_number}');
     expect(screen.getByRole('button', { name: 'Create series' })).toBeDisabled();
     fireEvent.change(template, { target: { value: '{correspondent}: {series} ({document_date})' } });
     expect(screen.getByText('Example title: Harbor Bank: Checking (2026-01-31)')).toBeInTheDocument();

@@ -3793,7 +3793,9 @@ def test_title_automation_only_runs_after_new_membership(
     mock_paperless.update_document.assert_not_awaited()
 
 
-@pytest.mark.parametrize("condition", ["writes_disabled", "missing_period", "migration_review"])
+@pytest.mark.parametrize(
+    "condition", ["writes_disabled", "missing_period", "migration_review", "ambiguous_tag"]
+)
 def test_title_automation_does_not_guess_when_evidence_is_incomplete(
     client, app, mock_paperless, tmp_path, condition
 ):
@@ -3805,6 +3807,13 @@ def test_title_automation_does_not_guess_when_evidence_is_incomplete(
         {"id": 101, "correspondent": 42, "title": "Original", "created": "2026-07-01", "tags": []},
         {"id": 102, "correspondent": 42, "title": "New", "created": "2026-08-01", "tags": []},
     ]
+    if condition == "ambiguous_tag":
+        mock_paperless.fetch_all_metadata.return_value = (
+            {42: "Example Bank"},
+            TagNames({1: "Family", 2: "Avery", 3: "Quinn"}, parents={2: 1, 3: 1}),
+            {},
+        )
+        documents[1]["tags"] = [2, 3]
     mock_paperless.list_documents.return_value = documents
     mock_paperless.get_document.return_value = documents[1]
     assert client.post("/api/sources/sync").status_code == 200
@@ -3828,6 +3837,11 @@ def test_title_automation_does_not_guess_when_evidence_is_incomplete(
             "on_add": "automatic",
         },
     }
+    if condition == "ambiguous_tag":
+        expectation["title_convention"].update(
+            template="{tag_person}",
+            tag_bindings=[{"name": "person", "parent": "Family"}],
+        )
     assert client.post(f"/api/series/{series['id']}/schedule", json=expectation).status_code == 201
     if condition == "migration_review":
         with sqlite3.connect(path) as conn:
@@ -4540,6 +4554,160 @@ def test_reusable_naming_rules_are_isolated_by_paperless_deployment(
     )
     app.state.hub_settings.paperless_url = "http://paperless.test"
     assert [rule["id"] for rule in client.get("/api/title-rules").json()] == [original["id"]]
+
+
+def test_ambiguous_naming_rule_requires_current_per_field_choices(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.fetch_all_metadata.return_value = (
+        {42: "Bank"},
+        TagNames({1: "Family", 2: "Avery", 3: "Quinn"}, parents={2: 1, 3: 1}),
+        {3: "Invoice"},
+    )
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice"}]
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "document_type": 3,
+        "created": "2026-01-01",
+        "title": "Original",
+        "tags": [2, 3],
+        "custom_fields": [{"field": 12, "value": "123"}],
+    }
+    mock_paperless.list_document_page.return_value = PaperlessPage((document,), None, 1)
+    mock_paperless.get_document.return_value = document
+    rule = client.post(
+        "/api/title-rules",
+        json={
+            "name": "Invoices",
+            "document_type_id": 3,
+            "convention": {
+                "template": "{tag_person}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Avery - 123",
+                "tag_bindings": [{"name": "person", "parent": "Family"}],
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    ).json()
+    review_url = f"/api/title-rules/{rule['id']}/title-review"
+    apply_url = f"/api/title-rules/{rule['id']}/title-apply"
+    finding = client.post(review_url, json={}).json()["findings"][0]
+    assert finding["status"] == "needs_choice"
+    assert finding["title_resolution"]["choices"] == {"tag_person": ["Avery", "Quinn"]}
+    selected = {
+        "document_id": 101,
+        "preview_id": finding["preview_id"],
+        "title": "Avery - 123",
+        "title_choices": {"tag_person": "Avery"},
+    }
+    body = {"expected_updated_at": rule["updated_at"], "selections": [selected]}
+    mock_paperless.get_document.return_value = {
+        **document,
+        "custom_fields": [{"field": 12, "value": "456"}],
+    }
+    assert client.post(apply_url, json=body).json()["results"][0]["status"] == "failed"
+    mock_paperless.update_document.assert_not_awaited()
+    mock_paperless.get_document.return_value = document
+    assert client.post(apply_url, json=body).json()["results"][0]["status"] == "succeeded"
+    mock_paperless.update_document.assert_awaited_once_with(101, {"title": "Avery - 123"})
+    changed = {**document, "title": "Avery - 123"}
+    mock_paperless.list_document_page.return_value = PaperlessPage((changed,), None, 1)
+    assert client.post(review_url, json={}).json()["findings"][0]["status"] == "accepted"
+    changed["custom_fields"] = [{"field": 12, "value": "456"}]
+    assert client.post(review_url, json={}).json()["findings"][0]["status"] == "needs_choice"
+
+
+def test_series_subject_choices_do_not_change_metadata_policy(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = (
+        {42: "Bank"},
+        TagNames(
+            {1: "Family", 2: "Avery", 3: "Quinn", 4: "Forms", 5: "W-2", 6: "1099", 9: "Other"},
+            parents={2: 1, 3: 1, 5: 4, 6: 4},
+        ),
+        {},
+    )
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "title": "Old",
+        "created": "2026-07-03",
+        "tags": [2, 3, 5, 6],
+    }
+    mock_paperless.list_documents.return_value = [document]
+    mock_paperless.get_document.return_value = document
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Taxes",
+            "kind": "tax_document",
+            "document_ids": [101],
+        },
+    ).json()
+    response = client.post(
+        f"/api/series/{series['id']}/schedule",
+        json={
+            "expectation_mode": "irregular",
+            "status": "confirmed",
+            "evidence": {"source": "user"},
+            "metadata_policy": {"any_of": [9]},
+            "title_convention": {
+                "template": "{subject} - {tag_form}",
+                "date_basis": "document_date",
+                "example": "Avery - W-2",
+                "subject_binding": {"tag_ids": [2, 3]},
+                "tag_bindings": [{"name": "form", "parent": "Forms"}],
+            },
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["schedule"]["metadata_policy"]["any_of"] == [9]
+    review_url, apply_url = (
+        f"/api/series/{series['id']}/title-review",
+        f"/api/series/{series['id']}/title-apply",
+    )
+    review = client.post(review_url).json()
+    finding = review["findings"][0]
+    assert finding["title_resolution"]["choices"] == {
+        "subject": ["Avery", "Quinn"],
+        "tag_form": ["1099", "W-2"],
+    }
+    selection = {
+        "document_id": 101,
+        "preview_id": finding["preview_id"],
+        "title": "Avery - W-2",
+        "title_choices": {"subject": "Avery", "tag_form": "W-2"},
+    }
+    body = {
+        "expectation_updated_at": review["expectation_updated_at"],
+        "membership_revision": review["membership_revision"],
+        "selections": [selection],
+    }
+    invalid = {
+        **body,
+        "selections": [{**selection, "title_choices": {"subject": "Avery", "tag_form": "Other"}}],
+    }
+    assert client.post(apply_url, json=invalid).status_code == 409
+    app.state.hub_settings.write_to_paperless = False
+    assert client.post(apply_url, json=body).status_code == 403
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.list_documents.return_value = [{**document, "tags": [2, 5, 6]}]
+    assert client.post(apply_url, json=body).status_code == 409
+    mock_paperless.update_document.assert_not_awaited()
+    mock_paperless.list_documents.return_value = [document]
+    assert client.post(apply_url, json=body).json()["results"][0]["status"] == "succeeded"
+    mock_paperless.update_document.assert_awaited_once_with(101, {"title": "Avery - W-2"})
+    mock_paperless.list_documents.return_value = [{**document, "title": "Avery - W-2"}]
+    assert len(client.post(review_url).json()["accepted_exceptions"]) == 1
 
 
 def test_series_custom_title_placeholder_persists_and_previews(

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import re
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    StringConstraints,
     field_validator,
     model_serializer,
     model_validator,
@@ -313,6 +314,30 @@ class TitleTagBinding(PolicyModel):
     name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
     parent: str = Field(min_length=1, max_length=128)
     mode: Literal["leaf", "full_path"] = "leaf"
+    multiple: Literal["ask", "join"] = "ask"
+    separator: Annotated[str, StringConstraints(strip_whitespace=False, max_length=32)] = " & "
+
+    @model_serializer(mode="wrap")
+    def serialize_binding(self, handler: Any) -> dict[str, Any]:
+        value = handler(self)
+        if "multiple" not in self.model_fields_set:
+            value.pop("multiple", None)
+        if "separator" not in self.model_fields_set:
+            value.pop("separator", None)
+        return value
+
+
+class TitleSubjectBinding(PolicyModel):
+    tag_ids: list[int] = Field(min_length=1, max_length=100)
+    multiple: Literal["ask", "join"] = "ask"
+    separator: Annotated[str, StringConstraints(strip_whitespace=False, max_length=32)] = " & "
+
+    @field_validator("tag_ids")
+    @classmethod
+    def valid_tag_ids(cls, value: list[int]) -> list[int]:
+        if any(tag_id <= 0 for tag_id in value):
+            raise ValueError("Subject tag IDs must be positive")
+        return sorted(set(value))
 
 
 class TitleCustomFieldBinding(PolicyModel):
@@ -367,8 +392,16 @@ class TitleConvention(PolicyModel):
     custom_field_bindings: list[TitleCustomFieldBinding] = Field(
         default_factory=list, max_length=20
     )
+    subject_binding: TitleSubjectBinding | None = None
     on_add: Literal["review", "automatic"] = "review"
     queue_enabled: bool = True
+
+    @model_serializer(mode="wrap")
+    def serialize_convention(self, handler: Any) -> dict[str, Any]:
+        value = handler(self)
+        if self.subject_binding is None:
+            value.pop("subject_binding", None)
+        return value
 
     @field_validator("template")
     @classmethod
@@ -955,6 +988,14 @@ class PolicyPatchOperation(PolicyModel):
     document_id: int = Field(gt=0)
     expected: DocumentMetadataSnapshot
     patch: PaperlessDocumentPatch
+    title_context: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_operation(self, handler: Any) -> dict[str, Any]:
+        value = handler(self)
+        if value.get("title_context") is None:
+            value.pop("title_context", None)
+        return value
 
 
 class PolicyViolationPreview(PolicyModel):
@@ -964,6 +1005,14 @@ class PolicyViolationPreview(PolicyModel):
     violations: list[PolicyViolationCode]
     unresolved_violations: list[PolicyViolationCode] = Field(default_factory=list)
     missing_title_fields: list[str] = Field(default_factory=list)
+    title_resolution: dict[str, Any] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_finding(self, handler: Any) -> dict[str, Any]:
+        value = handler(self)
+        if self.title_resolution is None:
+            value.pop("title_resolution", None)
+        return value
 
 
 class ExpectationPolicyPreview(PolicyModel):
