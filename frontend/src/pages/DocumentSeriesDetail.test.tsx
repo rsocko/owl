@@ -722,7 +722,16 @@ describe('DocumentSeriesDetail', () => {
     expect(screen.getByTitle('Preview of March checking statement')).toHaveAttribute('src', '/preview/4');
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.queryByTitle('Preview of March checking statement')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select March checking statement' }));
+    fireEvent.click(screen.getByText('March checking statement'));
+    expect(screen.getByRole('checkbox', { name: 'Select March checking statement' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Preview March checking statement' }));
+    expect(screen.getByTitle('Preview of March checking statement')).toBeInTheDocument();
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.getByRole('checkbox', { name: 'Select March checking statement' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Grid view' }));
+    fireEvent.click(screen.getByText('March checking statement'));
+    expect(screen.getByRole('checkbox', { name: 'Select March checking statement' })).not.toBeChecked();
+    fireEvent.click(screen.getByText('March checking statement'));
     fireEvent.click(screen.getByRole('button', { name: 'Add 1 selected' }));
     await waitFor(() => expect(mocks.addSeriesMembers).toHaveBeenCalledWith('series-a', [4]));
     const reviewTitles = await screen.findByRole('button', { name: 'Review titles in this series' });

@@ -17,7 +17,7 @@ export function SourceDocumentAmount({ document }: { document: SourceDocument })
 }
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onSelect, onPreview, getStatus, disabled, renderTags,
+  documents, selected, onToggle, onSelect, onPreview, getStatus, disabled, renderTags, selectOnRowClick = false,
 }: {
   documents: SourceDocument[];
   selected?: number[];
@@ -27,6 +27,7 @@ export function SourceDocumentList({
   getStatus?: (document: SourceDocument) => string | undefined;
   disabled?: boolean;
   renderTags?: (document: SourceDocument) => ReactNode;
+  selectOnRowClick?: boolean;
 }) {
   const selectRange = useDocumentRangeSelection<number>();
   const select = (id: number, checked: boolean, event: { shiftKey: boolean }) => {
@@ -43,8 +44,20 @@ export function SourceDocumentList({
   return (
     <div className="source-document-list">
       {documents.map((document) => (
-        <div className="source-document-row" key={document.id}>
-          {onToggle || onSelect ? <input type="checkbox" aria-label={`Select ${document.title}`}
+        <div className={`source-document-row${selectOnRowClick && (onToggle || onSelect) ? ' source-document-row-selectable' : ''}${selectOnRowClick && selected?.includes(document.id) ? ' source-document-row-selected' : ''}`} key={document.id}
+          onClick={selectOnRowClick && (onToggle || onSelect) ? (event) => {
+            const target = event.target;
+            if (!(target instanceof Element) || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"], [tabindex]')) return;
+            const checkbox = event.currentTarget.querySelector('input[type="checkbox"]');
+            if (!checkbox || checkbox.matches(':disabled')) return;
+            select(document.id, !selected?.includes(document.id), event);
+          } : undefined}>
+          {(onToggle || onSelect) && selectOnRowClick ? <label className="source-document-select">
+            <input type="checkbox" aria-label={`Select ${document.title}`}
+              disabled={disabled}
+              checked={selected?.includes(document.id) ?? false}
+              onChange={(event) => select(document.id, event.target.checked, event.nativeEvent as MouseEvent)} />
+          </label> : onToggle || onSelect ? <input type="checkbox" aria-label={`Select ${document.title}`}
             disabled={disabled}
             checked={selected?.includes(document.id) ?? false}
             onChange={(event) => select(document.id, event.target.checked, event.nativeEvent as MouseEvent)} /> : null}

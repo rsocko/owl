@@ -138,11 +138,18 @@ function coveredDateState(evidence?: PeriodEvidence | null, status?: SeriesCover
   return 'Needs review';
 }
 
-function BrowserDocumentCard({ title, selected, disabled, onSelectionChange, thumbnail, children, className = '' }: {
+function BrowserDocumentCard({ title, selected, disabled, onSelectionChange, thumbnail, children, className = '', selectOnRowClick = false }: {
   title: string; selected: boolean; disabled: boolean; onSelectionChange: (checked: boolean, event: MouseEvent) => void;
-  thumbnail: ReactNode; children: ReactNode; className?: string;
+  thumbnail: ReactNode; children: ReactNode; className?: string; selectOnRowClick?: boolean;
 }) {
-  return <article className={`browser-document ${className}`}>
+  return <article className={`browser-document ${className}${selectOnRowClick ? ' browser-document-selectable' : ''}${selectOnRowClick && selected ? ' browser-document-selected' : ''}`}
+    onClick={selectOnRowClick ? (event) => {
+      const target = event.target;
+      if (disabled || !(target instanceof Element) || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"], [tabindex]')) return;
+      const checkbox = event.currentTarget.querySelector('input[type="checkbox"]');
+      if (!checkbox || checkbox.matches(':disabled')) return;
+      onSelectionChange(!selected, event.nativeEvent);
+    } : undefined}>
     <label className="browser-document-select"><input type="checkbox" aria-label={`Select ${title}`}
       checked={selected} disabled={disabled} onChange={(event) => onSelectionChange(event.target.checked, event.nativeEvent as MouseEvent)} /></label>
     {thumbnail}
@@ -401,10 +408,10 @@ export function SeriesDocumentBrowser({
         const evidence = coveredEvidence[row.id];
         const coveredStatus = coveredDateStatus[row.id];
         return <BrowserDocumentCard key={row.id} className="series-document-browser-row"
-          title={row.title} selected={selectedSet.has(row.id)} disabled={disabled}
+          title={row.title} selected={selectedSet.has(row.id)} disabled={disabled} selectOnRowClick={mode === 'add'}
           onSelectionChange={(checked, event) => setSelected(row.id, checked, event)}
           thumbnail={document ? <DocumentThumbnail document={document} onPreview={() => onPreview(document)}
-            thumbnailUrl={endpoints.statements.documentThumb(String(row.id))} selectionCount={selectedIds.length}
+            thumbnailUrl={endpoints.statements.documentThumb(String(row.id))} selectionCount={selectedIds.length} previewAlways={mode === 'add'}
             selected={selectedSet.has(row.id)} disabled={disabled} onToggle={(event) => setSelected(row.id, !selectedSet.has(row.id), event)} />
             : <span className="browser-thumbnail unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}>
             <strong>{row.title}</strong>
@@ -552,7 +559,7 @@ function documentEvidence(document: Document, tagNames: Map<number, string>, doc
   return { paidTag, paidField, fields };
 }
 
-function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectionCount, selected, disabled, onToggle }: {
+function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectionCount, selected, disabled, onToggle, previewAlways = false }: {
   document: Pick<Document, 'id' | 'title'>;
   target?: string;
   onPreview?: () => void;
@@ -561,6 +568,7 @@ function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectio
   selected: boolean;
   disabled: boolean;
   onToggle: (event: { shiftKey: boolean }) => void;
+  previewAlways?: boolean;
 }) {
   const [unavailable, setUnavailable] = useState(false);
   const linkRef = useRef<HTMLAnchorElement>(null);
@@ -574,7 +582,7 @@ function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectio
   }, [selectionCount]);
   const preview = unavailable ? <span className="browser-preview-unavailable"><FileText size={28} aria-hidden="true" />Preview unavailable</span>
     : <img src={thumbnailUrl ?? endpoints.documents.thumbnailUrl(document.id)} alt="" loading="lazy" onError={() => setUnavailable(true)} />;
-  return selectionCount > 0
+  return selectionCount > 0 && !previewAlways
     ? <button type="button" className="browser-thumbnail" aria-label={`Select ${document.title} using thumbnail`}
         aria-pressed={selected} disabled={disabled} onClick={(event) => {
           restoreFocus.current = selected && selectionCount === 1 && event.currentTarget === event.currentTarget.ownerDocument.activeElement;

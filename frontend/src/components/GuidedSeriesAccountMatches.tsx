@@ -104,7 +104,7 @@ export default function GuidedSeriesAccountMatches({
       <h3>{group.priority === 0 ? 'Matching document type' : group.priority === 2 ? 'Receipts and other lower-priority documents' : 'Other document types'} · {accountLabel(group.key)}</h3>
       <SourceDocumentList documents={group.documents} selected={selected} onSelect={(id, checked, event) => {
         onSelectionChange([...selectRange(id, checked, event, visibleDocuments.map((document) => document.id), selectedIds)]);
-      }} onPreview={setPreview} />
+      }} onPreview={setPreview} selectOnRowClick />
     </section>)}
     {!matches.length ? <p>{reviewSelected ? 'No selected eligible documents to review.' : 'No unassigned documents match the search and account filters. Change the filters or create an empty series and add documents later.'}</p> : null}
     <BrowserPagination pageNumber={boundedPage} totalPages={totalPages} onChange={setPage} label="Wizard document pages" />

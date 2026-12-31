@@ -23,8 +23,8 @@ describe('GuidedSeriesAccountMatches', () => {
         onSelectionChange={setSelected} priority={() => 0} />;
     }
     render(<Example />);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Document 1' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Document 2' }), { shiftKey: true });
+    fireEvent.click(screen.getByText('Document 1'));
+    fireEvent.click(screen.getByText('Document 2'), { shiftKey: true });
     expect(screen.getByRole('checkbox', { name: 'Select Document 3' })).toBeChecked();
   });
 

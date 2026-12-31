@@ -40,6 +40,39 @@ function Example() {
 }
 
 describe('Source document preview', () => {
+  it('selects from the row without treating preview or links as selection', () => {
+    const preview = vi.fn();
+    const toggle = vi.fn();
+    render(<SourceDocumentList documents={[documents[0]]} selected={[]} onToggle={toggle}
+      onPreview={preview} selectOnRowClick renderTags={() => <a href="#details">Details</a>} />);
+
+    const checkbox = screen.getByRole('checkbox', { name: 'Select First' });
+    const row = checkbox.closest('.source-document-row')!;
+    fireEvent.click(screen.getByText('First'));
+    fireEvent.click(row);
+    fireEvent.click(checkbox.closest('label')!);
+    expect(toggle).toHaveBeenCalledTimes(3);
+    expect(toggle).toHaveBeenCalledWith(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'View First' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View document: First' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Details' }));
+    expect(preview).toHaveBeenCalledTimes(2);
+    expect(toggle).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not toggle disabled or non-opted-in rows', () => {
+    const toggle = vi.fn();
+    const { rerender } = render(<fieldset disabled><SourceDocumentList documents={[documents[0]]}
+      onToggle={toggle} onPreview={vi.fn()} selectOnRowClick /></fieldset>);
+    fireEvent.click(screen.getByText('First'));
+    expect(toggle).not.toHaveBeenCalled();
+
+    rerender(<SourceDocumentList documents={[documents[0]]} onToggle={toggle} onPreview={vi.fn()} />);
+    fireEvent.click(screen.getByText('First'));
+    expect(toggle).not.toHaveBeenCalled();
+  });
+
   it('opens the shared viewer, navigates within its supplied scope, and retains side-by-side selection', () => {
     render(<MemoryRouter><Example /></MemoryRouter>);
     const trigger = screen.getByRole('button', { name: 'View document: First' });

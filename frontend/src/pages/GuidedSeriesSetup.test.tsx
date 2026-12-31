@@ -466,7 +466,8 @@ describe('Guided series setup', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Find possible matches' }));
     expect(screen.getByText('Checking statement')).toBeInTheDocument();
     expect(screen.queryByText('Assigned document')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Checking statement' }));
+    fireEvent.click(screen.getByText('Checking statement'));
+    expect(screen.getByRole('checkbox', { name: 'Select Checking statement' })).toBeChecked();
     expect(screen.getByRole('button', { name: 'Continue to settings' })).toBeDisabled();
     fireEvent.click(screen.getByRole('checkbox', { name: /I reviewed the selected documents/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to settings' }));
