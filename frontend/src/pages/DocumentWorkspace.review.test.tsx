@@ -4,9 +4,13 @@ import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
 import { endpoints } from '../lib/api';
 import { importOperations } from '../lib/importOperations';
+import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
+import type { CorrespondentData } from '../lib/correspondentWorkspace';
+import type { SeriesAssignmentHistory } from '../lib/documentSources';
 
-const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock } = vi.hoisted(() => ({
+const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
+  reviewQueueMock: vi.fn(),
   statsMock: vi.fn(),
   resolveMock: vi.fn(),
   deferMock: vi.fn(),
@@ -31,11 +35,16 @@ const { queueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, und
 
 vi.mock('../lib/api', () => ({
   endpoints: {
+    documentViews: { fieldSettings: vi.fn().mockResolvedValue({ detail_default: [], detail_default_configured: false, detail_document_types: [] }) },
     imports: { detail: importDetailMock, status: importStatusMock, dismiss: importDismissMock, sync: importSyncMock },
     documentSources: { seriesSuggestions: seriesSuggestionsMock, list: sourcesMock, series: seriesMock, allSeriesAssignments: allAssignmentsMock, expectations: expectationsMock },
     coverage: { list: coverageMock },
     triage: {
-      queue: queueMock,
+      reviewQueue: reviewQueueMock,
+      queue: (params?: string) => queueMock(params).then((response: { items: unknown[]; total?: number }) => ({
+        ...response,
+        total: response.total ?? response.items.length,
+      })),
       stats: statsMock,
       resolve: resolveMock,
       defer: deferMock,
@@ -52,6 +61,7 @@ vi.mock('../lib/api', () => ({
       documentSuggestions: suggestionsMock,
       saveDocument: saveMock,
       documentRelationships: relationshipsMock,
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
     },
     ocrQuality: {
       documentDetail: vi.fn().mockResolvedValue({ document_id: 777, review_status: 'GOOD', reasons: [] }),
@@ -88,6 +98,7 @@ beforeEach(() => {
     new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } }),
   )));
   queueMock.mockReset();
+  reviewQueueMock.mockReset();
   statsMock.mockReset();
   resolveMock.mockReset();
   deferMock.mockReset();
@@ -139,6 +150,71 @@ beforeEach(() => {
     offset: 0,
     limit: 200,
   });
+  reviewQueueMock.mockImplementation(async (raw: string) => {
+    const params = new URLSearchParams(raw);
+    const types = params.getAll('type');
+    const results = await Promise.allSettled([
+      types.length === 1 && types[0] === 'source_coverage'
+        ? Promise.resolve({ items: [] }) : queueMock(raw),
+      Promise.all([sourcesMock(), seriesMock()]),
+      coverageMock(),
+      allAssignmentsMock(),
+    ]);
+    const errors: Record<string, string> = {};
+    for (const [index, key] of ['triage', 'inventory', 'coverage', 'assignments'].entries()) {
+      const result = results[index];
+      if (result.status === 'rejected') errors[key] = result.reason instanceof Error ? result.reason.message : 'Unavailable';
+    }
+    const inventory = results[1].status === 'fulfilled' ? results[1].value : [[], []];
+    const coverage = results[2].status === 'fulfilled' ? results[2].value : [];
+    if (!Array.isArray(coverage)) errors.coverage = 'Coverage data was not returned in the expected format';
+    const history = (results[3].status === 'fulfilled' ? results[3].value : []) as SeriesAssignmentHistory[];
+    const data = { sources: inventory[0], series: inventory[1], occurrences: Array.isArray(coverage) ? coverage : [] } as CorrespondentData;
+    const contextual = buildContextReviews(data, history);
+    if (!errors.assignments && incompleteAssignmentHistory(data, history)) {
+      errors.assignments = 'Some series or members were missing from assignment history.';
+    }
+    const stored = results[0].status === 'fulfilled' ? results[0].value : { items: [] };
+    type Row = {
+      id: string; item_type: string; status: string; priority: number; target_id: string;
+      reason: string | null; created_at: string | null; metadata: Record<string, unknown> | null;
+      contextReview?: { title: string; correspondent: string };
+    };
+    let rows = [...stored.items as Row[], ...(params.get('status') === 'pending' ? contextual : [])];
+    rows = rows.filter((row) => {
+      if (types.length && !types.includes(row.item_type)) return false;
+      const search = params.get('search')?.toLowerCase();
+      if (search && !JSON.stringify(row).toLowerCase().includes(search)) return false;
+      if (params.get('action_type') && row.metadata?.action_type !== params.get('action_type')) return false;
+      if (params.get('ocr_review_status') && row.metadata?.review_status !== params.get('ocr_review_status')) return false;
+      const due = row.item_type === 'action_classification' ? String(row.metadata?.due_date ?? '') : '';
+      if (params.getAll('quick').includes('exclude-ocr') && row.item_type === 'ocr_quality_review') return false;
+      if (params.getAll('quick').includes('overdue') && (!due || due >= params.get('today')! || row.status === 'resolved')) return false;
+      return true;
+    });
+    const sort = params.get('sort');
+    rows.sort((a, b) => {
+      const overdue = (row: Row) => row.item_type === 'action_classification' && row.metadata?.due_date
+        && String(row.metadata.due_date) < params.get('today')! ? 0 : 1;
+      const title = (row: Row) => String(row.contextReview?.title ?? row.metadata?.title
+        ?? row.metadata?.latest_filename ?? row.target_id);
+      if (sort === 'priority') {
+        return overdue(a) - overdue(b)
+          || (types.length === 1 && types[0] === 'paperless_import' ? b.priority - a.priority : 0)
+          || title(a).localeCompare(title(b)) || a.id.localeCompare(b.id);
+      }
+      return (a.created_at ?? '9999').localeCompare(b.created_at ?? '9999') || a.id.localeCompare(b.id);
+    });
+    const limit = Number(params.get('limit'));
+    let page = Number(params.get('page'));
+    const anchorIndex = rows.findIndex((row) => row.id === params.get('item'));
+    if (anchorIndex >= 0) page = Math.floor(anchorIndex / limit);
+    page = Math.min(page, Math.max(0, Math.ceil(rows.length / limit) - 1));
+    return {
+      items: rows.slice(page * limit, (page + 1) * limit), total: rows.length, page, limit,
+      context_count: contextual.length, correspondents: [], errors,
+    };
+  });
   statsMock.mockResolvedValue({
     total: 1,
     by_type: { other: 1 },
@@ -151,6 +227,197 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('uses the server order and requests the next server page', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+    const row = (id: string) => ({
+      id, item_type: 'orphan_document', priority: 50, status: 'pending', source: 'auto_flag',
+      target_type: 'document', target_id: id, reason: id, metadata: null, created_at: null,
+    });
+    reviewQueueMock.mockImplementation(async (raw: string) => {
+      const page = Number(new URLSearchParams(raw).get('page'));
+      return {
+        items: page === 0 ? [row('z'), row('a'), ...Array.from({ length: 48 }, (_, index) => row(`filler-${index}`))] : [row('page-two')],
+        total: 51, page, limit: 50, context_count: 0, correspondents: [], errors: {},
+      };
+    });
+    const { container } = render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findByText('Page 1 of 2 · 51 matching');
+    expect([...container.querySelectorAll('.triage-item-title')].slice(0, 2).map((node) => node.textContent))
+      .toEqual(['Orphan: Unknown provider (doc #z)', 'Orphan: Unknown provider (doc #a)']);
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    fireEvent.click(screen.getByLabelText('Select Orphan: Unknown provider (doc #z)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('Page 2 of 2 · 51 matching');
+    expect(screen.getAllByText('Orphan: Unknown provider (doc #page-two)')).not.toHaveLength(0);
+    expect(screen.getByText('Clear hidden items and select one review type at a time for bulk actions.')).toBeInTheDocument();
+    expect(within(document.querySelector('.triage-bulk-bar') as HTMLElement).getByRole('button', { name: 'Accept' })).toBeDisabled();
+    expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('page') === '1')).toBe(true);
+  });
+
+  it('uses the server to locate a deep-linked review outside the first page', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+    const item = {
+      id: 'later', item_type: 'other', priority: 50, status: 'pending', source: 'auto_flag',
+      target_type: 'other', target_id: 'later', reason: 'Deep-linked review', metadata: null, created_at: null,
+    };
+    reviewQueueMock.mockResolvedValue({
+      items: [item], total: 51, page: 1, limit: 50, context_count: 0, correspondents: [], errors: {},
+    });
+    render(<MemoryRouter initialEntries={['/needs-review?item=later']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('Page 2 of 2 · 51 matching')).toBeInTheDocument();
+    expect((await screen.findAllByText('Deep-linked review')).length).toBeGreaterThan(0);
+    expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('item') === 'later')).toBe(true);
+  });
+
+  it('ignores a stale server response after the search changes', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+    const response = (id: string) => ({
+      items: [{
+        id, item_type: 'other', priority: 50, status: 'pending', source: 'auto_flag',
+        target_type: 'other', target_id: id, reason: id, metadata: null, created_at: null,
+      }],
+      total: 1, page: 0, limit: 50, context_count: 0, correspondents: [], errors: {},
+    });
+    let finishOld!: (value: ReturnType<typeof response>) => void;
+    reviewQueueMock.mockImplementation((raw: string) => {
+      const search = new URLSearchParams(raw).get('search');
+      if (search === 'old') return new Promise((resolve) => { finishOld = resolve; });
+      return Promise.resolve(response(search === 'new' ? 'new-result' : 'initial-result'));
+    });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findAllByText('initial-result');
+    fireEvent.change(screen.getByLabelText('Search review items'), { target: { value: 'old' } });
+    await waitFor(() => expect(finishOld).toBeDefined());
+    fireEvent.change(screen.getByLabelText('Search review items'), { target: { value: 'new' } });
+    await screen.findAllByText('new-result');
+    await act(async () => finishOld(response('old-result')));
+    expect(screen.queryByText('old-result')).not.toBeInTheDocument();
+    expect(screen.getAllByText('new-result').length).toBeGreaterThan(0);
+  });
+
+  it('coalesces rapid search edits into one server query', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findAllByText('Uncertain system decision');
+    const search = screen.getByLabelText('Search review items');
+    fireEvent.change(search, { target: { value: 'a' } });
+    fireEvent.change(search, { target: { value: 'ab' } });
+    fireEvent.change(search, { target: { value: 'abc' } });
+    await waitFor(() => expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('search') === 'abc')).toBe(true));
+    const searches = reviewQueueMock.mock.calls.map(([raw]) => new URLSearchParams(raw).get('search')).filter(Boolean);
+    expect(searches).toEqual(['abc']);
+  });
+
+  it('does not stay loading when a blank search is entered', async () => {
+    vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findAllByText('Uncertain system decision');
+    const search = screen.getByLabelText('Search review items');
+    fireEvent.change(search, { target: { value: '   ' } });
+    await waitFor(() => expect(search).toHaveValue(''));
+    expect(await screen.findAllByText('Uncertain system decision')).not.toHaveLength(0);
+  });
+
+  it('opens a non-document review from List without changing its type filter', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    render(<MemoryRouter initialEntries={['/needs-review?type=source_coverage']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findByRole('link', { name: 'Review correspondent' });
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('SERIES')).toBeInTheDocument();
+    fireEvent.click(within(table).getByRole('button', { name: 'Example Bank' }));
+    expect(screen.getByRole('button', { name: 'Split' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('link', { name: 'Review correspondent' })).toHaveAttribute('href', '/correspondents-home/8?section=decision');
+    expect(queueMock).not.toHaveBeenCalled();
+  });
+
+  it('blocks bulk actions for a mixed review selection in List', async () => {
+    const item = (id: string, item_type: string) => ({
+      id, item_type, priority: 50, status: 'pending', source: 'auto_flag',
+      target_type: 'other', target_id: id, reason: id, metadata: null, created_at: null,
+    });
+    queueMock.mockResolvedValue({ items: [item('one', 'orphan_document'), item('two', 'grouping_anomaly')], count: 2, total: 2, offset: 0, limit: 200 });
+    statsMock.mockResolvedValue({ total: 2, pending: 2, by_type: {}, by_status: { pending: 2 }, by_type_status: {} });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    await screen.findByText('2 pending · 2 shown');
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    fireEvent.click(screen.getByLabelText('Select Orphan: Unknown provider (doc #one)'));
+    fireEvent.click(screen.getByLabelText('Select Grouping: two'));
+    expect(within(document.querySelector('.triage-bulk-bar') as HTMLElement).getByRole('button', { name: 'Accept' })).toBeDisabled();
+    expect(screen.getByText('Clear hidden items and select one review type at a time for bulk actions.')).toBeInTheDocument();
+    expect(bulkMock).not.toHaveBeenCalled();
+  });
+
+  it('reports a malformed paged review response', async () => {
+    reviewQueueMock.mockResolvedValue({
+      items: [{ id: 'one', item_type: 'other', priority: 50, status: 'pending', source: 'auto_flag', target_type: 'other', target_id: 'one', reason: 'One item', metadata: null, created_at: null }],
+      count: 1, total: 201, offset: 0, limit: 200,
+    });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Review data was not returned in the expected format');
+  });
+
+  it('sorts the complete review set before paging, including late stored items', async () => {
+    const rows = Array.from({ length: 205 }, (_, index) => ({
+      id: `row-${index}`, item_type: 'orphan_document', priority: 50, status: 'pending',
+      source: 'auto_flag', target_type: 'document', target_id: String(index),
+      reason: `Review ${index}`, metadata: null as Record<string, unknown> | null, created_at: '2025-01-01T00:00:00Z',
+    }));
+    rows.push({
+      id: 'urgent', item_type: 'action_classification', priority: 40, status: 'pending',
+      source: 'action_analysis', target_type: 'action', target_id: 'urgent',
+      reason: 'Unconfirmed action', metadata: { due_date: '2000-01-01', title: 'Urgent notice' },
+      created_at: '2026-01-01T00:00:00Z',
+    });
+    queueMock.mockResolvedValue({ items: rows, count: 206, total: 206, offset: 0, limit: 206 });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('Page 1 of 5 · 206 matching')).toBeInTheDocument();
+    const first = document.querySelector('.triage-queue-list .triage-item');
+    expect(first).toHaveTextContent('Urgent notice');
+    expect(first).toHaveTextContent('Inferred overdue · unconfirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Page 2 of 5 · 206 matching')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Inferred overdue' }));
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Review pages' })).not.toBeInTheDocument());
+    expect((await screen.findAllByText('Urgent notice')).length).toBeGreaterThan(0);
+  });
+
+  it('combines review types and filters inferred urgency without treating missing dates as overdue', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    queueMock.mockResolvedValue({
+      items: [
+        { id: 'action-1', item_type: 'action_classification', priority: 40, status: 'pending', source: 'action_analysis', target_type: 'action', target_id: '1', reason: 'Confirm', metadata: { title: 'Dated action', due_date: '2000-01-01' }, created_at: null },
+        { id: 'action-2', item_type: 'action_classification', priority: 90, status: 'pending', source: 'action_analysis', target_type: 'action', target_id: '2', reason: 'Confirm', metadata: { title: 'Undated action' }, created_at: null },
+      ], count: 2, total: 2, offset: 0, limit: 2,
+    });
+    render(<MemoryRouter initialEntries={['/needs-review?type=action_classification,source_coverage']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    expect(screen.getAllByText('Undated action').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Inferred overdue' }));
+    await waitFor(() => expect(screen.queryByText('Undated action')).not.toBeInTheDocument());
+    expect((await screen.findAllByText('Dated action')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Example Bank/ })).not.toBeInTheDocument();
+  });
+
+  it('reports malformed coverage independently and retains other reviews', async () => {
+    sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
+    coverageMock.mockResolvedValue({ detail: 'unavailable' });
+    render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Coverage data was not returned in the expected format');
+    expect(screen.getByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    expect(screen.getAllByText('Uncertain system decision').length).toBeGreaterThan(0);
+  });
+
+  it('does not classify a closed action review as needing action now', async () => {
+    queueMock.mockResolvedValue({
+      items: [{ id: 'closed', item_type: 'action_classification', priority: 90, status: 'resolved', source: 'action_analysis', target_type: 'action', target_id: '1', reason: 'Reviewed', metadata: { title: 'Closed action', due_date: '2000-01-01' }, created_at: null }],
+      count: 1, total: 1, offset: 0, limit: 1,
+    });
+    render(<MemoryRouter initialEntries={['/needs-review?status=resolved&quick=overdue']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('No resolved items found.')).toBeInTheDocument();
+    expect(screen.queryByText('Closed action')).not.toBeInTheDocument();
+  });
+
   it('blocks import dismissal until Paperless availability has been checked', async () => {
     let finishStatus!: (status: { configured: boolean; available: boolean; last_synced_at: null }) => void;
     importStatusMock.mockReturnValue(new Promise((resolve) => { finishStatus = resolve; }));
@@ -321,14 +588,15 @@ describe('Needs Review actions', () => {
     expect(await screen.findByText('1 pending · 1 shown')).toBeInTheDocument();
   });
 
-  it('keeps context reviews usable while document reviews are loading', async () => {
+  it('shows loading rather than a false empty state while the combined queue is pending', async () => {
     queueMock.mockReturnValue(new Promise(() => {}));
     vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
 
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
 
-    expect(await screen.findByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    expect(document.querySelector('.document-workspace-loading')).toBeInTheDocument();
+    await screen.findByText('At least 1 pending · 0 shown');
     expect(screen.queryByText('Queue is empty')).not.toBeInTheDocument();
   });
 
@@ -446,17 +714,18 @@ describe('Needs Review actions', () => {
     expect(screen.queryByRole('button', { name: /Other Utility/ })).not.toBeInTheDocument();
     unmount();
     render(<MemoryRouter initialEntries={['/needs-review?status=resolved']}><DocumentWorkspace mode="review" /></MemoryRouter>);
-    await waitFor(() => expect(queueMock).toHaveBeenCalledWith('status=resolved&limit=200'));
+    await waitFor(() => expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('status') === 'resolved')).toBe(true));
     expect(screen.queryByRole('button', { name: /Example Bank/ })).not.toBeInTheDocument();
   });
 
   it('reports partial coverage failures and allows retry without hiding other reviews', async () => {
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
-    coverageMock.mockRejectedValueOnce(new Error('Coverage is offline')).mockResolvedValue([]);
+    coverageMock.mockRejectedValue(new Error('Coverage is offline'));
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Coverage is offline');
     expect(screen.getByText('At least 2 pending · 2 shown')).toBeInTheDocument();
     expect(screen.getAllByText('Uncertain system decision').length).toBeGreaterThan(0);
+    coverageMock.mockResolvedValue([]);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(screen.getByText('2 pending · 2 shown')).toBeInTheDocument();
@@ -464,13 +733,13 @@ describe('Needs Review actions', () => {
 
   it('keeps series reviews available when document triage fails', async () => {
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
-    queueMock.mockRejectedValueOnce(new Error('Triage is offline'));
+    queueMock.mockRejectedValue(new Error('Triage is offline'));
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('Triage is offline');
     expect(await screen.findByText('At least 2 pending · 1 shown')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
     queueMock.mockResolvedValue({ items: [], count: 0, offset: 0, limit: 200 });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry document reviews' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry reviews' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
 
@@ -488,7 +757,7 @@ describe('Needs Review actions', () => {
     ] }]);
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByText('3 pending · 3 shown')).toBeInTheDocument();
-    expect(screen.getByText('2 series members need period review')).toBeInTheDocument();
+    expect(screen.getAllByText('2 series members need period review').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /2 series members need period review/ }));
     expect(screen.getByRole('link', { name: 'Review series members' })).toHaveAttribute('href', '/coverage/series/s1?section=member-period-review');
   });
@@ -505,11 +774,12 @@ describe('Needs Review actions', () => {
 
   it('keeps other reviews visible when assignment history is unavailable', async () => {
     sourcesMock.mockResolvedValue([{ correspondent_id: 8, current_name: 'Example Bank', review_state: 'needs_review', reopen_reasons: [] }]);
-    allAssignmentsMock.mockRejectedValueOnce(new Error('History offline')).mockResolvedValue([]);
+    allAssignmentsMock.mockRejectedValue(new Error('History offline'));
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByRole('alert')).toHaveTextContent('History offline');
     expect(screen.getByText('At least 2 pending · 2 shown')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Example Bank/ })).toBeInTheDocument();
+    allAssignmentsMock.mockResolvedValue([]);
     fireEvent.click(screen.getByRole('button', { name: 'Retry assignment history' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
   });
@@ -702,7 +972,7 @@ describe('Needs Review actions', () => {
     );
 
     await waitFor(() => {
-      expect(queueMock).toHaveBeenCalledWith('type=eob_match_review&status=pending&limit=200');
+      expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('type') === 'eob_match_review')).toBe(true);
     });
   });
 
@@ -714,7 +984,7 @@ describe('Needs Review actions', () => {
     );
 
     await waitFor(() => {
-      expect(queueMock).toHaveBeenCalledWith('status=pending&limit=200');
+      expect(reviewQueueMock.mock.calls.some(([raw]) => !new URLSearchParams(raw).has('type'))).toBe(true);
     });
   });
 
@@ -760,9 +1030,10 @@ describe('Needs Review actions', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(queueMock).toHaveBeenCalledWith(
-      'type=ocr_quality_review&status=pending&ocr_review_status=FAILED&limit=200',
-    ));
+    await waitFor(() => expect(reviewQueueMock.mock.calls.some(([raw]) => {
+      const params = new URLSearchParams(raw);
+      return params.get('type') === 'ocr_quality_review' && params.get('ocr_review_status') === 'FAILED';
+    })).toBe(true));
     expect(await screen.findByLabelText('OCR focus inspector')).toHaveTextContent('777');
     expect(screen.queryByRole('checkbox')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Mark OCR review complete' }));
@@ -778,9 +1049,10 @@ describe('Needs Review actions', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => expect(queueMock).toHaveBeenCalledWith(
-      'type=ocr_quality_review&status=pending&search=alignment&limit=200',
-    ));
+    await waitFor(() => expect(reviewQueueMock.mock.calls.some(([raw]) => {
+      const params = new URLSearchParams(raw);
+      return params.get('type') === 'ocr_quality_review' && params.get('search') === 'alignment';
+    })).toBe(true));
   });
 
   it('deep-links to an action review and submits edited correction details', async () => {
@@ -1081,6 +1353,7 @@ describe('Needs Review actions', () => {
       total: 1,
       by_type: { action_classification: 1 },
       by_status: { resolved: 1 },
+      by_type_status: { action_classification: { resolved: 1 } },
       pending: 0,
     });
 

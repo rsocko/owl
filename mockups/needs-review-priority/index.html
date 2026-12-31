@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OWL · Needs Review priority concepts</title>
+<script src="../mockup-nav.js" defer></script>
+<style>
+:root{color-scheme:light;--bg:#f3f5f9;--surface:#fff;--border:#cbd2de;--text:#18263c;--muted:#526179;--accent:#1f5fa9;--selected:#eaf2fe;--danger:#a92d29;--danger-bg:#fff2f1;--warning:#805000;--warning-bg:#fff6e5}
+[data-theme=dark]{color-scheme:dark;--bg:#111827;--surface:#1c2738;--border:#46546a;--text:#eef3fb;--muted:#b2c0d3;--accent:#a4c7ff;--selected:#263b58;--danger:#ffaaa7;--danger-bg:#432a30;--warning:#f8c46b;--warning-bg:#3a2e1b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-variant-numeric:tabular-nums}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}h1,h2,h3,p{margin:0}h1{font-size:20px}h2{font-size:16px}h3{font-size:14px}.muted{color:var(--muted)}.small{font-size:12px}.appbar{min-height:52px;padding:8px 18px;display:flex;align-items:center;gap:14px;border-bottom:1px solid var(--border);background:var(--surface)}.brand{font-size:18px;color:var(--accent);font-weight:750}.nav{color:var(--muted)}.nav.current{color:var(--accent);font-weight:700}.spacer{flex:1}.btn,select,input{border:1px solid var(--border);border-radius:6px;background:var(--surface)}.btn{min-height:34px;padding:5px 10px}.btn:hover{border-color:var(--accent)}.btn[aria-pressed=true]{color:var(--accent);background:var(--selected);border-color:var(--accent);font-weight:700}.button-row{display:flex;gap:6px;flex-wrap:wrap}.notice{padding:9px 18px;background:var(--selected);border-bottom:1px solid var(--border);font-size:13px}.notice strong{margin-right:5px}.shell{display:grid;grid-template-columns:minmax(350px,440px) minmax(0,1fr);height:calc(100vh - 94px);min-height:520px}.queue{min-height:0;border-right:1px solid var(--border);display:flex;flex-direction:column}.head{padding:14px;border-bottom:1px solid var(--border);display:grid;gap:10px;background:var(--surface)}.topline{display:flex;align-items:start;justify-content:space-between;gap:10px}.counts{color:var(--muted);font-size:12px}.search{height:36px;width:100%;padding:6px 10px}.controls{display:flex;gap:6px;flex-wrap:wrap}.controls select{min-height:34px;padding:5px 7px}.helper{font-size:12px;color:var(--muted)}.scroll{overflow:auto;min-height:0}.section-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:8px;padding:11px 14px 6px;background:var(--bg)}.section-head button{border:0;background:none;text-align:left;padding:0;font-weight:700}.section-head .count{color:var(--muted);font-size:12px}.section-head .section-note{margin-left:auto;color:var(--muted);font-size:11px}.section-head.urgent{background:var(--danger-bg)}.section-head.urgent button{color:var(--danger)}.item{width:100%;display:block;text-align:left;border:0;border-bottom:1px solid var(--border);background:var(--surface);padding:10px 14px}.item:hover{background:var(--bg)}.item[aria-current=true]{background:var(--selected)}.item-top{display:flex;gap:8px;align-items:center;justify-content:space-between}.item-title{font-weight:650}.badge{display:inline-block;border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:11px;white-space:nowrap}.reason{margin-top:4px;color:var(--muted);font-size:12px}.reason.urgent{color:var(--danger);font-weight:600}.more{width:100%;border:0;border-bottom:1px solid var(--border);background:var(--surface);color:var(--accent);padding:8px 14px;text-align:left;font-weight:600}.empty{padding:25px 14px;color:var(--muted)}.detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,345px);min-width:0;min-height:0}.preview{overflow:auto;padding:20px}.document{min-height:440px;max-width:560px;margin:0 auto;padding:30px;background:var(--surface);border:1px solid var(--border);border-radius:6px}.placeholder{border:1px dashed var(--border);border-radius:6px;margin-top:24px;padding:32px 20px;color:var(--muted);text-align:center}.side{overflow:auto;border-left:1px solid var(--border);background:var(--surface);padding:16px;display:grid;align-content:start;gap:14px}.tabs{display:flex;gap:14px;overflow:auto;white-space:nowrap;border-bottom:1px solid var(--border);padding-bottom:8px;color:var(--muted);font-size:12px}.tabs strong{color:var(--accent)}.callout{border:1px solid var(--border);border-radius:8px;padding:11px}.callout.urgent{background:var(--danger-bg);border-color:var(--danger)}.callout.caution{background:var(--warning-bg)}.callout p+p{margin-top:6px}.detail-title{font-size:18px}.divider{border:0;border-top:1px solid var(--border);margin:0}.definition{display:grid;grid-template-columns:100px 1fr;gap:8px;font-size:13px}.definition dt{color:var(--muted)}.definition dd{margin:0}.decision{display:flex;gap:6px;flex-wrap:wrap}.decision button{opacity:.68;cursor:not-allowed}.back{display:none}.no-detail{padding:30px;color:var(--muted)}
+@media(max-width:1100px){.detail{display:flex;flex-direction:column;overflow:auto}.side{order:-1;border-left:0;border-bottom:1px solid var(--border);overflow:visible}.preview{overflow:visible}.document{min-height:300px}}
+.item .reason{display:block}
+@media(max-width:750px){.appbar .nav:not(.current),.appbar .mockup-label{display:none}.shell{display:block;height:auto;min-height:0}.queue{min-height:calc(100vh - 94px);border:0}.scroll{overflow:visible}.detail{display:none}.shell.show-detail .queue{display:none}.shell.show-detail .detail{display:flex}.back{display:inline-block;align-self:start}.notice{font-size:12px}.section-head{position:static}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<header class="appbar"><span class="brand">OWL</span><span class="nav">Inbox</span><span class="nav">Triage</span><span class="nav">Actions</span><span class="nav current">Needs Review</span><span class="spacer"></span><span class="muted small mockup-label">Design concept · sample data</span><button class="btn" id="theme">Dark</button></header>
+<div class="notice"><strong>Interactive concept, not live data.</strong> Compare Grouped and Mixed priority. Dates, counts and priority signals are illustrative.</div>
+<main class="shell" id="shell">
+  <section class="queue" aria-label="Needs Review queue">
+    <div class="head">
+      <div class="topline"><div><h1>Needs Review</h1><p class="counts" id="counts"></p></div><div class="button-row" role="group" aria-label="Compare queue concepts"><button class="btn" data-mode="grouped" aria-pressed="true">Grouped</button><button class="btn" data-mode="mixed" aria-pressed="false">Mixed priority</button></div></div>
+      <input id="search" class="search" type="search" aria-label="Search reviews" placeholder="Find document, reason, or correspondent">
+      <div class="controls">
+        <select id="type" aria-label="Review type"><option value="all">All review types</option><option>Actions</option><option>EOB</option><option>OCR</option><option>Series &amp; coverage</option><option>Imports</option><option>Duplicates</option><option>Orphans</option><option>Groups</option><option>Titles</option></select>
+        <select id="urgency" aria-label="Urgency"><option value="all">All urgency</option><option value="now">Act now</option><option value="soon">Do soon</option><option value="routine">Other reviews</option></select>
+      </div>
+      <p class="helper" id="mode-help"></p>
+    </div>
+    <div class="scroll" id="results"></div>
+  </section>
+  <section class="detail" id="detail" aria-label="Selected review"></section>
+</main>
+<script>
+// The complete fictional set is filtered and ordered before it is paged.
+const records = [
+  {id:1,type:'Actions',title:'Water service final notice',from:'Lakeside Water District',reason:'Possible payment action · inferred due date was 2 days ago',urgency:'now',date:'Inferred due 2 days ago',why:'Past-due language and a possible payment deadline were detected. Verify the source and date before accepting.',detail:'A possible payment action needs your decision.',evidence:'Final notice requests payment by an inferred date.'},
+  {id:2,type:'Actions',title:'Return signed school form',from:'Cedar Ridge School',reason:'Possible signature action · inferred due tomorrow',urgency:'now',date:'Inferred due tomorrow',why:'The proposed action appears due tomorrow. Its type and due date have not been confirmed.',detail:'A possible signature action needs your decision.',evidence:'The document appears to request a signed form by tomorrow.'},
+  {id:3,type:'Actions',title:'Insurance renewal notice',from:'Northfield Mutual',reason:'Possible renewal · inferred due in 12 days',urgency:'soon',date:'Inferred due in 12 days',why:'A possible renewal has a future date. Confirm whether an action is required.',detail:'A proposed renewal needs classification.',evidence:'The notice includes a renewal date.'},
+  {id:4,type:'Actions',title:'Benefits correspondence',from:'Keystone Health Plan',reason:'Uncertain whether a response is required',urgency:'routine',date:'No due date found',why:'There is not enough evidence of a date or deadline to infer urgency.',detail:'The action classification is uncertain.',evidence:'Review the source before deciding.'},
+  {id:5,type:'EOB',title:'EOB and bill may match',from:'Summit Imaging',reason:'Compare the proposed match · 76% match confidence',urgency:'soon',date:'No action deadline',why:'This is a match suggestion, not a payment deadline. Its confidence is not comparable to action urgency.',detail:'Compare the EOB and bill before accepting a match.',evidence:'The provider and service dates are similar.'},
+  {id:6,type:'EOB',title:'Two possible EOB matches',from:'Ridgeview Clinic',reason:'More than one bill may match',urgency:'routine',date:'No action deadline',why:'Multiple candidates need comparison; match confidence is not an urgency score.',detail:'Choose the correct bill, if any.',evidence:'Two candidate bills have nearby service dates.'},
+  {id:7,type:'OCR',title:'Scanned tax form',from:'Ashford County',reason:'OCR failed · text could not be assessed',urgency:'soon',date:'No action deadline',why:'The OCR assessment failed. This does not establish a deadline.',detail:'Inspect OCR quality before deciding whether to replace it.',evidence:'Assessment status: failed.'},
+  {id:8,type:'OCR',title:'Annual insurance statement',from:'Northfield Mutual',reason:'OCR review recommended · weak text coverage',urgency:'routine',date:'No action deadline',why:'OCR quality needs review; the document date is not an action due date.',detail:'Review the OCR focus inspector.',evidence:'Text coverage is weak on one or more pages.'},
+  {id:9,type:'OCR',title:'Archived account notice',from:'Harbor Credit',reason:'OCR quality uncertain',urgency:'routine',date:'No action deadline',why:'An uncertain assessment alone is not evidence of immediate urgency.',detail:'Review the OCR assessment.',evidence:'OCR signals are inconclusive.'},
+  {id:10,type:'Series & coverage',title:'Monthly statement · May',from:'Harbor Credit',reason:'Expected period is missing',urgency:'soon',date:'Expected period has passed',why:'A missing expected period is not automatically a missed bill or accepted action.',detail:'Review the expected period in Coverage.',evidence:'No confirmed document is associated with this period.'},
+  {id:11,type:'Imports',title:'Insurance-card.pdf',from:'Paperless import',reason:'Import task needs attention',urgency:'soon',date:'No action deadline',why:'The import needs attention; review the Paperless task before deciding.',detail:'Open the import task and inspect its state.',evidence:'Paperless reported a task requiring review.'},
+  {id:12,type:'Duplicates',title:'Two statements may be duplicates',from:'Harbor Credit',reason:'Compare the documents before linking',urgency:'routine',date:'No action deadline',why:'A possible duplicate is a relationship suggestion, not proof.',detail:'Compare the documents side by side.',evidence:'Title and document dates are similar.'},
+  {id:13,type:'Orphans',title:'Unmatched clinic bill',from:'Ridgeview Clinic',reason:'No matching EOB found',urgency:'routine',date:'No action deadline',why:'An unmatched document may require follow-up, but no payment deadline is established.',detail:'Review potential EOB matches.',evidence:'No confirmed relationship was found.'},
+  {id:14,type:'Groups',title:'Series grouping needs review',from:'Harbor Credit',reason:'Documents may belong in different groups',urgency:'routine',date:'No action deadline',why:'A grouping anomaly requires context, not an urgency inference.',detail:'Inspect the proposed grouping.',evidence:'Document attributes differ from other group members.'},
+  {id:15,type:'Titles',title:'Review statement titles',from:'Northfield Mutual',reason:'Suggested titles need review',urgency:'routine',date:'No action deadline',why:'A title suggestion is a quality decision, not an immediate deadline.',detail:'Review the suggested title convention.',evidence:'The series contains titles that may need normalization.'}
+];
+const typeOrder=['Actions','EOB','OCR','Series & coverage','Imports','Duplicates','Orphans','Groups','Titles'];
+const urgencyOrder={now:0,soon:1,routine:2};
+const labels={now:'Act now',soon:'Do soon',routine:'Other reviews'};
+let mode='grouped', selected=1, pages={}, collapsed={};
+const results=document.querySelector('#results'), detail=document.querySelector('#detail');
+const search=document.querySelector('#search'), type=document.querySelector('#type'), urgency=document.querySelector('#urgency');
+function filtered(){return records.filter(x=>(type.value==='all'||x.type===type.value)&&(urgency.value==='all'||x.urgency===urgency.value)&&`${x.title} ${x.from} ${x.reason} ${x.type}`.toLowerCase().includes(search.value.trim().toLowerCase())).sort((a,b)=>urgencyOrder[a.urgency]-urgencyOrder[b.urgency]||a.id-b.id)}
+function row(x){return `<button class="item" data-item="${x.id}" aria-current="${selected===x.id}"><span class="item-top"><span class="item-title">${x.title}</span><span class="badge">${x.type}</span></span><span class="reason ${x.urgency==='now'?'urgent':''}">${x.urgency==='now'?'Act now · ':''}${x.reason}</span><span class="reason">${x.from}</span></button>`}
+function section(key,title,items,note=''){
+ if(!items.length)return '';
+ const visible=pages[key]||3, isCollapsed=!!collapsed[key];
+ return `<section><div class="section-head ${key==='now'||key==='mixed-now'?'urgent':''}"><button data-collapse="${key}" aria-expanded="${!isCollapsed}">${isCollapsed?'▸':'▾'} ${title}</button><span class="count">${items.length}</span><span class="section-note">${note}</span></div>${isCollapsed?'':items.slice(0,visible).map(row).join('')+(visible<items.length?`<button class="more" data-more="${key}">Show more · ${items.length-visible} remaining</button>`:'')}</section>`;
+}
+function render(){
+ const all=filtered();
+ document.querySelector('#counts').textContent=`${all.length} matching reviews · ${all.filter(x=>x.urgency==='now').length} Act now · counted once`;
+ document.querySelector('#mode-help').textContent=mode==='grouped'?'Act now repeats urgent items from their normal group; counts are unique.':'One queue across review types. Priority and explanations are illustrative, not a calibrated score.';
+ document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
+ if(!all.length){results.innerHTML='<p class="empty">No reviews match these filters. Try another type or search.</p>'}
+ else if(mode==='grouped'){
+   results.innerHTML=section('now','Act now',all.filter(x=>x.urgency==='now'),'Also listed below')+typeOrder.map(t=>section(t,t,all.filter(x=>x.type===t))).join('');
+ }else{
+   results.innerHTML=['now','soon','routine'].map(k=>section(`mixed-${k}`,labels[k],all.filter(x=>x.urgency===k))).join('');
+ }
+ renderDetail();
+}
+function renderDetail(){
+ const x=records.find(r=>r.id===selected);
+ if(!x){detail.innerHTML='<p class="no-detail">Select a review to see its context.</p>';return}
+ const tab=x.type==='Actions'?'Actions':x.type==='OCR'?'OCR':'Review';
+ detail.innerHTML=`<div class="preview"><div class="document"><p class="muted small">EXISTING REVIEW CONTEXT · REPRESENTATION ONLY</p><h2 style="margin-top:12px">${x.title}</h2><p class="muted">${x.from}</p><div class="placeholder">Existing document preview or review-specific comparison opens here.<br>No document content is shown in this concept.</div></div></div><aside class="side"><button class="btn back" id="back">Back to queue</button><div class="tabs"><strong>${tab}</strong><span>Details</span><span>Related</span><span>OCR</span></div><div><span class="badge">${x.type}</span><h2 class="detail-title" style="margin-top:7px">${x.title}</h2><p class="muted">${x.detail}</p></div><div class="callout ${x.urgency==='now'?'urgent':''}"><strong>${labels[x.urgency]} · Why this appears here</strong><p>${x.why}</p></div>${x.type==='Actions'?'<div class="callout caution"><strong>Proposed, not confirmed</strong><p>Confirm the action and date against the source. It is not in Actions until accepted.</p></div>':''}<dl class="definition"><dt>Signal</dt><dd>${x.date}</dd><dt>Evidence</dt><dd>${x.evidence}</dd></dl><hr class="divider"><p class="small muted">Existing type-specific controls would appear here; no decisions are made in this mockup.</p><div class="decision"><button class="btn" disabled>Review later</button><button class="btn" disabled>${x.type==='Actions'?'Review proposed action':x.type==='OCR'?'Open OCR inspector':x.type==='Series & coverage'?'Open coverage':'Open review'}</button></div></aside>`;
+ document.querySelector('#back')?.addEventListener('click',()=>document.querySelector('#shell').classList.remove('show-detail'));
+}
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mode;pages={};collapsed={};render()}));
+[search,type,urgency].forEach(el=>el.addEventListener(el===search?'input':'change',()=>{pages={};render()}));
+results.addEventListener('click',e=>{
+ const item=e.target.closest('[data-item]'),more=e.target.closest('[data-more]'),toggle=e.target.closest('[data-collapse]');
+ if(item){selected=Number(item.dataset.item);render();document.querySelector('#shell').classList.add('show-detail')}
+ if(more){pages[more.dataset.more]=(pages[more.dataset.more]||3)+3;render()}
+ if(toggle){collapsed[toggle.dataset.collapse]=!collapsed[toggle.dataset.collapse];render()}
+});
+document.querySelector('#theme').addEventListener('click',e=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';e.currentTarget.textContent=dark?'Light':'Dark'});
+render();
+</script>
+</body>
+</html>
