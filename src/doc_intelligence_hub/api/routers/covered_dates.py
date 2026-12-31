@@ -374,7 +374,7 @@ async def analyze_new_covered_dates(request: Request) -> dict[str, Any]:
                 )
             cursor = store.get_cursor()
             if cursor is None:
-                latest = await client.list_documents(ordering="-id", limit=1)
+                latest = await client.list_documents(ordering="-id", limit=1, include_content=False)
                 cursor = latest[0]["id"] if latest else 0
                 if (
                     len(latest) > 1

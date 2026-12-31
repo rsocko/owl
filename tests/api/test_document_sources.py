@@ -2988,7 +2988,9 @@ def test_source_document_dates_are_lightweight_and_scoped(
         {"id": 1, "created": "2021-05-01"},
         {"id": 2, "created": None},
     ]
-    mock_paperless.list_documents.assert_awaited_once_with(correspondent_id=42)
+    mock_paperless.list_documents.assert_awaited_once_with(
+        correspondent_id=42, include_content=False
+    )
     mock_paperless.get_document_content.assert_not_awaited()
     assert client.get("/api/sources/99/document-dates").status_code == 404
 
