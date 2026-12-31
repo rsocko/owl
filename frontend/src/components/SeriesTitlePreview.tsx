@@ -2,25 +2,7 @@ import { Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './ui';
 import { endpoints } from '../lib/api';
-import type { DocumentExpectation, SourceDocument } from '../lib/documentSources';
-
-type TitleFinding = {
-  preview_id: string;
-  operation: { document_id: number; expected: { title: string } };
-  proposed: { title: string };
-  violations: string[];
-  unresolved_violations: string[];
-  missing_title_fields: string[];
-};
-
-type TitleReview = {
-  matched_document_count: number;
-  findings: TitleFinding[];
-  accepted_exceptions: TitleFinding[];
-  expectation_updated_at: string;
-  membership_revision: number;
-  writes_enabled: boolean;
-};
+import type { DocumentExpectation, SeriesTitleFinding as TitleFinding, SeriesTitleReview as TitleReview, SourceDocument } from '../lib/documentSources';
 
 type ApplyResult = {
   results: { document_id: number; status: 'succeeded' | 'failed'; message: string }[];
@@ -67,7 +49,7 @@ export default function SeriesTitlePreview({
     setLoading(true);
     setError('');
     try {
-      const response = await endpoints.documentSources.previewTitleReview(schedule.id) as TitleReview;
+      const response = await endpoints.documentSources.previewTitleReview(schedule.id);
       if (request.current !== current) return;
       setResult(response);
       setDrafts((existing) => Object.fromEntries(response.findings.map((item) => {
