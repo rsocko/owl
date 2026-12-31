@@ -14,6 +14,7 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -28,6 +29,18 @@ from typing import Any
 
 import httpx
 
+from doc_intelligence_hub.core.paperless.shared import (
+    add_paperless_observer as add_paperless_observer,
+)
+from doc_intelligence_hub.core.paperless.shared import (
+    cached_taxonomy,
+    emit,
+    instrument,
+    pooled_client,
+)
+from doc_intelligence_hub.core.paperless.shared import (
+    close_shared_paperless_clients as close_shared_paperless_clients,
+)
 from doc_intelligence_hub.core.paperless.tags import TagNames
 from doc_intelligence_hub.core.resilience import (
     CircuitOpenError,
@@ -37,6 +50,13 @@ from doc_intelligence_hub.core.resilience import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Every document serializer field except the OCR `content`.
+_DOCUMENT_METADATA_FIELDS = (
+    "id,correspondent,document_type,storage_path,title,tags,created,created_date,modified,"
+    "added,deleted_at,archive_serial_number,original_file_name,archived_file_name,owner,"
+    "user_can_change,is_shared_by_requester,notes,custom_fields,page_count,mime_type"
+)
 
 _SAFE_UPLOAD_EXTENSIONS = {
     "application/pdf": ".pdf",
@@ -429,11 +449,18 @@ class PaperlessClient:
         read_timeout: float | None = None,
         write_timeout: float = 10.0,
         pool_timeout: float = 10.0,
+        *,
+        shared: bool = False,
+        cache_taxonomies: bool = False,
     ):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.verify_ssl = verify_ssl
         self.timeout = timeout
+        # A shared client borrows a process-wide connection pool that outlives
+        # this instance. Only shared clients may serve cached taxonomies.
+        self.shared = shared
+        self.cache_taxonomies = shared and cache_taxonomies
         # Per-phase httpx timeouts. `asyncio.wait_for` around the overall
         # fetch is only a backstop — cancelling an asyncio task does not
         # reliably interrupt a blocking socket read/connect inside httpx, so
@@ -456,7 +483,7 @@ class PaperlessClient:
         self._tag_name_to_id_cache: dict[str, int] | None = None
 
     def _make_client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(
+        client = httpx.AsyncClient(
             base_url=self.base_url,
             headers={
                 # No static Content-Type here: httpx computes the right one
@@ -475,15 +502,29 @@ class PaperlessClient:
             ),
             follow_redirects=True,
         )
+        return instrument(client)
+
+    def _identity(self) -> tuple[str, str, bool]:
+        return (
+            self.base_url,
+            hashlib.sha256(self.token.encode()).hexdigest(),
+            self.verify_ssl,
+        )
+
+    def _timeouts(self) -> tuple[float, float, float, float]:
+        return (self.connect_timeout, self.read_timeout, self.write_timeout, self.pool_timeout)
 
     def _get_client(self) -> httpx.AsyncClient:
-        """Return the shared AsyncClient, creating it on first use."""
-        if self._client is None or self._client.is_closed:
-            self._client = self._make_client()
+        """Return this instance's AsyncClient, or the pooled one when shared."""
+        if self._client is not None and not self._client.is_closed:
+            return self._client
+        if self.shared:
+            return pooled_client((*self._identity(), *self._timeouts()), self._make_client)
+        self._client = self._make_client()
         return self._client
 
     async def aclose(self) -> None:
-        """Close the underlying HTTP client/connection pool, if open."""
+        """Close this instance's own HTTP client; pooled connections stay open."""
         if self._client is not None and not self._client.is_closed:
             await self._client.aclose()
         self._client = None
@@ -595,8 +636,6 @@ class PaperlessClient:
         upload attempts server-side. GET/HEAD/PUT/DELETE/OPTIONS remain
         idempotent-retryable as before.
         """
-        import asyncio
-
         client = self._get_client()
         breaker = get_circuit_breaker(breaker_name, failure_threshold=5, recovery_timeout=60.0)
         is_multipart = "files" in kwargs
@@ -740,6 +779,7 @@ class PaperlessClient:
         page_size: int = 100,
         limit: int | None = None,
         on_progress: ProgressCallback | None = None,
+        include_content: bool = True,
     ) -> list[dict]:
         """Fetch documents with flexible filtering.
 
@@ -753,12 +793,16 @@ class PaperlessClient:
                 collected. Pass this whenever the caller only needs a handful
                 of documents (e.g. ``limit=5``) so we don't walk thousands of
                 pages for a large Paperless instance.
+            include_content: Pass ``False`` only when the caller never reads
+                the OCR ``content`` of the returned documents.
 
         Returns raw Paperless document dicts (id, title, correspondent, tags, etc).
         """
         client = self._get_client()
         effective_page_size = min(page_size, limit) if limit is not None else page_size
         params: dict[str, Any] = {"page_size": effective_page_size}
+        if not include_content:
+            params["fields"] = _DOCUMENT_METADATA_FIELDS
 
         if saved_view is not None:
             if any(
@@ -1556,7 +1600,12 @@ class PaperlessClient:
         }
 
     async def list_documents_by_tag_ids(
-        self, tag_ids: list[int], *, page_size: int = 100, limit: int | None = None
+        self,
+        tag_ids: list[int],
+        *,
+        page_size: int = 100,
+        limit: int | None = None,
+        include_content: bool = True,
     ) -> list[dict]:
         """Fetch documents matching any of the given tag IDs.
 
@@ -1576,6 +1625,8 @@ class PaperlessClient:
             "tags__id__in": ",".join(str(t) for t in tag_ids),
             "page_size": effective_page_size,
         }
+        if not include_content:
+            params["fields"] = _DOCUMENT_METADATA_FIELDS
         return await self._paginate(client, "/api/documents/", params, limit=limit)
 
     async def list_document_page(
@@ -2051,8 +2102,7 @@ class PaperlessClient:
 
     async def list_tags(self) -> list[dict]:
         """List all tags (paginated, returns full list)."""
-        client = self._get_client()
-        return await self._paginate(client, "/api/tags/", {"page_size": 500})
+        return await self._taxonomy("tags")
 
     async def create_tag(self, name: str) -> dict:
         """Create a Paperless tag."""
@@ -2126,8 +2176,7 @@ class PaperlessClient:
 
     async def list_correspondents(self) -> list[dict]:
         """List all correspondents (paginated, returns full list)."""
-        client = self._get_client()
-        return await self._paginate(client, "/api/correspondents/", {"page_size": 100})
+        return await self._taxonomy("correspondents")
 
     async def get_correspondent(self, correspondent_id: int) -> dict:
         response = await self._request("GET", f"/api/correspondents/{correspondent_id}/")
@@ -2174,8 +2223,7 @@ class PaperlessClient:
 
     async def list_document_types(self) -> list[dict]:
         """List all Paperless document types."""
-        client = self._get_client()
-        return await self._paginate(client, "/api/document_types/", {"page_size": 100})
+        return await self._taxonomy("document_types")
 
     async def create_document_type(self, name: str) -> dict:
         """Create a Paperless document type."""
@@ -2200,6 +2248,9 @@ class PaperlessClient:
 
     async def list_custom_fields(self) -> list[dict]:
         """List all custom-field definitions, following paginated responses."""
+        return await self._taxonomy("custom_fields")
+
+    async def _fetch_custom_fields(self) -> list[dict]:
         page_size = 100
         resp = await self._request(
             "GET", "/api/custom_fields/", params={"page": 1, "page_size": page_size}
@@ -2290,49 +2341,61 @@ class PaperlessClient:
 
         Useful for enriching document records with human-readable names.
         """
-        client = self._get_client()
         if on_progress:
             await on_progress(
                 "metadata", "Loading correspondents, tags, and document types...", 0, 0
             )
 
-        correspondents: dict[int, str] = {}
-        page = 1
-        while True:
-            data = await self._safe_list(client, "/api/correspondents/", page=page)
-            for item in data.get("results", []):
-                correspondents[int(item["id"])] = item["name"]
-            if not data.get("next"):
-                break
-            page += 1
+        loads = [
+            asyncio.create_task(self._readable_taxonomy(resource))
+            for resource in ("correspondents", "tags", "document_types")
+        ]
+        try:
+            correspondent_items, tag_items, type_items = await asyncio.gather(*loads)
+        except BaseException:
+            for load in loads:
+                load.cancel()
+            await asyncio.gather(*loads, return_exceptions=True)
+            raise
 
+        correspondents = {int(item["id"]): item["name"] for item in correspondent_items}
         tags = TagNames()
-        page = 1
-        while True:
-            data = await self._safe_list(client, "/api/tags/", page=page)
-            for item in data.get("results", []):
-                tags[int(item["id"])] = item["name"]
-                if item.get("parent") is not None:
-                    tags.parents[int(item["id"])] = int(item["parent"])
-            if not data.get("next"):
-                break
-            page += 1
-
-        document_types: dict[int, str] = {}
-        page = 1
-        while True:
-            data = await self._safe_list(client, "/api/document_types/", page=page)
-            for item in data.get("results", []):
-                document_types[int(item["id"])] = item["name"]
-            if not data.get("next"):
-                break
-            page += 1
+        for item in tag_items:
+            tags[int(item["id"])] = item["name"]
+            if item.get("parent") is not None:
+                tags.parents[int(item["id"])] = int(item["parent"])
+        document_types = {int(item["id"]): item["name"] for item in type_items}
 
         return correspondents, tags, document_types
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    async def _taxonomy(self, resource: str) -> list[dict]:
+        """Load one taxonomy, from the short-lived cache when this client allows it."""
+
+        async def load() -> list[dict]:
+            if resource == "custom_fields":
+                return await self._fetch_custom_fields()
+            page_size = 500 if resource == "tags" else 100
+            return await self._paginate(
+                self._get_client(), f"/api/{resource}/", {"page_size": page_size}
+            )
+
+        if not self.cache_taxonomies:
+            emit("cache", {"resource": resource, "result": "bypass"})
+            return await load()
+        return await cached_taxonomy(self._identity(), self._timeouts(), resource, load)
+
+    async def _readable_taxonomy(self, resource: str) -> list[dict]:
+        """Like ``_taxonomy``, but a restricted or absent endpoint reads as empty."""
+        try:
+            return await self._taxonomy(resource)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {403, 404}:
+                return []
+            raise
 
     async def _paginate(
         self,
@@ -2422,6 +2485,8 @@ class PaperlessClient:
 
     async def _get_tag_name_to_id_map(self, client: httpx.AsyncClient) -> dict[str, int]:
         """Return the cached {name: id} tag mapping, fetching it once per client instance."""
+        if self.cache_taxonomies:
+            return {tag["name"]: tag["id"] for tag in await self._taxonomy("tags")}
         if self._tag_name_to_id_cache is None:
             resp = await client.get("/api/tags/", params={"page_size": 500})
             resp.raise_for_status()

@@ -139,7 +139,18 @@ def make_paperless_client(request: Request, *, timeout: float = 15.0) -> Paperle
         token=token,
         verify_ssl=verify_ssl,
         timeout=timeout,
+        shared=True,
+        cache_taxonomies=_allows_cached_taxonomies(request),
     )
+
+
+def _allows_cached_taxonomies(request: Request) -> bool:
+    """Only plain reads may reuse taxonomies; writes and refreshes read them live."""
+    if getattr(request, "method", None) != "GET":
+        return False
+    refresh = str(request.query_params.get("refresh", "")).lower()
+    cache_control = str(request.headers.get("cache-control", "")).lower()
+    return refresh not in {"1", "true", "yes", "on"} and "no-cache" not in cache_control
 
 
 __all__ = [

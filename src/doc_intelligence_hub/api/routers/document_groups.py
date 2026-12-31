@@ -158,7 +158,9 @@ async def list_groups(request: Request, correspondent_id: int | None = Query(def
             return {"groups": groups, "tags": list(tags.values()), "root_tag_id": root_tag_id}
         if not groups:
             return {"groups": [], "tags": [], "root_tag_id": root_tag_id}
-        documents = await client.list_documents(correspondent_id=correspondent_id)
+        documents = await client.list_documents(
+            correspondent_id=correspondent_id, include_content=False
+        )
         documents = [item for item in documents if item.get("correspondent") == correspondent_id]
         for group in groups:
             members = _descendants(group["tag_id"], tags)
@@ -175,7 +177,9 @@ async def list_groups(request: Request, correspondent_id: int | None = Query(def
         )
         global_documents: dict[int, dict] = {}
         for start in range(0, len(all_tag_ids), 100):
-            for item in await client.list_documents_by_tag_ids(all_tag_ids[start : start + 100]):
+            for item in await client.list_documents_by_tag_ids(
+                all_tag_ids[start : start + 100], include_content=False
+            ):
                 global_documents[item["id"]] = item
         for group in matched:
             members = _descendants(group["tag_id"], tags)

@@ -404,7 +404,9 @@ async def list_source_document_dates(request: Request, correspondent_id: int) ->
     try:
         if database.get_source(correspondent_id) is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
-        documents = await client.list_documents(correspondent_id=correspondent_id)
+        documents = await client.list_documents(
+            correspondent_id=correspondent_id, include_content=False
+        )
         return [
             {"id": item["id"], "created": item.get("created")}
             for item in documents
@@ -424,7 +426,9 @@ async def get_source_activity(request: Request, correspondent_id: int) -> dict:
     try:
         if database.get_source(correspondent_id) is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
-        documents = await client.list_documents(correspondent_id=correspondent_id)
+        documents = await client.list_documents(
+            correspondent_id=correspondent_id, include_content=False
+        )
         ids = {item["id"] for item in documents if item.get("correspondent") == correspondent_id}
         with get_session() as session:
             return source_activity(session, ids)
@@ -2223,7 +2227,9 @@ async def exclude_source_documents(
     try:
         if database.get_source(correspondent_id) is None:
             raise_api_error(404, "document_source_not_found", "Document source not found.")
-        raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+        raw_documents = await client.list_documents(
+            correspondent_id=correspondent_id, include_content=False
+        )
         source_ids = {
             document["id"]
             for document in raw_documents
@@ -2278,7 +2284,9 @@ async def source_exclusion_rule_suggestions(request: Request, correspondent_id: 
         suggestions = []
         missing_added = False
         if rules:
-            documents = await client.list_documents(correspondent_id=correspondent_id)
+            documents = await client.list_documents(
+                correspondent_id=correspondent_id, include_content=False
+            )
             for document in documents:
                 if document.get("correspondent") != correspondent_id:
                     continue
@@ -2469,7 +2477,8 @@ async def setup_document_series(request: Request, body: SeriesSetupRequest) -> S
                 client = make_paperless_client(request, timeout=60.0)
                 try:
                     documents = await client.list_documents(
-                        correspondent_id=body.series.source_correspondent_id
+                        correspondent_id=body.series.source_correspondent_id,
+                        include_content=False,
                     )
                 finally:
                     await client.aclose()
@@ -2917,7 +2926,9 @@ async def _validate_correction_source(
         raise KeyError("document_series_not_found")
     client = make_paperless_client(request, timeout=60.0)
     try:
-        documents = await client.list_documents(correspondent_id=series.source_correspondent_id)
+        documents = await client.list_documents(
+            correspondent_id=series.source_correspondent_id, include_content=False
+        )
         if not set(correction.document_ids).issubset({document["id"] for document in documents}):
             raise ValueError(
                 "A selected document is unavailable or no longer belongs to this source. "
@@ -2963,7 +2974,9 @@ async def add_series_members(
         series = database.get_series(series_id)
         if series is None:
             raise_api_error(404, "document_series_not_found", "Document series not found.")
-        documents = await client.list_documents(correspondent_id=series.source_correspondent_id)
+        documents = await client.list_documents(
+            correspondent_id=series.source_correspondent_id, include_content=False
+        )
         if not set(body.document_ids).issubset({item["id"] for item in documents}):
             raise_api_error(
                 409,
@@ -3100,7 +3113,7 @@ async def preview_expectation_policy(
             else None
         )
         raw_documents = await client.list_documents(
-            correspondent_id=expectation.source_correspondent_id
+            correspondent_id=expectation.source_correspondent_id, include_content=False
         )
         documents = [
             document
@@ -4003,6 +4016,7 @@ async def list_coverage_near_matches(
             created_after=(detail.occurrence.due_start - date.resolution * 62).isoformat(),
             created_before=(detail.occurrence.due_end + date.resolution * 62).isoformat(),
             limit=50,
+            include_content=False,
         )
         assigned = database.occurrence_assigned_document_ids()
         if detail.series is not None:

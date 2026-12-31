@@ -145,7 +145,7 @@ def test_correspondent_analysis_is_explainable_and_read_only(
 
     single = client.post("/api/statements/correspondent-profiles/42/analyze")
     assert single.status_code == 200
-    mock_paperless.list_documents.assert_awaited_with(correspondent_id=42)
+    mock_paperless.list_documents.assert_awaited_with(correspondent_id=42, include_content=False)
     assert mock_paperless.aclose.await_count == 2
 
 
@@ -237,6 +237,19 @@ def test_correspondent_analysis_can_extract_missing_identifiers_without_writing(
     }
     assert mock_paperless.get.await_count == 4
     mock_paperless.update_custom_fields.assert_not_awaited()
+
+    # OCR text already in the listing is reused instead of refetched per document.
+    for item in mock_paperless.list_documents.return_value:
+        item["content"] = mock_paperless.get.side_effect(f"/api/documents/{item['id']}/")["content"]
+    mock_paperless.get.reset_mock()
+    listed = client.post(
+        "/api/statements/correspondent-profiles/42/analyze?extract_missing_account_identifiers=true"
+    )
+
+    assert listed.status_code == 200
+    assert listed.json()["account_identifiers"] == response.json()["account_identifiers"]
+    mock_paperless.get.assert_not_awaited()
+    mock_paperless.list_documents.assert_awaited_with(correspondent_id=42, include_content=True)
 
 
 def test_acquisition_source_rejects_credential_bearing_url(client, app, tmp_path) -> None:

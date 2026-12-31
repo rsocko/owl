@@ -27,6 +27,7 @@ from doc_intelligence_hub.api.routers import (
     require_mission_control_auth,
 )
 from doc_intelligence_hub.core.extractors.account_numbers import (
+    extract_account_numbers,
     extract_from_document,
     pick_masked_account_identifier,
 )
@@ -386,7 +387,10 @@ async def _load_policy_analysis_documents(
     client = make_paperless_client(request, timeout=60.0)
     try:
         correspondents, tags, document_types = await client.fetch_all_metadata()
-        raw_documents = await client.list_documents(correspondent_id=correspondent_id)
+        raw_documents = await client.list_documents(
+            correspondent_id=correspondent_id,
+            include_content=extract_missing_account_identifiers,
+        )
         metadata_schema = await PaperlessMetadataResolver(client).resolve(
             (MetadataFieldKey.ACCOUNT_IDENTIFIER,)
         )
@@ -398,16 +402,22 @@ async def _load_policy_analysis_documents(
             metadata_schema=metadata_schema,
         )
         if extract_missing_account_identifiers:
+            listed_content = {item["id"]: item.get("content") for item in raw_documents}
             for index, document in enumerate(documents):
                 if document.account_identifier is not None:
                     continue
-                extraction = await extract_from_document(document.id, client)
-                if not extraction.success:
-                    documents[index] = document.model_copy(
-                        update={"account_identifier_source": "extraction_failed"}
-                    )
-                    continue
-                identifier = pick_masked_account_identifier(extraction.pattern_matches)
+                content = listed_content.get(document.id)
+                if content:
+                    matches = extract_account_numbers(content)
+                else:
+                    extraction = await extract_from_document(document.id, client)
+                    if not extraction.success:
+                        documents[index] = document.model_copy(
+                            update={"account_identifier_source": "extraction_failed"}
+                        )
+                        continue
+                    matches = extraction.pattern_matches
+                identifier = pick_masked_account_identifier(matches)
                 if identifier is not None:
                     documents[index] = document.model_copy(
                         update={

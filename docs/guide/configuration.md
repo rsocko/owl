@@ -24,6 +24,17 @@ Preview the rules configuration UI: [Rules Config](../../mockups/triage-correcti
 | `PAPERLESS_BROWSER_URL` | Browser-reachable Paperless origin for Document Views links | `https://paperless.example.com` |
 | `PAPERLESS_API_TOKEN` | Paperless API authentication token | `abc123...` |
 
+#### Paperless connection reuse and caching
+
+The hub reuses pooled Paperless connections and keeps tag, correspondent,
+document type, and custom field lists in process memory for up to 30 seconds,
+separately for each URL, token, and TLS setting. Changes made through OWL clear
+the cache immediately. Changes made directly in Paperless, including revoked
+taxonomy permissions, can take up to 30 seconds to appear. Write requests
+(`POST`, `PUT`, `PATCH`, `DELETE`) always read live lists. To bypass the cache on
+a read, add `?refresh=true` or send `Cache-Control: no-cache`. Documents are not
+cached.
+
 ### LLM Configuration
 
 | Variable | Description | Default |
