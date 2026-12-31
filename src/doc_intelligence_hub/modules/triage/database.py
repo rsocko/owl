@@ -496,12 +496,14 @@ def list_queue_items(
             query = query.order_by(TriageQueueItem.created_at.asc(), TriageQueueItem.id.asc())
         elif sort == "type":
             query = query.order_by(
-                TriageQueueItem.item_type.asc(), TriageQueueItem.priority.desc(),
+                TriageQueueItem.item_type.asc(),
+                TriageQueueItem.priority.desc(),
                 TriageQueueItem.id.asc(),
             )
         else:
             query = query.order_by(
-                TriageQueueItem.priority.desc(), TriageQueueItem.created_at.asc(),
+                TriageQueueItem.priority.desc(),
+                TriageQueueItem.created_at.asc(),
                 TriageQueueItem.id.asc(),
             )
 

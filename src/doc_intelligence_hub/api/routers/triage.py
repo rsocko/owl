@@ -170,10 +170,18 @@ async def review_queue(
         raise HTTPException(status_code=400, detail="Invalid action type.")
     if ocr_review_status and ocr_review_status not in _VALID_OCR_REVIEW_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid OCR review status.")
-    if sort == "confidence" and (len(type) != 1 or type[0] not in {
-        "action_classification", "eob_match_review", "duplicate_document",
-    }):
-        raise HTTPException(status_code=400, detail="Confidence sorting requires one compatible review type.")
+    if sort == "confidence" and (
+        len(type) != 1
+        or type[0]
+        not in {
+            "action_classification",
+            "eob_match_review",
+            "duplicate_document",
+        }
+    ):
+        raise HTTPException(
+            status_code=400, detail="Confidence sorting requires one compatible review type."
+        )
     for selected, valid in (
         (quick, {"act-now", "overdue", "exclude-ocr"}),
         (priority, {"0", "1", "2"}),
@@ -193,8 +201,11 @@ async def review_queue(
 
     async def stored() -> tuple[list[dict[str, Any]], int]:
         rows = await run_in_threadpool(
-            list_queue_items, status=status, include_dismissed=status == "resolved",
-            limit=None, naming_deployment=deployment,
+            list_queue_items,
+            status=status,
+            include_dismissed=status == "resolved",
+            limit=None,
+            naming_deployment=deployment,
         )
         malformed = 0
         for row in rows:
@@ -205,11 +216,16 @@ async def review_queue(
 
     async def inventory() -> tuple[list[Any], list[Any]]:
         sources = await run_in_threadpool(
-            document_sources.list_document_sources, request,
-            review_state=None, disposition=None, search=None,
+            document_sources.list_document_sources,
+            request,
+            review_state=None,
+            disposition=None,
+            search=None,
         )
         series = await run_in_threadpool(
-            document_sources.list_document_series, request, correspondent_id=None,
+            document_sources.list_document_series,
+            request,
+            correspondent_id=None,
         )
         return (
             [source.model_dump(mode="json") for source in sources],
@@ -217,7 +233,9 @@ async def review_queue(
         )
 
     async def coverage_items() -> list[dict[str, Any]]:
-        occurrences = await document_sources.list_document_coverage(request, coverage_today, horizon)
+        occurrences = await document_sources.list_document_coverage(
+            request, coverage_today, horizon
+        )
         return [entry.model_dump(mode="json") for entry in occurrences]
 
     async def assignment_items() -> list[dict[str, Any]]:
@@ -249,7 +267,9 @@ async def review_queue(
     triage, malformed = ([], 0) if isinstance(tasks[0], BaseException) else tasks[0]
     if malformed:
         logger.warning("Needs Review has %d stored items with malformed metadata", malformed)
-        errors["triage_metadata"] = "Some stored review details are malformed and may be incomplete."
+        errors["triage_metadata"] = (
+            "Some stored review details are malformed and may be incomplete."
+        )
     inventory_result = None if isinstance(tasks[1], BaseException) else tasks[1]
     coverage = [] if isinstance(tasks[2], BaseException) else tasks[2]
     histories = [] if isinstance(tasks[3], BaseException) else tasks[3]
@@ -257,16 +277,31 @@ async def review_queue(
     if inventory_result is not None:
         sources, series = inventory_result
         contextual, incomplete = await run_in_threadpool(
-            build_context_reviews, sources, series, coverage, histories,
+            build_context_reviews,
+            sources,
+            series,
+            coverage,
+            histories,
         )
         if incomplete and "assignments" not in errors:
             errors["assignments"] = "Some series or members were missing from assignment history."
 
     combined = [*triage, *(contextual if status == "pending" else [])]
     rows, correspondents = await run_in_threadpool(
-        query_reviews, combined, today=today or coverage_today, now=now, types=type, search=search, quick=quick,
-        priorities=priority, dates=due, ages=age, correspondents=correspondent,
-        action_type=action_type, ocr_status=ocr_review_status, sort=sort,
+        query_reviews,
+        combined,
+        today=today or coverage_today,
+        now=now,
+        types=type,
+        search=search,
+        quick=quick,
+        priorities=priority,
+        dates=due,
+        ages=age,
+        correspondents=correspondent,
+        action_type=action_type,
+        ocr_status=ocr_review_status,
+        sort=sort,
     )
     if item:
         index = next((index for index, row in enumerate(rows) if row["id"] == item), None)
@@ -274,7 +309,7 @@ async def review_queue(
             page = index // limit
     page = min(page, max(0, (len(rows) - 1) // limit))
     return {
-        "items": rows[page * limit:(page + 1) * limit],
+        "items": rows[page * limit : (page + 1) * limit],
         "total": len(rows),
         "page": page,
         "limit": limit,

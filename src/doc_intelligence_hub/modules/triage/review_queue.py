@@ -18,14 +18,18 @@ def _actionable(occurrence: dict[str, Any]) -> bool:
 
 
 def _covered(
-    related: dict[str, dict[str, Any]], document_id: int,
-    match: dict[str, Any], confirmation: bool = False,
+    related: dict[str, dict[str, Any]],
+    document_id: int,
+    match: dict[str, Any],
+    confirmation: bool = False,
 ) -> bool:
     occurrence = related.get(match.get("occurrence_id"))
     if not occurrence:
         return False
     if confirmation:
-        return occurrence.get("fulfilled_document_id") == document_id and bool(occurrence.get("confirmation_review_required"))
+        return occurrence.get("fulfilled_document_id") == document_id and bool(
+            occurrence.get("confirmation_review_required")
+        )
     return occurrence.get("pending_document_id") == document_id and _actionable(occurrence)
 
 
@@ -43,21 +47,40 @@ def build_context_reviews(
     }
 
     def add(
-        kind: str, target: str, title: str, correspondent: str, reason: str,
-        href: str, action: str, series_href: str | None = None,
+        kind: str,
+        target: str,
+        title: str,
+        correspondent: str,
+        reason: str,
+        href: str,
+        action: str,
+        series_href: str | None = None,
     ) -> None:
         key = f"context:{kind}:{target}"
         detail = {
-            "kind": kind, "title": title, "correspondent": correspondent,
-            "href": href, "action": action,
+            "kind": kind,
+            "title": title,
+            "correspondent": correspondent,
+            "href": href,
+            "action": action,
         }
         if series_href:
             detail["seriesHref"] = series_href
         items[key] = {
-            "id": key, "item_type": "source_coverage", "priority": 0, "status": "pending",
-            "source": "source_coverage", "target_type": kind, "target_id": target,
-            "reason": reason, "metadata": None, "deferred_until": None, "resolved_at": None,
-            "resolved_action": None, "created_at": None, "contextReview": detail,
+            "id": key,
+            "item_type": "source_coverage",
+            "priority": 0,
+            "status": "pending",
+            "source": "source_coverage",
+            "target_type": kind,
+            "target_id": target,
+            "reason": reason,
+            "metadata": None,
+            "deferred_until": None,
+            "resolved_at": None,
+            "resolved_action": None,
+            "created_at": None,
+            "contextReview": detail,
         }
 
     def source_name(source_id: int) -> str:
@@ -69,9 +92,13 @@ def build_context_reviews(
             reason = ", ".join(value.replace("_", " ").title() for value in reasons)
             source_id = source["correspondent_id"]
             add(
-                "correspondent", str(source_id), source["current_name"], source["current_name"],
+                "correspondent",
+                str(source_id),
+                source["current_name"],
+                source["current_name"],
                 reason or "Correspondent decision needs review",
-                f"/correspondents-home/{source_id}?section=decision", "Review correspondent",
+                f"/correspondents-home/{source_id}?section=decision",
+                "Review correspondent",
             )
 
     for series in series_list:
@@ -85,8 +112,14 @@ def build_context_reviews(
         if reasons:
             href = f"/coverage/series/{quote(series['id'], safe='')}"
             add(
-                "series", series["id"], series["name"], source_name(series["source_correspondent_id"]),
-                " · ".join(reasons), f"{href}/settings", "Review series settings", href,
+                "series",
+                series["id"],
+                series["name"],
+                source_name(series["source_correspondent_id"]),
+                " · ".join(reasons),
+                f"{href}/settings",
+                "Review series settings",
+                href,
             )
 
     for occurrence in occurrences:
@@ -94,11 +127,19 @@ def build_context_reviews(
             continue
         series = series_by_key.get((occurrence["source_correspondent_id"], occurrence["series_id"]))
         migrating = bool(series and series.get("migration_review_required"))
-        if migrating and occurrence.get("pending_document_id") is None and not occurrence.get("confirmation_review_required"):
+        if (
+            migrating
+            and occurrence.get("pending_document_id") is None
+            and not occurrence.get("confirmation_review_required")
+        ):
             continue
         reasons = []
         if not migrating and occurrence["state"] in {"missing", "due_soon", "unverified"}:
-            reasons.append({"missing": "Missing", "due_soon": "Available soon", "unverified": "Unverified"}[occurrence["state"]])
+            reasons.append(
+                {"missing": "Missing", "due_soon": "Available soon", "unverified": "Unverified"}[
+                    occurrence["state"]
+                ]
+            )
         if occurrence.get("pending_document_id") is not None:
             reasons.append("Potential document needs review")
         if occurrence.get("confirmation_review_required"):
@@ -106,9 +147,14 @@ def build_context_reviews(
         series_name = series["name"] if series else occurrence["series_name"]
         href = f"/coverage/series/{quote(series['id'], safe='')}" if series else None
         add(
-            "occurrence", occurrence["id"], f"{series_name} · {occurrence['period_key']}",
-            occurrence["source_name"], " · ".join(dict.fromkeys(reasons)),
-            f"/coverage?occurrence={quote(occurrence['id'], safe='')}", "Review period", href,
+            "occurrence",
+            occurrence["id"],
+            f"{series_name} · {occurrence['period_key']}",
+            occurrence["source_name"],
+            " · ".join(dict.fromkeys(reasons)),
+            f"/coverage?occurrence={quote(occurrence['id'], safe='')}",
+            "Review period",
+            href,
         )
 
     histories_by_series = {history["series_id"]: history["assignments"] for history in histories}
@@ -122,7 +168,8 @@ def build_context_reviews(
         if not member_ids.issubset({a["document_id"] for a in assignments if a["is_member"]}):
             incomplete = True
         related = {
-            occurrence["id"]: occurrence for occurrence in occurrences
+            occurrence["id"]: occurrence
+            for occurrence in occurrences
             if occurrence["source_correspondent_id"] == series["source_correspondent_id"]
             and occurrence["series_id"] == series["id"]
         }
@@ -133,21 +180,37 @@ def build_context_reviews(
             if not assignment["is_member"] or assignment["document_id"] not in member_ids:
                 continue
             document_id = assignment["document_id"]
-            pending, candidates, confirmed = assignment["pending"], assignment["candidates"], assignment["confirmed"]
+            pending, candidates, confirmed = (
+                assignment["pending"],
+                assignment["candidates"],
+                assignment["confirmed"],
+            )
             if (
                 any(not _covered(related, document_id, match) for match in pending + candidates)
-                or any(match["review_required"] and not _covered(related, document_id, match, True) for match in confirmed)
+                or any(
+                    match["review_required"] and not _covered(related, document_id, match, True)
+                    for match in confirmed
+                )
                 or (not confirmed and assignment.get("legacy_period") is not None)
-                or (not confirmed and not pending and not candidates and assignment.get("legacy_period") is None and active)
+                or (
+                    not confirmed
+                    and not pending
+                    and not candidates
+                    and assignment.get("legacy_period") is None
+                    and active
+                )
             ):
                 count += 1
         if count:
             href = f"/coverage/series/{quote(series['id'], safe='')}"
             add(
-                "member_review", series["id"], series["name"],
+                "member_review",
+                series["id"],
+                series["name"],
                 source_name(series["source_correspondent_id"]),
                 f"{count} series member{' needs' if count == 1 else 's need'} period review",
-                f"{href}?section=member-period-review", "Review series members",
+                f"{href}?section=member-period-review",
+                "Review series members",
             )
     return list(items.values()), incomplete
 
@@ -163,14 +226,22 @@ def item_title(item: dict[str, Any]) -> str:
     if kind == "naming_review":
         return f"Titles: {meta.get('name') or target}"
     if kind == "action_classification":
-        return str(meta.get("title") or meta.get("document_title") or f"Action #{meta.get('action_id', target)}")
+        return str(
+            meta.get("title")
+            or meta.get("document_title")
+            or f"Action #{meta.get('action_id', target)}"
+        )
     if kind == "orphan_document":
         return f"Orphan: {meta.get('provider_name') or 'Unknown provider'} (doc #{meta.get('document_id', target)})"
     if kind == "grouping_anomaly":
         return f"Grouping: {meta.get('series_name') or target}"
     if kind in {"eob_match_review", "duplicate_document"}:
         score = meta.get("score_pct")
-        suffix = f" ({score}%)" if isinstance(score, (int, float)) and not isinstance(score, bool) else ""
+        suffix = (
+            f" ({score}%)"
+            if isinstance(score, (int, float)) and not isinstance(score, bool)
+            else ""
+        )
         if kind == "eob_match_review":
             left = meta.get("eob_document_id")
             right = meta.get("bill_document_id")
@@ -214,7 +285,9 @@ def _created(item: dict[str, Any]) -> float:
         return math.inf
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return parsed.replace(tzinfo=UTC).timestamp() if parsed.tzinfo is None else parsed.timestamp()
+        return (
+            parsed.replace(tzinfo=UTC).timestamp() if parsed.tzinfo is None else parsed.timestamp()
+        )
     except (ValueError, OverflowError):
         return math.inf
 
@@ -232,9 +305,20 @@ def _confidence(item: dict[str, Any]) -> float:
 
 
 def query_reviews(
-    items: list[dict[str, Any]], *, today: date, now: datetime, types: list[str],
-    search: str, quick: list[str], priorities: list[str], dates: list[str], ages: list[str],
-    correspondents: list[str], action_type: str, ocr_status: str, sort: str,
+    items: list[dict[str, Any]],
+    *,
+    today: date,
+    now: datetime,
+    types: list[str],
+    search: str,
+    quick: list[str],
+    priorities: list[str],
+    dates: list[str],
+    ages: list[str],
+    correspondents: list[str],
+    action_type: str,
+    ocr_status: str,
+    sort: str,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Apply all queue filters and a deterministic global order."""
     candidates = []
@@ -243,33 +327,65 @@ def query_reviews(
         if types and item["item_type"] not in types:
             continue
         meta = item.get("metadata") or {}
-        if action_type and (item["item_type"] != "action_classification" or meta.get("action_type") != action_type):
+        if action_type and (
+            item["item_type"] != "action_classification" or meta.get("action_type") != action_type
+        ):
             continue
-        if ocr_status and (item["item_type"] != "ocr_quality_review" or meta.get("review_status") != ocr_status):
+        if ocr_status and (
+            item["item_type"] != "ocr_quality_review" or meta.get("review_status") != ocr_status
+        ):
             continue
         context = item.get("contextReview")
         haystack = (
             " ".join((context["title"], context["correspondent"], item.get("reason") or ""))
-            if context else " ".join((item.get("reason") or "", str(item.get("target_id") or ""), json.dumps(meta, ensure_ascii=False)))
+            if context
+            else " ".join(
+                (
+                    item.get("reason") or "",
+                    str(item.get("target_id") or ""),
+                    json.dumps(meta, ensure_ascii=False),
+                )
+            )
         )
         if needle and needle not in haystack.casefold():
             continue
         candidates.append(item)
-    available_correspondents = sorted({correspondent(item) for item in candidates}, key=str.casefold)
+    available_correspondents = sorted(
+        {correspondent(item) for item in candidates}, key=str.casefold
+    )
     result = []
     for item in candidates:
         due = due_date(item)
         due_category = (
-            "not-applicable" if item["item_type"] != "action_classification"
-            else "unknown" if not due else "overdue" if due < today
-            else "soon" if (due - today).days <= 7 else "later"
+            "not-applicable"
+            if item["item_type"] != "action_classification"
+            else "unknown"
+            if not due
+            else "overdue"
+            if due < today
+            else "soon"
+            if (due - today).days <= 7
+            else "later"
         )
         created = _created(item)
-        age_days = max(0, (now.timestamp() - created) / 86400) if math.isfinite(created) else math.inf
-        age = "unknown" if not math.isfinite(age_days) else "week" if age_days < 7 else "month" if age_days < 30 else "older"
+        age_days = (
+            max(0, (now.timestamp() - created) / 86400) if math.isfinite(created) else math.inf
+        )
+        age = (
+            "unknown"
+            if not math.isfinite(age_days)
+            else "week"
+            if age_days < 7
+            else "month"
+            if age_days < 30
+            else "older"
+        )
         if "exclude-ocr" in quick and item["item_type"] == "ocr_quality_review":
             continue
-        if ("act-now" in quick or "overdue" in quick) and item["status"] not in {"pending", "deferred"}:
+        if ("act-now" in quick or "overdue" in quick) and item["status"] not in {
+            "pending",
+            "deferred",
+        }:
             continue
         if "act-now" in quick and (not due or (due - today).days > 7):
             continue

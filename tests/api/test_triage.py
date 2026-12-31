@@ -164,13 +164,13 @@ class TestTriageQueueList:
             session.commit()
         finally:
             session.close()
-        response = client.get(
-            "/api/triage/queue?status=resolved&include_dismissed=true"
-        )
+        response = client.get("/api/triage/queue?status=resolved&include_dismissed=true")
         assert response.status_code == 200
         assert {item["status"] for item in response.json()["items"]} == {"resolved", "dismissed"}
         assert response.json()["total"] == 2
-        assert client.get("/api/triage/queue?status=pending&include_dismissed=true").status_code == 400
+        assert (
+            client.get("/api/triage/queue?status=pending&include_dismissed=true").status_code == 400
+        )
 
     def test_filter_and_search_ocr_reviews_with_privacy_safe_summary(self, client):
         create_queue_item(

@@ -21,26 +21,65 @@ class Model:
 def install_context(monkeypatch, *, coverage_failure=False):
     from doc_intelligence_hub.api.routers import document_sources
 
-    sources = [{"correspondent_id": 8, "current_name": "Example Bank", "review_state": "needs_review", "reopen_reasons": []}]
-    series = [{
-        "id": "series-1", "source_correspondent_id": 8, "name": "Statements",
-        "document_ids": [99], "schedule": {"status": "confirmed"},
-        "migration_review_required": False, "schedule_review_required": False,
-    }]
-    occurrences = [{
-        "id": "occ-1", "series_id": "series-1", "source_correspondent_id": 8,
-        "source_name": "Example Bank", "series_name": "Statements", "period_key": "2026-01",
-        "state": "unverified", "pending_document_id": 99, "confirmation_review_required": False,
-    }]
-    history = [{
-        "series_id": "series-1", "assignments": [{
-            "document_id": 99, "is_member": True, "legacy_period": None,
-            "confirmed": [], "candidates": [],
-            "pending": [{"occurrence_id": "occ-1", "period_key": "2026-01", "schedule_status": "confirmed"}],
-        }],
-    }]
-    monkeypatch.setattr(document_sources, "list_document_sources", lambda *_a, **_k: [Model(s) for s in sources])
-    monkeypatch.setattr(document_sources, "list_document_series", lambda *_a, **_k: [Model(s) for s in series])
+    sources = [
+        {
+            "correspondent_id": 8,
+            "current_name": "Example Bank",
+            "review_state": "needs_review",
+            "reopen_reasons": [],
+        }
+    ]
+    series = [
+        {
+            "id": "series-1",
+            "source_correspondent_id": 8,
+            "name": "Statements",
+            "document_ids": [99],
+            "schedule": {"status": "confirmed"},
+            "migration_review_required": False,
+            "schedule_review_required": False,
+        }
+    ]
+    occurrences = [
+        {
+            "id": "occ-1",
+            "series_id": "series-1",
+            "source_correspondent_id": 8,
+            "source_name": "Example Bank",
+            "series_name": "Statements",
+            "period_key": "2026-01",
+            "state": "unverified",
+            "pending_document_id": 99,
+            "confirmation_review_required": False,
+        }
+    ]
+    history = [
+        {
+            "series_id": "series-1",
+            "assignments": [
+                {
+                    "document_id": 99,
+                    "is_member": True,
+                    "legacy_period": None,
+                    "confirmed": [],
+                    "candidates": [],
+                    "pending": [
+                        {
+                            "occurrence_id": "occ-1",
+                            "period_key": "2026-01",
+                            "schedule_status": "confirmed",
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    monkeypatch.setattr(
+        document_sources, "list_document_sources", lambda *_a, **_k: [Model(s) for s in sources]
+    )
+    monkeypatch.setattr(
+        document_sources, "list_document_series", lambda *_a, **_k: [Model(s) for s in series]
+    )
 
     async def coverage(*_args):
         if coverage_failure:
@@ -68,21 +107,45 @@ def test_context_reviews_deduplicate_covered_member_and_report_missing_history(m
 def test_context_reviews_preserve_old_member_review_and_migration_rules(monkeypatch):
     sources, series, occurrences, histories = install_context(monkeypatch)
     series[0]["document_ids"] = [1, 2, 99]
-    histories[0]["assignments"].extend([
-        {"document_id": 1, "is_member": True, "legacy_period": None, "confirmed": [], "candidates": [], "pending": []},
-        {"document_id": 2, "is_member": True, "legacy_period": None, "confirmed": [], "candidates": [], "pending": [{"occurrence_id": "old-period"}]},
-    ])
+    histories[0]["assignments"].extend(
+        [
+            {
+                "document_id": 1,
+                "is_member": True,
+                "legacy_period": None,
+                "confirmed": [],
+                "candidates": [],
+                "pending": [],
+            },
+            {
+                "document_id": 2,
+                "is_member": True,
+                "legacy_period": None,
+                "confirmed": [],
+                "candidates": [],
+                "pending": [{"occurrence_id": "old-period"}],
+            },
+        ]
+    )
     rows, incomplete = build_context_reviews(sources, series, occurrences, histories)
     member = next(row for row in rows if row["target_type"] == "member_review")
     assert member["reason"] == "2 series members need period review"
     assert member["contextReview"]["href"].endswith("?section=member-period-review")
     assert not incomplete
     series[0]["migration_review_required"] = True
-    occurrences.append({
-        "id": "stale", "series_id": "series-1", "source_correspondent_id": 8,
-        "source_name": "Example Bank", "series_name": "Statements", "period_key": "2025-01",
-        "state": "missing", "pending_document_id": None, "confirmation_review_required": False,
-    })
+    occurrences.append(
+        {
+            "id": "stale",
+            "series_id": "series-1",
+            "source_correspondent_id": 8,
+            "source_name": "Example Bank",
+            "series_name": "Statements",
+            "period_key": "2025-01",
+            "state": "missing",
+            "pending_document_id": None,
+            "confirmation_review_required": False,
+        }
+    )
     rows, _ = build_context_reviews(sources, series, occurrences, histories)
     assert any(row["target_type"] == "series" for row in rows)
     assert any(row["id"] == "context:occurrence:occ-1" for row in rows)
@@ -93,20 +156,36 @@ def test_global_filter_sort_and_paging_includes_context_and_items_past_200(clien
     install_context(monkeypatch)
     session = get_session()
     try:
-        session.add_all([
+        session.add_all(
+            [
+                TriageQueueItem(
+                    id=f"row-{i:03}",
+                    item_type="orphan_document",
+                    priority=50,
+                    status="pending",
+                    source="auto_flag",
+                    target_type="document",
+                    target_id=str(i),
+                    reason="Review",
+                    created_at=datetime(2026, 1, 1, tzinfo=UTC),
+                )
+                for i in range(205)
+            ]
+        )
+        session.add(
             TriageQueueItem(
-                id=f"row-{i:03}", item_type="orphan_document", priority=50, status="pending",
-                source="auto_flag", target_type="document", target_id=str(i),
-                reason="Review", created_at=datetime(2026, 1, 1, tzinfo=UTC),
+                id="urgent",
+                item_type="action_classification",
+                priority=40,
+                status="pending",
+                source="action_analysis",
+                target_type="action",
+                target_id="1",
+                reason="Review action",
+                metadata_json='{"title": "Urgent", "due_date": "2025-01-01"}',
+                created_at=datetime(2026, 1, 2, tzinfo=UTC),
             )
-            for i in range(205)
-        ])
-        session.add(TriageQueueItem(
-            id="urgent", item_type="action_classification", priority=40, status="pending",
-            source="action_analysis", target_type="action", target_id="1", reason="Review action",
-            metadata_json='{"title": "Urgent", "due_date": "2025-01-01"}',
-            created_at=datetime(2026, 1, 2, tzinfo=UTC),
-        ))
+        )
         session.commit()
     finally:
         session.close()
@@ -117,18 +196,34 @@ def test_global_filter_sort_and_paging_includes_context_and_items_past_200(clien
     assert result["context_count"] == 2
     assert not result["errors"]
     pages = [result]
-    pages.extend(client.get(f"/api/triage/review-queue?today=2026-12-30&limit=50&page={page}").json() for page in range(1, 5))
+    pages.extend(
+        client.get(f"/api/triage/review-queue?today=2026-12-30&limit=50&page={page}").json()
+        for page in range(1, 5)
+    )
     ids = [row["id"] for page in pages for row in page["items"]]
     assert len(ids) == len(set(ids)) == 208
     assert "context:occurrence:occ-1" in ids
-    assert client.get("/api/triage/review-queue?quick=overdue&today=2026-12-30").json()["total"] == 1
-    assert client.get("/api/triage/review-queue?quick=act-now&today=9999-12-31").json()["total"] == 1
-    assert client.get("/api/triage/review-queue?type=source_coverage&search=Bank").json()["total"] == 2
-    assert client.get("/api/triage/review-queue?item=context:occurrence:occ-1&limit=1").json()["items"][0]["id"] == "context:occurrence:occ-1"
+    assert (
+        client.get("/api/triage/review-queue?quick=overdue&today=2026-12-30").json()["total"] == 1
+    )
+    assert (
+        client.get("/api/triage/review-queue?quick=act-now&today=9999-12-31").json()["total"] == 1
+    )
+    assert (
+        client.get("/api/triage/review-queue?type=source_coverage&search=Bank").json()["total"] == 2
+    )
+    assert (
+        client.get("/api/triage/review-queue?item=context:occurrence:occ-1&limit=1").json()[
+            "items"
+        ][0]["id"]
+        == "context:occurrence:occ-1"
+    )
     assert client.get("/api/triage/review-queue?sort=confidence").status_code == 400
 
 
-def test_partial_coverage_failure_keeps_available_reviews_and_reports_incomplete(client, monkeypatch):
+def test_partial_coverage_failure_keeps_available_reviews_and_reports_incomplete(
+    client, monkeypatch
+):
     install_context(monkeypatch, coverage_failure=True)
     result = client.get("/api/triage/review-queue").json()
     assert "coverage" in result["errors"]
@@ -139,10 +234,18 @@ def test_malformed_stored_metadata_does_not_hide_other_reviews(client, monkeypat
     install_context(monkeypatch)
     session = get_session()
     try:
-        session.add(TriageQueueItem(
-            id="malformed", item_type="orphan_document", priority=50, status="pending",
-            source="auto_flag", target_type="document", target_id="9", metadata_json="{bad",
-        ))
+        session.add(
+            TriageQueueItem(
+                id="malformed",
+                item_type="orphan_document",
+                priority=50,
+                status="pending",
+                source="auto_flag",
+                target_type="document",
+                target_id="9",
+                metadata_json="{bad",
+            )
+        )
         session.commit()
     finally:
         session.close()
@@ -197,35 +300,60 @@ def test_deployment_visibility_resolved_status_and_coverage_window(client, monke
     try:
         for item_type in ("naming_review", "paperless_import"):
             for deployment in ("deployment-a", "deployment-b"):
-                session.add(TriageQueueItem(
-                    id=f"{item_type}-{deployment}", item_type=item_type, priority=50,
-                    status="resolved" if deployment == "deployment-a" else "dismissed",
-                    source="auto_flag", target_type="other", target_id=deployment,
-                    metadata_json=json.dumps({"deployment_id": deployment}),
-                ))
-        session.add(TriageQueueItem(
-            id="dismissed", item_type="orphan_document", priority=50, status="dismissed",
-            source="auto_flag", target_type="document", target_id="9",
-        ))
+                session.add(
+                    TriageQueueItem(
+                        id=f"{item_type}-{deployment}",
+                        item_type=item_type,
+                        priority=50,
+                        status="resolved" if deployment == "deployment-a" else "dismissed",
+                        source="auto_flag",
+                        target_type="other",
+                        target_id=deployment,
+                        metadata_json=json.dumps({"deployment_id": deployment}),
+                    )
+                )
+        session.add(
+            TriageQueueItem(
+                id="dismissed",
+                item_type="orphan_document",
+                priority=50,
+                status="dismissed",
+                source="auto_flag",
+                target_type="document",
+                target_id="9",
+            )
+        )
         session.commit()
     finally:
         session.close()
     result = client.get("/api/triage/review-queue?status=resolved&page=99&today=2000-01-01").json()
     assert {row["id"] for row in result["items"]} == {
-        "naming_review-deployment-a", "paperless_import-deployment-a", "dismissed",
+        "naming_review-deployment-a",
+        "paperless_import-deployment-a",
+        "dismissed",
     }
     assert result["total"] == 3 and result["page"] == 0
     as_of, horizon = seen_dates[0]
     assert as_of == datetime.now(UTC).date()
     assert horizon.year == as_of.year - 1
-    assert (horizon.month, horizon.day) == (as_of.month, as_of.day) or (as_of.month, as_of.day) == (2, 29)
+    assert (horizon.month, horizon.day) == (as_of.month, as_of.day) or (as_of.month, as_of.day) == (
+        2,
+        29,
+    )
 
 
 def test_review_filters_dates_age_and_type_specific_confidence():
-    def row(id, kind="action_classification", status="pending", due=None, created=None, confidence=None):
+    def row(
+        id, kind="action_classification", status="pending", due=None, created=None, confidence=None
+    ):
         return {
-            "id": id, "item_type": kind, "status": status, "priority": 50,
-            "target_id": id, "reason": "reason", "created_at": created,
+            "id": id,
+            "item_type": kind,
+            "status": status,
+            "priority": 50,
+            "target_id": id,
+            "reason": "reason",
+            "created_at": created,
             "metadata": {"due_date": due, "confidence": confidence},
         }
 
@@ -240,16 +368,27 @@ def test_review_filters_dates_age_and_type_specific_confidence():
 
     def query(**overrides):
         options = {
-            "today": date(2026, 1, 10), "now": datetime(2026, 1, 10, tzinfo=UTC),
-            "types": [], "search": "", "quick": [], "priorities": [], "dates": [],
-            "ages": [], "correspondents": [], "action_type": "", "ocr_status": "", "sort": "priority",
+            "today": date(2026, 1, 10),
+            "now": datetime(2026, 1, 10, tzinfo=UTC),
+            "types": [],
+            "search": "",
+            "quick": [],
+            "priorities": [],
+            "dates": [],
+            "ages": [],
+            "correspondents": [],
+            "action_type": "",
+            "ocr_status": "",
+            "sort": "priority",
         }
         return query_reviews(rows, **(options | overrides))[0]
 
     assert [item["id"] for item in query(quick=["act-now"])] == ["late", "soon"]
     assert {item["id"] for item in query(dates=["unknown"])} == {"compact", "invalid"}
     assert [item["id"] for item in query(ages=["month"])] == ["late", "soon"]
-    assert [item["id"] for item in query(types=["action_classification"], sort="confidence")][:2] == ["soon", "late"]
+    assert [item["id"] for item in query(types=["action_classification"], sort="confidence")][
+        :2
+    ] == ["soon", "late"]
 
 
 def test_real_sources_can_be_queried_together(client, monkeypatch, tmp_path, mock_paperless):
@@ -260,19 +399,38 @@ def test_real_sources_can_be_queried_together(client, monkeypatch, tmp_path, moc
     database = SourceDatabase(path, "test")
     database.connect()
     database.close()
-    monkeypatch.setattr(document_sources, "_database", lambda _request: SourceDatabase(path, "test"))
+    monkeypatch.setattr(
+        document_sources, "_database", lambda _request: SourceDatabase(path, "test")
+    )
     assert client.post("/api/sources/sync").status_code == 200
-    series = client.post("/api/series", json={
-        "source_correspondent_id": 1, "name": "Statements", "kind": "statement", "document_ids": [1],
-    })
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 1,
+            "name": "Statements",
+            "kind": "statement",
+            "document_ids": [1],
+        },
+    )
     assert series.status_code == 201
-    schedule = client.post(f"/api/series/{series.json()['id']}/schedule", json={
-        "expectation_mode": "recurring", "status": "confirmed",
-        "cadence": {"frequency": "monthly", "expected_day": 5}, "monitoring_mode": "presence",
-        "importance": "important", "evidence": {"source": "user", "reason_codes": ["user_confirmed"]},
-    })
+    schedule = client.post(
+        f"/api/series/{series.json()['id']}/schedule",
+        json={
+            "expectation_mode": "recurring",
+            "status": "confirmed",
+            "cadence": {"frequency": "monthly", "expected_day": 5},
+            "monitoring_mode": "presence",
+            "importance": "important",
+            "evidence": {"source": "user", "reason_codes": ["user_confirmed"]},
+        },
+    )
     assert schedule.status_code == 201
-    assert client.put("/api/sources/1/disposition", json={"disposition": "expectations_configured"}).status_code == 200
+    assert (
+        client.put(
+            "/api/sources/1/disposition", json={"disposition": "expectations_configured"}
+        ).status_code
+        == 200
+    )
     result = client.get("/api/triage/review-queue")
     assert result.status_code == 200
     assert result.json()["errors"] == {}
