@@ -85,6 +85,77 @@ describe('Paperless imports', () => {
     });
   });
 
+  it('offers quick actions for pending notices and live matches only', async () => {
+    const pending = { ...item, id: 'pending', paperless_acknowledged: false, document_state: 'live' };
+    const cleared = { ...item, id: 'cleared', document_state: 'live' };
+    const missing = { ...pending, id: 'missing', document_state: 'missing', unavailable_task_count: 1 };
+    const failure = { ...pending, id: 'failure', kind: 'failure', duplicate_of: null, document_state: 'unknown' };
+    mocks.list.mockResolvedValue({ items: [pending, cleared, missing, failure], total: 4, available: true, sources: [] });
+    show();
+    const rows = await screen.findAllByRole('row');
+    expect(within(rows[1]).getByRole('link', { name: 'Open document' })).toHaveAttribute('href', '/document-views/42');
+    expect(within(rows[1]).getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+    expect(within(rows[2]).getByRole('link', { name: 'Open document' })).toBeInTheDocument();
+    expect(within(rows[2]).queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
+    expect(within(rows[3]).queryByRole('link', { name: 'Open document' })).not.toBeInTheDocument();
+    expect(within(rows[3]).getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    expect(within(rows[4]).queryByRole('link', { name: 'Open document' })).not.toBeInTheDocument();
+    expect(within(rows[4]).getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(mocks.dismiss).toHaveBeenCalledWith('pending'));
+    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+  });
+
+  it('blocks dismissal when Paperless is unavailable', async () => {
+    mocks.list.mockResolvedValue({ items: [{ ...item, paperless_acknowledged: false, available: false }], total: 1, available: false, sources: [] });
+    show();
+    expect(await screen.findByRole('button', { name: 'Dismiss' })).toBeDisabled();
+  });
+
+  it('requires a successful sync after an uncertain dismissal, including in the detail view', async () => {
+    const pending = { ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, tasks: [{ ...item.tasks[0], acknowledged: false }] };
+    mocks.list.mockResolvedValue({ items: [pending], total: 1, available: true, sources: [] });
+    mocks.detail.mockResolvedValue(pending);
+    mocks.dismiss.mockRejectedValue(new Error('Connection lost'));
+    mocks.sync.mockRejectedValueOnce(new Error('Still offline')).mockResolvedValue({});
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Dismissal could not be confirmed: Connection lost');
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Paperless' }));
+    expect(await screen.findByText(/Paperless could not be synchronized/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('link', { name: 'bill.pdf' }));
+    expect(await screen.findByText('Refresh status before trying this action again.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled());
+    expect(mocks.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('reenables list dismissal only after a successful sync', async () => {
+    mocks.list.mockResolvedValue({ items: [{ ...item, paperless_acknowledged: false }], total: 1, available: true, sources: [] });
+    mocks.dismiss.mockRejectedValue(new Error('Connection lost'));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Sync Paperless' }));
+    await waitFor(() => expect(mocks.sync).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled());
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('returns to the previous page after dismissing its final pending item', async () => {
+    mocks.list.mockResolvedValue({ items: [{ ...item, paperless_acknowledged: false }], total: 51, available: true, sources: [] });
+    show();
+    await screen.findByRole('button', { name: 'Dismiss' });
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(mocks.list.mock.lastCall?.[0]).toContain('offset=50'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(mocks.list.mock.lastCall?.[0]).toContain('offset=0'));
+  });
+
   it('shows complete failure messages for every grouped task', async () => {
     const text = 'A long import error: ' + 'detail '.repeat(30);
     mocks.detail.mockResolvedValue({ ...item, status: 'open', owl_status: 'pending', paperless_acknowledged: false, kind: 'failure', duplicate_of: null, document_state: 'unknown', tasks: [{ ...item.tasks[0], acknowledged: false, result_data: { error_message: text } }] });
