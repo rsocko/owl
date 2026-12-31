@@ -169,6 +169,11 @@
 .correspondent-settings-editor input:not([type="checkbox"], [type="search"]), .correspondent-settings-editor select { min-height: 2.4rem; width: 100%; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
 .correspondent-settings-editor textarea { width: 100%; }
 .correspondent-settings-check, .correspondent-icon-choice { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.correspondent-icon-upload { display: grid; gap: .35rem; min-width: 0; }
+.correspondent-icon-upload-label { font-size: .875rem; font-weight: 700; }
+.correspondent-icon-upload-controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; min-width: 0; }
+.correspondent-icon-upload-filename { flex: 0 1 auto; min-width: 0; max-width: min(16rem, 100%); overflow: hidden; color: var(--text-muted); font-size: .875rem; text-overflow: ellipsis; white-space: nowrap; }
+.correspondent-icon-upload p { margin: 0; font-size: .875rem; }
 .correspondent-icon-picker {
   --rs-icon-picker-bg: var(--card);
   --rs-icon-picker-surface: var(--bg);
