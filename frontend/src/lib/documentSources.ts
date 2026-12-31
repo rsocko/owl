@@ -502,6 +502,7 @@ export interface CoverageOccurrence {
   fulfilled_document_id?: number | null;
   fulfilled_at?: string | null;
   pending_document_id?: number | null;
+  period_document_ids?: number[];
   confirmed_by_user?: boolean;
   confirmation_review_required?: boolean;
   evaluated_at: string;

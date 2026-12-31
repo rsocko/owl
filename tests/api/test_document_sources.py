@@ -60,6 +60,55 @@ async def test_coverage_evaluation_does_not_block_the_event_loop(monkeypatch, en
     assert result == []
 
 
+@pytest.mark.asyncio
+async def test_coverage_list_includes_assigned_documents_per_schedule(monkeypatch):
+    from doc_intelligence_hub.api.routers import document_sources
+    from doc_intelligence_hub.modules.document_sources.models import CoverageOccurrence
+
+    def occurrence(occurrence_id, period_key, expectation_id):
+        return CoverageOccurrence(
+            id=occurrence_id,
+            series_id="series",
+            expectation_id=expectation_id,
+            source_correspondent_id=1,
+            source_name="Source",
+            series_name="Series",
+            kind="statement",
+            period_key=period_key,
+            due_start=date(2026, 1, 1),
+            due_end=date(2026, 1, 31),
+            importance="routine",
+            grace_period_days=0,
+            state="missing",
+            evaluated_at="2026-01-31T00:00:00Z",
+        )
+
+    occurrences = [
+        occurrence("a", "2026-01", "schedule-a"),
+        occurrence("b", "2026-02", "schedule-a"),
+        occurrence("c", "2026-01", "schedule-b"),
+    ]
+    calls = []
+
+    def documents(series_id, expectation_id):
+        calls.append((series_id, expectation_id))
+        return {"2026-01": [1, 2]} if expectation_id == "schedule-a" else {"2026-01": [3]}
+
+    database = SimpleNamespace(
+        evaluate_coverage=lambda *args: occurrences,
+        series_period_documents=documents,
+        close=lambda: None,
+    )
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(
+        document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=False)
+    )
+    result = await document_sources.list_document_coverage(None, date(2026, 12, 28))
+    assert [item.period_document_ids for item in result] == [[1, 2], [], [3]]
+    assert calls == [("series", "schedule-a"), ("series", "schedule-b")]
+    assert "expectation_id" not in result[0].model_dump()
+
+
 def _post_series_schedule(client, *, json):
     policy = {
         key: value

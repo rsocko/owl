@@ -199,6 +199,11 @@ change annual period suggestions. OWL can extract explicit covered dates from
 recognized Paperless date fields or document OCR, with optional AI assistance.
 Evidence may be absent, ambiguous, or stale and never confirms a match by itself.
 
+Coverage timelines use the period's status color; a hatched line marks a possible
+match or multiple documents needing review. The correspondent view shows known
+assignments and pending matches; the series and document views can also show
+available date suggestions. Hatching does not establish a duplicate.
+
 The timeline counts documents assigned or suggested for a period. Review each
 suggestion and compare its date, amount and type with another document when
 available; matching details do not establish a duplicate. The document date is

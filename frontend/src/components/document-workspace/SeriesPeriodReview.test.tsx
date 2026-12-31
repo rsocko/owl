@@ -14,6 +14,7 @@ beforeEach(() => {
     id: 'period-1', period_key: '2026-10', series_name: 'Monthly bill',
     fulfilled_document_id: 7,
   });
+
   recognition.mockReset().mockResolvedValue({ conflicts: [], unverified: ['covered_period'] });
   core.mockReset().mockImplementation(async (id: number) => ({
     document: { id, title: `Statement ${id}`, created: '2026-10-14', modified: 'rev1', tags: [1], document_type: 3 },
@@ -23,6 +24,19 @@ beforeEach(() => {
   save.mockReset().mockResolvedValue({});
   assignments.mockReset().mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]);
   dismiss.mockReset().mockResolvedValue({});
+});
+
+it('marks period evidence for review without treating repeated IDs as multiple documents', async () => {
+  periods.mockResolvedValue([
+    { id: 'a', period_key: '2026-10', series_name: 'Monthly', due_end: '2026-10-31', state: 'fulfilled', fulfilled_document_id: 7, pending_document_id: 8, period_document_ids: [7] },
+    { id: 'b', period_key: '2026-11', series_name: 'Monthly', due_end: '2026-11-30', state: 'fulfilled', fulfilled_document_id: 9, period_document_ids: [9] },
+  ]);
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-11-14" seriesId="s1" showDateSuggestion={false} onCompare={() => {}} />);
+  const multiple = await screen.findByRole('radio', { name: /2026-10.*2 documents to review/ });
+  expect(multiple.closest('label')).toHaveClass('fulfilled', 'has-review');
+  const single = screen.getByRole('radio', { name: /2026-11.*Covered by #9/ });
+  expect(single.closest('label')).not.toHaveClass('has-review');
+  expect(screen.getByText(/Hatched line: possible match or multiple documents/)).toHaveTextContent('not a duplicate finding');
 });
 
 it('dismisses only the date suggestion and permits manual assignment after reload', async () => {

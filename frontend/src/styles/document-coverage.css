@@ -135,15 +135,11 @@
 .series-timeline-track > li { display: grid; grid-template-rows: subgrid; grid-row: span 2; min-width: 0; }
 .series-timeline-marker, .series-timeline-gap button { display: grid; grid-template-rows: subgrid; grid-row: span 2; align-items: start; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
 .series-timeline-marker-label { position: relative; align-self: stretch; min-height: 4rem; padding: 0 .5rem .8rem; overflow-wrap: anywhere; }
-.series-timeline-marker-label::before { position: absolute; right: 0; bottom: 0; left: 0; height: 4px; background: var(--border); content: ''; }
+.series-timeline-marker-label::before { position: absolute; right: 0; bottom: 0; left: 0; height: 4px; background: var(--coverage-line-fill, var(--coverage-line, var(--border))); content: ''; }
 .series-timeline-marker .series-timeline-marker-label::after { position: absolute; bottom: -.275rem; left: .5rem; width: .55rem; height: .55rem; border: 2px solid var(--border); border-radius: 50%; background: var(--card); content: ''; }
-.series-timeline-marker.fulfilled .series-timeline-marker-label::before, .series-timeline-marker.fulfilled_late .series-timeline-marker-label::before { background: var(--success); }
 .series-timeline-marker.fulfilled .series-timeline-marker-label::after, .series-timeline-marker.fulfilled_late .series-timeline-marker-label::after { border-color: var(--success); background: var(--success); }
-.series-timeline-marker.missing .series-timeline-marker-label::before { background: var(--danger); }
 .series-timeline-marker.missing .series-timeline-marker-label::after { border-color: var(--danger); background: var(--danger); }
-.series-timeline-marker.due_soon .series-timeline-marker-label::before, .series-timeline-marker.unverified .series-timeline-marker-label::before { background: var(--warning); }
 .series-timeline-marker.due_soon .series-timeline-marker-label::after, .series-timeline-marker.unverified .series-timeline-marker-label::after { border-color: var(--warning); background: var(--warning); }
-.series-timeline-marker.upcoming .series-timeline-marker-label::before { background: var(--accent); }
 .series-timeline-marker.upcoming .series-timeline-marker-label::after { border-color: var(--accent); background: var(--accent); }
 .series-timeline-marker strong, .series-timeline-marker span { display: block; }
 .series-timeline-marker strong { font-size: .8rem; }
