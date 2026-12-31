@@ -1,8 +1,11 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import * as Popover from '@radix-ui/react-popover';
+import { Info } from 'lucide-react';
 import { formatDate, humanize, type CoverageOccurrence, type DocumentSeries, type DocumentSource, type SeriesAnalysisResult } from '../../lib/documentSources';
 import { scheduleLink, seriesHealth } from '../../lib/correspondentWorkspace';
 import { SeriesIcon } from '../SeriesIcon';
-import { Button } from '../ui';
+import { Button, Tooltip, TooltipProvider } from '../ui';
 import { AmountStamp, BillFlag, ExtractAmountButton, PaidStamp, Paper, PaymentLinks, ReceiptClip, type DeskContext } from './DocumentMarks';
 import { billFor, isOpenBill, periodDocumentId, periodLabel, periodState, recentPeriods, statementDirective } from './model';
 import '../../styles/coverage-timeline.css';
@@ -20,7 +23,36 @@ function directiveFor(series: DocumentSeries, item: CoverageOccurrence) {
   return source ? statementDirective(source) : null;
 }
 
-function SeriesHeading({ series }: { series: DocumentSeries }) {
+function SeriesHeading({ series, stack = false }: { series: DocumentSeries; stack?: boolean }) {
+  const titleRef = useRef<HTMLAnchorElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    const title = titleRef.current;
+    if (!stack || !title) return;
+    const update = () => setTruncated(title.scrollHeight > title.clientHeight || title.scrollWidth > title.clientWidth);
+    update();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+    observer?.observe(title);
+    window.addEventListener('resize', update);
+    document.fonts?.addEventListener('loadingdone', update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', update);
+      document.fonts?.removeEventListener('loadingdone', update);
+    };
+  }, [series.name, stack]);
+
+  if (stack) return <h3 className="desk-stack-heading">
+    <SeriesIcon series={series} />
+    <TooltipProvider><Tooltip label={series.name}>
+      <Link ref={titleRef} className="desk-stack-title" to={seriesLink(series.id)}>{series.name}</Link>
+    </Tooltip></TooltipProvider>
+    {truncated ? <Popover.Root>
+      <Popover.Trigger asChild><button type="button" className="desk-title-disclosure" aria-label={`Show full series title: ${series.name}`}><Info size={16} aria-hidden="true" /></button></Popover.Trigger>
+      <Popover.Portal><Popover.Content className="desk-title-popover" sideOffset={5} align="end">{series.name}</Popover.Content></Popover.Portal>
+    </Popover.Root> : null}
+  </h3>;
   return <h3><SeriesIcon series={series} />{' '}<Link to={seriesLink(series.id)}>{series.name}</Link></h3>;
 }
 
@@ -149,7 +181,7 @@ export default function SeriesDesk({ source, series, occurrences, coverageError,
         const ready = recentPeriods(own, PERIOD_COUNT).reverse().find((occurrence) => directiveFor(item, occurrence));
         return view === 'desk' ? <article className="desk-stack-item" key={item.id}>
           <div className="desk-stack-section">
-            <SeriesHeading series={item} />
+            <SeriesHeading series={item} stack />
             <Stack series={item} context={context} documentsLoading={documentsLoading} documentsError={documentsError} />
           </div>
           {copy}

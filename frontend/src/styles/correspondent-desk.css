@@ -35,6 +35,10 @@
 .desk-stacks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 1.75rem 1.25rem; padding-top: .75rem; }
 .desk-stack-item { display: grid; grid-template-rows: subgrid; grid-row: span 4; align-items: start; gap: .6rem; min-width: 0; }
 .desk-stack-section { display: grid; gap: .6rem; min-width: 0; }
+.correspondent-detail .desk-stack-heading { display: flex; align-items: flex-start; gap: .3rem; height: 2.7em; line-height: 1.35; min-width: 0; }
+.desk-stack-title { display: -webkit-box; flex: 1 1 0; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.desk-title-disclosure { flex: 0 0 2rem; display: inline-flex; align-items: center; justify-content: center; min-height: 2rem; padding: 0; border: 0; background: transparent; color: var(--accent); cursor: pointer; }
+.desk-title-popover { z-index: 100; max-width: min(22rem, calc(100vw - 2rem)); padding: .5rem .75rem; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--card); color: var(--text); box-shadow: 0 6px 16px rgb(0 0 0 / 14%); overflow-wrap: anywhere; }
 .desk-stack-wrap { position: relative; display: flex; justify-content: center; align-self: stretch; height: 10.5rem; }
 .desk-stack-wrap > .desk-clip { position: absolute; left: 0; top: 0; z-index: 2; rotate: -4deg; }
 .desk-stack { position: relative; width: 7.25rem; height: 9.5rem; margin-top: .5rem; }
