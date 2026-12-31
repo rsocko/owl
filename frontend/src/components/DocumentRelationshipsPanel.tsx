@@ -28,6 +28,7 @@ import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
 import { SeriesReviewContext, useSeriesReview } from './document-workspace/seriesReview';
 import SeriesPeriodReview from './document-workspace/SeriesPeriodReview';
+import SeriesTitleSuggestion from './document-workspace/SeriesTitleSuggestion';
 import { anchoredSuggestionFrequency } from '../lib/documentDatePeriod';
 import DocumentComparisonDialog from './document-workspace/DocumentComparisonDialog';
 import { Button, ErrorState } from './ui';
@@ -302,7 +303,8 @@ export default function DocumentRelationshipsPanel({
     && (item.documentId === document.id || item.otherId === document.id)) ? 'pending-save' : '');
   const [types, setTypes] = useState<Record<number, RelationshipChoice>>({});
   const [preview, setPreview] = useState<RelatedDocument | null>(null);
-  const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string } | null>(null);
+  const [titleReviewSeries, setTitleReviewSeries] = useState<{ documentId: number; id: string; name: string; message: string; hasConvention: boolean } | null>(null);
+  const [titleSuggestionRefresh, setTitleSuggestionRefresh] = useState(0);
   const [periodRetry, setPeriodRetry] = useState<{ documentId: number; seriesId: string; id: string; key: string } | null>(null);
   const [comparisonDocument, setComparisonDocument] = useState<{ id: number; period?: string } | null>(null);
   const [completionOffer, setCompletionOffer] = useState<CompletionOffer | null>(null);
@@ -832,7 +834,11 @@ export default function DocumentRelationshipsPanel({
       setSearchResults((current) => current.filter((candidate) => !documentIds.includes(candidate.document.id)));
       setRecentSeriesReload((value) => value + 1);
       if (documentIds.includes(document.id)) seriesReview.refresh();
-      setTitleReviewSeries({ documentId: sourceId, id: updated.id, name: updated.name, message: updated.title_addition?.message ?? 'Titles were not changed.' });
+      if (documentIds.includes(sourceId)) setTitleReviewSeries({
+        documentId: sourceId, id: updated.id, name: updated.name,
+        message: updated.title_addition?.message ?? 'Titles were not changed.',
+        hasConvention: Boolean(updated.schedule?.status === 'confirmed' && updated.schedule.expectation_mode !== 'not_expected' && updated.schedule.title_convention),
+      });
       onToast(`Added to ${updated.name}.`, 'success');
     } catch (reason) {
       if (mounted.current && currentDocumentId.current === sourceId) onToast(reason instanceof Error ? reason.message : 'Series membership could not be updated.', 'error');
@@ -1576,12 +1582,15 @@ export default function DocumentRelationshipsPanel({
   return (
     <div className="intake-relationships-panel">
       {titleReviewSeries?.documentId === document.id ? (
-        <p className="intake-series-note" role="status">
-          {titleReviewSeries.message}{' '}
-          <a href={`#/coverage/series/${encodeURIComponent(titleReviewSeries.id)}`}>
-            Review titles in {titleReviewSeries.name}
-          </a>
-        </p>
+        <div className="intake-series-note">
+          <p role="status">{titleReviewSeries.message}{' '}
+            <a href={`#/coverage/series/${encodeURIComponent(titleReviewSeries.id)}`}>
+              Review titles in {titleReviewSeries.name}
+            </a>
+          </p>
+          {titleReviewSeries.hasConvention ? <SeriesTitleSuggestion key={`${document.id}-${titleReviewSeries.id}`}
+            documentId={document.id} seriesId={titleReviewSeries.id} refreshKey={titleSuggestionRefresh} /> : null}
+        </div>
       ) : null}
       <div className="intake-relationships-heading">
         <div>
@@ -1717,7 +1726,7 @@ export default function DocumentRelationshipsPanel({
                   documentDate={document.document_date || document.created} seriesId={currentSeries.id}
                   initialPeriodId={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.id : undefined}
                   initialPeriodKey={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.key : undefined}
-                  onConfirmed={() => setPeriodRetry(null)}
+                  onConfirmed={() => { setPeriodRetry(null); setTitleSuggestionRefresh((value) => value + 1); }}
                   priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
                   dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
                   dateSuggestionCadence={currentSeries.schedule?.cadence}
@@ -1788,7 +1797,11 @@ export default function DocumentRelationshipsPanel({
                       }));
                       setRecentSeriesReload((value) => value + 1);
                       seriesReview.refresh();
-                      setTitleReviewSeries({ documentId: document.id, id: updated.id, name: updated.name, message: updated.title_addition?.message ?? 'Titles were not changed.' });
+                      setTitleReviewSeries({
+                        documentId: document.id, id: updated.id, name: updated.name,
+                        message: updated.title_addition?.message ?? 'Titles were not changed.',
+                        hasConvention: Boolean(updated.schedule?.status === 'confirmed' && updated.schedule.expectation_mode !== 'not_expected' && updated.schedule.title_convention),
+                      });
                       setPeriodRetry(failure ? { documentId: document.id, seriesId: updated.id, ...period } : null);
                       onToast(failure ? `Membership saved, but the period confirmation could not be verified. Review the current period before retrying. ${failure}` : `Added to ${updated.name} and confirmed period ${period.key}.`, failure ? 'error' : 'success');
                     }}
