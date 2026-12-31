@@ -3355,6 +3355,47 @@ def test_add_series_members_is_idempotent_source_scoped_and_preserves_policy(
     ]
 
 
+def test_title_review_supports_empty_irregular_series(
+    client, app, mock_paperless, tmp_path
+) -> None:
+    path = _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Health"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Health"}, {}, {})
+    mock_paperless.list_documents.return_value = []
+    assert client.post("/api/sources/sync").status_code == 200
+    series = client.post(
+        "/api/series",
+        json={"source_correspondent_id": 42, "name": "EOB", "kind": "other"},
+    ).json()
+    schedule = client.post(
+        f"/api/series/{series['id']}/schedule",
+        json={
+            "expectation_mode": "irregular",
+            "status": "confirmed",
+            "evidence": {"source": "user"},
+            "title_convention": {
+                "template": "{series}",
+                "date_basis": "document_date",
+                "example": "EOB",
+            },
+        },
+    )
+    assert schedule.status_code == 201, schedule.text
+
+    review = client.post(f"/api/series/{series['id']}/title-review")
+
+    assert review.status_code == 200, review.text
+    assert review.json()["findings"] == []
+    database = Database(path)
+    try:
+        stored = database.list_document_expectations(
+            paperless_deployment_identity("http://paperless.test"), 42
+        )
+    finally:
+        database.close()
+    assert [item.document_ids for item in stored] == [[]]
+
+
 def test_title_only_preview_uses_confirmed_period_without_other_policy_changes(
     client, app, mock_paperless, tmp_path
 ) -> None:
