@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import PaperlessImportDetail from '../components/PaperlessImportDetail';
 import { Badge, Button, PageHeader } from '../components/ui';
 import { endpoints } from '../lib/api';
@@ -19,9 +19,10 @@ function ImportHistory() {
   const [sort, setSort] = useState('recent');
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'sync' | 'dismiss' | null>(null);
   const [error, setError] = useState('');
   const [syncError, setSyncError] = useState('');
+  const [uncertainImports, setUncertainImports] = useState<Record<string, string>>({});
   const generation = useRef(0);
   const [revision, setRevision] = useState(0);
   const limit = 50;
@@ -54,21 +55,41 @@ function ImportHistory() {
   }, [load, revision]);
 
   const sync = async () => {
-    setBusy(true);
+    setBusy('sync');
     setSyncError('');
     try {
       await endpoints.imports.sync();
+      setUncertainImports({});
       setRevision((value) => value + 1);
     } catch (reason) {
       setSyncError(`Paperless could not be synchronized: ${message(reason)}`);
       setRevision((value) => value + 1);
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+
+  const dismiss = async (id: string) => {
+    setBusy('dismiss');
+    try {
+      await endpoints.imports.dismiss(id);
+      if (page && status === 'pending' && page.items.length === 1 && offset > 0) {
+        setOffset(Math.max(0, offset - limit));
+      } else {
+        setRevision((value) => value + 1);
+      }
+    } catch (reason) {
+      setUncertainImports((previous) => ({
+        ...previous,
+        [id]: `Dismissal could not be confirmed: ${message(reason)}. Sync Paperless before trying again.`,
+      }));
+    } finally {
+      setBusy(null);
     }
   };
 
   return <div className="imports-page">
-    <PageHeader title="Imports & Paperless tasks" desc="Failed or cancelled Paperless tasks, including imports and items already cleared." actions={<Button disabled={busy} onClick={() => void sync()}>{busy ? 'Syncing…' : 'Sync Paperless'}</Button>} />
+    <PageHeader title="Imports & Paperless tasks" desc="Failed or cancelled Paperless tasks, including imports and items already cleared." actions={<Button disabled={busy !== null} onClick={() => void sync()}>{busy === 'sync' ? 'Syncing…' : 'Sync Paperless'}</Button>} />
     {error ? <div className="import-error" role="alert">{error}</div> : null}
     {syncError ? <div className="import-error" role="alert">{syncError}</div> : null}
     {page && !page.available ? <div className="import-warning" role="status">Paperless is unavailable. Showing the last synced details from {importDate(page.last_synced_at)}.</div> : null}
@@ -93,8 +114,17 @@ function ImportHistory() {
         <thead><tr><th>File or task</th><th>What happened</th><th>Matched document</th><th>Source</th><th>Last attempt</th><th>Status</th></tr></thead>
         <tbody>{page.items.length ? page.items.map((item) => {
           const task = sortedImportTasks(item)[0];
+          const canOpenDocument = item.document_state === 'live' && item.duplicate_of !== null && item.duplicate_of > 0;
           return <tr key={item.id}>
-            <td data-label="File or task"><Link className="imports-link" to={`/imports/${encodeURIComponent(item.id)}`}>{importFilename(task)}</Link>{task?.task_type && task.task_type !== 'consume_file' && importFilename(task) !== taskType(task) ? <div className="imports-muted">{taskType(task)}</div> : null}</td>
+            <td data-label="File or task">
+              <Link className="imports-link" to={`/imports/${encodeURIComponent(item.id)}`} state={uncertainImports[item.id] ? { requiresRefresh: true } : undefined}>{importFilename(task)}</Link>
+              {task?.task_type && task.task_type !== 'consume_file' && importFilename(task) !== taskType(task) ? <div className="imports-muted">{taskType(task)}</div> : null}
+              {canOpenDocument || !item.paperless_acknowledged ? <div className="import-actions">
+                {canOpenDocument ? <Link className="btn sm" to={`/document-views/${item.duplicate_of}`}>Open document</Link> : null}
+                {!item.paperless_acknowledged ? <Button size="sm" disabled={busy !== null || !page.available || !item.available || Boolean(item.unavailable_task_count) || Boolean(uncertainImports[item.id])} onClick={() => void dismiss(item.id)}>Dismiss</Button> : null}
+              </div> : null}
+              {uncertainImports[item.id] ? <p className="import-error" role="alert">{uncertainImports[item.id]}</p> : null}
+            </td>
             <td data-label="What happened"><Badge tone={item.document_state === 'trash' || item.kind === 'failure' ? 'danger' : 'warning'}>{importOutcome(item)}</Badge></td>
             <td data-label="Matched document">{item.duplicate_of ? <>{item.document_title || 'Document'} <span className="imports-muted">#{item.duplicate_of}</span></> : 'None'}</td>
             <td data-label="Source">{importSource(task)}</td><td data-label="Last attempt">{importDate(task?.date_created)}{item.task_count > 1 ? <div className="imports-muted">{item.task_count} attempts</div> : null}</td>
@@ -112,5 +142,10 @@ function ImportHistory() {
 
 export default function PaperlessImports() {
   const { importId } = useParams();
-  return importId ? <div className="imports-page"><Link to="/imports">Back to imports</Link><PaperlessImportDetail id={importId} /></div> : <ImportHistory />;
+  const location = useLocation();
+  const navigate = useNavigate();
+  const requiresRefresh = location.state?.requiresRefresh === true;
+  return importId ? <div className="imports-page"><Link to="/imports">Back to imports</Link><PaperlessImportDetail id={importId} requiresRefresh={requiresRefresh} onChanged={() => {
+    if (requiresRefresh) navigate(location.pathname, { replace: true, state: null });
+  }} /></div> : <ImportHistory />;
 }

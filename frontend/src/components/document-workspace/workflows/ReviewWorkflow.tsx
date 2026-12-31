@@ -665,6 +665,7 @@ export default function ReviewWorkflow() {
     setLoading(true);
     setError(null);
     if (typeFilter === 'all' || typeFilter === 'paperless_import') {
+      setPaperlessWarning('Checking Paperless task sync status.');
       void endpoints.imports.status().then((status) => {
         if (requestId !== dataRequest.current) return;
         setPaperlessWarning(!status.configured ? 'Paperless is not configured; task reviews are unavailable.'

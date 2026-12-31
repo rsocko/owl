@@ -149,6 +149,21 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('blocks import dismissal until Paperless availability has been checked', async () => {
+    let finishStatus!: (status: { configured: boolean; available: boolean; last_synced_at: null }) => void;
+    importStatusMock.mockReturnValue(new Promise((resolve) => { finishStatus = resolve; }));
+    queueMock.mockResolvedValue({
+      items: [{ id: 'import-1', item_type: 'paperless_import', priority: 60, status: 'pending', source: 'paperless', target_type: 'paperless_import', target_id: 'import-1', reason: 'Import', metadata: { latest_filename: 'bill.pdf' }, created_at: null }],
+      count: 1, total: 1, offset: 0, limit: 200,
+    });
+    importDetailMock.mockResolvedValue({ id: 'import-1', status: 'open', owl_status: 'pending', kind: 'failure', duplicate_of: null, document_state: 'unknown', task_count: 1, paperless_acknowledged: false, available: true, history: [], tasks: [] });
+    render(<MemoryRouter initialEntries={['/needs-review?type=paperless_import']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    const row = (await screen.findByRole('button', { name: 'bill.pdf' })).closest('article')!;
+    expect(within(row).getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    finishStatus({ configured: true, available: true, last_synced_at: null });
+    await waitFor(() => expect(within(row).getByRole('button', { name: 'Dismiss' })).toBeEnabled());
+  });
+
   it('orders Imports by risk by default and warns if Paperless sync is unavailable', async () => {
     const makeImport = (id: string, priority: number, created_at: string) => ({
       id, item_type: 'paperless_import', priority, status: 'pending', source: 'paperless',

@@ -38,6 +38,9 @@
 .imports-table th, .imports-table td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .imports-table th { color: var(--text-muted); font-weight: 600; }
 .imports-table tr:last-child td { border-bottom: 0; }
+.imports-table .import-actions { align-items: center; margin-top: 8px; }
+.imports-table .import-actions .btn { white-space: nowrap; }
+.imports-table .import-error { margin-top: 8px; }
 .imports-link { color: var(--accent); overflow-wrap: anywhere; }
 .import-detail { max-width: 860px; padding: 20px; display: grid; align-content: start; gap: 20px; }
 .imports-page .import-detail { padding: 0; }
