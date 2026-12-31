@@ -1613,7 +1613,7 @@ export default function DocumentSeriesDetail() {
       </Popover.Content></Popover.Portal>
     </Popover.Root>
     <Button size="sm" disabled={!series.document_ids.length || busy} onClick={() => setMembershipAction('merge')}>Merge entire series</Button>
-    <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => setSelected((current) => current.filter((id) => !series.document_ids.includes(id)))}>Clear member selection</Button>
+    <Button size="sm" disabled={!selectedMembers.length || busy} onClick={() => setSelected([])}>Clear member selection</Button>
   </>;
   const showStoredMemberPage = Boolean(seriesBrowseError && !seriesBrowseQuery.query.trim()
     && [seriesBrowseQuery.periodFilter, seriesBrowseQuery.titleFilter, seriesBrowseQuery.availabilityFilter].every((value) => value === 'all'));

@@ -1613,6 +1613,10 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
                     ? new Set()
                     : new Set(page.results.map((item) => item.id)))}>{allPageSelected ? 'Clear page selection' : 'Select page'}</button>
                 <span>{selectedDocumentIds.size} selected on this page</span>
+                {selectedDocumentIds.size ? (
+                  <button type="button" className="btn" disabled={bulkDisabled}
+                    onClick={() => setSelectedDocumentIds(new Set())}>Clear selection</button>
+                ) : null}
                 <CompareSelectedDocuments ids={[...selectedDocumentIds].filter((id) => selectedDocuments.some((item) => item.id === id))} disabled={bulkDisabled}
                   onDeleted={(id) => {
                     setSelectedDocumentIds((current) => new Set([...current].filter((item) => item !== id)));

@@ -271,6 +271,7 @@ export default function Correspondents({ attention = false }: { attention?: bool
               : new Set([...selectedIds].filter((id) => !visibleSources.some((source) => source.correspondent_id === id))))} />
             Select all visible</label>
           <strong>{selectedIds.size} selected</strong>
+          {selectedIds.size ? <Button size="sm" variant="ghost" disabled={bulkBusy} onClick={() => setSelectedIds(new Set())}>Clear selection</Button> : null}
         </div>
         <div className="correspondents-bulk-fields">
           <label>Assign category<input list="bulk-correspondent-categories" value={bulkCategory} disabled={bulkBusy} maxLength={80} placeholder="Keep unchanged; enter or choose a category" onChange={(event) => setBulkCategory(event.target.value)} /></label>
