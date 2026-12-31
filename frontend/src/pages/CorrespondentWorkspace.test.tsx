@@ -666,6 +666,35 @@ describe('Correspondent workspace', () => {
     expect(screen.getByTitle('Preview of October statement')).toHaveAttribute('src', '/preview/101');
   });
 
+  it('reveals a truncated series title on focus and through its disclosure', async () => {
+    const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(60);
+    const clientHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    });
+    const name = 'A very long series title that needs more than two lines to display';
+    try {
+      mocks.series.mockResolvedValue([{ ...series, name }]);
+      renderWorkspace();
+      const link = await screen.findByRole('link', { name });
+      expect(link).toHaveAttribute('href', '/coverage/series/s1');
+      fireEvent.focus(link);
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(name);
+      fireEvent.click(screen.getByRole('button', { name: `Show full series title: ${name}` }));
+      expect(await screen.findByRole('dialog')).toHaveTextContent(name);
+      fireEvent.click(screen.getByRole('button', { name: `Show full series title: ${name}` }));
+      scrollHeight.mockReturnValue(40);
+      fireEvent(window, new Event('resize'));
+      expect(screen.queryByRole('button', { name: `Show full series title: ${name}` })).not.toBeInTheDocument();
+    } finally {
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('exposes selected-document analysis from the real document list', async () => {
     renderWorkspace();
     await screen.findByRole('button', { name: 'View Unassigned notice' });
