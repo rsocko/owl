@@ -444,6 +444,10 @@ An edited title, including the current title, is recorded as an accepted
 variation after a successful review. You can reopen it for review later; changes
 to relevant evidence, convention, title, or membership can also invalidate
 the acceptance. By default, adding a series member does not rename it.
+When you confirm or choose a series from a document's Related tab, OWL shows
+the document's proposed series title when its confirmed convention has enough
+evidence. Follow the title review link to apply it; missing information, such as
+an unconfirmed period, must be resolved first.
 
 In series setup and Series settings, expand **Available placeholders** to see
 the fields the current renderer supports. In Series settings, add, edit or remove a

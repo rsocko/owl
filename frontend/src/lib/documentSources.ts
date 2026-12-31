@@ -378,6 +378,24 @@ export type SeriesSchedule = Omit<DocumentExpectation,
 
 export type DocumentExpectationUpdate = Partial<SeriesSchedule>;
 
+export interface SeriesTitleFinding {
+  preview_id: string;
+  operation: { document_id: number; expected: { title: string } };
+  proposed: { title: string };
+  violations: string[];
+  unresolved_violations: string[];
+  missing_title_fields: string[];
+}
+
+export interface SeriesTitleReview {
+  matched_document_count: number;
+  findings: SeriesTitleFinding[];
+  accepted_exceptions: SeriesTitleFinding[];
+  expectation_updated_at: string;
+  membership_revision: number;
+  writes_enabled: boolean;
+}
+
 export interface SeriesDeletionImpact {
   members: number;
   occurrences: number;
