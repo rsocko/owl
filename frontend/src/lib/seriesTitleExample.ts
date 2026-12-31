@@ -4,7 +4,20 @@ export const DEFAULT_SERIES_TITLE_TEMPLATE = '{period} - {series}';
 
 const TITLE_FIELDS = new Set(['period', 'series', 'correspondent', 'kind', 'document_type', 'document_date', 'subject']);
 
-export function seriesSetupTitleError(template: string): string | null {
+export function titlePlaceholderNames(template: string): string[] {
+  const fields: string[] = [];
+  for (let i = 0; i < template.length; i++) {
+    if ((template[i] === '{' || template[i] === '}') && template[i + 1] === template[i]) { i++; continue; }
+    if (template[i] !== '{') continue;
+    const end = template.indexOf('}', i + 1);
+    if (end < 0) break;
+    fields.push(template.slice(i + 1, end).split('|')[0]);
+    i = end;
+  }
+  return fields;
+}
+
+export function seriesSetupTitleError(template: string, customNames: string[] = []): string | null {
   if (!template.trim()) return null;
   let hasField = false;
   for (let i = 0; i < template.length; i++) {
@@ -14,8 +27,10 @@ export function seriesSetupTitleError(template: string): string | null {
     if (character === '}') return 'Use matching braces around each placeholder.';
     const end = template.indexOf('}', i + 1);
     if (end === -1) return 'Use matching braces around each placeholder.';
-    const field = template.slice(i + 1, end);
-    if (!TITLE_FIELDS.has(field)) return `Unsupported placeholder: {${field}}. Choose a field from Available placeholders.`;
+    const raw = template.slice(i + 1, end);
+    const [field, ...optional] = raw.split('|');
+    if (!TITLE_FIELDS.has(field) && !(field.startsWith('custom_') && customNames.includes(field.slice(7)))) return `Unsupported placeholder: {${field}}. Choose a field from Available placeholders.`;
+    if (optional.length && (optional.length !== 1 || (optional[0].match(/%s/g) ?? []).length !== 1)) return 'Optional placeholders must contain exactly one %s.';
     hasField = true;
     i = end;
   }
@@ -35,6 +50,9 @@ export function seriesTitleExample(template: string, seriesName: string, kind: D
   return template.replace(/\{\{|\}\}|\{([^{}]+)\}/g, (placeholder, field: string | undefined) => {
     if (placeholder === '{{') return '{';
     if (placeholder === '}}') return '}';
-    return field ? values[field] ?? (field.startsWith('tag_') ? 'Example' : placeholder) : placeholder;
+    if (!field) return placeholder;
+    const [name, optional] = field.split('|');
+    const value = values[name] ?? (name.startsWith('tag_') || name.startsWith('custom_') ? 'Example' : undefined);
+    return value === undefined ? placeholder : optional === undefined ? value : optional.replace('%s', value);
   }).trim();
 }

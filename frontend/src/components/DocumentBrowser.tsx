@@ -17,6 +17,7 @@ import BrowserPagination from './BrowserPagination';
 import { formatDocumentCurrency } from '../lib/currency';
 import { useCurrencySettings } from './CurrencySettings';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import { Button, Modal } from './ui';
 import '../styles/document-browser.css';
 
@@ -138,12 +139,12 @@ function coveredDateState(evidence?: PeriodEvidence | null, status?: SeriesCover
 }
 
 function BrowserDocumentCard({ title, selected, disabled, onSelectionChange, thumbnail, children, className = '' }: {
-  title: string; selected: boolean; disabled: boolean; onSelectionChange: (checked: boolean) => void;
+  title: string; selected: boolean; disabled: boolean; onSelectionChange: (checked: boolean, event: MouseEvent) => void;
   thumbnail: ReactNode; children: ReactNode; className?: string;
 }) {
   return <article className={`browser-document ${className}`}>
     <label className="browser-document-select"><input type="checkbox" aria-label={`Select ${title}`}
-      checked={selected} disabled={disabled} onChange={(event) => onSelectionChange(event.target.checked)} /></label>
+      checked={selected} disabled={disabled} onChange={(event) => onSelectionChange(event.target.checked, event.nativeEvent as MouseEvent)} /></label>
     {thumbnail}
     <div className="browser-document-body">{children}</div>
   </article>;
@@ -280,6 +281,7 @@ export function SeriesDocumentBrowser({
   }, [boundedPage, pageNumber, pageQuery, pagination]);
   const pageRows = pagination ? matchedRows : matchedRows.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const selectRange = useDocumentRangeSelection<number>();
   // Moving is only possible between series of the same source.
   const canSelect = (row: ContextualRow) => mode === 'members' || !row.owner
     || row.owner.source_correspondent_id === series.source_correspondent_id;
@@ -292,11 +294,8 @@ export function SeriesDocumentBrowser({
   const allVisibleSelected = visibleSelectable.length > 0 && visibleSelectable.every((id) => selectedSet.has(id));
   const matchedIds = new Set(matchedRows.map((row) => row.id));
   const selectedOutsideFilter = selectedIds.filter((id) => !matchedIds.has(id)).length;
-  const setSelected = (id: number, checked: boolean) => {
-    const next = new Set(selectedIds);
-    if (checked) next.add(id);
-    else next.delete(id);
-    onSelectionChange([...next]);
+  const setSelected = (id: number, checked: boolean, event: { shiftKey: boolean }) => {
+    onSelectionChange([...selectRange(id, checked, event, visibleSelectable, selectedSet)]);
   };
   const selectPage = () => {
     const next = new Set(selectedIds);
@@ -390,7 +389,7 @@ export function SeriesDocumentBrowser({
     {mode === 'members' && rescanError ? <p className="series-document-browser-error" role="alert">{rescanError}</p> : null}
     <BrowserPagination pageNumber={pageNumber} totalPages={totalPages} onChange={setPageNumber} numbered top
       label={mode === 'members' ? 'Series document pages, top' : 'Add document pages, top'} />
-    <div className={`browser-documents ${layout} series-document-browser-list`} aria-live="polite">
+    <div className={`browser-documents ${layout} series-document-browser-list${selectedIds.length ? ' has-selection' : ''}`} aria-live="polite">
       {pageRows.map((row) => {
         const document = row.document;
         const disabled = !canSelect(row);
@@ -403,10 +402,10 @@ export function SeriesDocumentBrowser({
         const coveredStatus = coveredDateStatus[row.id];
         return <BrowserDocumentCard key={row.id} className="series-document-browser-row"
           title={row.title} selected={selectedSet.has(row.id)} disabled={disabled}
-          onSelectionChange={(checked) => setSelected(row.id, checked)}
+          onSelectionChange={(checked, event) => setSelected(row.id, checked, event)}
           thumbnail={document ? <DocumentThumbnail document={document} onPreview={() => onPreview(document)}
             thumbnailUrl={endpoints.statements.documentThumb(String(row.id))} selectionCount={selectedIds.length}
-            selected={selectedSet.has(row.id)} disabled={disabled} onToggle={() => setSelected(row.id, !selectedSet.has(row.id))} />
+            selected={selectedSet.has(row.id)} disabled={disabled} onToggle={(event) => setSelected(row.id, !selectedSet.has(row.id), event)} />
             : <span className="browser-thumbnail unavailable" aria-label={`Preview unavailable for document ${row.id}`}><FileText size={24} aria-hidden="true" /></span>}>
             <strong>{row.title}</strong>
             <div className="series-document-browser-meta">
@@ -561,7 +560,7 @@ function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectio
   selectionCount: number;
   selected: boolean;
   disabled: boolean;
-  onToggle: () => void;
+  onToggle: (event: { shiftKey: boolean }) => void;
 }) {
   const [unavailable, setUnavailable] = useState(false);
   const linkRef = useRef<HTMLAnchorElement>(null);
@@ -579,11 +578,20 @@ function DocumentThumbnail({ document, target, onPreview, thumbnailUrl, selectio
     ? <button type="button" className="browser-thumbnail" aria-label={`Select ${document.title} using thumbnail`}
         aria-pressed={selected} disabled={disabled} onClick={(event) => {
           restoreFocus.current = selected && selectionCount === 1 && event.currentTarget === event.currentTarget.ownerDocument.activeElement;
-          onToggle();
+          onToggle(event);
         }}>{preview}</button>
-    : onPreview ? <button ref={previewRef} type="button" className="browser-thumbnail" onClick={onPreview}
+    : onPreview ? <button ref={previewRef} type="button" className="browser-thumbnail" onClick={(event) => {
+      if (!disabled && (event.shiftKey || event.ctrlKey || event.metaKey)) onToggle(event);
+      else onPreview();
+    }}
       aria-label={`Preview ${document.title}`}>{preview}</button>
-      : <Link ref={linkRef} className="browser-thumbnail" to={target ?? `/document-views/${document.id}`} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
+      : <Link ref={linkRef} className="browser-thumbnail" to={target ?? `/document-views/${document.id}`}
+       onClick={(event) => {
+         if (!disabled && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+           event.preventDefault();
+           onToggle(event);
+         }
+       }} aria-label={`Open ${document.title} in document review`}>{preview}</Link>;
 }
 
 function DocumentQueueItem({ document, selected, correspondent, documentType, tagNames, tagCatalog, needsAttention, ocrAttention, onSelect }: {
@@ -987,13 +995,12 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
   const eligibleBulkSeries = (bulkSeries ?? []).filter((item) => item.source_correspondent_id === bulkSeriesCorrespondent);
   const allPageSelected = Boolean(page?.results.length && page.results.every((item) => selectedDocumentIds.has(item.id)));
   const bulkDisabled = bulkBusy !== null || bulkTaskId !== null || bulkUnconfirmed;
-  const setDocumentSelection = (id: number, selected: boolean) => {
-    setSelectedDocumentIds((current) => {
-      const next = new Set(current);
-      if (selected) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  const selectDocumentRange = useDocumentRangeSelection<number>();
+  const setDocumentSelection = (id: number, selected: boolean, event: { shiftKey: boolean }) => {
+    const visibleIds = groupedDocuments
+      .filter((group) => activeGroupBy === 'none' || !collapsedGroupKeys.has(`${groupBy}:${group.key}`))
+      .flatMap((group) => group.documents.map((document) => document.id));
+    setSelectedDocumentIds(selectDocumentRange(id, selected, event, visibleIds, selectedDocumentIds));
   };
   const isCustomMethod = bulkMethod === 'set_custom_field' || bulkMethod === 'remove_custom_field';
   const bulkOptions = bulkMethod === 'set_correspondent' ? catalog?.correspondents ?? []
@@ -1761,7 +1768,7 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
           {page?.custom_fields_available === false ? <p role="status">Paperless custom fields are unavailable for this page.</p> : null}
           {layout !== 'split' && loading ? <LoadingSkeleton label="Loading documents…" variant={layout === 'grid' ? 'cards' : 'documents'} /> : null}
           {layout !== 'split' && !loading && page && !page.results.length ? <p>No documents match these criteria.</p> : null}
-          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}`}>
+          {!loading && page && layout !== 'split' ? <div className={`browser-documents ${layout} ${size}${selectedDocumentIds.size ? ' has-selection' : ''}`}>
             {groupedDocuments.map((group) => <Fragment key={group.key}>
               {activeGroupBy !== 'none' ? <h3 className="browser-group-heading">
                 <button type="button" aria-expanded={!groupCollapsed(group.key)}
@@ -1778,10 +1785,10 @@ function StandaloneDocumentBrowser({ viewMetadata = {} }: { viewMetadata?: Saved
               const { paidTag, paidField, fields } = documentEvidence(document, names.tags, document.document_type ? names.types.get(document.document_type) || '' : '');
               return <BrowserDocumentCard key={document.id} title={document.title}
                 selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
-                onSelectionChange={(checked) => setDocumentSelection(document.id, checked)}
+                onSelectionChange={(checked, event) => setDocumentSelection(document.id, checked, event)}
                 thumbnail={<DocumentThumbnail document={document} target={`/document-views/${document.id}?${documentQuery.toString()}`}
                 selectionCount={selectedDocumentIds.size} selected={selectedDocumentIds.has(document.id)} disabled={bulkDisabled}
-                onToggle={() => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id))} />}>
+                onToggle={(event) => setDocumentSelection(document.id, !selectedDocumentIds.has(document.id), event)} />}>
                 <Link className="browser-document-title" to={`/document-views/${document.id}?${documentQuery.toString()}`}>{document.title}</Link>
                 {attention.includes(document.id) ? <p className="browser-attention">Needs attention · Open OWL action</p> : null}
                 {ocrIndicators.attention.has(document.id) ? <p className="browser-attention">OCR needs review</p> : null}

@@ -1,7 +1,27 @@
 import { describe, expect, it } from 'vitest';
-import { initialMetadata, sparseMetadataPatch, type IntakeCore } from './documentDetailsModel';
+import { initialMetadata, namingCustomFields, sparseMetadataPatch, type IntakeCore } from './documentDetailsModel';
 
 describe('ordinary custom field drafts', () => {
+  it('uses current draft values for naming without losing stored or complex fields', () => {
+    const core: IntakeCore = {
+      document: { id: 1, title: 'Document', modified: 'rev', custom_fields: [
+        { field: 1, value: 'old' }, { field: 2, value: false }, { field: 3, value: [7] },
+      ], review_fields: [
+        { field: 1, name: 'Invoice', value: 'old', data_type: 'string', editable: true, audit: false },
+        { field: 2, name: 'Paid', value: false, data_type: 'boolean', editable: true, audit: false },
+        { field: 3, name: 'Links', value: [7], data_type: 'documentlink', editable: true, audit: false },
+      ] },
+      taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [],
+        custom_fields: [{ id: 3, name: 'Links', data_type: 'documentlink' }] },
+      preview_url: '/preview/1', write_enabled: true,
+      analysis: { status: 'fresh', available: true, reasons: [], analyzer_version: '', current_source_fingerprint: '' },
+    };
+    const draft = initialMetadata(core);
+    expect(namingCustomFields(core, { ...draft, customFields: { ...draft.customFields, '1': 'new' } })).toEqual([
+      { field: 1, value: 'new' }, { field: 2, value: false }, { field: 3, value: ['7'] },
+    ]);
+    expect(namingCustomFields({ ...core, document: { ...core.document, custom_fields: undefined } }, draft)).toBeNull();
+  });
   it('sends typed booleans and select IDs and preserves decimal precision', () => {
     const core: IntakeCore = {
       document: {

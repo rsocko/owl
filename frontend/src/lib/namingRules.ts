@@ -1,6 +1,7 @@
 import { api } from './api';
 
 export type TagBinding = { name: string; parent: string; mode: 'leaf' | 'full_path' };
+export type CustomFieldBinding = { name: string; field_id: number };
 export type NamingRuleInput = {
   name: string;
   correspondent_id: number | null;
@@ -8,7 +9,7 @@ export type NamingRuleInput = {
   mode?: 'matching' | 'manual';
   match_tag_id?: number | null;
   match_tag_mode?: 'exact' | 'descendant';
-  convention: { template: string; date_basis: 'document_date'; example: string; tag_bindings: TagBinding[]; queue_enabled?: boolean };
+  convention: { template: string; date_basis: 'document_date'; example: string; tag_bindings: TagBinding[]; custom_field_bindings?: CustomFieldBinding[]; queue_enabled?: boolean };
 };
 export type NamingRule = NamingRuleInput & { id: string; created_at: string; updated_at: string };
 export type NamingMetadata = {
@@ -22,6 +23,7 @@ export type NamingDraft = {
   document_type_id: number | null;
   document_date: string | null;
   tag_ids: number[];
+  custom_fields?: { field: number; value: unknown }[] | null;
 };
 export type NamingPreview =
   | { status: 'none' }

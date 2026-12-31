@@ -356,6 +356,7 @@ export interface DocumentExpectation {
     date_basis: string;
     example?: string | null;
     tag_bindings?: { name: string; parent: string; mode: 'leaf' | 'full_path' }[];
+    custom_field_bindings?: { name: string; field_id: number }[];
     on_add?: 'review' | 'automatic';
     queue_enabled?: boolean;
   } | null;
@@ -376,6 +377,24 @@ export type SeriesSchedule = Omit<DocumentExpectation,
   'id' | 'series_id' | 'source_correspondent_id' | 'name' | 'kind' | 'updated_at' | 'schedule_review_required'>;
 
 export type DocumentExpectationUpdate = Partial<SeriesSchedule>;
+
+export interface SeriesTitleFinding {
+  preview_id: string;
+  operation: { document_id: number; expected: { title: string } };
+  proposed: { title: string };
+  violations: string[];
+  unresolved_violations: string[];
+  missing_title_fields: string[];
+}
+
+export interface SeriesTitleReview {
+  matched_document_count: number;
+  findings: SeriesTitleFinding[];
+  accepted_exceptions: SeriesTitleFinding[];
+  expectation_updated_at: string;
+  membership_revision: number;
+  writes_enabled: boolean;
+}
 
 export interface SeriesDeletionImpact {
   members: number;

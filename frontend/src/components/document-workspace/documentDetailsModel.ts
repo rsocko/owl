@@ -120,6 +120,22 @@ export interface MetadataDraft {
   customFields: Record<string, string>;
 }
 
+export function namingCustomFields(core: IntakeCore, metadata: MetadataDraft): Array<{ field: number; value: unknown }> | null {
+  if (!core.document.custom_fields) return null;
+  const values = new Map(core.document.custom_fields.map(item => [item.field, item.value]));
+  for (const [id, value] of Object.entries(metadata.customFields)) {
+    const field = Number(id);
+    const stored = values.get(field);
+    if (stored != null && !Array.isArray(stored) && typeof stored !== 'object' && String(stored) === value) continue;
+    if (core.taxonomies.custom_fields.find(item => item.id === field)?.data_type === 'documentlink') {
+      values.set(field, value ? [value] : null);
+    } else {
+      values.set(field, value);
+    }
+  }
+  return Array.from(values, ([field, value]) => ({ field, value })).sort((a, b) => a.field - b.field);
+}
+
 export type ConflictChoice = 'paperless' | 'owl';
 
 export interface WriteConflict {

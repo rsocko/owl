@@ -3823,6 +3823,129 @@ def test_reusable_naming_rules_resolve_scope_conflicts_and_draft_metadata(
     mock_paperless.update_document.assert_not_awaited()
 
 
+def test_naming_rule_preview_uses_custom_draft_and_optional_values(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Bank"}, {}, {3: "Invoice"})
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice number"}]
+    created = client.post(
+        "/api/title-rules",
+        json={
+            "name": "Invoices",
+            "document_type_id": 3,
+            "convention": {
+                "template": "{document_type}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Invoice - 123",
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    )
+    assert created.status_code == 201, created.text
+    draft = {"document_id": 101, "document_type_id": 3, "tag_ids": []}
+    assert (
+        client.post(
+            "/api/title-rules/preview",
+            json={**draft, "custom_fields": [{"field": 12, "value": "456"}]},
+        ).json()["title"]
+        == "Invoice - 456"
+    )
+    assert (
+        client.post("/api/title-rules/preview", json={**draft, "custom_fields": []}).json()["title"]
+        == "Invoice"
+    )
+    assert client.post("/api/title-rules/preview", json=draft).json()["missing_fields"] == [
+        "custom_invoice"
+    ]
+    mock_paperless.list_custom_fields.return_value = [
+        {
+            "id": 12,
+            "name": "Status",
+            "data_type": "select",
+            "extra_data": {"select_options": [{"id": 7, "label": "Approved"}]},
+        }
+    ]
+    assert (
+        client.post(
+            "/api/title-rules/preview",
+            json={
+                **draft,
+                "custom_fields": [{"field": 12, "value": "7"}],
+            },
+        ).json()["title"]
+        == "Invoice - Approved"
+    )
+    assert client.post(
+        "/api/title-rules/preview",
+        json={
+            **draft,
+            "custom_fields": [{"field": 12, "value": 8}],
+        },
+    ).json()["missing_fields"] == ["custom_invoice"]
+    mock_paperless.list_custom_fields.return_value = []
+    assert client.post("/api/title-rules/preview", json={**draft, "custom_fields": []}).json()[
+        "missing_fields"
+    ] == ["custom_invoice"]
+
+
+def test_naming_rule_review_rechecks_custom_fields_before_apply(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    app.state.hub_settings.write_to_paperless = True
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Bank"}, {}, {3: "Invoice"})
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice number"}]
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "document_type": 3,
+        "created": "2026-01-01",
+        "title": "Original",
+        "tags": [],
+        "custom_fields": [{"field": 12, "value": "123"}],
+    }
+    mock_paperless.list_document_page.return_value = PaperlessPage((document,), None, 1)
+    mock_paperless.get_document.return_value = {
+        **document,
+        "custom_fields": [{"field": 12, "value": "456"}],
+    }
+    response = client.post(
+        "/api/title-rules",
+        json={
+            "name": "Invoices",
+            "document_type_id": 3,
+            "convention": {
+                "template": "{document_type}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Invoice - 123",
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    )
+    assert response.status_code == 201, response.text
+    rule = response.json()
+    finding = client.post(f"/api/title-rules/{rule['id']}/title-review", json={}).json()[
+        "findings"
+    ][0]
+    assert finding["proposed_title"] == "Invoice - 123"
+    result = client.post(
+        f"/api/title-rules/{rule['id']}/title-apply",
+        json={
+            "expected_updated_at": rule["updated_at"],
+            "selections": [
+                {
+                    "document_id": 101,
+                    "preview_id": finding["preview_id"],
+                    "title": finding["proposed_title"],
+                }
+            ],
+        },
+    ).json()["results"][0]
+    assert result["status"] == "failed"
+    mock_paperless.update_document.assert_not_awaited()
+
+
 def test_reusable_naming_rule_bulk_review_rechecks_evidence_and_records_variations(
     client, app, mock_paperless, tmp_path
 ):
@@ -4297,6 +4420,57 @@ def test_reusable_naming_rules_are_isolated_by_paperless_deployment(
     )
     app.state.hub_settings.paperless_url = "http://paperless.test"
     assert [rule["id"] for rule in client.get("/api/title-rules").json()] == [original["id"]]
+
+
+def test_series_custom_title_placeholder_persists_and_previews(
+    client, app, mock_paperless, tmp_path
+):
+    _configure_database(app, tmp_path)
+    mock_paperless.list_correspondents.return_value = [{"id": 42, "name": "Example Bank"}]
+    mock_paperless.fetch_all_metadata.return_value = ({42: "Example Bank"}, {}, {})
+    mock_paperless.list_custom_fields.return_value = [{"id": 12, "name": "Invoice number"}]
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "title": "Old",
+        "created": "2026-07-03",
+        "tags": [],
+        "custom_fields": [{"field": 12, "value": "123"}],
+    }
+    mock_paperless.list_documents.return_value = [document]
+    client.post("/api/sources/sync")
+    series = client.post(
+        "/api/series",
+        json={
+            "source_correspondent_id": 42,
+            "name": "Bills",
+            "kind": "bill",
+            "document_ids": [101],
+        },
+    ).json()
+    result = client.post(
+        f"/api/series/{series['id']}/schedule",
+        json={
+            "expectation_mode": "irregular",
+            "status": "confirmed",
+            "evidence": {"source": "user"},
+            "title_convention": {
+                "template": "{series}{custom_invoice| - %s}",
+                "date_basis": "document_date",
+                "example": "Bills - 123",
+                "custom_field_bindings": [{"name": "invoice", "field_id": 12}],
+            },
+        },
+    )
+    assert result.status_code == 201, result.text
+    url = f"/api/series/{series['id']}/title-review"
+    response = client.post(url)
+    assert response.status_code == 200, response.text
+    assert response.json()["findings"][0]["proposed"]["title"] == "Bills - 123"
+    document["custom_fields"] = []
+    assert client.post(url).json()["findings"][0]["proposed"]["title"] == "Bills"
+    mock_paperless.list_custom_fields.return_value = []
+    assert client.post(url).json()["findings"][0]["missing_title_fields"] == ["custom_invoice"]
 
 
 def test_series_tag_title_placeholder_persists_and_previews(client, app, mock_paperless, tmp_path):

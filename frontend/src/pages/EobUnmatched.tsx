@@ -18,6 +18,7 @@ import {
 } from '../components/ui';
 import { endpoints } from '../lib/api';
 import { getToastDuration } from '../lib/toast';
+import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import ConfirmModal from '../components/ConfirmModal';
 import '../styles/eob-pages.css';
 
@@ -128,6 +129,7 @@ export default function EobUnmatched({
   const [sortKey, setSortKey] = useState<SortKey>('newest');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const selectRange = useDocumentRangeSelection<string>();
   const [suggestedMatches, setSuggestedMatches] = useState<SuggestedMatch[]>([]);
   const [toast, setToast] = useState<{ message: string; tone?: 'success' | 'error' } | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -233,15 +235,6 @@ export default function EobUnmatched({
       return pruned.size === prev.size ? prev : pruned;
     });
   }, [filteredItems]);
-
-  const toggleSelection = (id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
 
   const toggleSelectAll = () => {
     if (selectedIds.size === filteredItems.length) {
@@ -449,7 +442,9 @@ export default function EobUnmatched({
                       <input
                         type="checkbox"
                         checked={selectedIds.has(item.id)}
-                        onChange={() => toggleSelection(item.id)}
+                        aria-label={`Select document ${item.id}`}
+                        onChange={(event) => setSelectedIds(selectRange(item.id, event.target.checked,
+                          event.nativeEvent as MouseEvent, filteredItems.map((row) => row.id), selectedIds))}
                       />
                     ),
                   },
