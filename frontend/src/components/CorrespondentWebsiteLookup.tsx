@@ -3,9 +3,10 @@ import { endpoints } from '../lib/api';
 import type { DocumentSource, WebsiteLookup } from '../lib/documentSources';
 import { Button } from './ui';
 
-export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, onReload, onBusyChange }: {
+export default function CorrespondentWebsiteLookup({ source, disabled, disabledReason, onSaved, onReload, onBusyChange }: {
   source: DocumentSource;
   disabled: boolean;
+  disabledReason?: string;
   onSaved: (source: DocumentSource) => void;
   onReload: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -113,6 +114,7 @@ export default function CorrespondentWebsiteLookup({ source, disabled, onSaved, 
 
   return <details className="correspondent-website-lookup">
     <summary>Website metadata lookup and logo search</summary>
+    {disabledReason ? <p>{disabledReason}</p> : null}
     <p>Logo.dev searches the saved website domain. The domain is sent to Logo.dev and the lookup may use API credits.</p>
     <Button disabled={disabled || busy || locked || !source.website_url} onClick={() => void searchLogo()}>Search Logo.dev</Button>
     {logoSearching ? <p role="status">Searching Logo.dev...</p> : null}

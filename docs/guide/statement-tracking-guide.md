@@ -627,6 +627,10 @@ tintable icons. Emoji and Dashboard Icons retain their original colors.
 Selected icons and colors are applied when you save settings. PNG, JPEG, or
 WebP images up to 1 MB can also be uploaded. Uploading an icon saves it
 immediately; other settings remain drafts until saved.
+The save and cancel actions stay visible while scrolling. Saving closes the
+settings dialog; closing, cancelling, or pressing Escape warns before
+discarding a draft. Immediate uploads and Paperless tag creation are not
+undone. Upload or clear a selected image before saving the other settings.
 Correspondent categories remain OWL-owned text, with an optional link to a
 Paperless tag. Configure the available tag choices under **Settings →
 Documents & automation → Correspondent categories**; an empty curated list
@@ -648,7 +652,8 @@ be enabled in correspondent settings. When enabled, saving or changing a website
 may start a lookup; you can also run one manually. Lookup contacts the public
 website and any advertised icon provider. Review and explicitly apply suggested
 metadata. A selected or uploaded icon is never replaced by lookup, and an
-automatic lookup is skipped when an icon is already set.
+automatic lookup is skipped when an icon is already set. Save or discard the
+current draft before using lookup actions, which can take effect immediately.
 
 For an alternative logo, configure `OWL_LOGO_DEV_API_KEY` with a Logo.dev
 secret API key, save the company's website, and choose **Search Logo.dev**.

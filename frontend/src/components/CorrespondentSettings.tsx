@@ -36,12 +36,15 @@ function paperlessDraft(settings: PaperlessCorrespondentSettings): PaperlessDraf
   return { name: settings.name, match: settings.match, matching_algorithm: settings.matching_algorithm, is_insensitive: settings.is_insensitive };
 }
 
-export default function CorrespondentSettings({ source, onSaved, onReload, onBusyChange, onDecisionChanged, initialEditing = false }: {
+export default function CorrespondentSettings({ source, onSaved, onReload, onBusyChange, onDecisionChanged, onDirtyChange, onCancel, onComplete, initialEditing = false }: {
   source: DocumentSource;
   onSaved: (source: DocumentSource) => void;
   onReload: () => void;
   onBusyChange?: (busy: boolean) => void;
   onDecisionChanged?: (source: DocumentSource, message: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onCancel?: () => void;
+  onComplete?: () => void;
   initialEditing?: boolean;
 }) {
   const [baseline, setBaseline] = useState(source);
@@ -70,6 +73,10 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   const [iconError, setIconError] = useState('');
   const [syncFailed, setSyncFailed] = useState(false);
   const [iconFile, setIconFile] = useState<File | null>(null);
+  const iconFileInput = useRef<HTMLInputElement>(null);
+  const dirty = editing && (JSON.stringify(local) !== JSON.stringify(localDraft(baseline))
+    || Boolean(paperless && paperlessValue && JSON.stringify(paperlessDraft(paperless)) !== JSON.stringify(paperlessValue))
+    || Boolean(decision.decision) || Boolean(iconFile));
   const categoryMatches = (categoryTagSettings?.tags ?? []).filter(
     (tag) => tag.name.trim().toLocaleLowerCase() === local.category.trim().toLocaleLowerCase(),
   );
@@ -81,6 +88,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     .map((tag) => String(tag.id));
 
   useEffect(() => { onBusyChange?.(busy || lookupBusy || reopening); }, [busy, lookupBusy, reopening, onBusyChange]);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     const dialog = pickerDialog.current;
@@ -156,6 +164,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       setBaseline(saved);
       setLocal((current) => ({ ...current, icon: 'upload' }));
       setIconFile(null);
+      if (iconFileInput.current) iconFileInput.current.value = '';
       onSaved(saved);
       setNotice('Uploaded icon saved. Other changes still need to be saved.');
     } catch (reason) {
@@ -193,7 +202,8 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
   }
 
   async function save() {
-    if (busy || reopening || localLocked || remoteLocked || !decision.valid) return;
+    if (busy || lookupBusy || reopening || localLocked || remoteLocked || !decision.valid) return;
+    if (iconFile) { setError('Upload or clear the selected icon before saving settings.'); return; }
     const website = local.website.trim();
     if (website) {
       try {
@@ -208,7 +218,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       || local.categoryTagId !== (baseline.category_tag_id ?? null)
       || website !== (baseline.website_url ?? '') || local.icon !== (baseline.icon ?? null);
     const remoteChanged = paperless && paperlessValue && JSON.stringify(paperlessDraft(paperless)) !== JSON.stringify(paperlessValue);
-    if (!localChanged && !remoteChanged && !decision.decision) { setEditing(false); return; }
+    if (!localChanged && !remoteChanged && !decision.decision) { setEditing(false); onComplete?.(); return; }
     if (remoteChanged && !paperless?.writes_enabled) { setError('Paperless writes are disabled.'); return; }
     setBusy(true); setError(''); setNotice('');
     let currentBaseline = baseline;
@@ -279,6 +289,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     }
     setBusy(false); setEditing(false); setPickerOpen(false);
     setNotice('Correspondent settings saved.');
+    onComplete?.();
   }
 
   return <div className="correspondent-settings-editor">
@@ -290,7 +301,8 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
     {paperless && paperless.name !== source.current_name ? <p>Paperless calls this correspondent “{paperless.name}”, but OWL has “{source.current_name}”. Use Sync Paperless in <Link to={correspondentTarget()}>Correspondents</Link> to update OWL.</p> : null}
     {notice ? <p role="status">{notice}</p> : null}
     {editing ? <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <fieldset disabled={busy || reopening || localLocked}>
+      <fieldset disabled={busy || lookupBusy || reopening || localLocked}>
+      <legend>Identity</legend>
       <label htmlFor={`category-${source.correspondent_id}`}>Category</label>
       <TagSelect
         inputId={`category-${source.correspondent_id}`}
@@ -301,7 +313,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         emptyLabel="No category"
         placeholder="Find a tag or type a category…"
         loading={!categoryTagSettings}
-        disabled={busy || reopening || localLocked}
+        disabled={busy || lookupBusy || reopening || localLocked}
         onChange={(value) => {
           const tag = categoryTagSettings?.tags.find((item) => String(item.id) === value);
           setLocal((current) => ({ ...current, category: tag?.name ?? '', categoryTagId: tag?.id ?? null }));
@@ -315,7 +327,7 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
           setLocal((current) => ({ ...current, category, categoryTagId: matches.length === 1 ? matches[0].id : null }));
         }}
       />
-      <p>Choose a Paperless tag, or type a new name and press Enter to keep an OWL-only category.</p>
+      <p className="settings-field-hint">Choose a Paperless tag or enter an OWL-only category.</p>
       {local.categoryTagId != null ? <p>Linked Paperless tag: {linkedTag ? <TagPill tag={linkedTag} catalog={categoryTagSettings?.tags} size="md" focusable /> : `#${local.categoryTagId} (unavailable)`}</p> : null}
       {local.category.trim() && local.categoryTagId == null && categoryMatches.length > 1
         ? <p>Multiple Paperless tags have this name. This category will not be linked to a tag.</p>
@@ -330,13 +342,16 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         : null}
       <label>Website<input type="url" value={local.website} maxLength={2048} placeholder="https://example.com" onChange={(event) => setLocal({ ...local, website: event.target.value })} /></label>
       <div className="correspondent-icon-choice"><span>Icon</span><CorrespondentIcon value={local.icon} correspondentId={source.correspondent_id} revision={baseline.updated_at} /><Button ref={pickerTrigger} type="button" aria-haspopup="dialog" onClick={() => { setPickerColor(splitIcon(local.icon).color); setPickerError(''); setPickerOpen(true); }}>Choose icon</Button>{local.icon ? <Button type="button" onClick={() => setLocal({ ...local, icon: null })}>Clear icon</Button> : null}</div>
-      <label>Custom icon <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
-      <p>PNG, JPEG, or WebP up to 1 MB. Uploading saves the icon immediately; other settings remain in this draft.</p>
-      <Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
-      {iconError ? <p role="alert">{iconError}</p> : null}
+      <details className="correspondent-icon-upload">
+        <summary>Upload a custom icon</summary>
+        <label>Custom icon <input ref={iconFileInput} type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => { setIconFile(event.target.files?.[0] ?? null); setIconError(''); }} /></label>
+        <p className="settings-field-hint">PNG, JPEG, or WebP up to 1 MB. Uploading saves the icon immediately.</p>
+        <div className="correspondent-icon-upload-actions"><Button type="button" disabled={!iconFile || busy || localLocked} onClick={() => void uploadIcon()}>Upload icon now</Button>
+        {iconFile ? <Button type="button" onClick={() => { setIconFile(null); setIconError(''); if (iconFileInput.current) iconFileInput.current.value = ''; }}>Clear selected file</Button> : null}</div>
+        {iconError ? <p role="alert">{iconError}</p> : null}
+      </details>
       </fieldset>
-      <p>OWL stores the category, website, and selected icon locally.</p>
-      {paperless && paperlessValue ? <fieldset disabled={busy || reopening || !paperless.writes_enabled || remoteLocked}>
+      {paperless && paperlessValue ? <fieldset className="correspondent-matching-settings" disabled={busy || lookupBusy || reopening || !paperless.writes_enabled || remoteLocked}>
         <legend>Filing and matching</legend>
         <label>Name<input value={paperlessValue.name} maxLength={500} required onChange={(event) => setPaperlessValue({ ...paperlessValue, name: event.target.value })} /></label>
         <label>Document matching<select value={paperlessValue.matching_algorithm} onChange={(event) => setPaperlessValue({ ...paperlessValue, matching_algorithm: Number(event.target.value) })}>{matchingAlgorithms.map((label, index) => <option value={index} key={label}>{label}</option>)}</select></label>
@@ -344,14 +359,17 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
         <label className="correspondent-settings-check"><input type="checkbox" checked={paperlessValue.is_insensitive} onChange={(event) => setPaperlessValue({ ...paperlessValue, is_insensitive: event.target.checked })} /> Case-insensitive matching</label>
       </fieldset> : null}
       {paperless && !paperless.writes_enabled ? <p>Paperless writes are disabled; you can still save OWL settings.</p> : null}
-      <p>Paperless settings affect future matching. OWL checks for changes before saving, but Paperless does not provide an atomic update.</p>
-      <CorrespondentLifecycle source={baseline} draft={decision} disabled={busy || localLocked || remoteLocked} onReopeningChange={setReopening} onReload={onReload}
+      <p className="settings-field-hint">Paperless settings affect future matching. OWL checks for changes before saving, but Paperless updates are not atomic.</p>
+      <CorrespondentLifecycle source={baseline} draft={decision} disabled={busy || lookupBusy || localLocked || remoteLocked} onReopeningChange={setReopening} onReload={onReload}
         onReopened={(updated, message) => { setBaseline(updated); onSaved(updated); onDecisionChanged?.(updated, message); }} />
-      {error ? <p role="alert">{error}</p> : null}
+      <CorrespondentWebsiteLookup source={baseline} disabled={dirty || busy || reopening || localLocked || remoteLocked}
+        disabledReason={dirty ? 'Save or discard your draft before using website lookup.' : undefined}
+        onSaved={(saved) => { setBaseline(saved); setLocal(localDraft(saved)); onSaved(saved); }}
+        onReload={onReload} onBusyChange={setLookupBusy} />
       {localLocked && !syncFailed ? <Button type="button" onClick={onReload}>Reload correspondent (discard draft)</Button> : null}
       {syncFailed ? <Link to={correspondentTarget()}>Open Correspondents to sync</Link> : null}
       {remoteLocked ? <Button type="button" onClick={() => setRevision((value) => value + 1)}>Reload Paperless settings (discard Paperless draft)</Button> : null}
-      <div className="correspondent-category-actions"><Button type="submit" variant="primary" disabled={busy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || reopening || localLocked || remoteLocked} onClick={() => { decision.reset(); setEditing(false); setPickerOpen(false); setError(''); }}>Cancel</Button></div>
+      <div className="correspondent-category-actions correspondent-settings-actions">{error ? <p role="alert">{error}</p> : null}<Button type="submit" variant="primary" disabled={busy || lookupBusy || reopening || localLocked || remoteLocked || !decision.valid}>{busy ? 'Saving…' : 'Save settings'}</Button><Button type="button" disabled={busy || lookupBusy || reopening || localLocked || remoteLocked} onClick={() => { if (onCancel) { onCancel(); return; } decision.reset(); setEditing(false); setPickerOpen(false); setError(''); }}>Cancel</Button></div>
     </form> : null}
     {pickerOpen ? <dialog ref={pickerDialog} className="correspondent-icon-picker" aria-labelledby={pickerTitle} aria-describedby={pickerHint} onErrorCapture={recoverPickerBrand}
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); setPickerOpen(false); }}>
@@ -363,6 +381,6 @@ export default function CorrespondentSettings({ source, onSaved, onReload, onBus
       <IconPicker value={local.icon === 'upload' ? null : splitIcon(local.icon).icon} onChange={chooseIcon} color={pickerColor} onColorChange={changeIconColor} />
       {pickerError ? <p role="alert">{pickerError}</p> : null}
     </dialog> : null}
-    <CorrespondentWebsiteLookup source={source} disabled={editing || busy} onSaved={onSaved} onReload={onReload} onBusyChange={setLookupBusy} />
+    {!editing ? <CorrespondentWebsiteLookup source={source} disabled={busy} onSaved={onSaved} onReload={onReload} onBusyChange={setLookupBusy} /> : null}
   </div>;
 }

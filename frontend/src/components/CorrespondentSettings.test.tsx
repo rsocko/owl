@@ -179,6 +179,7 @@ describe('Correspondent settings', () => {
     await edit();
     typeCategory('Utilities');
     const file = new File(['image'], 'icon.png', { type: 'image/png' });
+    fireEvent.click(screen.getByText('Upload a custom icon'));
     fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
     await waitFor(() => expect(mocks.upload).toHaveBeenCalledWith(7, source.updated_at, file));
@@ -192,6 +193,7 @@ describe('Correspondent settings', () => {
     renderSettings();
     await edit();
     const file = new File([new Uint8Array(1024 * 1024 + 1)], 'big.png', { type: 'image/png' });
+    fireEvent.click(screen.getByText('Upload a custom icon'));
     fireEvent.change(screen.getByLabelText('Custom icon'), { target: { files: [file] } });
     fireEvent.click(screen.getByRole('button', { name: 'Upload icon now' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('no larger than 1 MB');

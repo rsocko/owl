@@ -153,10 +153,11 @@
 .correspondent-settings-summary dt { color: var(--text-muted); font-size: .78rem; }
 .correspondent-decision-label { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; }
 .correspondent-settings-summary dd { margin: 0; font-size: .85rem; font-weight: 650; }
-.correspondent-settings-dialog { width: min(46rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--border); border-radius: .65rem; color: var(--text); background: var(--card); overflow-y: auto; }
+.correspondent-settings-dialog { box-sizing: border-box; width: min(46rem, calc(100% - 2rem)); max-height: calc(100dvh - 2rem); padding: 0 1.25rem; border: 1px solid var(--border); border-radius: .65rem; color: var(--text); background: var(--card); overflow-y: auto; }
 .correspondent-settings-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .correspondent-settings-dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .correspondent-settings-dialog-header h2 { margin: 0; font-size: 1.1rem; }
+.correspondent-settings-dialog > .correspondent-settings-dialog-header { position: sticky; top: 0; z-index: 3; margin: 0 -1.25rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--border); background: var(--card); }
 .correspondent-settings-dialog-hint { margin: .5rem 0 0; font-size: .82rem; }
 .correspondent-settings-dialog .correspondent-settings-editor { margin-top: .75rem; padding: 0; border: 0; }
 .correspondent-settings-dialog .correspondent-settings-heading h2 { display: none; }
@@ -165,6 +166,14 @@
 .correspondent-settings-editor form { max-width: 46rem; margin-top: .75rem; }
 .correspondent-settings-editor fieldset { display: grid; gap: .75rem; min-width: 0; margin: .75rem 0; padding: 0; border: 0; }
 .correspondent-settings-editor legend { margin-bottom: .5rem; font-weight: 700; }
+.correspondent-settings-editor .settings-field-hint { margin: 0; color: var(--text-muted); font-size: .875rem; line-height: 1.4; }
+.correspondent-settings-editor .correspondent-matching-settings { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.correspondent-icon-upload summary, .correspondent-website-lookup summary { color: var(--accent); cursor: pointer; font-weight: 650; }
+.correspondent-icon-upload > :not(summary) { margin-top: .75rem; }
+.correspondent-website-lookup { margin-top: 1.25rem; }
+.correspondent-icon-upload-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.correspondent-settings-dialog .correspondent-settings-actions { position: sticky; bottom: 0; z-index: 2; margin: 1.25rem -1.25rem 0; padding: .875rem 1.25rem; border-top: 1px solid var(--border); background: var(--card); }
+.correspondent-settings-actions [role="alert"] { flex-basis: 100%; margin: 0; }
 .correspondent-settings-editor label:not(.correspondent-settings-check) { display: grid; gap: .3rem; font-size: .85rem; font-weight: 700; }
 .correspondent-settings-editor input:not([type="checkbox"], [type="search"]), .correspondent-settings-editor select { min-height: 2.4rem; width: 100%; padding: .5rem; border: 1px solid var(--border); border-radius: .4rem; color: var(--text); background: var(--card); font: inherit; }
 .correspondent-settings-editor textarea { width: 100%; }
