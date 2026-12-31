@@ -77,7 +77,8 @@
 .desk-tick span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .desk-tick i, .desk-key { display: block; height: .6rem; border: 1px solid var(--desk-tone); border-radius: 3px; background: var(--desk-tone); }
 .desk-tick.upcoming i, .desk-key.upcoming { background: var(--desk-tint); }
-.desk-tick.candidate i, .desk-key.candidate { background: repeating-linear-gradient(135deg, var(--desk-tone) 0 3px, var(--desk-tint) 3px 6px); }
+.desk-tick.has-review i { background: var(--coverage-line-fill); }
+.desk-key.candidate { background: repeating-linear-gradient(135deg, var(--desk-tone) 0 3px, var(--desk-tint) 3px 6px); }
 .correspondent-workspace-primary .desk-legend { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .25rem 0 .4rem; padding: 0; color: var(--text-muted); font-size: .72rem; }
 .desk-legend li { display: flex; align-items: center; gap: .3rem; }
 .desk-key { width: .9rem; }
@@ -94,7 +95,7 @@
 .desk-cell-body { display: grid; justify-items: center; gap: .35rem; width: 100%; padding: .5rem .3rem; border: 1.5px solid var(--desk-tone); border-radius: var(--radius-sm); background: var(--desk-tint); color: var(--text); font-size: .72rem; font-weight: 700; text-decoration: none; }
 .desk-cell.matched .desk-cell-body { background: var(--card); }
 .desk-cell.missing .desk-cell-body { border-style: dashed; }
-.desk-cell.candidate .desk-cell-body { background: repeating-linear-gradient(135deg, var(--desk-tint) 0 6px, var(--card) 6px 12px); }
+.desk-cell.has-review .desk-cell-body { background: repeating-linear-gradient(135deg, var(--desk-tint) 0 6px, var(--card) 6px 12px); }
 .desk-cell.candidate .desk-paper { opacity: .55; }
 .desk-cell-state { color: var(--text-muted); font-weight: 500; }
 .desk-slot { position: relative; display: block; width: 3.25rem; height: 4.1rem; }

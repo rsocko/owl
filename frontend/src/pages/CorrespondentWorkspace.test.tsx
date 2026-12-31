@@ -448,6 +448,7 @@ describe('Correspondent workspace', () => {
       pending_actions: [{ action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', urgency: 'HIGH' }],
       bills: [{ action_id: 7, document_id: 101, title: 'Pay bill', status: 'pending', amount: 40, currency: 'USD', receipt_document_ids: [] }],
     });
+
     renderWorkspace();
     const panel = await screen.findByRole('region', { name: 'Series' });
     const timeline = await within(panel).findByRole('list', { name: 'Recent periods for Checking' });
@@ -460,6 +461,24 @@ describe('Correspondent workspace', () => {
     expect(within(panel).getByText('Amount not extracted')).toBeInTheDocument();
     fireEvent.click(within(panel).getByText('What does “Amount not extracted” mean?'));
     expect(within(panel).getByText(/This does not mean you have not opened it/)).toBeVisible();
+  });
+
+  it('marks multiple assigned documents and possible matches for review in both series views', async () => {
+    mocks.coverage.mockResolvedValue([
+      { ...occurrences[0], state: 'fulfilled', fulfilled_document_id: 101, period_document_ids: [101, 102] },
+      { ...occurrences[1], state: 'missing', pending_document_id: 103, period_document_ids: [] },
+    ]);
+    renderWorkspace();
+    const ticks = await screen.findByRole('list', { name: 'Recent periods for Checking' });
+    const multiple = within(ticks).getByRole('link', { name: /2 documents to review/ });
+    expect(multiple).toHaveClass('matched', 'has-review');
+    expect(multiple).toHaveAttribute('href', '/coverage/series/s1?period=2026-10&period_due=2026-10-01');
+    expect(within(ticks).getByRole('link', { name: /possible match/ })).toHaveClass('missing', 'has-review');
+    fireEvent.click(screen.getByRole('button', { name: 'Ledger' }));
+    const cells = screen.getByRole('list', { name: 'Recent periods for Checking' });
+    expect(within(cells).getByRole('link', { name: /2 documents to review/ }).closest('li')).toHaveClass('matched', 'has-review');
+    expect(within(cells).getByRole('link', { name: /possible match/ }).closest('li')).toHaveClass('missing', 'has-review');
+    expect(screen.getByText('Hatched: possible match or multiple documents to review')).toBeInTheDocument();
   });
 
   it('opens extraction for the selected document without starting it or discarding an active review', async () => {

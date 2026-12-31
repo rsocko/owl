@@ -21,10 +21,12 @@ import { anchoredSuggestionFrequency, documentDatePeriod } from '../lib/document
 import { annualPeriodRange } from '../lib/seriesTiming';
 import { documentDateRange } from '../lib/seriesDocumentDates';
 import { suggestCoveredPeriod } from '../lib/coveredPeriod';
+import { coverageTimelineEvidence } from '../lib/coverageTimeline';
 import { useOcrIndicators } from '../hooks/useOcrIndicators';
 import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import { DEFAULT_SERIES_DOCUMENT_QUERY, formatDate, humanize, matchesSeriesDocumentAssignmentFilter, seriesScheduleViews, type SeriesAcquisition, type CoveragePeriodReview, type DocumentSeries, type SeriesBrowseDocument, type SeriesBrowsePage, type SeriesCoveredDateStatusItem, type SeriesDeletionPreview, type SeriesDocumentAssignment, type SourceDocument } from '../lib/documentSources';
 import '../styles/document-coverage.css';
+import '../styles/coverage-timeline.css';
 import '../styles/document-workspace-inbox.css';
 import { TagList } from '../components/tags/TagPill';
 import type { PaperlessTag } from '../lib/tags';
@@ -290,7 +292,7 @@ function AssumedDocumentTimeline({ documents, memberCount, start, end, offset, l
         : groups.length === 0 && undated.length === 0 ? <p className="series-assumed-timeline-empty">No member documents have a document date in this window.</p> : <>
           {groups.length ? <ol className="series-timeline-track" aria-label="Assumed document months">
             {groups.map(({ month, documents: monthDocuments }) => <li key={month}>
-              <button type="button" className="series-timeline-marker series-timeline-marker--assumed"
+              <button type="button" className={`series-timeline-marker series-timeline-marker--assumed coverage-timeline-state${monthDocuments.length > 1 ? ' has-review' : ''}`}
                 aria-label={`${month}: ${monthDocuments.length} document${monthDocuments.length === 1 ? '' : 's'}, grouped by document date`}
                 onClick={() => document.getElementById(groupId(month))?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })}>
                 <span className="series-timeline-marker-label">
@@ -1858,13 +1860,14 @@ export default function DocumentSeriesDetail() {
                     }
                     const { period } = group;
                     const suggestedIds = dateSuggestions.filter((item) => item.month === period.period_key).map((item) => item.document.id);
-                    const candidateCount = periodReviewDocumentIds(period, dateSuggestions).size;
+                    const evidence = coverageTimelineEvidence(period, suggestedIds);
+                    const candidateCount = evidence.count;
                     const reviewSummary = candidateCount > 1 ? `${candidateCount} documents · review`
                       : period.pending_document_id != null ? `${period.fulfilled_document_id != null ? '1 current · ' : ''}1 potential`
                         : periodNeedsReview(period) ? 'Needs review' : suggestedIds.length ? 'Possible match · review' : null;
                     const month = periodMonth(period.period_key);
                     return <li key={period.id}>
-                      <button type="button" className={`series-timeline-marker ${period.state}`}
+                      <button type="button" className={`series-timeline-marker coverage-timeline-state ${period.state}${evidence.possible || evidence.multiple ? ' has-review' : ''}`}
                         aria-label={`${period.period_key}, ${periodStatusLabel(period, series.migration_review_required === true, acquisitionSource)}${reviewSummary ? `, ${reviewSummary}` : ''}`}
                         aria-pressed={selectedPeriodId === period.id}
                         onClick={() => {
@@ -2007,7 +2010,7 @@ export default function DocumentSeriesDetail() {
                     </li>;
                   })}
                 </ol>
-                <div className="series-timeline-legend">Membership and policy are separate. A series member does not automatically fulfill a period.</div>
+                <div className="series-timeline-legend">Hatched line: possible match or multiple documents to review, not a duplicate finding. Membership and policy are separate; a series member does not automatically fulfill a period.</div>
               </>}
         </div>
         </> : <AssumedDocumentTimeline documents={memberDocuments} memberCount={series.document_ids.length}
