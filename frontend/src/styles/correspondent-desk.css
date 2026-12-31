@@ -34,6 +34,7 @@
 /* Stacks */
 .desk-stacks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: 1.75rem 1.25rem; padding-top: .75rem; }
 .desk-stack-item { display: grid; grid-template-rows: subgrid; grid-row: span 4; align-items: start; gap: .6rem; min-width: 0; }
+.desk-stack-section { display: grid; gap: .6rem; min-width: 0; }
 .desk-stack-wrap { position: relative; display: flex; justify-content: center; align-self: stretch; height: 10.5rem; }
 .desk-stack-wrap > .desk-clip { position: absolute; left: 0; top: 0; z-index: 2; rotate: -4deg; }
 .desk-stack { position: relative; width: 7.25rem; height: 9.5rem; margin-top: .5rem; }
@@ -56,7 +57,7 @@
 }
 .suggested .desk-stack .desk-paper, .suggested .desk-sheet { border: 1.5px dashed var(--accent); box-shadow: none; }
 .desk-series-copy { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; min-width: 0; }
-.correspondent-detail .desk-series-copy h3, .correspondent-detail .desk-chart h3 { margin: 0; font-size: .95rem; }
+.correspondent-detail .desk-stack-section h3, .correspondent-detail .desk-series-copy h3, .correspondent-detail .desk-chart h3 { margin: 0; font-size: .95rem; }
 .desk-series-copy p { margin: 0; color: var(--text-muted); font-size: .8rem; }
 .desk-series-actions { display: grid; gap: .4rem; min-width: 0; }
 .desk-series-actions p { margin: 0; font-size: .8rem; }

@@ -635,6 +635,10 @@ describe('Correspondent workspace', () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Harbor Bank' });
     const seriesView = screen.getByRole('region', { name: 'Series' });
+    const seriesName = within(seriesView).getByRole('link', { name: 'Checking' });
+    const documentStack = within(seriesView).getByRole('link', { name: 'Open Checking series' });
+    expect(seriesName.compareDocumentPosition(documentStack) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(seriesView).getAllByRole('link', { name: 'Checking' })).toHaveLength(1);
     expect(within(seriesView).getByRole('link', { name: 'Coverage periods' })).toHaveAttribute('href', '/coverage/series/s1');
     expect(within(seriesView).getByRole('link', { name: 'Review series settings' })).toHaveAttribute('href', '/coverage/series/s1/settings');
     expect(screen.queryByRole('button', { name: 'Timeline' })).not.toBeInTheDocument();

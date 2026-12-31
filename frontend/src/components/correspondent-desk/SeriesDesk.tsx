@@ -18,17 +18,22 @@ function directiveFor(series: DocumentSeries, item: CoverageOccurrence) {
   return source ? statementDirective(source) : null;
 }
 
-function SeriesCopy({ source, series, occurrences, coverageError, coverageLoading, context }: {
+function SeriesHeading({ series }: { series: DocumentSeries }) {
+  return <h3><SeriesIcon series={series} />{' '}<Link to={seriesLink(series.id)}>{series.name}</Link></h3>;
+}
+
+function SeriesCopy({ source, series, occurrences, coverageError, coverageLoading, context, showHeading = true }: {
   source: DocumentSource;
   series: DocumentSeries;
   occurrences: CoverageOccurrence[];
   coverageError: string | null;
   coverageLoading: boolean;
   context: DeskContext;
+  showHeading?: boolean;
 }) {
   const latest = [...context.documents.values()].find((document) => series.document_ids.includes(document.id));
   return <div className="desk-series-copy">
-    <h3><SeriesIcon series={series} />{' '}<Link to={seriesLink(series.id)}>{series.name}</Link></h3>
+    {showHeading ? <SeriesHeading series={series} /> : null}
     <p>{humanize(series.kind)} · {series.document_ids.length} reviewed members{series.discriminator ? ` · ${series.discriminator}` : ''}</p>
     <div className="correspondents-series-health">{seriesHealth(source, series, occurrences, coverageError, coverageLoading).map((label) => <span key={label.text} className={`correspondents-status ${label.tone}`}>{label.text}</span>)}</div>
     {latest ? <p>Latest: <button type="button" className="activity-document-link" aria-label={`Preview ${latest.title}, ${formatDate(latest.created)}`} onClick={() => context.onPreview(latest)}>{formatDate(latest.created)}</button></p> : null}
@@ -138,10 +143,13 @@ export default function SeriesDesk({ source, series, occurrences, coverageError,
     <div className={view === 'desk' ? 'desk-stacks' : 'desk-ledger'}>
       {series.map((item) => {
         const own = occurrences.filter((occurrence) => occurrence.series_id === item.id);
-        const copy = <SeriesCopy source={source} series={item} occurrences={own} coverageError={coverageError} coverageLoading={coverageLoading} context={context} />;
+        const copy = <SeriesCopy source={source} series={item} occurrences={own} coverageError={coverageError} coverageLoading={coverageLoading} context={context} showHeading={view === 'ledger'} />;
         const ready = recentPeriods(own, PERIOD_COUNT).reverse().find((occurrence) => directiveFor(item, occurrence));
         return view === 'desk' ? <article className="desk-stack-item" key={item.id}>
-          <Stack series={item} context={context} documentsLoading={documentsLoading} documentsError={documentsError} />
+          <div className="desk-stack-section">
+            <SeriesHeading series={item} />
+            <Stack series={item} context={context} documentsLoading={documentsLoading} documentsError={documentsError} />
+          </div>
           {copy}
           <Ticks series={item} occurrences={own} context={context} />
           <SeriesActions series={item} context={context} ready={ready} onRead={onRead} showExtract />
