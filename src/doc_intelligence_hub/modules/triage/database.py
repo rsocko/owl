@@ -450,10 +450,11 @@ def list_queue_items(
     item_type: str | None = None,
     action_type: str | None = None,
     status: str | None = None,
+    include_dismissed: bool = False,
     search: str | None = None,
     ocr_review_status: str | None = None,
     sort: str = "priority",
-    limit: int = 50,
+    limit: int | None = 50,
     offset: int = 0,
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
 ) -> list[dict[str, Any]]:
@@ -472,7 +473,9 @@ def list_queue_items(
                 TriageQueueItem.item_type == "action_classification",
                 TriageQueueItem.metadata_json.like(f'%"action_type": "{action_type}"%'),
             )
-        if status:
+        if status == "resolved" and include_dismissed:
+            query = query.filter(TriageQueueItem.status.in_(("resolved", "dismissed")))
+        elif status:
             query = query.filter(TriageQueueItem.status == status)
         else:
             query = query.filter(TriageQueueItem.status == "pending")
@@ -490,15 +493,22 @@ def list_queue_items(
             )
 
         if sort == "created_at":
-            query = query.order_by(TriageQueueItem.created_at.asc())
+            query = query.order_by(TriageQueueItem.created_at.asc(), TriageQueueItem.id.asc())
         elif sort == "type":
-            query = query.order_by(TriageQueueItem.item_type.asc(), TriageQueueItem.priority.desc())
+            query = query.order_by(
+                TriageQueueItem.item_type.asc(), TriageQueueItem.priority.desc(),
+                TriageQueueItem.id.asc(),
+            )
         else:
             query = query.order_by(
-                TriageQueueItem.priority.desc(), TriageQueueItem.created_at.asc()
+                TriageQueueItem.priority.desc(), TriageQueueItem.created_at.asc(),
+                TriageQueueItem.id.asc(),
             )
 
-        items = query.offset(offset).limit(limit).all()
+        query = query.offset(offset)
+        if limit is not None:
+            query = query.limit(limit)
+        items = query.all()
         return [_item_to_dict(item) for item in items]
     finally:
         session.close()
@@ -733,6 +743,7 @@ def count_queue_items(
     item_type: str | None = None,
     action_type: str | None = None,
     status: str = "pending",
+    include_dismissed: bool = False,
     search: str | None = None,
     ocr_review_status: str | None = None,
     naming_deployment: Any = _ALL_NAMING_DEPLOYMENTS,
@@ -741,9 +752,11 @@ def count_queue_items(
     clear_paperless_import_deferrals()
     session = get_session()
     try:
-        query = session.query(func.count(TriageQueueItem.id)).filter(
-            TriageQueueItem.status == status
-        )
+        query = session.query(func.count(TriageQueueItem.id))
+        if status == "resolved" and include_dismissed:
+            query = query.filter(TriageQueueItem.status.in_(("resolved", "dismissed")))
+        else:
+            query = query.filter(TriageQueueItem.status == status)
         if naming_deployment is not _ALL_NAMING_DEPLOYMENTS:
             query = query.filter(_naming_deployment_filter(naming_deployment))
         if item_type is not None:

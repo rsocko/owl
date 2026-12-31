@@ -7,8 +7,10 @@ import pytest
 from doc_intelligence_hub.modules.action_queue.database import Action
 from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
 from doc_intelligence_hub.modules.triage.database import (
+    TriageQueueItem,
     create_action_classification_review,
     create_queue_item,
+    get_session,
 )
 
 
@@ -153,6 +155,22 @@ class TestTriageQueueList:
         assert data["count"] == 1
         assert data["limit"] == 1
         assert data["offset"] == 0
+
+    def test_resolved_snapshot_includes_dismissed_in_one_query(self, client, seed_triage):
+        session = get_session()
+        try:
+            session.get(TriageQueueItem, seed_triage[0]["id"]).status = "resolved"
+            session.get(TriageQueueItem, seed_triage[1]["id"]).status = "dismissed"
+            session.commit()
+        finally:
+            session.close()
+        response = client.get(
+            "/api/triage/queue?status=resolved&include_dismissed=true"
+        )
+        assert response.status_code == 200
+        assert {item["status"] for item in response.json()["items"]} == {"resolved", "dismissed"}
+        assert response.json()["total"] == 2
+        assert client.get("/api/triage/queue?status=pending&include_dismissed=true").status_code == 400
 
     def test_filter_and_search_ocr_reviews_with_privacy_safe_summary(self, client):
         create_queue_item(

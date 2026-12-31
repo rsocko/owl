@@ -743,6 +743,7 @@
   min-width: 0;
   margin: 0;
   display: grid;
+  grid-column: 1 / -1;
 }
 
 .document-review-workspace .triage-queue-title strong {
@@ -758,7 +759,16 @@
 .document-review-workspace .document-workspace-search,
 .document-review-workspace .workspace-queue-controls,
 .document-review-workspace .workspace-filter-group,
-.document-review-workspace .triage-threshold-bar {
+.document-review-workspace .triage-threshold-bar,
+.document-review-workspace .review-quick-filters,
+.document-review-workspace .import-warning {
+  grid-column: 1 / -1;
+}
+
+.review-header-actions {
+  display: flex;
+  align-items: flex-start;
+  gap: .35rem;
   grid-column: 1 / -1;
 }
 
@@ -919,4 +929,13 @@
   .document-review-workspace .triage-detail-panel {
     min-height: 36rem;
   }
+}
+.review-quick-filters button[aria-pressed="false"] {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--text-muted);
+}
+
+.review-quick-filters button[aria-pressed="true"] {
+  border-color: var(--accent);
 }

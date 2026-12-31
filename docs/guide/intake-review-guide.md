@@ -150,6 +150,29 @@ existing payment-review safeguards; opening Mobile Triage never starts it.
 
 ## Review workflow
 
+In **Needs Review**, choose **Split** to work on one item or **List** to scan
+each page of reviews. Opening a list row returns to Split and its existing
+review-specific detail. Bulk actions require a visible selection of one review
+type; they are not available for every kind of review.
+
+The server combines stored reviews with available series and coverage reviews,
+then filters and sorts the combined set before returning pages of 50. Pages are
+live: items may move between pages as reviews change. Coverage reviews retain
+the existing previous-12-month window, as does the Coverage overview. When a
+source or assignment history cannot be loaded, the workspace identifies the
+missing source; counts and ordering cover only available reviews.
+
+The default priority puts actions with inferred overdue dates first, followed by
+inferred dates within seven days. These dates are **unconfirmed** until the
+action is reviewed; no action is accepted automatically. Other items have
+unknown urgency and are ordered by title rather than comparing unrelated
+confidence scores. Choose review types, priority, inferred action due date,
+review age or correspondent in **Filter reviews**. Quick filters include
+**Act now**, **Inferred overdue** and **Exclude OCR**. Additional OCR and
+action-type filters appear when a single matching review type is selected.
+Sort by priority, oldest or recently added review, or inferred action due date;
+confidence sorting is available only within compatible single review types.
+
 The shared review summary surfaces known payment reviews and possible
 recurring-series decisions across tabs. Payment review links open the relevant
 action or document evidence without running a new transaction search. The

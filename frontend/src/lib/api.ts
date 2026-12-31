@@ -939,6 +939,7 @@ export const endpoints = {
   },
   triage: {
     queue: (params?: string) => api.get(`/api/triage/queue${params ? `?${params}` : ''}`),
+    reviewQueue: (params?: string) => api.get(`/api/triage/review-queue${params ? `?${params}` : ''}`),
     item: (id: string) => api.get(`/api/triage/queue/${id}`),
     resolve: (id: string, body: { action: string; payload?: unknown }) =>
       api.post(`/api/triage/queue/${id}/resolve`, body),
