@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections import Counter
 from types import SimpleNamespace
 
@@ -83,7 +84,10 @@ async def test_shared_clients_reuse_one_pool_per_connection_identity(paperless):
 
     await _client("other", cache=False).list_tags()
     await _client(cache=False, verify_ssl=False).list_tags()
-    assert len(paperless.clients) == 3
+    await PaperlessClient(
+        "http://other.test", "secret", shared=True, cache_taxonomies=False
+    ).list_tags()
+    assert len(paperless.clients) == 4
 
     await shared.close_shared_paperless_clients()
     assert all(client.is_closed for client in paperless.clients)
@@ -97,15 +101,29 @@ async def test_taxonomies_are_cached_per_credential_until_ttl(paperless, monkeyp
     assert paperless.count("tags") == 1
 
     await _client("other").list_tags()
+    await _client(verify_ssl=False).list_tags()
+    await PaperlessClient(
+        "http://other.test", "secret", shared=True, cache_taxonomies=True
+    ).list_tags()
     await _client(cache=False).list_tags()
-    assert paperless.count("tags") == 3
+    assert paperless.count("tags") == 5
 
     later = shared.time.monotonic() + shared.TAXONOMY_TTL_SECONDS + 1
     monkeypatch.setattr(
         shared, "time", SimpleNamespace(monotonic=lambda: later, perf_counter=float)
     )
     await _client().list_tags()
-    assert paperless.count("tags") == 4
+    assert paperless.count("tags") == 6
+
+
+async def test_cache_identity_is_stable_without_exposing_a_plain_credential_digest():
+    token = "guessable-test-credential"
+    identity = _client(token)._identity()
+
+    assert identity == _client(token)._identity()
+    assert identity[1] != token
+    assert identity[1] != hashlib.sha256(token.encode()).hexdigest()
+    assert identity != _client("other")._identity()
 
 
 async def test_metadata_loads_concurrently_and_coalesces_misses(paperless):

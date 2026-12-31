@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import mimetypes
+import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
@@ -50,6 +52,10 @@ from doc_intelligence_hub.core.resilience import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Cache identities are process-local; a secret key prevents an exposed cache
+# key from becoming an offline verifier for a guessed credential.
+_CACHE_IDENTITY_KEY = secrets.token_bytes(32)
 
 # Every document serializer field except the OCR `content`.
 _DOCUMENT_METADATA_FIELDS = (
@@ -507,7 +513,7 @@ class PaperlessClient:
     def _identity(self) -> tuple[str, str, bool]:
         return (
             self.base_url,
-            hashlib.sha256(self.token.encode()).hexdigest(),
+            hmac.digest(_CACHE_IDENTITY_KEY, self.token.encode(), "sha256").hex(),
             self.verify_ssl,
         )
 
