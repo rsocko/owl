@@ -8,7 +8,7 @@ import DocumentDetailsFields, { type MetadataCheck } from './DocumentDetailsFiel
 import SaveSplitButton from './SaveSplitButton';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, initialMetadata, omitConflictField,
-  sourceConflictDetails, sparseMetadataPatch,
+  sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
   type DetailLayoutSettings, type IntakeCore, type IntakeSavePayload, type MetadataDraft, type PendingWriteConflict, type ReviewField,
   type CheckExtractionResult, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from './documentDetailsModel';
@@ -75,6 +75,7 @@ export default function DocumentDetailsEditor({
   activeDocumentId.current = documentId;
   const hasSavedCheck = useRef(false);
   const saveAndNext = useRef(false);
+  const selectedSuggestions = useRef<NonNullable<IntakeSavePayload['suggestion_selections']>>([]);
 
   useEffect(() => {
     let active = true;
@@ -114,11 +115,13 @@ export default function DocumentDetailsEditor({
     }
   }, [documentId]);
 
-  const loadSuggestions = useCallback(async (refresh = false) => {
+  const loadSuggestions = useCallback(async (refresh = false, source: 'both' | 'ml' | 'ai' = 'both') => {
     setLoadingSuggestions(true);
     setSuggestionError('');
     try {
-      const response = await endpoints.intake.documentSuggestions(documentId, refresh);
+      const response = source === 'both'
+        ? await endpoints.intake.documentSuggestions(documentId, refresh)
+        : await endpoints.intake.documentSuggestions(documentId, refresh, source);
       const result = response as {
         suggestions: Suggestion[];
         dismissed_suggestions: string[];
@@ -132,7 +135,10 @@ export default function DocumentDetailsEditor({
         throw new Error('The saved suggestion dismissals were not returned.');
       }
       const paperlessSources = Object.entries(result.suggestion_sources)
-        .filter(([source]) => source === 'paperless_ml' || source === 'paperless_ai');
+        .filter(([name]) => source === 'both'
+          ? name === 'paperless_ml' || name === 'paperless_ai'
+          : name === `paperless_${source}`);
+      setSources(result.suggestion_sources);
       if (refresh && paperlessSources.length
         && !paperlessSources.some(([, source]) => source.available)) {
         throw new Error('All suggestion services are unavailable. Existing dismissals were kept.');
@@ -141,7 +147,6 @@ export default function DocumentDetailsEditor({
       setDismissedSuggestions(result.dismissed_suggestions);
       setUndoDismissal([]);
       setDismissalError('');
-      setSources(result.suggestion_sources);
       setCached(result.cached);
       setSuggestionsAvailable(result.has_snapshot);
       setSuggestionsStale(result.stale);
@@ -155,6 +160,7 @@ export default function DocumentDetailsEditor({
   }, [documentId]);
 
   useEffect(() => {
+    selectedSuggestions.current = [];
     setCheckExtraction(null);
     setDismissedSuggestions([]);
     setUndoDismissal([]);
@@ -280,22 +286,14 @@ export default function DocumentDetailsEditor({
 
   const checkMetadata = async (check: MetadataCheck) => {
     setMetadataCheckFeedback(null);
-    if (check === 'paperless') {
+    if (check === 'paperless' || check === 'ml' || check === 'ai') {
       setBusy('refresh');
       try {
-        if (await loadSuggestions(true)) {
-          const result = await endpoints.intake.changeSuggestionDismissals(documentId, { clear: true });
-          if (activeDocumentId.current !== documentId) return;
-          setDismissedSuggestions(result.dismissed_suggestions);
-          setUndoDismissal([]);
+        if (await loadSuggestions(true, check === 'paperless' ? 'both' : check)) {
           setMetadataCheckFeedback({
             text: 'Paperless metadata checked. Review suggestions below; no metadata changes were saved.',
             error: false,
           });
-        }
-      } catch (dismissError) {
-        if (activeDocumentId.current === documentId) {
-          setDismissalError(`Suggestions were checked, but dismissed suggestions could not be reset: ${errorMessage(dismissError)}`);
         }
       } finally {
         if (activeDocumentId.current === documentId) setBusy('');
@@ -338,11 +336,6 @@ export default function DocumentDetailsEditor({
       } else if (suggestionsAvailable && response.core.document.modified !== core.document.modified) {
         await loadSuggestions();
       }
-      const dismissalResult = await endpoints.intake.changeSuggestionDismissals(documentId, { clear: true });
-      if (activeDocumentId.current !== documentId) return;
-      setDismissedSuggestions(dismissalResult.dismissed_suggestions);
-      setUndoDismissal([]);
-      setDismissalError('');
       const nextMetadata = initialMetadata(response.core);
       setMetadataCheckFeedback({
         text: JSON.stringify(nextMetadata) === JSON.stringify(initialMetadata(response.core, true))
@@ -355,7 +348,7 @@ export default function DocumentDetailsEditor({
       if (activeDocumentId.current === documentId) {
         setMetadataCheckFeedback({
           text: analysisRefreshed
-            ? `Metadata was checked, but dismissed suggestions could not be reset: ${errorMessage(refreshError)}`
+            ? `Metadata was checked, but could not be displayed: ${errorMessage(refreshError)}`
             : `Could not check metadata: ${errorMessage(refreshError)}`,
           error: true,
         });
@@ -393,6 +386,7 @@ export default function DocumentDetailsEditor({
       await createTaxonomy(suggestion.field === 'tags' ? 'tag' : suggestion.field as TaxonomyKind, suggestion.name);
       return;
     }
+    selectedSuggestions.current = trackSuggestionSelection(selectedSuggestions.current, suggestion);
     setMetadata((current) => current ? applyMetadataSuggestion(current, suggestion) : current);
   };
 
@@ -424,9 +418,12 @@ export default function DocumentDetailsEditor({
     setToast(null);
     setMetadataCheckFeedback(null);
     try {
-      const response = await endpoints.intake.saveDocument(documentId, payload) as {
+      const response = await endpoints.intake.saveDocument(documentId, {
+        ...payload, ...(selectedSuggestions.current.length ? { suggestion_selections: selectedSuggestions.current } : {}),
+      }) as {
         warnings?: Array<{ message: string }>;
       };
+      selectedSuggestions.current = [];
       setConflict(null);
       setCheckExtraction(null);
       const savedMessage = response.warnings?.length
@@ -611,6 +608,7 @@ export default function DocumentDetailsEditor({
       <div className="intake-footer-actions">
         <Button disabled={!dirty || Boolean(busy)} onClick={() => {
           setMetadata(initialMetadata(core, true));
+          selectedSuggestions.current = [];
           setDraftReset((value) => value + 1);
           setConflict(null);
           setMessage('');

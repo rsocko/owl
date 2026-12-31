@@ -5,10 +5,12 @@ import { SeriesIcon } from '../SeriesIcon';
 import { Button } from '../ui';
 import { AmountStamp, BillFlag, ExtractAmountButton, PaidStamp, Paper, PaymentLinks, ReceiptClip, type DeskContext } from './DocumentMarks';
 import { billFor, isOpenBill, periodDocumentId, periodLabel, periodState, recentPeriods, statementDirective } from './model';
+import '../../styles/coverage-timeline.css';
 
 const PERIOD_COUNT = 6;
 const occurrenceLink = (item: CoverageOccurrence) => `/coverage?occurrence=${encodeURIComponent(item.id)}`;
 const seriesLink = (id: string) => `/coverage/series/${encodeURIComponent(id)}`;
+const periodLink = (item: CoverageOccurrence) => `${seriesLink(item.series_id)}?${new URLSearchParams({ period: item.period_key, period_due: item.due_start })}`;
 
 type Suggestion = SeriesAnalysisResult['suggestions'][number];
 
@@ -81,7 +83,7 @@ function Ticks({ series, occurrences, context }: { series: DocumentSeries; occur
       const documentId = periodDocumentId(item);
       const bill = documentId != null ? billFor(context.bills, documentId) : undefined;
       const note = `${periodLabel(item)}: ${state.text}${bill && isOpenBill(bill) ? '. Payment due' : ''}`;
-      return <li key={item.id}><Link className={`desk-tick ${state.tone}${state.possible ? ' candidate' : ''}`} to={occurrenceLink(item)} aria-label={`${series.name}, ${note}`} title={note}>
+      return <li key={item.id}><Link className={`desk-tick coverage-timeline-state ${state.tone}${state.possible ? ' candidate' : ''}${state.possible || state.multiple ? ' has-review' : ''}`} to={state.multiple ? periodLink(item) : occurrenceLink(item)} aria-label={`${series.name}, ${note}`} title={note}>
         <b aria-hidden="true">{bill && isOpenBill(bill) ? '$' : ''}</b><i /><span>{periodLabel(item)}</span>
       </Link></li>;
     })}
@@ -97,12 +99,12 @@ function LedgerCells({ series, occurrences, context, onRead }: { series: Documen
       const documentId = periodDocumentId(item);
       const document = documentId != null ? context.documents.get(documentId) : undefined;
       const directive = directiveFor(series, item);
-      return <li key={item.id} className={`desk-cell ${state.tone}${state.possible ? ' candidate' : ''}`}>
+      return <li key={item.id} className={`desk-cell coverage-timeline-state ${state.tone}${state.possible ? ' candidate' : ''}${state.possible || state.multiple ? ' has-review' : ''}`}>
         <div className="desk-ledge">
           {documentId != null && !state.possible ? <BillFlag documentId={documentId} context={context} /> : null}
           {directive ? <button type="button" className="desk-flag ready" aria-label={`${directive}: ${series.name}, ${periodLabel(item)}`} onClick={() => context.onFocusTodo(`coverage:${item.id}`)}>{directive}</button> : null}
         </div>
-        <Link className="desk-cell-body" to={occurrenceLink(item)} aria-label={`${series.name}, ${periodLabel(item)}: ${state.text}`}>
+        <Link className="desk-cell-body" to={state.multiple ? periodLink(item) : occurrenceLink(item)} aria-label={`${series.name}, ${periodLabel(item)}: ${state.text}`}>
           <span className="desk-cell-label">{periodLabel(item)}</span>
           <span className="desk-slot">{document ? <><Paper documentId={document.id} /><PaidStamp documentId={document.id} context={context} /><AmountStamp document={document} context={context} /></> : null}</span>
           <span className="desk-cell-state">{state.text}</span>
@@ -133,7 +135,7 @@ export default function SeriesDesk({ source, series, occurrences, coverageError,
   }
   return <>
     <ul className="desk-legend" aria-label="Period colors">
-      {([['matched', 'Matched'], ['due', 'Available now'], ['missing', 'Missing'], ['upcoming', 'Upcoming'], ['off', 'Not evaluated'], ['candidate', 'Possible match']] as const)
+      {([['matched', 'Matched'], ['due', 'Available now'], ['missing', 'Missing'], ['upcoming', 'Upcoming'], ['off', 'Not evaluated'], ['candidate', 'Hatched: possible match or multiple documents to review']] as const)
         .map(([tone, label]) => <li key={tone}><i className={`desk-key ${tone}`} />{label}</li>)}
     </ul>
     <details className="desk-amount-help">

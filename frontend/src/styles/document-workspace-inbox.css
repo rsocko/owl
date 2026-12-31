@@ -691,12 +691,13 @@
   min-width: 0;
 }
 .intake-period-list.columns-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.intake-period-cell { min-width: 0; }
+.intake-period-cell { display: flex; flex-direction: column; min-width: 0; }
 
 .intake-series-period .intake-period-option {
   position: relative;
   display: block;
-  height: 8.5rem;
+  flex: 1;
+  min-height: 8.5rem;
   padding: .45rem .3rem 1.65rem;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -704,7 +705,7 @@
   overflow-wrap: anywhere;
 }
 .intake-series-period label.intake-period-option { cursor: pointer; }
-.intake-period-option::before { content: ''; position: absolute; bottom: .7rem; left: 0; right: 0; height: 2px; background: var(--border); }
+.intake-period-option::before { content: ''; position: absolute; bottom: .7rem; left: 0; right: 0; height: 4px; background: var(--coverage-line-fill, var(--coverage-line)); }
 .intake-period-option::after { content: ''; position: absolute; bottom: .4rem; left: calc(50% - .35rem); width: .7rem; height: .7rem; border-radius: 50%; background: var(--text-muted); }
 .intake-period-option.fulfilled::after, .intake-period-option.fulfilled_late::after { background: var(--success); }
 .intake-period-option.missing::after { background: var(--danger); }

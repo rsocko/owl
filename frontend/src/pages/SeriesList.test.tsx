@@ -129,7 +129,7 @@ describe('SeriesList', () => {
     render(<MemoryRouter><SeriesList /></MemoryRouter>);
     const summary = await screen.findByText('Linked obligations: 1 settled · 1 payment detected · 1 open · 1 other status');
     expect(within(summary.closest('article')!).getByRole('link', { name: 'Checking' })).toBeInTheDocument();
-    expect(mocks.obligations).toHaveBeenCalledWith([1, 2]);
+    expect(mocks.obligations).toHaveBeenCalledWith([1, 2], expect.any(AbortSignal));
     expect(within(screen.getByRole('link', { name: 'Irregular records' }).closest('article')!).queryByText(/Linked obligations/)).not.toBeInTheDocument();
   });
 
@@ -140,6 +140,17 @@ describe('SeriesList', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry obligation statuses' }));
     expect(await screen.findByText('Linked obligations: 1 settled')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('cancels pending lookups on leaving so they do not delay the next page', async () => {
+    mocks.documents.mockReturnValue(new Promise(() => {}));
+    mocks.obligations.mockReturnValue(new Promise(() => {}));
+    const view = render(<MemoryRouter><SeriesList /></MemoryRouter>);
+    await waitFor(() => expect(mocks.documents).toHaveBeenCalled());
+    const signals: AbortSignal[] = [mocks.documents.mock.calls[0][1], mocks.obligations.mock.calls[0][1]];
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false]);
+    view.unmount();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
   });
 
   it('loads large series in bounded batches', async () => {

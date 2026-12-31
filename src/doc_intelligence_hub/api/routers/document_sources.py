@@ -2606,11 +2606,14 @@ async def create_series_schedule(
 
 @router.get("/series/assignments", response_model=list[SeriesAssignmentGroup])
 async def list_all_series_assignments(request: Request) -> list[dict]:
-    database = _database(request)
-    try:
-        return database.all_series_assignments()
-    finally:
-        database.close()
+    def load() -> list[dict]:
+        database = _database(request)
+        try:
+            return database.all_series_assignments()
+        finally:
+            database.close()
+
+    return await run_in_threadpool(load)
 
 
 @router.get("/series/{series_id}/assignments", response_model=list[SeriesDocumentAssignment])
@@ -3903,18 +3906,34 @@ async def evaluate_document_coverage(
         database.close()
 
 
-@router.get("/coverage", response_model=list[SeriesCoverageOccurrence])
+@router.get("/coverage", response_model=list[SeriesCoveragePeriodReview])
 async def list_document_coverage(
     request: Request,
     as_of: Annotated[date, Query()],
     horizon_start: date | None = None,
-) -> list[CoverageOccurrence]:
+) -> list[CoveragePeriodReview]:
     database = _database(request)
     try:
         occurrences = await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
         if await _refresh_confirmation_evidence(request, database, occurrences):
-            return await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
-        return occurrences
+            occurrences = await run_in_threadpool(database.evaluate_coverage, as_of, horizon_start)
+
+        def with_period_documents() -> list[CoveragePeriodReview]:
+            documents = {}
+            result = []
+            for occurrence in occurrences:
+                key = (occurrence.series_id, occurrence.expectation_id)
+                if key not in documents:
+                    documents[key] = database.series_period_documents(*key)
+                result.append(
+                    CoveragePeriodReview(
+                        **occurrence.model_dump(),
+                        period_document_ids=documents[key].get(occurrence.period_key, []),
+                    )
+                )
+            return result
+
+        return await run_in_threadpool(with_period_documents)
     finally:
         database.close()
 

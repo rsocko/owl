@@ -8,6 +8,8 @@ import { TagList } from '../tags/TagPill';
 import { SourceDocumentAmount } from '../SourceDocumentEvidence';
 import { Button } from '../ui';
 import { annualPeriodRange } from '../../lib/seriesTiming';
+import { coverageTimelineEvidence } from '../../lib/coverageTimeline';
+import '../../styles/coverage-timeline.css';
 
 function indexNearDocument(periods: CoveragePeriodReview[], documentDate: string, frequency: CadenceFrequency | null, priorMonthOnFirst: boolean, annualStartMonth?: number, cadence?: { expected_days?: [number, number] | null; start_date?: string | null } | null): number {
   const datePeriod = documentDatePeriod(documentDate, frequency ?? 'monthly', priorMonthOnFirst, annualStartMonth, cadence);
@@ -544,15 +546,17 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         <legend>Choose a coverage period · {periods[0].series_name}</legend>
         <div className={`intake-period-list columns-${windowSize}`}>
           {visiblePeriods.map((period) => {
+            const evidence = coverageTimelineEvidence(period, suggestedPeriod?.id === period.id ? [documentId] : []);
+            const review = evidence.multiple ? `${evidence.count} documents to review` : evidence.possible ? 'Possible match' : null;
             const status = period.fulfilled_document_id ? `Covered by #${period.fulfilled_document_id}`
               : period.period_document_ids.length ? 'Primary needs review' : humanize(period.state);
             const hintId = `period-suggestion-${encodeURIComponent(seriesId)}-${encodeURIComponent(period.id)}-${documentId}`;
             const description = <span><strong>{periodName(period.period_key)}</strong>
               {periodName(period.period_key) !== period.period_key ? <small>{period.period_key}</small> : null}
               {annualStartMonth && displayRange(period.period_key) ? <small>{displayRange(period.period_key)}</small> : null}
-              <small className="intake-period-status">{status}</small></span>;
+              <small className="intake-period-status">{status}{review ? ` · ${review}` : ''}</small></span>;
             return <div className="intake-period-cell" key={period.id}>
-              {isMember || onConfirmMembership ? <label className={`intake-period-option ${period.state}`}>
+              {isMember || onConfirmMembership ? <label className={`intake-period-option coverage-timeline-state ${period.state}${review ? ' has-review' : ''}`}>
                 <input type="radio" name={`period-${seriesId}-${documentId}`} checked={selectedId === period.id}
                   aria-describedby={suggestedPeriod?.id === period.id ? hintId : undefined} onChange={() => {
                     attemptedRecovery.current = false;
@@ -562,11 +566,12 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
                     setPrimaryId(!period.period_document_ids.some((id) => id !== documentId) ? documentId : null);
                   }} />
                 {description}
-              </label> : <div className={`intake-period-option ${period.state}`}>{description}</div>}
+              </label> : <div className={`intake-period-option coverage-timeline-state ${period.state}${review ? ' has-review' : ''}`}>{description}</div>}
               <small className="intake-period-hint" id={suggestedPeriod?.id === period.id ? hintId : undefined}>{suggestedPeriod?.id === period.id ? (suggestionSource === 'covered dates' ? 'Covered-date suggestion' : 'Date suggestion') : ''}</small>
             </div>;
           })}
         </div>
+        <p className="intake-series-note">Hatched line: possible match or multiple documents to review, not a duplicate finding.</p>
         {timeline.length > windowSize ? <div className="intake-period-navigation">
           <Button size="sm" disabled={windowStart === 0 || saving} onClick={() => setWindowStart((value) => Math.max(0, value - windowSize))}><ChevronLeft size={16} /> Earlier periods</Button>
           <span>{windowStart + 1}–{Math.min(windowStart + windowSize, timeline.length)} of {timeline.length}</span>

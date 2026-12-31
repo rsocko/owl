@@ -176,6 +176,20 @@ describe('DocumentBrowser', () => {
     expect(screen.queryByText('Select', { selector: 'label' })).not.toBeInTheDocument();
   });
 
+  it('clears the current selection in grid and list views', async () => {
+    render(<MemoryRouter><DocumentBrowser /></MemoryRouter>);
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select Bill' });
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(checkbox).not.toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Clear selection' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'List view' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Bill' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.getByRole('checkbox', { name: 'Select Bill' })).not.toBeChecked();
+  });
+
   it.each(['Grid', 'List'])('selects a visible range and toggles individual thumbnails in %s view', async (layout) => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42, title: 'Bill' }, { id: 43, title: 'Statement' }, { id: 44, title: 'Letter' }],

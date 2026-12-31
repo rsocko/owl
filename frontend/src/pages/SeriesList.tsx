@@ -25,38 +25,42 @@ export default function SeriesList() {
   const seriesInventory = data?.series;
   useEffect(() => {
     if (!seriesInventory) return;
-    let active = true;
+    // Abort on leave: these slow lookups would otherwise hold the browser's
+    // few connections and stall the next page's first request.
+    const controller = new AbortController();
+    const { signal } = controller;
     setDocumentLookups({});
     const sourceIds = [...new Set(seriesInventory.filter((series) => series.document_ids.length).map((series) => series.source_correspondent_id))];
     async function loadDocuments() {
-      for (let index = 0; index < sourceIds.length && active; index += 4) {
+      for (let index = 0; index < sourceIds.length && !signal.aborted; index += 4) {
         await Promise.all(sourceIds.slice(index, index + 4).map(async (id) => {
           let result: DocumentDateLookup;
           try {
-            result = { documents: await endpoints.documentSources.documentDates(id) };
+            result = { documents: await endpoints.documentSources.documentDates(id, signal) };
           } catch {
             result = { error: true };
           }
-          if (active) setDocumentLookups((current) => ({ ...current, [id]: result }));
+          if (!signal.aborted) setDocumentLookups((current) => ({ ...current, [id]: result }));
         }));
       }
     }
     void loadDocuments();
-    return () => { active = false; };
+    return () => controller.abort();
   }, [seriesInventory, inventoryRevision]);
   useEffect(() => {
     if (!seriesInventory) return;
-    let active = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     setObligations(null);
     setObligationError(false);
     const ids = [...new Set(seriesInventory.flatMap((series) => series.document_ids))];
     const batches = Array.from({ length: Math.ceil(ids.length / 100) }, (_, index) => ids.slice(index * 100, (index + 1) * 100));
-    void Promise.all(batches.map((batch) => endpoints.documentViews.browseObligations(batch)))
+    void Promise.all(batches.map((batch) => endpoints.documentViews.browseObligations(batch, signal)))
       .then((responses) => {
-        if (active) setObligations(Object.assign({}, ...responses.map((response) => response.obligations)));
+        if (!signal.aborted) setObligations(Object.assign({}, ...responses.map((response) => response.obligations)));
       })
-      .catch(() => { if (active) setObligationError(true); });
-    return () => { active = false; };
+      .catch(() => { if (!signal.aborted) setObligationError(true); });
+    return () => controller.abort();
   }, [seriesInventory, obligationRevision]);
   const memberReviews = useMemo(() => new Map(
     (data && assignments.data ? buildContextReviews(data, assignments.data) : [])

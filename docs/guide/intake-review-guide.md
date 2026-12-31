@@ -150,6 +150,29 @@ existing payment-review safeguards; opening Mobile Triage never starts it.
 
 ## Review workflow
 
+In **Needs Review**, choose **Split** to work on one item or **List** to scan
+each page of reviews. Opening a list row returns to Split and its existing
+review-specific detail. Bulk actions require a visible selection of one review
+type; they are not available for every kind of review.
+
+The server combines stored reviews with available series and coverage reviews,
+then filters and sorts the combined set before returning pages of 50. Pages are
+live: items may move between pages as reviews change. Coverage reviews retain
+the existing previous-12-month window, as does the Coverage overview. When a
+source or assignment history cannot be loaded, the workspace identifies the
+missing source; counts and ordering cover only available reviews.
+
+The default priority puts actions with inferred overdue dates first, followed by
+inferred dates within seven days. These dates are **unconfirmed** until the
+action is reviewed; no action is accepted automatically. Other items have
+unknown urgency and are ordered by title rather than comparing unrelated
+confidence scores. Choose review types, priority, inferred action due date,
+review age or correspondent in **Filter reviews**. Quick filters include
+**Act now**, **Inferred overdue** and **Exclude OCR**. Additional OCR and
+action-type filters appear when a single matching review type is selected.
+Sort by priority, oldest or recently added review, or inferred action due date;
+confidence sorting is available only within compatible single review types.
+
 The shared review summary surfaces known payment reviews and possible
 recurring-series decisions across tabs. Payment review links open the relevant
 action or document evidence without running a new transaction search. The
@@ -263,19 +286,29 @@ AI-generated tag names are not offered as suggestions; reviewers can still
 create a new tag explicitly by typing it into the tag control. This is enforced
 by OWL and does not require a Paperless setting change.
 
-Paperless suggestions are loaded from saved results when a document is opened;
-OWL does not run Paperless AI or ML automatically. If there are no saved
-results, choose **Paperless AI/ML only** (or **Paperless AI/ML and OWL AI**)
-and select **Re-check metadata** to request them. Saved results are marked
-potentially out of date after six hours or when the Paperless document changes.
-Re-checking explicitly replaces them with new results.
+Inbox Review immediately loads saved Paperless suggestions and correspondent
+hints, then requests Paperless ML in the background if its result is missing
+or potentially stale. The editor remains usable while ML runs. Opening Inbox
+Review does not itself run Paperless AI or OWL AI; choose a source under
+**Check with** and select **Re-check metadata**. OWL action analysis may also
+run on its configured schedule or after relevant metadata changes. Other
+document editors load saved suggestions without automatically checking ML.
+
+ML and AI results have independent timestamps and source-revision freshness.
+Results are marked potentially out of date after six hours or when the Paperless
+document changes. A failed source retains its previous results and reports
+the error; automatic ML retries are limited to once every five minutes after a
+failure. Concurrent checks for the same document and source are deduplicated
+within an OWL process. Suggestions never change Paperless metadata until saved.
+OWL logs per-source request duration and records selected standard-field
+suggestions when their values are subsequently saved. These log entries contain
+the source and field name, not document text or suggested values.
 
 In **Document → Details**, use the dismiss button beside a suggestion or
 **Dismiss all suggestions** to hide Paperless and OWL suggestions for that
 document. Dismissal persists across visits and does not change stored document
 values. **Undo** restores the suggestions dismissed by the last action. A
-successful **Re-check metadata** resets dismissals so its suggestions can be
-reviewed again.
+re-check does not reset dismissals.
 
 Durable review fields such as Document Amount, Document Due Date, and Account
 Identifier are editable in the metadata panel. Account Identifier shows the
@@ -333,12 +366,11 @@ searchable OCR already stored in Paperless. Deeper PDF geometry and overlay
 analysis remain explicit through **Inspect OCR**. The searchable-text preview
 is collapsed by default so assessment evidence and actions stay above the fold.
 
-Suggestions remain saved by document ID until Paperless is explicitly
-re-checked. OWL flags the snapshot as potentially stale after six hours or a
-change to the Paperless document.
+Suggestions remain saved by document ID and source. OWL flags each source as
+potentially stale after six hours or a change to the Paperless document.
 
-In Details, **Re-check metadata** can run Paperless AI/ML suggestions, OWL AI
-action analysis, or both. OWL analysis can update extracted metadata and
+In Details, **Re-check metadata** can run Paperless ML, Paperless AI, both
+Paperless sources, OWL AI action analysis, or all three. OWL analysis can update extracted metadata and
 inferred actions; save or discard metadata edits first. A changed Paperless
 revision returns a conflict. The workspace **Re-evaluate** action runs both.
 The re-check control shows **Checking metadata…** while a request is running,
@@ -390,7 +422,7 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents` | List documents tagged `Inbox` |
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
-| `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true` requests new Paperless suggestions |
+| `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true&source=ml` or `source=ai` refreshes one source, and `if_stale=true` avoids rechecking fresh results |
 | `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |
 | `GET /api/intake/documents/{id}/ocr` | Load current searchable text (legacy quality fields remain compatibility-only) |

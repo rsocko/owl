@@ -9,6 +9,7 @@ import logging
 import re
 import sqlite3
 import time
+import weakref
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -175,6 +176,10 @@ _CORRESPONDENT_TAG_CACHE_SECONDS = 3600
 _CORRESPONDENT_TAG_SAMPLE_SIZE = 200
 _taxonomy_cache: tuple[datetime, dict[str, list[dict[str, Any]]]] | None = None
 _taxonomy_cache_lock = asyncio.Lock()
+_suggestion_locks: weakref.WeakValueDictionary[tuple[int, str], asyncio.Lock] = (
+    weakref.WeakValueDictionary()
+)
+_suggestion_limits = {"paperless_ml": asyncio.Semaphore(4), "paperless_ai": asyncio.Semaphore(2)}
 _relationship_prefetch_lock = asyncio.Lock()
 _EDITABLE_CUSTOM_FIELD_KEYS = {
     MetadataFieldKey.ACCOUNT_IDENTIFIER,
@@ -268,6 +273,11 @@ class IntakeMetadataPatch(BaseModel):
         return value
 
 
+class IntakeSuggestionSelection(BaseModel):
+    source: Literal["paperless_ml", "paperless_ai", "correspondent_category", "check_extraction"]
+    key: str = Field(min_length=1, max_length=4096)
+
+
 class IntakeSaveRequest(BaseModel):
     expected_modified: str
     metadata: IntakeMetadataPatch
@@ -275,6 +285,9 @@ class IntakeSaveRequest(BaseModel):
     disposition: Literal["save", "defer", "file_only", "confirm_and_file"] = "save"
     action_versions: dict[int, int] = Field(default_factory=dict)
     initiated_by: str = Field(default="owl-intake-review", min_length=1, max_length=64)
+    suggestion_selections: list[IntakeSuggestionSelection] = Field(
+        default_factory=list, max_length=100
+    )
 
     @model_validator(mode="after")
     def validate_confirmation(self) -> "IntakeSaveRequest":
@@ -305,6 +318,32 @@ def _intake_patch_values(patch: IntakeMetadataPatch | None) -> dict[str, Any]:
         else:
             values[field] = value.isoformat() if isinstance(value, date) else value
     return values
+
+
+def _log_saved_suggestion_selections(
+    selections: list[IntakeSuggestionSelection], patch: dict[str, Any], before: dict[str, Any]
+) -> None:
+    for selection in selections:
+        try:
+            key = json.loads(selection.key)
+        except (ValueError, TypeError):
+            continue
+        if (
+            not isinstance(key, list)
+            or len(key) != 2
+            or not isinstance(key[0], str)
+            or key[0] not in patch
+        ):
+            continue
+        field, value = key
+        if field == "tags":
+            matched = value in (patch[field] or []) and value not in (before.get(field) or [])
+        else:
+            matched = field in _INTAKE_FIELD_LABELS and patch[field] == value
+        if matched:
+            logger.info(
+                "Saved selected metadata suggestion source=%s field=%s", selection.source, field
+            )
 
 
 def _intake_document_values(document: dict[str, Any], fields: set[str]) -> dict[str, Any]:
@@ -1316,6 +1355,24 @@ def _add_correspondent_category_tag(
     ]
 
 
+def _unapplied_suggestions(
+    suggestions: list[dict[str, Any]], document: dict[str, Any]
+) -> list[dict[str, Any]]:
+    return [
+        suggestion
+        for suggestion in suggestions
+        if not (
+            suggestion.get("field") in ("correspondent", "document_type", "storage_path")
+            and suggestion.get("id") is not None
+            and suggestion["id"] == document.get(suggestion["field"])
+            or suggestion.get("field") == "tags"
+            and suggestion.get("id") in (document.get("tags") or [])
+            or suggestion.get("field") in ("title", "created")
+            and suggestion.get("value") == document.get(suggestion["field"])
+        )
+    ]
+
+
 async def _suggestions_for_document(
     client: Any,
     document: dict[str, Any],
@@ -1323,12 +1380,104 @@ async def _suggestions_for_document(
     *,
     category_tag_id: int | None = None,
     force: bool = False,
+    source: Literal["both", "ml", "ai"] = "both",
+    if_stale: bool = False,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], bool, bool]:
+    document_id = int(document["id"])
+    if force and source == "both":
+        await asyncio.gather(
+            *(
+                _suggestions_for_document(
+                    client,
+                    document,
+                    taxonomies,
+                    category_tag_id=category_tag_id,
+                    force=True,
+                    source=name,
+                    if_stale=if_stale,
+                )
+                for name in ("ml", "ai")
+            )
+        )
+        suggestions, states, _, stale = await _suggestions_for_document(
+            client,
+            document,
+            taxonomies,
+            category_tag_id=category_tag_id,
+        )
+        return suggestions, states, False, stale
+    lock = _suggestion_locks.setdefault((document_id, source), asyncio.Lock())
+    waiting_for_same_source = lock.locked()
+    async with lock:
+        return await _suggestions_for_document_locked(
+            client,
+            document,
+            taxonomies,
+            category_tag_id=category_tag_id,
+            force=force,
+            source=source,
+            if_stale=if_stale or (force and waiting_for_same_source),
+        )
+
+
+async def _suggestions_for_document_locked(
+    client: Any,
+    document: dict[str, Any],
+    taxonomies: dict[str, list[dict[str, Any]]],
+    *,
+    category_tag_id: int | None,
+    force: bool,
+    source: Literal["both", "ml", "ai"],
+    if_stale: bool,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], bool, bool]:
     init_db()
     db = get_session()
     source_modified = str(document.get("modified") or "")
     try:
         snapshot = db.get(IntakeSuggestionSnapshot, int(document["id"]))
+        states = (
+            {key: dict(value) for key, value in (snapshot.source_states or {}).items()}
+            if snapshot
+            else {}
+        )
+        if snapshot:
+            for state in states.values():
+                if "attempted_at" not in state:
+                    state.setdefault("source_modified", snapshot.source_modified)
+                    state.setdefault("fetched_at", snapshot.fetched_at.isoformat())
+
+        def stale(state: dict[str, Any]) -> bool:
+            try:
+                fetched_at = datetime.fromisoformat(state["fetched_at"])
+                return state.get("source_modified") != source_modified or (
+                    _utcnow_naive() - fetched_at >= _SUGGESTION_CACHE_TTL
+                )
+            except (KeyError, TypeError, ValueError):
+                return True
+
+        requested = (
+            ("paperless_ml", "paperless_ai") if source == "both" else (f"paperless_{source}",)
+        )
+        if force and if_stale:
+
+            def needs_refresh(name: str) -> bool:
+                state = states.get(name, {})
+                if state.get("available") and not stale(state):
+                    return False
+                if (
+                    state.get("available") is False
+                    and state.get("attempted_source_modified") == source_modified
+                ):
+                    try:
+                        attempted = datetime.fromisoformat(state["attempted_at"])
+                        if _utcnow_naive() - attempted < timedelta(minutes=5):
+                            return False
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                return True
+
+            requested = tuple(name for name in requested if needs_refresh(name))
+            force = bool(requested)
         if not force and snapshot:
             suggestions = _sanitize_tag_suggestions(list(snapshot.suggestions or []), taxonomies)
             suggestions = [
@@ -1336,28 +1485,18 @@ async def _suggestions_for_document(
                 for suggestion in suggestions
                 if suggestion.get("source") != "correspondent_category"
             ]
-            suggestions = [
-                suggestion
-                for suggestion in suggestions
-                if not (
-                    suggestion.get("field") in ("correspondent", "document_type", "storage_path")
-                    and suggestion.get("id") is not None
-                    and suggestion["id"] == document.get(suggestion["field"])
-                    or suggestion.get("field") == "tags"
-                    and suggestion.get("id") in (document.get("tags") or [])
-                    or suggestion.get("field") in ("title", "created")
-                    and suggestion.get("value") == document.get(suggestion["field"])
-                )
-            ]
+            suggestions = _unapplied_suggestions(suggestions, document)
             suggestions = _add_correspondent_category_tag(
                 suggestions, document, taxonomies, category_tag_id
             )
+            visible_states = {
+                name: {**state, "stale": stale(state)} for name, state in states.items()
+            }
             return (
                 suggestions,
-                dict(snapshot.source_states or {}),
+                visible_states,
                 True,
-                snapshot.source_modified != source_modified
-                or _utcnow_naive() - snapshot.fetched_at >= _SUGGESTION_CACHE_TTL,
+                any(stale(state) for state in states.values()),
             )
         if not force:
             suggestions = _add_correspondent_category_tag([], document, taxonomies, category_tag_id)
@@ -1380,30 +1519,64 @@ async def _suggestions_for_document(
             "title": document.get("title"),
             "created": document.get("created"),
         }
-        suggestion_results = await asyncio.gather(
-            client.get_document_suggestions(int(document["id"])),
-            client.get_document_ai_suggestions(int(document["id"])),
-            return_exceptions=True,
-        )
-        suggestions: list[dict[str, Any]] = []
-        source_states: dict[str, dict[str, Any]] = {}
-        for source, result in zip(
-            ("paperless_ml", "paperless_ai"), suggestion_results, strict=True
-        ):
+
+        async def fetch(name: str) -> tuple[Any, float]:
+            started = time.monotonic()
+            try:
+                async with _suggestion_limits[name]:
+                    if name == "paperless_ml":
+                        result = await client.get_document_suggestions(int(document["id"]))
+                    else:
+                        result = await client.get_document_ai_suggestions(int(document["id"]))
+                return result, time.monotonic() - started
+            except Exception as exc:
+                return exc, time.monotonic() - started
+
+        suggestion_results = await asyncio.gather(*(fetch(name) for name in requested))
+        # Another source may have completed while this request was in flight.
+        db.expire_all()
+        snapshot = db.get(IntakeSuggestionSnapshot, int(document["id"]))
+        if snapshot:
+            states = {key: dict(value) for key, value in (snapshot.source_states or {}).items()}
+            for state in states.values():
+                if "attempted_at" not in state:
+                    state.setdefault("source_modified", snapshot.source_modified)
+                    state.setdefault("fetched_at", snapshot.fetched_at.isoformat())
+        suggestions = list(snapshot.suggestions or []) if snapshot else []
+        suggestions = [
+            item for item in suggestions if item.get("source") != "correspondent_category"
+        ]
+        for name, (result, elapsed) in zip(requested, suggestion_results, strict=True):
+            logger.info(
+                "Paperless suggestion source=%s duration_ms=%.0f success=%s",
+                name,
+                elapsed * 1000,
+                not isinstance(result, Exception),
+            )
             if isinstance(result, Exception):
                 status = (
                     result.response.status_code
                     if isinstance(result, httpx.HTTPStatusError)
                     else None
                 )
-                source_states[source] = {
+                states[name] = {
+                    **states.get(name, {}),
                     "available": False,
                     "status": status,
                     "error": str(result),
+                    "attempted_at": _utcnow_naive().isoformat(),
+                    "attempted_source_modified": source_modified,
                 }
                 continue
-            source_states[source] = {"available": True, "status": 200, "error": None}
-            suggestions.extend(_normalize_suggestions(result, source, catalogs, current))
+            states[name] = {
+                "available": True,
+                "status": 200,
+                "error": None,
+                "fetched_at": _utcnow_naive().isoformat(),
+                "source_modified": source_modified,
+            }
+            suggestions = [item for item in suggestions if item.get("source") != name]
+            suggestions.extend(_normalize_suggestions(result, name, catalogs, current))
         suggestions = _sanitize_tag_suggestions(suggestions, taxonomies)
         suggestions = _add_correspondent_category_tag(
             suggestions, document, taxonomies, category_tag_id
@@ -1414,10 +1587,16 @@ async def _suggestions_for_document(
             db.add(snapshot)
         snapshot.source_modified = source_modified
         snapshot.suggestions = suggestions
-        snapshot.source_states = source_states
+        snapshot.source_states = states
         snapshot.fetched_at = _utcnow_naive()
         db.commit()
-        return suggestions, source_states, False, False
+        visible_states = {name: {**state, "stale": stale(state)} for name, state in states.items()}
+        return (
+            _unapplied_suggestions(suggestions, document),
+            visible_states,
+            False,
+            any(stale(state) for state in states.values()),
+        )
     finally:
         db.close()
 
@@ -3402,7 +3581,11 @@ async def prefetch_relationship_suggestions(
 
 @router.get("/documents/{document_id}/suggestions")
 async def get_intake_document_suggestions(
-    request: Request, document_id: int, refresh: bool = False
+    request: Request,
+    document_id: int,
+    refresh: bool = False,
+    source: Literal["both", "ml", "ai"] = "both",
+    if_stale: bool = False,
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=30.0)
     try:
@@ -3417,6 +3600,8 @@ async def get_intake_document_suggestions(
                 taxonomies,
                 category_tag_id=_linked_category_tag_id(request, document.get("correspondent")),
                 force=refresh,
+                source=source,
+                if_stale=if_stale,
             )
         except HTTPException:
             raise
@@ -3776,6 +3961,15 @@ async def save_intake_document(
                 else current
             )
             updated = {**current, **updated_response}
+            _log_saved_suggestion_selections(
+                body.suggestion_selections,
+                {
+                    field: value
+                    for field, value in effective_patch.items()
+                    if values_equal(updated.get(field), value)
+                },
+                current,
+            )
         except PaperlessRevisionConflict as exc:
             audit_paperless_write(
                 logger,

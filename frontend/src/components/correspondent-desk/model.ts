@@ -1,11 +1,12 @@
 import { formatDocumentCurrency } from '../../lib/currency';
 import type { AcquisitionSource, ActivityBill, CorrespondentActivity, CorrespondentDesk, CoverageOccurrence, SourceDocument } from '../../lib/documentSources';
+import { coverageTimelineEvidence } from '../../lib/coverageTimeline';
 
 export type PeriodTone = 'matched' | 'upcoming' | 'due' | 'missing' | 'off';
 
 /** Colour says where a period stands in time; `possible` says a document might already cover it. */
-export function periodState(item: CoverageOccurrence): { tone: PeriodTone; text: string; possible: boolean } {
-  const possible = item.pending_document_id != null;
+export function periodState(item: CoverageOccurrence): { tone: PeriodTone; text: string; possible: boolean; multiple: boolean } {
+  const { possible, multiple, count } = coverageTimelineEvidence(item);
   const [tone, text]: [PeriodTone, string] = item.state === 'fulfilled' ? ['matched', 'Matched']
     : item.state === 'fulfilled_late' ? ['matched', 'Matched late']
       : item.state === 'missing' ? ['missing', 'Missing']
@@ -13,7 +14,7 @@ export function periodState(item: CoverageOccurrence): { tone: PeriodTone; text:
           : item.state === 'unverified' ? ['due', 'Unverified']
             : item.state === 'upcoming' ? ['upcoming', 'Upcoming']
               : ['off', item.state === 'skipped' ? 'Skipped' : 'Not evaluated'];
-  return { tone, text: possible ? `${text} · possible match` : text, possible };
+  return { tone, text: `${text}${multiple ? ` · ${count} documents to review` : possible ? ' · possible match' : ''}`, possible, multiple };
 }
 
 export function recentPeriods(occurrences: CoverageOccurrence[], count: number) {

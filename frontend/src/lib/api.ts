@@ -256,8 +256,8 @@ export const endpoints = {
       api.get<{ status: 'pending' | 'success' | 'failure' | 'revoked' }>(`/api/document-views/browse/bulk-edit/task?task_id=${encodeURIComponent(taskId)}`),
     browseIndicators: (documentIds: number[]) =>
       api.post<{ needs_attention: number[] }>('/api/document-views/browse/indicators', { document_ids: documentIds }),
-    browseObligations: (documentIds: number[]) =>
-      api.post<{ obligations: Record<string, Record<string, string>> }>('/api/document-views/browse/obligations', { document_ids: documentIds }),
+    browseObligations: (documentIds: number[], signal?: AbortSignal) =>
+      api.post<{ obligations: Record<string, Record<string, string>> }>('/api/document-views/browse/obligations', { document_ids: documentIds }, signal),
     browseGroupingValues: (documentIds: number[], groupBy: 'obligation' | 'review_state') =>
       api.post<{ values: Record<string, { key: string; label: string }> }>('/api/document-views/browse/grouping-values', {
         document_ids: documentIds,
@@ -414,8 +414,8 @@ export const endpoints = {
     updatePaperlessSettings: (correspondentId: number, body: Omit<import('./documentSources').PaperlessCorrespondentSettings, 'revision' | 'writes_enabled'> & { expected_revision: string }) =>
       api.put<import('./documentSources').PaperlessCorrespondentSettings>(`/api/sources/${correspondentId}/paperless-settings`, body),
     documents: (correspondentId: number) => api.get(`/api/sources/${correspondentId}/documents`),
-    documentDates: (correspondentId: number) =>
-      api.get<Array<{ id: number; created: string | null }>>(`/api/sources/${correspondentId}/document-dates`),
+    documentDates: (correspondentId: number, signal?: AbortSignal) =>
+      api.get<Array<{ id: number; created: string | null }>>(`/api/sources/${correspondentId}/document-dates`, signal),
     activity: (correspondentId: number) => api.get<import('./documentSources').CorrespondentActivity>(`/api/sources/${correspondentId}/activity`),
     setDisposition: (correspondentId: number, body: unknown) =>
       api.put(`/api/sources/${correspondentId}/disposition`, body),
@@ -803,8 +803,14 @@ export const endpoints = {
       const suffix = params.toString();
       return api.get(`/api/intake/documents/${id}/relationship-candidates${suffix ? `?${suffix}` : ''}`, options?.signal);
     },
-    documentSuggestions: (id: string | number, refresh = false) =>
-      api.get(`/api/intake/documents/${id}/suggestions${refresh ? '?refresh=true' : ''}`),
+    documentSuggestions: (id: string | number, refresh = false, source: 'both' | 'ml' | 'ai' = 'both', ifStale = false) => {
+      const params = new URLSearchParams();
+      if (refresh) params.set('refresh', 'true');
+      if (source !== 'both') params.set('source', source);
+      if (ifStale) params.set('if_stale', 'true');
+      const query = params.toString();
+      return api.get(`/api/intake/documents/${id}/suggestions${query ? `?${query}` : ''}`);
+    },
     changeSuggestionDismissals: (id: string | number, change: { add?: string[]; remove?: string[]; clear?: boolean }) =>
       api.post<{ dismissed_suggestions: string[]; added_suggestions: string[] }>(`/api/intake/documents/${id}/suggestion-dismissals`, change),
     correspondentCommonTags: (correspondentId: string, documentId: number, documentTypeId: string) => {
@@ -933,6 +939,7 @@ export const endpoints = {
   },
   triage: {
     queue: (params?: string) => api.get(`/api/triage/queue${params ? `?${params}` : ''}`),
+    reviewQueue: (params?: string) => api.get(`/api/triage/review-queue${params ? `?${params}` : ''}`),
     item: (id: string) => api.get(`/api/triage/queue/${id}`),
     resolve: (id: string, body: { action: string; payload?: unknown }) =>
       api.post(`/api/triage/queue/${id}/resolve`, body),

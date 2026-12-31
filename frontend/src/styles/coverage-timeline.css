@@ -1,0 +1,11 @@
+.coverage-timeline-state {
+  --coverage-line: var(--border);
+  --coverage-line-tint: var(--surface-hover);
+}
+.coverage-timeline-state.fulfilled, .coverage-timeline-state.fulfilled_late, .coverage-timeline-state.matched { --coverage-line: var(--success); --coverage-line-tint: var(--success-bg); }
+.coverage-timeline-state.missing { --coverage-line: var(--danger); --coverage-line-tint: var(--danger-bg); }
+.coverage-timeline-state.due_soon, .coverage-timeline-state.unverified, .coverage-timeline-state.due { --coverage-line: var(--warning); --coverage-line-tint: var(--warning-bg); }
+.coverage-timeline-state.upcoming { --coverage-line: var(--accent); --coverage-line-tint: var(--accent-bg); }
+.coverage-timeline-state.has-review {
+  --coverage-line-fill: repeating-linear-gradient(135deg, var(--coverage-line) 0 3px, var(--coverage-line-tint) 3px 6px);
+}

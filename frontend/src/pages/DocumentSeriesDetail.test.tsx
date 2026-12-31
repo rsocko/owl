@@ -1209,6 +1209,7 @@ describe('DocumentSeriesDetail', () => {
     let rows = await screen.findByRole('list', { name: 'Period details' });
     expect(await within(rows).findByText('Possible match · not assigned · #1')).toBeInTheDocument();
     const marker = within(screen.getByRole('list', { name: 'Coverage periods' })).getByRole('button', { name: /Possible match · review/ });
+    expect(marker).toHaveClass('has-review');
     expect(within(marker).getByText('Possible match · review')).not.toHaveClass('series-timeline-marker-review--multiple');
     expect(within(rows).getByText(/Jan 31, 2026 · Within expected window/)).toHaveClass('series-date-within');
     expect(within(rows).getByText('Document amount: $123.45')).toBeInTheDocument();
@@ -1380,6 +1381,7 @@ describe('DocumentSeriesDetail', () => {
     const timeline = await screen.findByRole('list', { name: 'Coverage periods' });
     const marker = await within(timeline).findByRole('button', { name: /2 documents · review/ });
     expect(marker).toHaveClass('missing');
+    expect(marker).toHaveClass('has-review');
     expect(within(marker).getByText('2 documents · review')).toHaveClass('series-timeline-marker-review--multiple');
     const rows = screen.getByRole('list', { name: 'Period details' });
     expect(within(rows).getByText('Compared with #1: Different document dates · Same amount · Same type')).toBeInTheDocument();
