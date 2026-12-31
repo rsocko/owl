@@ -127,7 +127,9 @@ export function seriesHealth(source: DocumentSource, series: DocumentSeries, occ
   if (series.schedule_review_required) labels.push({ text: 'Needs schedule review', tone: 'review' });
   if (series.migration_review_required) labels.push({ text: 'Monitoring paused for migration review', tone: 'review' });
   if (schedule?.status === 'confirmed' && schedule.expectation_mode === 'not_expected') labels.push({ text: 'Not expected', tone: 'unmonitored' });
-  if (schedule?.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.monitoring_mode === 'none') labels.push({ text: 'Monitoring off', tone: 'unmonitored' });
+  if (schedule?.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.monitoring_mode === 'none') {
+    labels.push({ text: schedule.expectation_mode === 'irregular' ? 'Irregular · not monitored' : 'Monitoring off', tone: 'unmonitored' });
+  }
   if (!sourceMonitoringEnabled(source) && schedule?.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && schedule.monitoring_mode !== 'none') {
     labels.push({ text: 'Source monitoring off', tone: 'unmonitored' });
   }
@@ -147,7 +149,7 @@ export function seriesHealth(source: DocumentSource, series: DocumentSeries, occ
     if (proposals) labels.push({ text: `${proposals} pending ${proposals === 1 ? 'proposal' : 'proposals'}`, tone: 'unverified' });
     const changed = occurrences.filter((item) => item.confirmation_review_required).length;
     if (changed) labels.push({ text: `${changed} confirmation ${changed === 1 ? 'needs' : 'need'} review`, tone: 'review' });
-    if (schedule?.status === 'confirmed' && schedule.expectation_mode !== 'not_expected' && !occurrences.length) labels.push({ text: 'Schedule without evaluated periods', tone: 'unmonitored' });
+    if (scheduleMonitoringEligible(source, series) && !occurrences.length) labels.push({ text: 'Schedule without evaluated periods', tone: 'unmonitored' });
     if (!labels.length) labels.push({ text: 'No actionable periods shown', tone: 'neutral' });
   }
   return labels;
