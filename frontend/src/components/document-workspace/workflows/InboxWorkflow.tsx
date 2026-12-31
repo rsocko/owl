@@ -22,7 +22,7 @@ import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
-  optionName, sourceConflictDetails, sparseMetadataPatch,
+  optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
   type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from '../documentDetailsModel';
@@ -126,6 +126,12 @@ export default function InboxWorkflow() {
   const [accountIdentifierClass, setAccountIdentifierClass] =
     useState<AccountIdentifierClass>('service_account');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
+  const [undoDismissal, setUndoDismissal] = useState<string[]>([]);
+  const [dismissalBusy, setDismissalBusy] = useState(false);
+  const [checkingMl, setCheckingMl] = useState(false);
+  const suggestionGeneration = useRef(0);
+  const selectedSuggestions = useRef<NonNullable<IntakeSavePayload['suggestion_selections']>>([]);
   const [suggestionSources, setSuggestionSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [suggestionsCached, setSuggestionsCached] = useState(false);
   const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
@@ -259,11 +265,17 @@ export default function InboxWorkflow() {
 
   const loadDocument = useCallback(async (id: number) => {
     const currentRequest = ++requestId.current;
+    const currentSuggestion = ++suggestionGeneration.current;
+    selectedSuggestions.current = [];
     setCore(null);
     setMetadata(null);
     setBaseline(null);
     setAccountIdentifierClass('service_account');
     setSuggestions([]);
+    setDismissedSuggestions([]);
+    setUndoDismissal([]);
+    setDismissalBusy(false);
+    setCheckingMl(false);
     setSuggestionsCached(false);
     setSuggestionsAvailable(false);
     setSuggestionsStale(false);
@@ -297,25 +309,46 @@ export default function InboxWorkflow() {
       });
     const suggestionsRequest = endpoints.intake.documentSuggestions(id)
       .then((response) => {
-        if (requestId.current !== currentRequest) return;
+        if (requestId.current !== currentRequest || suggestionGeneration.current !== currentSuggestion) return;
         const result = response as {
           suggestions: Suggestion[];
-          suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
+          dismissed_suggestions: string[];
+          suggestion_sources: Record<string, { available: boolean; error?: string | null; stale?: boolean }>;
           cached: boolean;
           has_snapshot: boolean;
           stale: boolean;
         };
         setSuggestions(result.suggestions);
+        setDismissedSuggestions(result.dismissed_suggestions || []);
         setSuggestionSources(result.suggestion_sources);
         setSuggestionsCached(result.cached);
         setSuggestionsAvailable(result.has_snapshot);
         setSuggestionsStale(result.stale);
+        setLoadingSuggestions(false);
+        if (result.suggestion_sources.paperless_ml?.available
+          && result.suggestion_sources.paperless_ml.stale === false) return;
+        setCheckingMl(true);
+        void endpoints.intake.documentSuggestions(id, true, 'ml', true).then((updated) => {
+          if (requestId.current !== currentRequest || suggestionGeneration.current !== currentSuggestion) return;
+          const next = updated as typeof result;
+          setSuggestions(next.suggestions);
+          setSuggestionSources(next.suggestion_sources);
+          setSuggestionsCached(next.cached);
+          setSuggestionsAvailable(next.has_snapshot);
+          setSuggestionsStale(next.stale);
+        }).catch((error: unknown) => {
+          if (requestId.current === currentRequest && suggestionGeneration.current === currentSuggestion) {
+            setSuggestionError(`Paperless ML check failed: ${errorMessage(error)}`);
+          }
+        }).finally(() => {
+          if (requestId.current === currentRequest && suggestionGeneration.current === currentSuggestion) setCheckingMl(false);
+        });
       })
       .catch((error) => {
-        if (requestId.current === currentRequest) setSuggestionError(errorMessage(error));
+        if (requestId.current === currentRequest && suggestionGeneration.current === currentSuggestion) setSuggestionError(errorMessage(error));
       })
       .finally(() => {
-        if (requestId.current === currentRequest) setLoadingSuggestions(false);
+        if (requestId.current === currentRequest && suggestionGeneration.current === currentSuggestion) setLoadingSuggestions(false);
       });
     const actionsRequest = endpoints.intake.documentActions(id)
       .then((response) => {
@@ -504,6 +537,7 @@ export default function InboxWorkflow() {
       }
       return;
     }
+    selectedSuggestions.current = trackSuggestionSelection(selectedSuggestions.current, suggestion);
     setMetadata(applyMetadataSuggestion(metadata, suggestion));
   };
 
@@ -533,8 +567,9 @@ export default function InboxWorkflow() {
     try {
       const response = await endpoints.intake.saveDocument(
         core.document.id,
-        payload,
+        { ...payload, ...(selectedSuggestions.current.length ? { suggestion_selections: selectedSuggestions.current } : {}) },
       ) as { filed: boolean; warnings?: Array<{ message: string }> };
+      selectedSuggestions.current = [];
       setWriteConflict(null);
       showToast(
         response.warnings?.length
@@ -696,11 +731,15 @@ export default function InboxWorkflow() {
   const refreshAnalysis = async (check: MetadataCheck = 'both') => {
     if (!core) return;
     const currentRequest = requestId.current;
-    if (check === 'paperless') {
+    ++suggestionGeneration.current;
+    setCheckingMl(false);
+    if (check === 'paperless' || check === 'ml' || check === 'ai') {
       setLoadingSuggestions(true);
       setSuggestionError('');
       try {
-        const response = await endpoints.intake.documentSuggestions(core.document.id, true) as {
+        const response = await (check === 'paperless'
+          ? endpoints.intake.documentSuggestions(core.document.id, true)
+          : endpoints.intake.documentSuggestions(core.document.id, true, check)) as {
           suggestions: Suggestion[];
           suggestion_sources: Record<string, { available: boolean; error?: string | null }>;
           cached: boolean;
@@ -736,6 +775,7 @@ export default function InboxWorkflow() {
         suggestions?: Suggestion[];
         suggestion_sources?: Record<string, { available: boolean; error?: string | null }>;
       };
+
       const currentQueueView = queueViewRef.current;
       void loadQueue(
         Math.max(1, Math.ceil(currentQueueView.queueLength / QUEUE_PAGE_SIZE)),
@@ -772,6 +812,24 @@ export default function InboxWorkflow() {
       showToast(errorMessage(error), 'error');
     } finally {
       setBusyKey('');
+    }
+  };
+
+  const changeSuggestionDismissals = async (keys: string[], undo = false) => {
+    if (!core || !keys.length) return;
+    const currentRequest = requestId.current;
+    setDismissalBusy(true);
+    try {
+      const result = await endpoints.intake.changeSuggestionDismissals(
+        core.document.id, undo ? { remove: keys } : { add: keys },
+      );
+      if (requestId.current !== currentRequest) return;
+      setDismissedSuggestions(result.dismissed_suggestions);
+      setUndoDismissal(undo ? [] : result.added_suggestions);
+    } catch (error) {
+      if (requestId.current === currentRequest) showToast(`Could not update suggestion dismissals: ${errorMessage(error)}`, 'error');
+    } finally {
+      if (requestId.current === currentRequest) setDismissalBusy(false);
     }
   };
 
@@ -1030,9 +1088,14 @@ export default function InboxWorkflow() {
                         suggestionsCached={suggestionsCached} suggestionsAvailable={suggestionsAvailable}
                         suggestionsStale={suggestionsStale} loadingSuggestions={loadingSuggestions}
                         suggestionError={suggestionError} busyKey={busyKey}
+                        dismissedSuggestions={dismissedSuggestions} dismissalDisabled={dismissalBusy}
+                        onDismissSuggestions={(keys) => void changeSuggestionDismissals(keys)}
                         createTaxonomy={createTaxonomy} applySuggestion={applySuggestion}
                         onRefreshSuggestions={(check) => void refreshAnalysis(check)}
                       />
+                      {checkingMl ? <p aria-live="polite">Checking Paperless ML suggestions…</p> : null}
+                      {undoDismissal.length ? <button type="button" className="btn" disabled={dismissalBusy}
+                        onClick={() => void changeSuggestionDismissals(undoDismissal, true)}>Undo suggestion dismissal</button> : null}
                       </DocumentMetadataTab>
                     )
                   ) : null}

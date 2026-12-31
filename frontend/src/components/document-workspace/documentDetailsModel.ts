@@ -45,6 +45,15 @@ export function suggestionKey(suggestion: Suggestion): string {
   return JSON.stringify([suggestion.field, suggestion.id ?? suggestion.name.trim().toLowerCase()]);
 }
 
+export function trackSuggestionSelection(
+  selections: NonNullable<IntakeSavePayload['suggestion_selections']>,
+  suggestion: Suggestion,
+): NonNullable<IntakeSavePayload['suggestion_selections']> {
+  const key = suggestionKey(suggestion);
+  if (suggestion.field === 'custom_fields' || key.length > 4096) return selections;
+  return [...selections.filter((item) => item.key !== key).slice(-99), { source: suggestion.source, key }];
+}
+
 export interface CheckExtractionResult {
   document_id: number;
   source_modified: string;
@@ -159,6 +168,7 @@ export interface IntakeSavePayload {
   disposition: Disposition;
   action_versions: Record<number, number>;
   initiated_by: 'owl-intake-review' | 'owl-document-details';
+  suggestion_selections?: Array<{ source: Suggestion['source']; key: string }>;
 }
 
 export interface PendingWriteConflict {

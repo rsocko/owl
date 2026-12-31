@@ -251,7 +251,7 @@ describe('DocumentWorkspace inbox mode', () => {
       suggestions: [],
       dismissed_suggestions: [],
       suggestion_sources: {
-        paperless_ml: { available: true },
+        paperless_ml: { available: true, stale: false },
         paperless_ai: { available: true },
       },
       cached: true,
@@ -1485,17 +1485,51 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(await screen.findByText('Save or discard metadata changes before refreshing analysis.')).toBeInTheDocument();
   });
 
-  it('shows stale saved Paperless suggestions without requesting a refresh', async () => {
+  it('runs Paperless AI independently without invoking OWL analysis', async () => {
+    renderPage();
+    await screen.findByLabelText('Title');
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'ai' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Re-check metadata' }));
+    await waitFor(() => expect(documentSuggestionsMock).toHaveBeenCalledWith(1, true, 'ai'));
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  it('shows stale saved suggestions while requesting an independent ML refresh', async () => {
     documentSuggestionsMock.mockResolvedValue({
       suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
       suggestion_sources: { paperless_ai: { available: true } },
       cached: true, has_snapshot: true, stale: true,
     });
+
     renderPage();
     expect(await screen.findByText(/Saved Paperless suggestions may be out of date/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Saved title' })).toBeInTheDocument();
     expect(documentSuggestionsMock).toHaveBeenCalledWith(1);
-    expect(documentSuggestionsMock).not.toHaveBeenCalledWith(1, true);
+    await waitFor(() => expect(documentSuggestionsMock).toHaveBeenCalledWith(1, true, 'ml', true));
+  });
+
+  it('keeps saved suggestions and editing available while ML runs, without requesting AI', async () => {
+    let finish!: (value: unknown) => void;
+    documentSuggestionsMock
+      .mockResolvedValueOnce({
+        suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
+        dismissed_suggestions: [], suggestion_sources: { paperless_ai: { available: true, stale: false } },
+        cached: true, has_snapshot: true, stale: false,
+      })
+      .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    renderPage();
+    expect(await screen.findByRole('button', { name: 'Saved title' })).toBeVisible();
+    expect(await screen.findByText('Checking Paperless ML suggestions…')).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toBeEnabled();
+    expect(documentSuggestionsMock).toHaveBeenCalledWith(1, true, 'ml', true);
+    expect(refreshMock).not.toHaveBeenCalled();
+    await act(async () => finish({
+      suggestions: [{ field: 'title', source: 'paperless_ai', name: 'Saved title', value: 'Saved title' }],
+      dismissed_suggestions: [], suggestion_sources: {
+        paperless_ml: { available: true, stale: false }, paperless_ai: { available: true, stale: false },
+      }, cached: false, has_snapshot: true, stale: false,
+    }));
+    expect(screen.queryByText('Checking Paperless ML suggestions…')).not.toBeInTheDocument();
   });
 
   it('runs OWL alone without replacing Paperless suggestions', async () => {
@@ -1538,6 +1572,7 @@ describe('DocumentWorkspace inbox mode', () => {
     render(<DocumentDetailsEditor documentId={1} onDirtyChange={vi.fn()} onSaved={onSaved} />);
     const button = await screen.findByRole('button', { name: 'Re-check metadata' });
     await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Check with'), { target: { value: 'both' } });
     fireEvent.click(button);
     await waitFor(() => expect(refreshMock).toHaveBeenCalledWith(1, 'revision-1', true));
     expect(await screen.findByRole('button', { name: 'New suggestion' })).toBeInTheDocument();
