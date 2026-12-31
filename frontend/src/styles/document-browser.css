@@ -180,6 +180,11 @@ button.browser-thumbnail:focus-visible { outline: 2px solid var(--accent); outli
 .browser-documents.grid .browser-document-select { position: absolute; top: 0; left: 0; z-index: 1; width: 40px; }
 .browser-documents.grid .browser-document-select::before { content: ''; grid-area: 1 / 1; width: 26px; height: 26px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .browser-documents.grid .browser-document-select input { grid-area: 1 / 1; z-index: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .browser-documents.grid:not(.has-selection) .browser-document-select { opacity: 0; pointer-events: none; transition: opacity 120ms ease; }
+  .browser-documents.grid:not(.has-selection) .browser-document:hover .browser-document-select,
+  .browser-documents.grid:not(.has-selection) .browser-document:focus-within .browser-document-select { opacity: 1; pointer-events: auto; }
+}
 .browser-document-title { font-weight: 700; text-decoration: none; }
 .browser-document-title:hover { text-decoration: underline; }
 .browser-document-body p { margin: 4px 0; font-size: .8rem; color: var(--text-muted); }
