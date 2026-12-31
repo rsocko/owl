@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,7 @@ class DocumentRecord(BaseModel):
     created: date
     added: str | None = None
     tag_ids: list[int] = Field(default_factory=list)
+    custom_fields: list[dict[str, Any]] | None = Field(default=None, exclude=True)
     tags: list[str] = Field(default_factory=list)
     # Paperless parent tag name for each assigned tag ID that has one.
     tag_parents: dict[int, str] = Field(default_factory=dict)

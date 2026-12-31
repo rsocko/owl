@@ -80,6 +80,9 @@ def build_document_records(
                 created=item["created_date"] if item.get("created_date") else item["created"],
                 added=item.get("added"),
                 tag_ids=tag_ids,
+                custom_fields=item.get("custom_fields")
+                if isinstance(item.get("custom_fields"), list)
+                else None,
                 tags=tag_names,
                 tag_parents=tag_parents,
                 original_file_name=item.get("original_file_name"),

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from string import Formatter
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
@@ -35,6 +34,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     PolicyViolationCode,
     PolicyViolationPreview,
     TitleConvention,
+    title_fields,
 )
 
 DocumentKind = Literal[
@@ -111,13 +111,11 @@ class NamingRuleInput(ContractModel):
         ):
             raise ValueError("Manual patterns cannot have matching conditions")
         allowed = {"correspondent", "document_type", "document_date"}
-        fields = {
-            field
-            for _, field, _, _ in Formatter().parse(self.convention.template)
-            if field is not None
-        }
+        fields = {field for field, _ in title_fields(self.convention.template)}
         unsupported = {
-            field for field in fields if field not in allowed and not field.startswith("tag_")
+            field
+            for field in fields
+            if field not in allowed and not field.startswith(("tag_", "custom_"))
         }
         if unsupported:
             raise ValueError(
@@ -142,6 +140,7 @@ class NamingDraft(ContractModel):
     document_type_id: int | None = Field(default=None, gt=0)
     document_date: date | None = None
     tag_ids: list[int] = Field(default_factory=list, max_length=500)
+    custom_fields: list[dict[str, Any]] | None = None
 
     @field_validator("tag_ids")
     @classmethod

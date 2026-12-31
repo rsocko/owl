@@ -5,6 +5,7 @@ import { Button, Card } from './ui';
 import NamingRuleTitleReview from './NamingRuleTitleReview';
 import { TagPill } from './tags/TagPill';
 import TagSelect from './tags/TagSelect';
+import TitleCustomFieldBindings from './TitleCustomFieldBindings';
 
 const emptyRule = (): NamingRuleInput => ({
   name: '', correspondent_id: null, document_type_id: null,
@@ -155,7 +156,7 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
           {draft.mode === 'manual' && <p className="text-muted">Choose documents at review time. Applying this pattern is a one-time change, not a persistent assignment.</p>}
           {draft.mode !== 'manual' && <label><input type="checkbox" checked={draft.convention.queue_enabled ?? true} onChange={event => updateConvention({ queue_enabled: event.target.checked })} /> Show title findings in Needs Review</label>}
           <div className="field"><label htmlFor="naming-rule-template">Title pattern</label><input id="naming-rule-template" required value={draft.convention.template} onChange={event => updateConvention({ template: event.target.value })} /></div>
-          <p className="text-muted">Placeholders: {'{document_date}'}, {'{correspondent}'}, {'{document_type}'}, and named tag placeholders such as {'{tag_form}'}. Missing or ambiguous values require review.</p>
+          <p className="text-muted">Placeholders: {'{document_date}'}, {'{correspondent}'}, {'{document_type}'}, and named tag and custom field placeholders. Optional example: {'{custom_invoice| - %s}'} includes the prefix only when present. Missing required or ambiguous values require review.</p>
           <div className="field"><label htmlFor="naming-rule-example">Example title</label><input id="naming-rule-example" required value={draft.convention.example} onChange={event => updateConvention({ example: event.target.value })} /></div>
           <h4>Named tag placeholders</h4>
           {draft.convention.tag_bindings.map((binding, index) => <fieldset key={index}>
@@ -166,6 +167,8 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
             <Button size="sm" onClick={() => updateConvention({ tag_bindings: draft.convention.tag_bindings.filter((_, i) => i !== index) })}>Remove placeholder</Button>
           </fieldset>)}
           {draft.convention.tag_bindings.length < 4 && <Button size="sm" onClick={() => updateConvention({ tag_bindings: [...draft.convention.tag_bindings, { name: '', parent: '', mode: 'leaf' }] })}>Add tag placeholder</Button>}
+          <h4>Custom field placeholders</h4>
+          <TitleCustomFieldBindings bindings={draft.convention.custom_field_bindings ?? []} onChange={custom_field_bindings => updateConvention({ custom_field_bindings })} />
           <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
             <Button type="submit" disabled={busy || draft.convention.tag_bindings.some(binding => !binding.parent) || (draft.mode !== 'manual' && !draft.correspondent_id && !draft.document_type_id && !draft.match_tag_id)}>Save rule</Button>
             <Button onClick={() => { setDraft(null); setEditing(null); setError(''); }} disabled={busy}>Cancel</Button>

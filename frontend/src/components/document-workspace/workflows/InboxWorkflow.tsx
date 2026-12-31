@@ -22,7 +22,7 @@ import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
-  optionName, sourceConflictDetails, sparseMetadataPatch,
+  namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch,
   type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from '../documentDetailsModel';
@@ -1011,6 +1011,7 @@ export default function InboxWorkflow() {
                           document_type_id: metadata.document_type ? Number(metadata.document_type) : null,
                           document_date: metadata.created || null,
                           tag_ids: metadata.tags.map(Number).sort((a, b) => a - b),
+                          custom_fields: namingCustomFields(core, metadata),
                         }}
                         title={metadata.title}
                         disabled={!core.write_enabled || saving || busyKey === 'refresh'}
@@ -1019,7 +1020,8 @@ export default function InboxWorkflow() {
                             || (current.correspondent ? Number(current.correspondent) : null) !== draft.correspondent_id
                             || (current.document_type ? Number(current.document_type) : null) !== draft.document_type_id
                             || (current.created || null) !== draft.document_date
-                            || JSON.stringify(current.tags.map(Number).sort((a, b) => a - b)) !== JSON.stringify(draft.tag_ids)) return current;
+                            || JSON.stringify(current.tags.map(Number).sort((a, b) => a - b)) !== JSON.stringify(draft.tag_ids)
+                            || JSON.stringify(namingCustomFields(core, current)) !== JSON.stringify(draft.custom_fields)) return current;
                           return { ...current, title };
                         })}
                       />

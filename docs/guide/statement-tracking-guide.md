@@ -444,8 +444,7 @@ to relevant evidence, convention, title, or membership can also invalidate
 the acceptance. By default, adding a series member does not rename it.
 
 In series setup and Series settings, expand **Available placeholders** to see
-the fields the current renderer supports. Invoice number is not currently a
-supported title placeholder. In Series settings, add, edit or remove a
+the fields the current renderer supports. In Series settings, add, edit or remove a
 schedule's convention.
 New conventions default to `{period} - {series}`. The illustrative example
 updates as you edit the template; you can also edit the example in settings.
@@ -462,15 +461,26 @@ Choose either the descendant's leaf name (`W-2`) or its full tag path
 (`Tax Form: W-2`). Hierarchy comes only from the parent set on each tag in
 Paperless; `:` or `/` in a tag name is never read as a path. Each binding
 requires exactly one assigned descendant tag;
-none or multiple require review. Tag names included in titles can also appear in
+none or multiple require review unless the missing value is optional. Tag names included in titles can also appear in
 downloads and storage paths.
+
+Under **Custom field placeholders**, bind a name such as `invoice` to a
+Paperless custom field, then use `{custom_invoice}` in the pattern. Field IDs
+keep bindings stable across renames. Scalar values are supported; unavailable,
+deleted, ambiguous, or complex values require review. Values in titles can
+also appear in downloads and storage paths.
+
+To make a placeholder optional, include a format containing one `%s` marker:
+`{custom_invoice| - Invoice: %s}` adds ` - Invoice: 123` when the field is
+`123`, and nothing when it is missing. This syntax works with other
+placeholders too. Unavailable or ambiguous evidence still requires review.
 
 For documents that are not in a series, use **Settings → Documents &
 automation → Document naming rules** to create a rule for a correspondent, a
 Paperless document type, tag, or a combination. All specified conditions must
 match; a tag condition can require an exact tag or any descendant under a
 selected parent (not the parent itself). Available fields are `{document_date}`,
-`{correspondent}`, `{document_type}`, and named tag placeholders. In Inbox,
+`{correspondent}`, `{document_type}`, and named tag and custom field placeholders. In Inbox,
 OWL checks the current metadata draft and offers a complete, unambiguous
 suggestion. Choosing it changes the draft only; save or file to write it.
 Manual title edits are never replaced unless you choose the suggestion.
