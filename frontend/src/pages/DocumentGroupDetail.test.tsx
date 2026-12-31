@@ -90,6 +90,25 @@ describe('Document group detail', () => {
     await waitFor(() => expect(mocks.bulkEdit).toHaveBeenCalledWith({ document_ids: [12, 13], method: 'add_tag', value: 3 }));
   });
 
+  it('selects a visible range without losing selections from earlier searches', async () => {
+    mocks.detail.mockResolvedValue({ ...group, status: 'open' });
+    mocks.browseDocuments.mockResolvedValueOnce({ results: [{ id: 12, title: 'Earlier' }], count: 1 })
+      .mockResolvedValueOnce({ results: [
+        { id: 13, title: 'First' }, { id: 14, title: 'Middle' }, { id: 15, title: 'Last' },
+      ], count: 3 });
+    renderDetail();
+    const search = await screen.findByLabelText('Search Paperless documents');
+    fireEvent.change(search, { target: { value: 'Earlier' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(await screen.findByLabelText('Earlier · Unknown date'));
+    fireEvent.change(search, { target: { value: 'Other' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(await screen.findByLabelText('First · Unknown date'));
+    fireEvent.click(screen.getByLabelText('Last · Unknown date'), { shiftKey: true });
+    expect(screen.getByLabelText('Middle · Unknown date')).toBeChecked();
+    expect(screen.getByText('4 selected across searches (maximum 100).')).toBeInTheDocument();
+  });
+
   it('resumes a queued Paperless task after remounting', async () => {
     sessionStorage.setItem('owl:group-edit:3', JSON.stringify({ taskId: 'task-1' }));
     mocks.bulkEditTask.mockResolvedValue({ status: 'success' });

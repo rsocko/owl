@@ -252,6 +252,8 @@ The Series page opens on **Coverage**. **Series documents** lists complete
 stored membership, including IDs whose Paperless metadata is unavailable. Use
 search, sorting, period-review, title-review, and availability filters, then
 select a page or keep a selection while moving between pages and filters.
+Shift-click selects or deselects a range on the current page; Ctrl-click
+(Command-click on macOS) a thumbnail toggles one document without previewing it.
 Counts describe the full matching set. Adding a member does not assign a
 covered period or confirm a match.
 In **Series documents** and **Add from correspondent**, use **Compare
