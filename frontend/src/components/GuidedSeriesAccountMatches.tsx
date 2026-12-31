@@ -73,7 +73,7 @@ export default function GuidedSeriesAccountMatches({
     <p className="guided-series-hint">Showing unassigned documents by document type, newest first within each evidence group. Documents already in a series can be managed in its membership editor.</p>
     {[...groups.entries()].map(([groupKey, group]) => <section key={groupKey} className="guided-account-group">
       <h3>{group.priority === 0 ? 'Matching document type' : group.priority === 2 ? 'Receipts and other lower-priority documents' : 'Other document types'} · {accountLabel(group.key)}</h3>
-      <SourceDocumentList documents={group.documents} selected={selected} onToggle={onToggle} onPreview={setPreview} />
+      <SourceDocumentList documents={group.documents} selected={selected} onToggle={onToggle} onPreview={setPreview} selectOnRowClick />
     </section>)}
     {!matches.length ? <p>No unassigned documents match the search and account filters. Change the filters or create an empty series and add documents later.</p> : null}
     {visible.length < matches.length ? <Button onClick={() => setLimit((value) => value + 20)}>Show more documents</Button> : null}

@@ -15,7 +15,7 @@ export function SourceDocumentAmount({ document }: { document: SourceDocument })
 }
 
 export function SourceDocumentList({
-  documents, selected, onToggle, onPreview, getStatus, disabled, renderTags,
+  documents, selected, onToggle, onPreview, getStatus, disabled, renderTags, selectOnRowClick = false,
 }: {
   documents: SourceDocument[];
   selected?: number[];
@@ -24,12 +24,25 @@ export function SourceDocumentList({
   getStatus?: (document: SourceDocument) => string | undefined;
   disabled?: boolean;
   renderTags?: (document: SourceDocument) => ReactNode;
+  selectOnRowClick?: boolean;
 }) {
   return (
     <div className="source-document-list">
       {documents.map((document) => (
-        <div className="source-document-row" key={document.id}>
-          {onToggle ? <input type="checkbox" aria-label={`Select ${document.title}`}
+        <div className={`source-document-row${selectOnRowClick && onToggle ? ' source-document-row-selectable' : ''}${selectOnRowClick && selected?.includes(document.id) ? ' source-document-row-selected' : ''}`} key={document.id}
+          onClick={selectOnRowClick && onToggle ? (event) => {
+            const target = event.target;
+            if (!(target instanceof Element) || target.closest('button, a, input, select, textarea, label, [role="button"], [contenteditable="true"]')) return;
+            const checkbox = event.currentTarget.querySelector('input[type="checkbox"]');
+            if (!checkbox || checkbox.matches(':disabled')) return;
+            onToggle(document.id);
+          } : undefined}>
+          {onToggle && selectOnRowClick ? <label className="source-document-select">
+            <input type="checkbox" aria-label={`Select ${document.title}`}
+              disabled={disabled}
+              checked={selected?.includes(document.id) ?? false}
+              onChange={() => onToggle(document.id)} />
+          </label> : onToggle ? <input type="checkbox" aria-label={`Select ${document.title}`}
             disabled={disabled}
             checked={selected?.includes(document.id) ?? false}
             onChange={() => onToggle(document.id)} /> : null}

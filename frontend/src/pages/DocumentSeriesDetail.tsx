@@ -1207,7 +1207,7 @@ export default function DocumentSeriesDetail() {
         <label>Find documents<input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setVisibleLimit(20); }}
           placeholder="Search title, date, type, tag, or account suffix" /></label>
         <p>{matches.length} matching documents · showing {visibleDocuments.length}. {adding.length} selected.</p>
-        <SourceDocumentList documents={visibleDocuments} selected={adding}
+        <SourceDocumentList documents={visibleDocuments} selected={adding} selectOnRowClick
           onToggle={(id) => setAdding((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])}
           onPreview={setPreview} renderTags={(item) => <DocumentTags document={item} tags={catalogTags} />} />
         {visibleDocuments.length < matches.length ? <Button onClick={() => setVisibleLimit((current) => current + 20)}>Show more documents</Button> : null}

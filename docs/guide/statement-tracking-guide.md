@@ -119,6 +119,10 @@ Settled, payment detected, and open are separate statuses; detected payment does
 not automatically complete the PAY action. A missing summary does not establish
 that a document has no payment due.
 
+When choosing documents to add to a series, tap the checkbox or the document
+row to select or deselect it. The thumbnail and **View** open a preview without
+changing the selection.
+
 Adding a document to a series does not assign it to a period. On the Series
 page, use **Review unassigned members**, or inspect a period and choose a
 series member. Quarterly setup defaults to March, June, September and December;
