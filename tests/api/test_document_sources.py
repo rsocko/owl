@@ -61,6 +61,118 @@ async def test_coverage_evaluation_does_not_block_the_event_loop(monkeypatch, en
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True])
+async def test_confirmation_rechecks_run_database_work_off_event_loop(monkeypatch, changed):
+    from doc_intelligence_hub.api.routers import document_sources
+
+    event_loop_thread = threading.get_ident()
+    confirmation = {
+        "document_id": 101,
+        "review_required": False,
+        "evidence_json": json.dumps({"review": {"evidence": {}}}),
+    }
+    observed = []
+
+    def evidence(occurrence_id):
+        assert threading.get_ident() != event_loop_thread
+        return confirmation
+
+    def observe(occurrence_id, expected, document, covered_dates):
+        assert threading.get_ident() != event_loop_thread
+        observed.append((occurrence_id, expected, document, covered_dates))
+        return changed and occurrence_id == "one"
+
+    database = SimpleNamespace(
+        confirmation_evidence=evidence, observe_confirmation_evidence=observe
+    )
+    client = SimpleNamespace(
+        get_document=AsyncMock(return_value={"id": 101}),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(document_sources, "make_paperless_client", lambda *args, **kwargs: client)
+    occurrences = [
+        SimpleNamespace(id="one", confirmed_by_user=True),
+        SimpleNamespace(id="two", confirmed_by_user=True),
+    ]
+
+    assert (
+        await document_sources._refresh_confirmation_evidence(None, database, occurrences)
+        is changed
+    )
+    assert observed == [
+        ("one", confirmation, {"id": 101}, None),
+        ("two", confirmation, {"id": 101}, None),
+    ]
+    client.get_document.assert_awaited_once_with(101)
+    client.aclose.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["list_document_coverage", "evaluate_document_coverage"])
+@pytest.mark.parametrize("changed", [False, True])
+async def test_coverage_only_reevaluates_when_confirmation_evidence_changed(
+    monkeypatch, endpoint, changed
+):
+    from doc_intelligence_hub.api.routers import document_sources
+
+    evaluations = []
+
+    def evaluate(*args):
+        evaluations.append(args)
+        return []
+
+    database = SimpleNamespace(
+        evaluate_coverage=evaluate, series_period_documents=lambda *args: {}, close=lambda: None
+    )
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(
+        document_sources, "_refresh_confirmation_evidence", AsyncMock(return_value=changed)
+    )
+    if endpoint == "list_document_coverage":
+        result = await document_sources.list_document_coverage(None, date(2026, 12, 28))
+    else:
+        result = await document_sources.evaluate_document_coverage(
+            None, document_sources.CoverageEvaluationRequest(as_of=date(2026, 12, 28))
+        )
+    assert result == []
+    assert len(evaluations) == (2 if changed else 1)
+
+
+@pytest.mark.asyncio
+async def test_covered_date_snapshot_loads_store_off_event_loop(monkeypatch):
+    from doc_intelligence_hub.api.routers import document_sources
+
+    event_loop_thread = threading.get_ident()
+    calls = []
+
+    class Store:
+        def __init__(self, path, deployment_id):
+            assert threading.get_ident() != event_loop_thread
+            calls.append((path, deployment_id))
+
+        def get(self, document_id):
+            assert threading.get_ident() != event_loop_thread
+            calls.append(document_id)
+            return None
+
+        def close(self):
+            assert threading.get_ident() != event_loop_thread
+            calls.append("closed")
+
+    monkeypatch.setattr(document_sources, "CoveredDatesStore", Store)
+    monkeypatch.setattr(
+        document_sources,
+        "load_statement_config_from_request",
+        lambda request: SimpleNamespace(runtime=SimpleNamespace(database_path="sources.db")),
+    )
+    result = await document_sources._covered_date_snapshot(
+        None, SimpleNamespace(deployment_id="deployment"), None, 101, None
+    )
+    assert result == {"input_revision": None, "freshness": "not_analyzed", "candidates": []}
+    assert calls == [("sources.db", "deployment"), 101, "closed"]
+
+
+@pytest.mark.asyncio
 async def test_coverage_list_includes_assigned_documents_per_schedule(monkeypatch):
     from doc_intelligence_hub.api.routers import document_sources
     from doc_intelligence_hub.modules.document_sources.models import CoverageOccurrence

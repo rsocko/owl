@@ -3399,8 +3399,10 @@ def test_human_confirmation_preserves_missing_evidence_and_flags_changes(tmp_pat
         assert stored["covered_start"] == "2025-12-01"
         assert stored["covered_end"] == "2025-12-31"
         assert json.loads(stored["evidence_json"])["review"]["unverified"]
+        assert not database.observe_confirmation_evidence(occurrence.id, stored, None)
         document = {"id": 101, "correspondent": 42, "created": "2026-01-05"}
-        database.observe_confirmation_evidence(occurrence.id, stored, document)
+        assert database.observe_confirmation_evidence(occurrence.id, stored, document)
+        assert database.observe_confirmation_evidence(occurrence.id, stored, document)
         result = database.evaluate_coverage(date(2026, 1, 31), date(2026, 1, 1))[0]
         assert result.fulfilled_document_id == 101 and result.confirmation_review_required
         assert result.state == "fulfilled"

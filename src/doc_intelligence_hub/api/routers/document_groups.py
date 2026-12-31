@@ -10,6 +10,7 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.api.routers import document_sources
 from doc_intelligence_hub.core.resilience import CircuitOpenError, PaperlessError
@@ -143,17 +144,21 @@ async def list_groups(request: Request, correspondent_id: int | None = Query(def
     client = document_sources.make_paperless_client(request, timeout=60.0)
     try:
         tags = await _catalog(client)
-        rows = _rows(db)
-        groups = [_group(row, tags) for row in rows]
-        settings = (
-            db.connect()
-            .execute(
-                "SELECT root_tag_id FROM document_group_settings WHERE deployment_id = ?",
-                (db.deployment_id,),
+
+        def load_group_data():
+            rows = _rows(db)
+            settings = (
+                db.connect()
+                .execute(
+                    "SELECT root_tag_id FROM document_group_settings WHERE deployment_id = ?",
+                    (db.deployment_id,),
+                )
+                .fetchone()
             )
-            .fetchone()
-        )
-        root_tag_id = settings["root_tag_id"] if settings else None
+            return rows, settings["root_tag_id"] if settings else None
+
+        rows, root_tag_id = await run_in_threadpool(load_group_data)
+        groups = [_group(row, tags) for row in rows]
         if correspondent_id is None:
             return {"groups": groups, "tags": list(tags.values()), "root_tag_id": root_tag_id}
         if not groups:

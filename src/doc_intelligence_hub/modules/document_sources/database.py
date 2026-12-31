@@ -5277,13 +5277,13 @@ class SourceDatabase:
         expected: dict[str, Any],
         document: dict[str, Any] | None,
         covered_dates: dict[str, Any] | None = None,
-    ) -> None:
+    ) -> bool:
         conn = self.connect()
         with conn:
             conn.execute("BEGIN IMMEDIATE")
             current = self.confirmation_evidence(occurrence_id)
             if current is None or current != expected or current["review_required"]:
-                return
+                return True
             row = self._occurrence_row(occurrence_id)
             expectation = self.get_expectation(row["expectation_id"])
             if expectation is None:
@@ -5304,7 +5304,7 @@ class SourceDatabase:
                 else None,
             )
             if latest.evidence == saved["review"]["evidence"]:
-                return
+                return False
             now = _now()
             conn.execute(
                 """UPDATE coverage_human_confirmations SET review_required = 1, updated_at = ?
@@ -5323,6 +5323,7 @@ class SourceDatabase:
                     now,
                 ),
             )
+            return True
 
     def extend_occurrence_grace(self, occurrence_id: str, extend_until: date) -> CoverageOccurrence:
         row = self._occurrence_row(occurrence_id)
