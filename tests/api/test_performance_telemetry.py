@@ -3,11 +3,70 @@ from __future__ import annotations
 import time
 from unittest.mock import AsyncMock
 
+import httpx
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
+from doc_intelligence_hub.core.paperless import PaperlessClient, shared
 from doc_intelligence_hub.core.performance import PerformanceTelemetry
+
+
+def test_real_paperless_metrics_and_app_shutdown(app, mock_paperless, monkeypatch):
+    from doc_intelligence_hub.api import app as app_module
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader], shutdown_on_exit=False)
+    telemetry = PerformanceTelemetry(provider)
+    real_client = httpx.AsyncClient
+
+    def handle(request):
+        return httpx.Response(
+            200, json={"count": 1, "next": None, "results": [{"id": 42, "name": "private-value"}]}
+        )
+
+    class Client(real_client):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs, transport=httpx.MockTransport(handle))
+
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setattr(app_module, "PerformanceTelemetry", lambda: telemetry)
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+
+    @app.get("/telemetry-test")
+    async def probe():
+        client = PaperlessClient(
+            "http://paperless.test", "private-token", shared=True, cache_taxonomies=True
+        )
+        await client.list_tags()
+        await client.list_tags()
+        return {"ok": True}
+
+    observers_before = len(shared._observers)
+    with TestClient(app) as client:
+        assert len(shared._observers) == observers_before + 1
+        assert client.get("/telemetry-test?private=secret").status_code == 200
+        metrics = reader.get_metrics_data()
+        data = {
+            metric.name: metric.data.data_points
+            for resource in metrics.resource_metrics
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+        }
+        paperless = data["owl.paperless.request.duration"]
+        cache = data["owl.paperless.cache"]
+        assert len(paperless) == 1
+        assert paperless[0].attributes == {"method": "GET", "resource": "tags", "status": "200"}
+        assert paperless[0].count == 1
+        assert {p.attributes["result"]: p.value for p in cache} == {"miss": 1, "hit": 1}
+        assert "private-token" not in repr(data)
+        assert "private-value" not in repr(data)
+        assert "secret" not in repr(data)
+        pooled = list(shared._pool.values())
+        assert pooled and all(not c.is_closed for c in pooled)
+    assert len(shared._observers) == observers_before
+    assert all(c.is_closed for c in pooled)
+    assert app.state.performance_telemetry is None
 
 
 def test_lifespan_registers_metrics_and_removes_observer(app, mock_paperless, monkeypatch):
