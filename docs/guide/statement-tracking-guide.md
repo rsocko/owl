@@ -539,10 +539,12 @@ rules do not automatically rename documents.
 
 Use **Sync Paperless** in the Correspondents directory. Review correspondent
 decisions and possible series in the workspace, and edit supported schedule
-settings from the series. To triage correspondents without a recorded series
-decision, choose **Show correspondents → Series decision not set**. This includes
-correspondents with existing series and excludes recorded decisions such as
-waiting for more history. Confirm suggested schedules or reactivate retired
+settings from the series. To triage correspondents without a recorded
+correspondent-wide decision, choose **Show correspondents → Correspondent
+decision not set**. This decision is separate from individual series and their
+schedules, so the filter includes correspondents with confirmed series and
+excludes recorded decisions such as waiting for more history. Irregular series
+are not monitored and have no expected periods. Confirm suggested schedules or reactivate retired
 ones explicitly in Series settings; confirming can resume monitoring when the
 correspondent is eligible. A migrated series remains paused until its separate
 migration review is complete. Guided policy setup is also available for
