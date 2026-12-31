@@ -747,15 +747,6 @@ class DocumentExpectationBase(PolicyModel):
             raise ValueError("Only one-off expectations can use a one_off calendar rule")
         if self.monitoring_mode == "deadline" and self.calendar_rule is None:
             raise ValueError("Deadline monitoring requires a calendar rule")
-        if (
-            self.status == "confirmed"
-            and self.kind != "statement"
-            and self.expectation_mode != "not_expected"
-            and not self.document_ids
-        ):
-            raise ValueError(
-                "Confirmed non-statement expectations require durable document membership"
-            )
         return self
 
     def can_emit_missing_alert(self, profile_lifecycle: ProfileLifecycleStatus = "active") -> bool:
@@ -777,7 +768,19 @@ class DocumentExpectationBase(PolicyModel):
 
 
 class DocumentExpectationCreate(DocumentExpectationBase):
-    pass
+    # Input-only: a stored series can legitimately be empty, so reads must not enforce this.
+    @model_validator(mode="after")
+    def require_document_membership(self) -> DocumentExpectationCreate:
+        if (
+            self.status == "confirmed"
+            and self.kind != "statement"
+            and self.expectation_mode != "not_expected"
+            and not self.document_ids
+        ):
+            raise ValueError(
+                "Confirmed non-statement expectations require durable document membership"
+            )
+        return self
 
 
 class DocumentExpectationUpdate(PolicyModel):
