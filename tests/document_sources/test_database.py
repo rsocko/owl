@@ -1636,7 +1636,9 @@ def test_split_rolls_back_on_failure_and_can_be_retried(tmp_path) -> None:
         database.close()
 
 
-def test_correction_rejects_overlaps_and_cross_source_moves_but_allows_cross_kind_moves(tmp_path) -> None:
+def test_correction_rejects_overlaps_and_cross_source_moves_but_allows_cross_kind_moves(
+    tmp_path,
+) -> None:
     database = _database(tmp_path)
     try:
         _sync_bank(database)
