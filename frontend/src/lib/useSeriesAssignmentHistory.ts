@@ -14,6 +14,7 @@ export function useSeriesAssignmentHistory() {
     setError(null);
     setData(null);
     void endpoints.documentSources.allSeriesAssignments().then((result) => {
+      if (!Array.isArray(result)) throw new Error('Assignment history was not returned in the expected format.');
       if (active) setData(result);
     }).catch((reason: unknown) => {
       if (active) setError(reason instanceof Error ? reason.message : 'Assignment history could not be loaded.');

@@ -17,7 +17,12 @@ function loadInventory(fresh = false) {
   const request = Promise.all([
     endpoints.documentSources.list() as Promise<DocumentSource[]>,
     endpoints.documentSources.series() as Promise<DocumentSeries[]>,
-  ]).then(([sources, series]) => ({ sources, series })).finally(() => {
+  ]).then(([sources, series]) => {
+    if (!Array.isArray(sources) || !Array.isArray(series)) {
+      throw new Error('Correspondent or series data was not returned in the expected format.');
+    }
+    return { sources, series };
+  }).finally(() => {
     if (inventoryRequest === request) inventoryRequest = null;
   });
   inventoryRequest = request;
@@ -29,6 +34,10 @@ function loadCoverage(end: string, start: string, fresh = false) {
   let request = fresh ? undefined : coverageRequests.get(key);
   if (!request) {
     request = (endpoints.coverage.list(end, start) as Promise<CoverageOccurrence[]>)
+      .then((occurrences) => {
+        if (!Array.isArray(occurrences)) throw new Error('Coverage data was not returned in the expected format.');
+        return occurrences;
+      })
       .finally(() => {
         if (coverageRequests.get(key) === request) coverageRequests.delete(key);
       });

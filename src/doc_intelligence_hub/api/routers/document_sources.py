@@ -2597,11 +2597,14 @@ async def create_series_schedule(
 
 @router.get("/series/assignments", response_model=list[SeriesAssignmentGroup])
 async def list_all_series_assignments(request: Request) -> list[dict]:
-    database = _database(request)
-    try:
-        return database.all_series_assignments()
-    finally:
-        database.close()
+    def load() -> list[dict]:
+        database = _database(request)
+        try:
+            return database.all_series_assignments()
+        finally:
+            database.close()
+
+    return await run_in_threadpool(load)
 
 
 @router.get("/series/{series_id}/assignments", response_model=list[SeriesDocumentAssignment])
