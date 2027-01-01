@@ -736,6 +736,17 @@ export const endpoints = {
       api.get<import('./quickTriage').QuickTriage>(`/api/intake/documents/${id}/quick-triage`, signal),
     saveQuickTriage: (id: number, data: { answers: import('./quickTriage').QuickTriageAnswer[]; touched_answers?: import('./quickTriage').QuickTriageAnswer[]; note: string; expected_revision: number }) =>
       api.put<import('./quickTriage').QuickTriage>(`/api/intake/documents/${id}/quick-triage`, data),
+    quickTriageReviews: (id: number, signal?: AbortSignal) =>
+      api.get<Array<{
+        status: 'pending' | 'resolved';
+        reason: string;
+        metadata: { decision: string; triage_revision: number };
+      }>>(`/api/intake/documents/${id}/quick-triage/reviews`, signal),
+    reviewQuickTriageDecision: (id: number, decision: string, expected_revision: number) =>
+      api.put<{ decision: string; revision: number }>(
+        `/api/intake/documents/${id}/quick-triage/reviews/${encodeURIComponent(decision)}`,
+        { expected_revision },
+      ),
     relationshipMetadata: (documentId: number) => api.get<{
       id: number;
       title: string;

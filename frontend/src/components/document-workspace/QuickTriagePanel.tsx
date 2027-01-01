@@ -45,6 +45,74 @@ type MovePreview = {
   can_apply: boolean;
 };
 
+function QuickReviewProgress({ documentId, quick, blocked }: {
+  documentId: number; quick: QuickState; blocked: boolean;
+}) {
+  const [reviews, setReviews] = useState<Awaited<ReturnType<typeof endpoints.intake.quickTriageReviews>>>([]);
+  const [refresh, setRefresh] = useState(0);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const active = useRef(documentId);
+  active.current = documentId;
+  const answerKey = quick.draft.answers.join('|');
+  useEffect(() => () => { active.current = -1; }, []);
+
+  useEffect(() => {
+    if (!quick.loaded || quick.unsaved) return undefined;
+    const controller = new AbortController();
+    setLoading(true);
+    setError('');
+    void endpoints.intake.quickTriageReviews(documentId, controller.signal).then((result) => {
+      if (!controller.signal.aborted) {
+        if (!Array.isArray(result) || !result.every((review) => review
+          && ['pending', 'resolved'].includes(review.status)
+          && typeof review.reason === 'string' && typeof review.metadata?.decision === 'string'
+          && Number.isSafeInteger(review.metadata?.triage_revision))) {
+          throw new Error('Review status was returned in an unexpected format.');
+        }
+        setReviews(result);
+        setLoading(false);
+      }
+    }).catch((reason: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : 'Review status could not be loaded.');
+        setLoading(false);
+      }
+    });
+    return () => controller.abort();
+  }, [documentId, quick.loaded, quick.unsaved, answerKey, refresh]);
+
+  const markReviewed = async (decision: string, revision: number) => {
+    setBusy(true);
+    setError('');
+    try {
+      await endpoints.intake.reviewQuickTriageDecision(documentId, decision, revision);
+      if (active.current === documentId) setRefresh((value) => value + 1);
+    } catch (reason) {
+      if (active.current === documentId) {
+        setError(`${reason instanceof Error ? reason.message : 'Review could not be saved.'} Check review status before trying again.`);
+      }
+    } finally {
+      if (active.current === documentId) setBusy(false);
+    }
+  };
+  const pending = reviews.filter((review) => review.status === 'pending');
+  if (!quick.loaded) return null;
+  return <section className="quick-triage-suggestion" aria-label="Review progress">
+    <h4>Review progress</h4>
+    <p>Mark each area reviewed when you are ready. This does not confirm a match or complete a payment.</p>
+    {error ? <div role="alert">{error} <button type="button" className="btn" onClick={() => setRefresh((value) => value + 1)}>Check review status</button></div> : null}
+    {loading || quick.unsaved ? <p role="status">Checking saved review status…</p>
+      : !error && !pending.length ? <p>No saved decisions need review.</p> : null}
+    {!loading && pending.map((review) => <div className="quick-triage-row" key={review.metadata.decision}>
+      <span>{review.reason}</span>
+      <button type="button" className="btn" disabled={busy || blocked || quick.unsaved || Boolean(error)}
+        onClick={() => void markReviewed(review.metadata.decision, review.metadata.triage_revision)}>Mark reviewed</button>
+    </div>)}
+  </section>;
+}
+
 function ChoiceGroup({ title, choices, tone, quick, shortcuts = false }: {
   title: string; choices: Choice[]; tone: string; quick: QuickState; shortcuts?: boolean;
 }) {
@@ -293,7 +361,7 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
 }) {
   const answers = quick.draft.answers;
   const showSeries = answers.includes('series') || answers.includes('statement');
-  const showActions = answers.some((answer) => ['pay', 'respond', 'sign', 'schedule', 'renew_cancel', 'review', 'bill_invoice', 'statement'].includes(answer));
+  const showActions = answers.some((answer) => ['pay', 'respond', 'sign', 'schedule', 'renew_cancel', 'review', 'bill_invoice', 'statement', 'money_owed'].includes(answer));
   const showRelated = answers.some((answer) => ['proof_of_payment', 'payment_notice', 'eob_claim', 'related_document'].includes(answer));
   const showPayment = answers.some((answer) => ['pay', 'bill_invoice', 'statement', 'proof_of_payment', 'payment_notice'].includes(answer));
   return <div className="quick-triage">
@@ -317,6 +385,7 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
     {answers.includes('other') ? <label className="quick-triage-note">What else should OWL know?
       <textarea maxLength={500} rows={2} value={quick.draft.note} onChange={(event) => quick.changeNote(event.target.value)} />
     </label> : null}
+    <QuickReviewProgress key={documentId} documentId={documentId} quick={quick} blocked={actionReviewDirty || groupPending} />
     {(showSeries || showActions || showRelated || showPayment || actionReviewDirty || answers.includes('group') || groupPending) ? <section className="quick-triage-next">
       <h3><ListChecks size={16} aria-hidden="true" /> Next steps</h3>
       {showSeries ? <SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /> : null}

@@ -152,6 +152,93 @@ def test_context_reviews_preserve_old_member_review_and_migration_rules(monkeypa
     assert all(row["id"] != "context:occurrence:stale" for row in rows)
 
 
+def test_quick_triage_followups_are_independent_revision_checked_and_revisitable(
+    client, monkeypatch, mock_paperless
+):
+    from doc_intelligence_hub.modules.action_queue.database import Action
+    from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
+
+    install_context(monkeypatch)
+    mock_paperless.get_document.side_effect = lambda document_id: {
+        "id": document_id,
+        "title": f"Document {document_id}",
+        "tags": [] if document_id == 42 else [1],
+    }
+    session = get_action_session()
+    try:
+        action = Action(document_id=42, document_title="Bill", action_type="PAY", title="Pay bill")
+        session.add(action)
+        session.commit()
+        action_id = action.id
+    finally:
+        session.close()
+    for document_id, answers in ((42, ["pay", "statement"]), (43, ["group"])):
+        saved = client.put(
+            f"/api/intake/documents/{document_id}/quick-triage",
+            json={"answers": answers, "note": "", "expected_revision": 0},
+        )
+        assert saved.status_code == 200
+    queue_url = "/api/triage/review-queue?type=quick_triage"
+    pending = client.get(queue_url).json()["items"]
+    assert {(item["target_id"], item["metadata"]["decision"]) for item in pending} == {
+        ("42", "actions"),
+        ("42", "series"),
+        ("42", "payment"),
+        ("43", "group"),
+    }
+    grouped = client.get(f"{queue_url}&quick_view=document").json()
+    assert grouped["total"] == 2
+    document = next(item for item in grouped["items"] if item["target_id"] == "42")
+    assert {item["decision"] for item in document["metadata"]["decisions"]} == {
+        "actions",
+        "series",
+        "payment",
+    }
+    assert client.get("/api/triage/review-queue?quick_view=document").status_code == 400
+    assert client.get("/api/triage/stats").json()["by_type_status"]["quick_triage"] == {
+        "pending": 4
+    }
+    review_url = "/api/intake/documents/42/quick-triage/reviews/series"
+    document_reviews = client.get("/api/intake/documents/42/quick-triage/reviews")
+    assert document_reviews.status_code == 200
+    assert {item["metadata"]["decision"] for item in document_reviews.json()} == {
+        "actions", "series", "payment"
+    }
+    assert client.put(review_url, json={"expected_revision": 1}).status_code == 200
+    assert next(item for item in client.get("/api/intake/documents/42/quick-triage/reviews").json()
+                if item["metadata"]["decision"] == "series")["status"] == "resolved"
+    assert {item["metadata"]["decision"] for item in client.get(queue_url).json()["items"]} == {
+        "actions",
+        "payment",
+        "group",
+    }
+    resolved = client.get(f"{queue_url}&status=resolved").json()["items"]
+    assert [(item["target_id"], item["metadata"]["decision"]) for item in resolved] == [
+        ("42", "series")
+    ]
+    assert client.put(
+        "/api/intake/documents/42/quick-triage",
+        json={"answers": ["pay", "statement"], "note": "Note", "expected_revision": 1},
+    ).status_code == 200
+    assert client.put(review_url, json={"expected_revision": 1}).status_code == 409
+    assert len(client.get(f"{queue_url}&status=resolved").json()["items"]) == 1
+    assert client.put(
+        "/api/intake/documents/42/quick-triage",
+        json={"answers": ["pay"], "note": "Note", "expected_revision": 2},
+    ).status_code == 200
+    assert client.put(
+        "/api/intake/documents/42/quick-triage",
+        json={"answers": ["pay", "statement"], "note": "Note", "expected_revision": 3},
+    ).status_code == 200
+    assert any(item["metadata"]["decision"] == "series" for item in client.get(queue_url).json()["items"])
+    session = get_action_session()
+    try:
+        assert session.get(Action, action_id).status == "pending"
+    finally:
+        session.close()
+    mock_paperless.update_document.assert_not_awaited()
+
+
 def test_global_filter_sort_and_paging_includes_context_and_items_past_200(client, monkeypatch):
     install_context(monkeypatch)
     session = get_session()

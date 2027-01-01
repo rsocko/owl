@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import make_paperless_client
@@ -131,6 +132,12 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
+    DECISIONS,
+    invalidate_changed_reviews,
+    list_quick_triage_reviews,
+    mark_quick_triage_reviewed,
+)
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
     resolve_references,
@@ -196,6 +203,10 @@ class QuickTriageSave(BaseModel):
         return self
 
 
+class QuickTriageReviewSave(BaseModel):
+    expected_revision: int = Field(ge=1)
+
+
 class SuggestionDismissalChange(BaseModel):
     add: list[str] = Field(default_factory=list, max_length=1000)
     remove: list[str] = Field(default_factory=list, max_length=1000)
@@ -241,6 +252,8 @@ async def save_quick_triage(
     await _check_quick_triage_document(request, document_id)
     init_db()
     with get_session() as db:
+        previous = db.get(IntakeQuickTriage, document_id)
+        previous_answers = list(previous.answers) if previous else []
         values = {"answers": body.answers, "note": body.note}
         if body.touched_answers is not None:
             values["touched_answers"] = body.touched_answers
@@ -271,6 +284,7 @@ async def save_quick_triage(
                 status_code=409,
                 detail="Quick triage changed elsewhere. Reload before saving your changes.",
             )
+        invalidate_changed_reviews(db, document_id, previous_answers, body.answers)
         db.commit()
         row = db.get(IntakeQuickTriage, document_id)
         return {
@@ -279,6 +293,47 @@ async def save_quick_triage(
             "note": row.note,
             "revision": row.revision,
         }
+
+
+@router.get("/documents/{document_id}/quick-triage/reviews")
+async def get_quick_triage_reviews(request: Request, document_id: int) -> list[dict[str, Any]]:
+    await _check_quick_triage_document(request, document_id)
+    return await run_in_threadpool(list_quick_triage_reviews, None, document_id)
+
+
+@router.put("/documents/{document_id}/quick-triage/reviews/{decision}")
+async def review_quick_triage_decision(
+    request: Request, document_id: int, decision: str, body: QuickTriageReviewSave
+) -> dict[str, Any]:
+    if decision not in DECISIONS:
+        raise HTTPException(status_code=404, detail="Quick-triage decision not found.")
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        locked = db.execute(
+            update(IntakeQuickTriage)
+            .where(
+                IntakeQuickTriage.document_id == document_id,
+                IntakeQuickTriage.revision == body.expected_revision,
+            )
+            .values(revision=IntakeQuickTriage.revision)
+        )
+        if not locked.rowcount:
+            db.rollback()
+            raise HTTPException(
+                status_code=409, detail="Quick triage changed. Reload this review before continuing."
+            )
+        triage = db.get(IntakeQuickTriage, document_id)
+        if triage is None:
+            db.rollback()
+            raise HTTPException(status_code=404, detail="Quick triage not found.")
+        try:
+            mark_quick_triage_reviewed(db, triage, decision)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        db.commit()
+        return {"decision": decision, "revision": triage.revision}
 
 
 def _dismissed_suggestion_keys(document_id: int) -> list[str]:

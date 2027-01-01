@@ -10,7 +10,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
   return {
     ...actual,
     endpoints: {
-      intake: { quickTriage: vi.fn(), saveQuickTriage: vi.fn() },
+      intake: { quickTriage: vi.fn(), saveQuickTriage: vi.fn(), quickTriageReviews: vi.fn(), reviewQuickTriageDecision: vi.fn() },
       documentSources: {
         seriesContext: vi.fn(), seriesSuggestions: vi.fn(), confirmSeriesSuggestion: vi.fn(),
         previewSeriesCorrection: vi.fn(), applySeriesCorrection: vi.fn(), dismissSeriesSuggestion: vi.fn(),
@@ -32,6 +32,8 @@ function Panel({ review, onRelated = vi.fn() }: { review?: SeriesReview; onRelat
 }
 
 beforeEach(() => {
+  vi.mocked(endpoints.intake.quickTriageReviews).mockReset().mockResolvedValue([]);
+  vi.mocked(endpoints.intake.reviewQuickTriageDecision).mockReset();
   vi.mocked(endpoints.intake.quickTriage).mockReset()
     .mockResolvedValue({ answers: ['series'], note: '', revision: 1 });
   vi.mocked(endpoints.documentSources.seriesContext).mockReset();
@@ -42,6 +44,25 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.addSeriesMembers).mockReset();
   vi.mocked(endpoints.documentSources.markNotSeries).mockReset();
   vi.mocked(endpoints.documentSources.clearNotSeries).mockReset();
+});
+
+it('marks a saved decision reviewed and checks status after an uncertain write', async () => {
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue([{
+    status: 'pending', reason: 'Review series', metadata: { decision: 'series', triage_revision: 1 },
+  }]);
+  vi.mocked(endpoints.intake.reviewQuickTriageDecision).mockRejectedValue(new Error('Connection lost'));
+  render(<Panel />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark reviewed' }));
+  expect(await screen.findByText(/Check review status before trying again/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue([{
+    status: 'resolved', reason: 'Review series', metadata: { decision: 'series', triage_revision: 1 },
+  }]);
+  fireEvent.click(screen.getByRole('button', { name: 'Check review status' }));
+  expect(await screen.findByText('No saved decisions need review.')).toBeInTheDocument();
+  expect(endpoints.intake.reviewQuickTriageDecision).toHaveBeenCalledOnce();
+  expect(endpoints.intake.reviewQuickTriageDecision).toHaveBeenCalledWith(42, 'series', 1);
 });
 
 it('records and can reconsider an evidence-scoped not-a-series decision', async () => {

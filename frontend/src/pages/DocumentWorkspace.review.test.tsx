@@ -8,7 +8,7 @@ import { buildContextReviews, incompleteAssignmentHistory } from '../lib/context
 import type { CorrespondentData } from '../lib/correspondentWorkspace';
 import type { SeriesAssignmentHistory } from '../lib/documentSources';
 
-const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock } = vi.hoisted(() => ({
+const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock, reviewQuickMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   reviewQueueMock: vi.fn(),
   statsMock: vi.fn(),
@@ -31,6 +31,7 @@ const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMo
   importStatusMock: vi.fn(),
   importDismissMock: vi.fn(),
   importSyncMock: vi.fn(),
+  reviewQuickMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -56,6 +57,7 @@ vi.mock('../lib/api', () => ({
       scanNaming: vi.fn().mockResolvedValue({ items_created: 0, incomplete_groups: 0 }),
     },
     intake: {
+      reviewQuickTriageDecision: reviewQuickMock,
       documentCore: coreMock,
       documentOcr: vi.fn().mockResolvedValue({ text: '' }),
       documentSuggestions: suggestionsMock,
@@ -120,6 +122,7 @@ beforeEach(() => {
   importStatusMock.mockReset().mockResolvedValue({ configured: true, available: true, last_synced_at: null });
   importDismissMock.mockReset().mockResolvedValue({});
   importSyncMock.mockReset().mockResolvedValue({});
+  reviewQuickMock.mockReset();
   seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
   relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
@@ -227,6 +230,34 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('keeps grouped quick-triage decisions independent and out of generic shortcuts', async () => {
+    const item = {
+      id: 'quick:42', item_type: 'quick_triage', priority: 0, status: 'pending', source: 'quick_triage',
+      target_type: 'document', target_id: '42', reason: 'Quick-triage decisions',
+      metadata: { document_id: 42, decisions: [
+        { decision: 'series', label: 'Review series', triage_revision: 4 },
+        { decision: 'payment', label: 'Review payment evidence', triage_revision: 4 },
+      ] }, created_at: null,
+    };
+    reviewQueueMock.mockResolvedValue({
+      items: [item], total: 1, page: 0, limit: 50, context_count: 0, correspondents: [], errors: {},
+    });
+    reviewQuickMock.mockRejectedValue(new Error('Quick triage changed'));
+    render(<MemoryRouter initialEntries={['/needs-review?type=quick_triage&quick_view=document']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('Review series')).toBeInTheDocument();
+    expect(screen.getByText('Review payment evidence')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open quick triage' })).toHaveAttribute('href', '/inbox?document=42&tab=quick&from=needs-review');
+    expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('quick_view') === 'document')).toBe(true);
+    fireEvent.keyDown(window, { key: 'y' });
+    fireEvent.keyDown(window, { key: 'd' });
+    expect(resolveMock).not.toHaveBeenCalled();
+    expect(deferMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Mark reviewed' })[0]);
+    await screen.findByText(/Refresh the queue before trying again/);
+    expect(reviewQuickMock).toHaveBeenCalledWith(42, 'series', 4);
+    expect(screen.getAllByRole('button', { name: 'Mark reviewed' })[1]).toBeDisabled();
+  });
+
   it('uses the server order and requests the next server page', async () => {
     vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
     const row = (id: string) => ({

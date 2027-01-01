@@ -10,7 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Modal, SkeletonLoader, Toast } from '../../ui';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
@@ -107,6 +107,7 @@ export default function InboxWorkflow() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedDocument = searchParams.get('document') || documentId;
   const requestedTab = searchParams.get('tab');
+  const fromNeedsReview = searchParams.get('from') === 'needs-review';
   const ocrFocus = searchParams.get('inspect') === 'ocr';
   const [tab, setTab] = useState<ReviewTab>(
     requestedTab === 'quick' || requestedTab === 'actions' || requestedTab === 'related' || requestedTab === 'ocr'
@@ -433,6 +434,7 @@ export default function InboxWorkflow() {
 
   const updateUrl = (document: number | null, nextTab = tab) => {
     const nextParams = new URLSearchParams(searchParams);
+    if (document !== selectedId) nextParams.delete('from');
     if (document == null) nextParams.delete('document');
     else nextParams.set('document', String(document));
     if (nextTab === 'metadata') nextParams.delete('tab');
@@ -1288,7 +1290,9 @@ export default function InboxWorkflow() {
 
             <footer className="intake-footer">
               <div className="intake-footer-left">
-                <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>
+                {fromNeedsReview
+                  ? <Link to="/needs-review?type=quick_triage">Back to Needs Review</Link>
+                  : <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>}
                 <span className={dirty || actionPanelDirty || quick.unsaved || groupPending ? 'intake-dirty' : ''}>{groupPending ? 'Group change pending · open Quick triage' : dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}</span>
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
@@ -1300,14 +1304,14 @@ export default function InboxWorkflow() {
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
                   onSave={(choice) => void save('save', choice === 'next')}
                 />
-                {pendingActions.length ? (
+                {!fromNeedsReview && (pendingActions.length ? (
                   <>
                     <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
                     <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
                   </>
                 ) : (
                   <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
-                )}
+                ))}
               </div>
             </footer>
           </>

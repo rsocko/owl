@@ -43,6 +43,15 @@ steps. Deselecting a suggestion saves that choice so the same answer does not
 reappear automatically. Accepting an answer does not confirm an action or a
 match.
 
+Saved answers create separate follow-ups in **Needs Review** for the relevant
+areas, including actions, series, payment evidence, related documents, groups,
+tax details, and notes. Filter by **Quick triage** and view them by decision or
+by document. Review each area and choose **Mark reviewed** either there or in
+quick triage's **Review progress**. This records the review only: it does not
+confirm a match or complete a payment. Changing the answers relevant to an area
+reopens its follow-up; an unrelated note edit does not. Unaccepted suggested
+answers do not create saved-answer follow-ups.
+
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search
 the correspondent's other series or open guided setup when no candidate fits.
@@ -161,6 +170,8 @@ Choose **Needs Review**, then a subtype to see its pending count and focus on
 that kind of decision; **All pending reviews** includes every subtype. Use
 **Load more reviews** when more results are available. Inbox is also loaded in pages.
 Counts describe the underlying queues, not cards skipped during this session.
+Quick-triage follow-ups are linked to Needs Review rather than shown as mobile
+cards, and are excluded from the mobile card counts.
 The sort control orders loaded cards, not the entire server-side queue.
 Each category and Needs Review subtype has its own icon and color; these show the
 kind of work, never its status or urgency. The progress line follows your current

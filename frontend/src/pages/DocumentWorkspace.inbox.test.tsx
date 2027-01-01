@@ -118,6 +118,8 @@ vi.mock('../lib/api', () => ({
     intake: {
       quickTriage: quickTriageMock,
       saveQuickTriage: saveQuickTriageMock,
+      quickTriageReviews: vi.fn().mockResolvedValue([]),
+      reviewQuickTriageDecision: vi.fn(),
       documents: documentsMock,
       documentCore: documentCoreMock,
       documentSuggestions: documentSuggestionsMock,
@@ -321,6 +323,14 @@ describe('DocumentWorkspace inbox mode', () => {
     const item = await screen.findByRole('button', { name: /Document 2/ });
     expect(await within(item).findByText('OCR needs review')).toBeInTheDocument();
     expect(within(item).getByText('Action needed · 1')).toBeInTheDocument();
+  });
+
+  it('opens a filed document from Needs Review without offering to file it again', async () => {
+    renderPage('/inbox?document=42&tab=quick&from=needs-review');
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(42));
+    expect(await screen.findByRole('link', { name: 'Back to Needs Review' })).toHaveAttribute('href', '/needs-review?type=quick_triage');
+    expect(screen.queryByRole('button', { name: 'Save & file' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Defer & next' })).not.toBeInTheDocument();
   });
 
   it('stages an explicitly chosen naming suggestion and saves it through Inbox', async () => {

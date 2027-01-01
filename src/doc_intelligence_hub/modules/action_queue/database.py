@@ -236,6 +236,17 @@ class IntakeQuickTriage(Base):
     )
 
 
+class IntakeQuickTriageReview(Base):
+    """A reviewed quick-triage decision for a specific set of answers."""
+
+    __tablename__ = "intake_quick_triage_reviews"
+
+    document_id = Column(Integer, primary_key=True)
+    decision = Column(String, primary_key=True)
+    answer_signature = Column(Text, nullable=False)
+    reviewed_at = Column(DateTime, nullable=False)
+
+
 class CheckExtractionSnapshot(Base):
     """Review-only check suggestions for one source document revision."""
 

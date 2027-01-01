@@ -47,6 +47,10 @@ from doc_intelligence_hub.modules.triage.paperless_sync import (
     sync_all_pending,
     sync_correction_to_paperless,
 )
+from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
+    group_quick_triage_by_document,
+    list_quick_triage_reviews,
+)
 from doc_intelligence_hub.modules.triage.review_queue import build_context_reviews, query_reviews
 
 router = APIRouter(prefix="/api/triage", tags=["triage"])
@@ -154,6 +158,7 @@ async def review_queue(
     page: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     item: str | None = Query(default=None, max_length=300),
+    quick_view: Literal["decision", "document"] = "decision",
 ) -> dict[str, Any]:
     """Query stored and contextual reviews together before pagination."""
     from doc_intelligence_hub.api.routers import document_sources
@@ -164,8 +169,10 @@ async def review_queue(
     due = due or []
     age = age or []
     correspondent = correspondent or []
-    if set(type) - (_VALID_ITEM_TYPES | {"source_coverage"}):
+    if set(type) - (_VALID_ITEM_TYPES | {"source_coverage", "quick_triage"}):
         raise HTTPException(status_code=400, detail="Invalid review type.")
+    if quick_view == "document" and type != ["quick_triage"]:
+        raise HTTPException(status_code=400, detail="Document view requires quick-triage reviews.")
     if action_type and action_type not in _VALID_ACTION_TYPES:
         raise HTTPException(status_code=400, detail="Invalid action type.")
     if ocr_review_status and ocr_review_status not in _VALID_OCR_REVIEW_STATUSES:
@@ -250,10 +257,16 @@ async def review_queue(
         asyncio.wait_for(inventory(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(coverage_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(assignment_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
+        asyncio.wait_for(
+            run_in_threadpool(list_quick_triage_reviews, status),
+            timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS,
+        ),
         return_exceptions=True,
     )
     errors: dict[str, str] = {}
-    for name, result in zip(("triage", "inventory", "coverage", "assignments"), tasks, strict=True):
+    for name, result in zip(
+        ("triage", "inventory", "coverage", "assignments", "quick_triage"), tasks, strict=True
+    ):
         if isinstance(result, BaseException) and not isinstance(result, Exception):
             raise result
         if isinstance(result, Exception):
@@ -263,6 +276,7 @@ async def review_queue(
                 "inventory": "Correspondent and series reviews could not be loaded.",
                 "coverage": "Coverage reviews could not be loaded.",
                 "assignments": "Member assignment history could not be loaded.",
+                "quick_triage": "Quick-triage follow-ups could not be loaded.",
             }[name]
     triage, malformed = ([], 0) if isinstance(tasks[0], BaseException) else tasks[0]
     if malformed:
@@ -273,6 +287,7 @@ async def review_queue(
     inventory_result = None if isinstance(tasks[1], BaseException) else tasks[1]
     coverage = [] if isinstance(tasks[2], BaseException) else tasks[2]
     histories = [] if isinstance(tasks[3], BaseException) else tasks[3]
+    quick_triage = [] if isinstance(tasks[4], BaseException) else tasks[4]
     contextual: list[dict[str, Any]] = []
     if inventory_result is not None:
         sources, series = inventory_result
@@ -286,7 +301,7 @@ async def review_queue(
         if incomplete and "assignments" not in errors:
             errors["assignments"] = "Some series or members were missing from assignment history."
 
-    combined = [*triage, *(contextual if status == "pending" else [])]
+    combined = [*triage, *quick_triage, *(contextual if status == "pending" else [])]
     rows, correspondents = await run_in_threadpool(
         query_reviews,
         combined,
@@ -303,6 +318,8 @@ async def review_queue(
         ocr_status=ocr_review_status,
         sort=sort,
     )
+    if quick_view == "document":
+        rows = group_quick_triage_by_document(rows)
     if item:
         index = next((index for index, row in enumerate(rows) if row["id"] == item), None)
         if index is not None:
@@ -927,7 +944,18 @@ async def undo_item(item_id: str, request: Request) -> dict[str, Any]:
 @router.get("/stats")
 async def stats(request: Request) -> dict[str, Any]:
     """Get queue statistics — counts by type and status."""
-    return get_queue_stats(naming_deployment=_naming_deployment(request))
+    result = get_queue_stats(naming_deployment=_naming_deployment(request))
+    quick_triage = await run_in_threadpool(list_quick_triage_reviews)
+    if quick_triage:
+        counts = result["by_type_status"].setdefault("quick_triage", {})
+        for item in quick_triage:
+            status = item["status"]
+            counts[status] = counts.get(status, 0) + 1
+            result["by_status"][status] = result["by_status"].get(status, 0) + 1
+        result["by_type"]["quick_triage"] = len(quick_triage)
+        result["total"] += len(quick_triage)
+        result["pending"] = result["by_status"].get("pending", 0)
+    return result
 
 
 # ------------------------------------------------------------------
