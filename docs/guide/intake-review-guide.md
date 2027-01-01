@@ -25,7 +25,14 @@ the configuration problem instead of showing an empty or broader queue.
 
 ## Quick triage
 
-Open **Quick triage** or press `Q` to record what a document is. Select multiple
+Open **Quick triage** in Inbox, a Documents view, Action Queue, or a Needs Review
+item with a source document. The document remains in its originating view;
+returning preserves the selection and navigation context. Filing is not required.
+Filing controls remain in Inbox only. On filed or confirmed documents, AI
+suggestions remain proposals until explicitly accepted.
+
+Open **Quick triage** to record what a document is. In Inbox and the Documents
+workspace, `Q` also toggles it. Select multiple
 answers; **Nothing** excludes the other action choices. The six money choices
 also have shortcuts `1`–`6` while quick triage is open. **Other** has an optional
 note. Choices and the note save to OWL as you change them; they do not update

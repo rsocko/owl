@@ -2,6 +2,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
+vi.mock('./BrowseDocumentDetail', () => ({
+  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Quick document {documentId}
+      <button onClick={() => onDirtyChange(true)}>Start quick save</button>
+      <button onClick={() => onDirtyChange(false)}>Finish quick save</button>
+    </div>,
+}));
 import { endpoints } from '../lib/api';
 import { importOperations } from '../lib/importOperations';
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
@@ -269,7 +276,13 @@ describe('Needs Review actions', () => {
     expect(await screen.findByText(/AI suggestions: Pay/)).toBeInTheDocument();
     expect(screen.getByText(/Freshness unverified/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open quick triage' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open quick triage' }));
+    expect(screen.getByText('Quick document 42')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Start quick save'));
+    expect(screen.getByRole('button', { name: 'Back to review' })).toBeDisabled();
+    fireEvent.click(screen.getByText('Finish quick save'));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to review' }));
+    expect(screen.getByText(/Freshness unverified/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Set aside' }));
     await waitFor(() => expect(reviewQuickSuggestionsMock).toHaveBeenCalledWith(42, 'a'.repeat(64), 'set_aside'));
   });
@@ -290,7 +303,7 @@ describe('Needs Review actions', () => {
     render(<MemoryRouter initialEntries={['/needs-review?type=quick_triage&quick_view=document']}><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByText('Review series')).toBeInTheDocument();
     expect(screen.getByText('Review payment evidence')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open quick triage' })).toHaveAttribute('href', '/inbox?document=42&tab=quick&from=needs-review');
+    expect(screen.getByRole('button', { name: 'Open quick triage' })).toBeInTheDocument();
     expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('quick_view') === 'document')).toBe(true);
     fireEvent.keyDown(window, { key: 'y' });
     fireEvent.keyDown(window, { key: 'd' });

@@ -1,0 +1,64 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import DocumentPaymentEvidencePanel from '../DocumentPaymentEvidencePanel';
+import DocumentRelationshipsPanel from '../DocumentRelationshipsPanel';
+import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../lib/quickTriage';
+import type { DocumentAction } from '../../lib/documentActions';
+import type { IntakeCore } from './documentDetailsModel';
+import QuickTriageGroups from './QuickTriageGroups';
+import QuickTriagePanel from './QuickTriagePanel';
+import useQuickTriage from './useQuickTriage';
+import DocumentRelatedTab from './tabs/DocumentRelatedTab';
+
+export default function SharedQuickTriage({ core, actions, actionsLoading, actionReview, actionReviewDirty,
+  onRelated, onChanged, onDirtyChange, onToast }: {
+  core: IntakeCore;
+  actions: DocumentAction[];
+  actionsLoading: boolean;
+  actionReview: ReactNode;
+  actionReviewDirty: boolean;
+  onRelated: () => void;
+  onChanged: () => void;
+  onDirtyChange: (dirty: boolean) => void;
+  onToast: (message: string) => void;
+}) {
+  const [groupPending, setGroupPending] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const documentId = core.document.id;
+  const quick = useQuickTriage(documentId,
+    core.analysis.status === 'fresh' && !actionsLoading ? suggestedAnswersFromActions(actions) : []);
+  useEffect(() => {
+    onDirtyChange(quick.unsaved || groupPending);
+  }, [onDirtyChange, quick.unsaved, groupPending]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey
+        || !(target instanceof HTMLElement) || target.isContentEditable
+        || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+        || document.querySelector('[role="dialog"][aria-modal="true"]')
+        || !quick.loaded || !/^[1-6]$/.test(event.key)) return;
+      event.preventDefault();
+      const answer = quickMoneyAnswers[Number(event.key) - 1];
+      quick.changeAnswers((values) => toggleQuickAnswer(values, answer));
+    };
+    document.addEventListener('keydown', handleShortcut);
+    return () => document.removeEventListener('keydown', handleShortcut);
+  });
+
+  return <QuickTriagePanel documentId={documentId} sourceRevision={`${core.document.modified}:${revision}`}
+    quick={quick} onRelated={onRelated}
+    onSeriesChanged={() => { setRevision((value) => value + 1); onChanged(); }}
+    actionReview={actionReview} actionReviewDirty={actionReviewDirty}
+    groupPending={groupPending}
+    paymentEvidence={<DocumentPaymentEvidencePanel key={documentId} documentId={documentId} />}
+    groupReview={<QuickTriageGroups key={documentId} documentId={documentId}
+      correspondentId={core.document.correspondent} tagIds={core.document.tags ?? []}
+      writesEnabled={core.write_enabled} disabled={false}
+      onAdded={onChanged} onPendingChange={setGroupPending} />}
+    relatedReview={<DocumentRelatedTab><DocumentRelationshipsPanel key={documentId}
+      document={{ id: documentId, title: core.document.title, created: core.document.created }}
+      onToast={onToast} refreshKey={revision} allowAutomaticReceiptLinking={false}
+    /></DocumentRelatedTab>}
+  />;
+}

@@ -4,6 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 import { ApiError } from '../lib/api';
 
+vi.mock('./BrowseDocumentDetail', () => ({
+  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Quick document {documentId}
+      <button onClick={() => onDirtyChange(true)}>Start quick save</button>
+      <button onClick={() => onDirtyChange(false)}>Finish quick save</button>
+    </div>,
+}));
+
 vi.mock('../lib/relationshipOperations', () => {
   const empty: unknown[] = [];
   return {
@@ -119,6 +127,7 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
+    documentViews: { fieldSettings: vi.fn().mockResolvedValue({ detail_default: [], detail_default_configured: false, detail_document_types: [] }) },
     documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 101, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
     coverage: { seriesPeriods: vi.fn().mockResolvedValue([]) },
     actionQueue: {
@@ -145,6 +154,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     intake: {
       documentOcr: documentOcrMock,
       documentCore: documentCoreMock,
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null }),
       documentSuggestions: documentSuggestionsMock,
       saveDocument: saveDocumentMock,
       createAction: createActionMock,
@@ -272,6 +282,18 @@ function renderWorkspace(path = '/actions') {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('returns to the selected action after quick triage and blocks return while saving', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Quick triage' }));
+    expect(screen.getByText('Quick document 101')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Start quick save'));
+    expect(screen.getByRole('button', { name: 'Back to action review' })).toBeDisabled();
+    fireEvent.click(screen.getByText('Finish quick save'));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to action review' }));
+    expect(await screen.findByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+  });
+
   it('shows actions while TODO documents are still loading', async () => {
     let finishTodo!: (value: { documents: Array<{ id: number; title: string; created: null }> }) => void;
     todoDocumentsMock.mockImplementationOnce(() => new Promise((resolve) => { finishTodo = resolve; }));

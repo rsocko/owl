@@ -338,6 +338,17 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.queryByRole('button', { name: 'Defer & next' })).not.toBeInTheDocument();
   });
 
+  it('does not offer filing controls for a direct link to a document outside Inbox', async () => {
+    documentCoreMock.mockImplementation(async (id: number) => ({
+      ...core(id), document: { ...core(id).document, tags: [] },
+    }));
+    renderPage('/inbox?document=42&tab=quick');
+    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(42));
+    expect(await screen.findByText('What I need to do')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /file/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Defer & next/ })).not.toBeInTheDocument();
+  });
+
   it('stages an explicitly chosen naming suggestion and saves it through Inbox', async () => {
     namingPreviewMock.mockResolvedValue({ status: 'suggestion', rule_id: 'r', rule_name: 'Bills', title: '2026-10 - Bill' });
     renderPage();

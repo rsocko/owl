@@ -2,6 +2,7 @@ import { parseApiDate } from '../../../lib/dateTime';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Link, useSearchParams } from 'react-router-dom';
+import { BrowseDocument } from '../../../pages/BrowseDocumentDetail';
 import { ChevronLeft, ChevronRight, List, PanelLeft } from 'lucide-react';
 import {
   Badge,
@@ -565,11 +566,17 @@ export default function ReviewWorkflow() {
   const [additionalActionCorrections, setAdditionalActionCorrections] = useState<ActionCorrectionDraft[]>([]);
   const actionCorrectionItem = useRef<string | null>(null);
   const [documentTab, setDocumentTab] = useState<ReviewDocumentTab>('actions');
-  const [detailsDirty, setDetailsDirty] = useState(false);
+  const [reviewDetailsDirty, setDetailsDirty] = useState(false);
+  const [quickTarget, setQuickTarget] = useState<{ itemId: string; documentId: number } | null>(null);
+  const [quickDirty, setQuickDirty] = useState(false);
+  const detailsDirty = reviewDetailsDirty || quickDirty;
   const selectedItem = useMemo(
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId],
   );
+  useEffect(() => {
+    if (quickTarget && quickTarget.itemId !== selectedId) setQuickTarget(null);
+  }, [quickTarget, selectedId]);
   const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
     ? itemDocumentId(selectedItem) : null);
   const reloadOcrSummary = ocrSummary.reload;
@@ -1289,6 +1296,7 @@ export default function ReviewWorkflow() {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (quickTarget?.itemId === selectedId) return;
       // An open dialog (such as the document comparison) owns its own keys
       if (target?.closest?.('dialog, [role="dialog"]')) return;
 
@@ -1350,6 +1358,7 @@ export default function ReviewWorkflow() {
     moveSelection,
     pendingBulkAction,
     pendingThreshold,
+    quickTarget,
     selectedId,
     selectedItem,
     selectItem,
@@ -1890,7 +1899,19 @@ export default function ReviewWorkflow() {
               ? 'document-workspace-detail-host'
               : '',
           ].filter(Boolean).join(' ')}>
-            {selectedItem ? (
+            {selectedItem && itemDocumentId(selectedItem) !== null && quickTarget?.itemId !== selectedItem.id ? (
+              <Button disabled={detailsDirty || actionCorrectionIsDirty || busyAction !== null}
+                onClick={() => setQuickTarget({ itemId: selectedItem.id, documentId: itemDocumentId(selectedItem) as number })}>
+                Open quick triage
+              </Button>
+            ) : null}
+            {selectedItem && quickTarget?.itemId === selectedItem.id ? (
+              <div>
+                <Button disabled={quickDirty} onClick={() => setQuickTarget(null)}>Back to review</Button>
+                <BrowseDocument key={quickTarget.documentId} documentId={quickTarget.documentId} embedded initialTab="quick"
+                  parentGuardsNavigation onDirtyChange={setQuickDirty} />
+              </div>
+            ) : selectedItem ? (
               selectedItem.contextReview ? (
                 <div className="triage-context-detail">
                   <Badge tone="info">Series &amp; coverage</Badge>
@@ -1909,9 +1930,7 @@ export default function ReviewWorkflow() {
                   <h2>{itemTitle(selectedItem)}</h2>
                   <p>Review the relevant details in the document before marking each decision reviewed.</p>
                   <p>Marking a decision reviewed does not confirm a match or complete a payment.</p>
-                  {itemDocumentId(selectedItem) !== null
-                    ? <div className="triage-context-links"><Link to={`/inbox?document=${itemDocumentId(selectedItem)}&tab=quick&from=needs-review`}>Open quick triage</Link></div>
-                    : <p role="alert">This review has no valid document ID.</p>}
+                  {itemDocumentId(selectedItem) === null ? <p role="alert">This review has no valid document ID.</p> : null}
                   {quickReviewDecisions(selectedItem).length === 0
                     ? <p role="alert">These review details are incomplete. Refresh the queue.</p>
                     : quickReviewDecisions(selectedItem).map((decision) => (

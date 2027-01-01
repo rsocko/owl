@@ -1,14 +1,15 @@
 import { useContext, useEffect } from 'react';
 import { WorkspaceNavigationContext } from './WorkspaceNavigationGuard';
 
-export default function useUnsavedWorkspaceWarning(dirty: boolean) {
+export default function useUnsavedWorkspaceWarning(dirty: boolean, enabled = true) {
   const navigation = useContext(WorkspaceNavigationContext);
   useEffect(() => {
+    if (!enabled) return undefined;
     navigation?.setDirty(dirty);
     return () => navigation?.setDirty(false);
-  }, [dirty, navigation]);
+  }, [dirty, enabled, navigation]);
   useEffect(() => {
-    if (!dirty) return undefined;
+    if (!enabled || !dirty) return undefined;
     const beforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = '';
@@ -31,5 +32,5 @@ export default function useUnsavedWorkspaceWarning(dirty: boolean) {
       window.removeEventListener('beforeunload', beforeUnload);
       document.removeEventListener('click', onClick, true);
     };
-  }, [dirty, navigation]);
+  }, [dirty, enabled, navigation]);
 }

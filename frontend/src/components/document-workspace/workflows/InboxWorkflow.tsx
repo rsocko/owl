@@ -236,6 +236,8 @@ export default function InboxWorkflow() {
   const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey) || quick.unsaved || groupPending;
   useUnsavedWorkspaceWarning(dirty || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
+  const inboxTag = core?.taxonomies.tags.find((item) => item.name.toLowerCase() === 'inbox');
+  const isInboxDocument = Boolean(inboxTag && core?.document.tags?.includes(inboxTag.id));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
   const filteredQueue = useMemo(() => {
     return queue.filter(
@@ -1407,7 +1409,7 @@ export default function InboxWorkflow() {
               <div className="intake-footer-left">
                 {fromNeedsReview
                   ? <Link to="/needs-review?type=quick_triage">Back to Needs Review</Link>
-                  : <Button disabled={!core || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>}
+                  : isInboxDocument ? <Button disabled={!core || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button> : null}
                 {!fromNeedsReview ? <Button
                   disabled={!core || saving || autosave.unsaved || actionPanelDirty
                     || filteredQueue.findIndex((item) => item.id === selectedId) < 0
@@ -1442,7 +1444,7 @@ export default function InboxWorkflow() {
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
                   onSave={(choice) => void save('save', choice === 'next')}
                 />
-                {!fromNeedsReview && (pendingActions.length ? (
+                {!fromNeedsReview && (isInboxDocument || (loadingCore && selectedQueueItem)) && (pendingActions.length ? (
                   <>
                     <Button disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
                     <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
