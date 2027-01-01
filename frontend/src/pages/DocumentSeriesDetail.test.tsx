@@ -1224,7 +1224,8 @@ describe('DocumentSeriesDetail', () => {
       status: 'confirmed', calendar_rule: { rule_type: 'tax_year', expected_month: 4, tax_year_offset: -2 },
     } }, original[1]]);
     const period = { id: 'tax', period_key: '2022', series_name: 'Tax', due_start: '2024-04-01', due_end: '2024-04-30', state: 'fulfilled', fulfilled_document_id: 1, period_document_ids: [1] };
-    mocks.periods.mockImplementation(async (_id: string, _end: string, start: string) => start === '2024-01-01' ? [period] : []);
+    mocks.periods.mockImplementation(async (_id: string, end: string, start: string) =>
+      start <= period.due_start && end >= period.due_end ? [period] : []);
     render(<MemoryRouter initialEntries={['/coverage/series/series-a?period=2022']}><Routes>
       <Route path="/coverage/series/:seriesId" element={<DocumentSeriesDetail />} />
     </Routes></MemoryRouter>);
