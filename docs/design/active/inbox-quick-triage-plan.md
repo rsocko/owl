@@ -20,7 +20,10 @@ Nothing here is implemented unless the "Today" column says so.
 
 | Topic | Decision |
 |---|---|
-| First priority | Faster single-document triage |
+| First priority | Faster single-document triage; within it, series matching, payment-to-invoice linking, and action extraction matter most |
+| Replacing existing values | AI may correct values Paperless guessed, never values the operator set |
+| Duplicate and pending payment notices | Low priority; extra noise |
+| Bulk Inbox actions | Wanted for recurring catch-up loads, after the core triage work |
 | Device | Desktop first |
 | Auto-save | Operator edits save automatically; high-confidence AI values are applied but stay distinguishable and reviewable |
 | "What is this?" | Multiple answers allowed |
@@ -29,8 +32,21 @@ Nothing here is implemented unless the "Today" column says so.
 | Multi-item statement | One action per account or loan (example: Paperless document 11999, two loans with separate IDs, amounts, and paid dates) |
 | New vs. backlog | Operator-set "start fresh" date |
 
-Open: which other "what is this?" answers are needed (tax record, duplicate,
-junk). "Reference only" is a proposed fourth answer.
+## "What is this?"
+
+Proposed answers, to be refined with real documents. AI preselects them, and
+any combination across groups is allowed.
+
+| Group | Answers | What OWL then asks for |
+|---|---|---|
+| Action | Pay, reply or submit, sign, schedule, renew or cancel, review, nothing | Due date; amount and payee for Pay |
+| Money | Bill or invoice, statement, EOB or claim, proof of payment, payment notice (pending or scheduled), money owed to me (refund, reimbursement, check received) | Amount, account; candidate invoices for proof of payment |
+| Belongs with | A series, another document (updates, replaces, supports) | Candidate series or documents |
+| Keep | Reference, tax record, warranty, legal or identity record, duplicate, junk | Tax year where relevant |
+
+These record OWL intent. They map to Paperless type or tags only where
+configured, not into a second filing taxonomy. "Duplicate" and "junk" never
+delete anything.
 
 ## Today
 
@@ -61,8 +77,22 @@ confidence, source quotation, applied time, and reviewed time.
 
 ### Auto-apply gate
 
-A value is applied automatically only when the field is empty, the operator has
-never corrected it, it passes format validation, and either:
+Precedence is: operator value, then AI value supported by document and OWL
+evidence, then the Paperless ingestion guess. AI may fill an empty field, or
+replace a value the operator has neither set nor confirmed, such as the title,
+date, correspondent, or type Paperless assigned on ingestion.
+
+- Replacing needs a higher bar than filling, for example agreement with the
+  matched series or known correspondent.
+- The previous value is kept, shown beside the new one, and restorable.
+- On filed or confirmed documents, AI only proposes.
+- AI never creates a new correspondent or type on its own.
+- To tell Paperless guesses from operator edits, OWL snapshots values on
+  arrival and treats later outside changes as the operator's. Paperless
+  document history may identify earlier edits; this needs verification. Until
+  then, an edit made before OWL first sees a document looks like a guess.
+
+Values must pass format validation and either:
 
 - extracted values: confidence is at or above a configurable threshold and the
   quotation appears in the document text; or
@@ -76,8 +106,23 @@ from the measured accept rate. That is how automation grows more trustworthy.
 
 Applying extraction currently fails if the document changed after extraction
 ran. Replace the whole-document revision check with a per-field check: apply
-when the target field is still empty and the document text is unchanged. This
-lets the operator edit metadata while AI runs.
+when the target field has not changed since extraction and the document text is
+unchanged. This lets the operator edit metadata while AI runs.
+
+### Order within one document
+
+Correct core metadata first, then match the series, then extract actions and
+details, then propose the invoice for a payment. Each step improves the next,
+but text extraction does not wait for the others. A changed correspondent or
+series re-runs the dependent steps.
+
+### Series, payment, and action gaps
+
+| Area | Today | Needed |
+|---|---|---|
+| Series | Membership is managed from relationship panels | Propose the series during intake; fill type, usual amount, and title from it |
+| Payment to invoice | A receipt is matched to an open payment action; documents can be linked by hand | A visible intake step that proposes invoices, including ones with no open action, with search as fallback |
+| Actions | Scheduled analysis; the prompt favors one action per document | Extract on arrival or on demand, infer from the series, and create one action per item on multi-item statements |
 
 ### Analyze on arrival
 
@@ -92,25 +137,27 @@ Sizes are relative: S, M, L.
 
 | Phase | Item | Size | Priority | Related issues |
 |---|---|---|---|---|
-| 0 Foundations | Value provenance ledger | M | High | #933 |
-| 0 | Per-field conflict check and concurrent extraction | S | High | #934 |
+| 0 Foundations | Per-field conflict check and concurrent extraction | S | High | #934 |
 | 0 | Analyze new documents on arrival | M | High | #81, #574, #67 |
-| 1 Quick triage | "What is this?" chips that drive visible fields | M | High | #935, #300 |
-| 1 | Auto-apply high-confidence values, AI markers, review filter | M | High | #938 |
-| 1 | Auto-save, Ready to confirm queue, larger actions and keyboard flow | M | High | #936, #861, #863 |
-| 1 | New vs. backlog split by start-fresh date | S | High | #940, #857 |
-| 2 Payment accuracy | Duplicate payment evidence warning | S | High | #925, #783, #923 |
-| 2 | Payment notification superseded by receipt | M | Medium | #271 |
-| 2 | One action per item on multi-item statements | M | Medium | |
-| 2 | Series match at intake and fill from series | M | Medium | #818, #795 |
-| 3 Backlog bulk | Variable-based bulk titles | M | Medium | #903 |
-| 3 | Bulk add action with AI extraction | M | Medium | |
+| 1 Series, actions, payments | "What is this?" chips that drive visible fields | M | High | #935, #300 |
+| 1 | Series match at triage and fill from series | M | High | #945, #818, #795 |
+| 1 | Extract actions and details, including one per item | L | High | #943 |
+| 1 | Find the invoice for a payment | M | High | #944, #271, #923 |
+| 2 Faster triage | Value provenance ledger | M | High | #933 |
+| 2 | Auto-apply and correct values, AI markers, review filter | M | High | #938 |
+| 2 | Auto-save, Ready to confirm queue, larger actions and keyboard flow | M | High | #936, #861, #863 |
+| 2 | New vs. backlog split by start-fresh date | S | High | #940, #857 |
+| 3 Catch-up bulk | Inbox selection with bulk edit, AI run, and add action | M | Medium | #942 |
+| 3 | Variable-based bulk titles | M | Medium | #903 |
 | 3 | Multi-tag bulk edit and recovery | S | Medium | #882, #726 |
-| 4 Evidence | Highlight and zoom to source evidence | L | Low | #926, #927, #928 |
+| 4 Later | Duplicate payment evidence warning | S | Low | #925, #783 |
+| 4 | Payment notification superseded by receipt | M | Low | |
+| 4 | Highlight and zoom to source evidence | L | Low | #926, #927, #928 |
 | 4 | Learned field locations per series or correspondent | L | Low | #134 |
 
-Phase 1 shows the source quotation beside each AI value, so evidence is
-checkable before highlighting exists.
+Phase 1 proposals are accepted by the operator, so they do not wait for the
+provenance ledger. Automatic writing in Phase 2 does. AI values show their
+source quotation, so evidence is checkable before highlighting exists.
 
 Alongside these phases: the daily operating path (#939), the deliberate cleanup
 path (#937), and trust and noise work (#857, #871, #922, #817, #923). See

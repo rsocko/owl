@@ -76,6 +76,11 @@ pace, not ownership or trust rules.
 The core workflows largely exist. The work ahead is mainly consolidation and
 prioritization, not a rebuild.
 
+Within new-arrival triage, what matters most is getting documents into their
+**series**, linking **payments and invoices**, and **extracting actions**.
+Catch-up bulk work comes after that, and duplicate payment notices are low
+priority.
+
 1. **A daily operating path:** new Inbox documents → urgent trusted actions →
    consequential exceptions → important coverage gaps. Source evidence stays
    visible and context carries between steps.
@@ -112,10 +117,10 @@ complete:
 | O-4 | Record no action needed | Preserve a reviewable no-action decision without excluding later matching or re-analysis | OWL | Evolving |
 | O-5 | Correct OCR-derived information | Compare source evidence, correct extracted facts, or review a safer OCR candidate without replacing the original silently | OWL review; Paperless versions | Planned / evolving |
 | O-6 | Find a purposeful document view | Browse Paperless-backed saved views in Documents or OWL-derived queues in Needs Review | Paperless or OWL, by provider | Current |
-| O-7 | Say what a document is | Pick any combination of: needs action, is payment evidence, belongs to a series, reference only; OWL then asks only for the details those choices need | OWL | Planned |
+| O-7 | Say what a document is | Pick any combination of action needed, kind of money document, what it belongs with, and why to keep it; OWL then asks only for the details those choices need | OWL | Planned |
 | O-8 | Quick triage new arrivals | Make the obvious decisions, move to the next document while AI works, and return later to confirm | OWL; Paperless for native metadata | Planned |
 | O-9 | Review values AI filled in | Tell AI-entered values from my own, and check, correct, or accept the unreviewed ones when I choose | OWL provenance; Paperless stores the values | Planned |
-| O-10 | Correct many documents at once | Set correspondent, document type, tags, custom fields, and variable-based titles across a selection | Paperless, invoked from OWL | Evolving (titles planned) |
+| O-10 | Correct many documents at once | Set correspondent, document type, tags, custom fields, and variable-based titles across a selection, including when catching up on weeks or months of uncaptured documents | Paperless, invoked from OWL | Evolving (titles and Inbox selection planned) |
 | O-11 | Clean up a bounded scope | Choose a correspondent, series, review type, or document set and see what remains and what is done | OWL | Planned |
 
 ### Watch: identify work, gaps, changes, and exceptions
@@ -567,23 +572,29 @@ fills in the rest; anything uncertain or unchecked is easy to find later.
 
 1. OWL has already started suggestions and extraction when the document arrived.
 2. The operator sees the preview, core metadata (correspondent, date, title,
-   type), and answers "what is this?" with one or more of: needs action (pick
-   the type), payment evidence, part of a series, reference only.
+   type), and answers "what is this?" with one or more answers covering the
+   action needed, what kind of money document it is, what it belongs with, and
+   why to keep it. See the
+   [proposed answers](./inbox-quick-triage-plan.md#what-is-this).
 3. OWL shows only the details those answers need: amount and due date for an
-   action, candidate invoices for payment evidence, candidate series for a
+   action, candidate invoices for proof of payment, candidate series for a
    statement.
 4. The operator's edits save automatically. High-confidence AI values fill
-   empty fields and are marked as AI-entered and unreviewed.
+   empty fields or correct Paperless guesses, and are marked as AI-entered and
+   unreviewed.
 5. The operator moves on. Documents still being processed appear later in a
    **Ready to confirm** queue; nothing interrupts the current document.
 6. The operator confirms or corrects, then files using the Journey 1 outcomes.
 
 **Rules:**
 
-- AI fills empty fields only and never overwrites an operator value.
+- AI may replace a value Paperless assigned on ingestion, including title, date,
+  correspondent, or type, when document and OWL evidence is stronger. It never
+  replaces a value the operator set or confirmed.
 - Auto-save and auto-fill never file a document, complete a payment, delete a
   document, or confirm a payment match.
-- Every AI-entered value keeps its source quotation and can be reverted.
+- Every AI-entered value keeps its source quotation and the previous value, and
+  can be reverted.
 - Auto-save conflicts with a concurrent Paperless edit are shown, not resolved
   silently.
 
