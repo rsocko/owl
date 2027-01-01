@@ -4,6 +4,8 @@ import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime
 
+from doc_intelligence_hub.core.performance import connect_observed
+
 
 class StandaloneStore:
     def __init__(self, database_path: str, deployment_id: str) -> None:
@@ -21,7 +23,7 @@ class StandaloneStore:
             )
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database_path, timeout=30)
+        return connect_observed(self.database_path, database_id="statements", timeout=30)
 
     def list(self, correspondent_id: int) -> list[int]:
         with closing(self._connect()) as connection:
