@@ -11,17 +11,22 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
 
 vi.mock('pdfjs-dist/legacy/web/pdf_viewer.mjs', () => {
   class EventBus {
-    listeners: Record<string, () => void> = {};
-    on(name: string, handler: () => void) { this.listeners[name] = handler; }
+    listeners: Record<string, (event: { scale: number; presetValue: string }) => void> = {};
+    on(name: string, handler: (event: { scale: number; presetValue: string }) => void) { this.listeners[name] = handler; }
     dispatch() {}
   }
   class PDFViewer {
     pagesCount = 1;
-    currentScaleValue = '';
+    scaleValue = '';
+    get currentScaleValue() { return this.scaleValue; }
+    set currentScaleValue(value: string) {
+      this.scaleValue = value;
+      this.eventBus.listeners.scalechanging?.({ scale: 1, presetValue: value });
+    }
     firstPagePromise = Promise.resolve();
     eventBus: EventBus;
     constructor({ eventBus }: { eventBus: EventBus }) { this.eventBus = eventBus; }
-    setDocument() { this.eventBus.listeners.pagesinit(); }
+    setDocument() { this.eventBus.listeners.pagesinit({ scale: 1, presetValue: '' }); }
   }
   class PDFLinkService {
     setViewer() {}
@@ -48,6 +53,26 @@ async function setup() {
   container.releasePointerCapture = vi.fn();
   return { ...result, hand, container };
 }
+
+describe('PDF viewer fit controls', () => {
+  it('switches fit presets and keeps the zoom menu and active buttons in sync', async () => {
+    await setup();
+    const width = screen.getByRole('button', { name: 'Fit width' });
+    const page = screen.getByRole('button', { name: 'Fit page' });
+    const zoom = screen.getByRole('combobox', { name: 'Zoom' });
+    expect(width).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(page);
+    expect(zoom).toHaveValue('page-fit');
+    expect(page).toHaveAttribute('aria-pressed', 'true');
+    expect(width).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(width);
+    expect(zoom).toHaveValue('page-width');
+    expect(width).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.change(zoom, { target: { value: '2' } });
+    expect(width).toHaveAttribute('aria-pressed', 'false');
+    expect(page).toHaveAttribute('aria-pressed', 'false');
+  });
+});
 
 describe('PDF viewer hand tool', () => {
   it('toggles with the button or H, without intercepting typing or shortcuts', async () => {
