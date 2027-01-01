@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Hand, Printer, RotateCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Hand, MoveHorizontal, Printer, RotateCw, Scan, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 // The legacy build supports older browsers. The viewer module reads the core from a global, so import the core first.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -293,6 +293,10 @@ export default function PdfJsRenderer({
             {ZOOM_PRESETS.some((preset) => preset.value === scale.value) ? null : <option value={scale.value}>{scale.percent}%</option>}
           </select>
           <button type="button" className="owl-pdf-optional" aria-label="Zoom in" title="Zoom in" disabled={!ready} onClick={() => viewerRef.current?.increaseScale()}><ZoomIn size={16} /></button>
+          <button type="button" aria-label="Fit width" title="Fit width" aria-pressed={scale.value === 'page-width'} disabled={!ready}
+            onClick={() => { if (viewerRef.current) viewerRef.current.currentScaleValue = 'page-width'; }}><MoveHorizontal size={16} /></button>
+          <button type="button" aria-label="Fit page" title="Fit page" aria-pressed={scale.value === 'page-fit'} disabled={!ready}
+            onClick={() => { if (viewerRef.current) viewerRef.current.currentScaleValue = 'page-fit'; }}><Scan size={16} /></button>
           <button type="button" aria-label="Rotate" title="Rotate" disabled={!ready}
             onClick={() => { const viewer = viewerRef.current; if (viewer) viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; }}>
             <RotateCw size={16} />

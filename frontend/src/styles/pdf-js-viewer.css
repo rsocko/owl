@@ -28,6 +28,7 @@
 }
 
 .owl-pdf-toolbar {
+  flex-wrap: wrap;
   gap: .35rem;
   border-bottom: 1px solid var(--border);
 }
