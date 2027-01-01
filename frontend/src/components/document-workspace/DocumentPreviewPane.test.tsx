@@ -44,7 +44,7 @@ describe('DocumentPreviewPane', () => {
     expect(await screen.findByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#page=1&view=FitH');
     expect(screen.getByRole('link', { name: 'Open preview' })).toHaveAttribute('href', '/preview/1#page=1&view=FitH');
     expect(fetchMock).toHaveBeenCalledWith('/preview/1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(availability).toHaveBeenCalledWith('available');
+    await waitFor(() => expect(availability).toHaveBeenCalledWith('available'));
     unmount();
     expect(revoke).toHaveBeenCalledWith('blob:preview');
   });
