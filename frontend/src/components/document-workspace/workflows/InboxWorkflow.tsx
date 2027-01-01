@@ -410,7 +410,11 @@ export default function InboxWorkflow() {
         endpoints.intake.documentActions(documentId),
       ]).then(([coreResponse, actionsResponse]) => {
         if (!active || selectedIdRef.current !== documentId) return;
-        setCore(coreResponse as IntakeCore);
+        const analysis = (coreResponse as IntakeCore).analysis;
+        // The metadata draft still belongs to the revision loaded by the editor.
+        setCore((current) => current && current.document.id === documentId
+          ? { ...current, analysis }
+          : current);
         setActions((actionsResponse as { actions: IntakeAction[] }).actions);
       }).catch((error: unknown) => {
         if (active && selectedIdRef.current === documentId) setAnalysisPollError(errorMessage(error));

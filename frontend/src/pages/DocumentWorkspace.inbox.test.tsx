@@ -1146,6 +1146,28 @@ describe('DocumentWorkspace inbox mode', () => {
       expect(screen.getByLabelText('Title')).toHaveValue('Document 2');
   });
 
+  it('keeps the editor revision when analysis polling observes an external edit', async () => {
+    let calls = 0;
+    documentCoreMock.mockImplementation((id: number) => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve({ ...core(id), analysis: { ...core(id).analysis, status: 'reanalyzing' } });
+      return Promise.resolve({
+        ...core(id),
+        document: { ...core(id).document, title: 'External title', modified: 'revision-external' },
+      });
+    });
+    renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'My title' } });
+    await screen.findByText('Fresh', {}, { timeout: 3000 });
+    expect(screen.getByLabelText('Title')).toHaveValue('My title');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledWith(1, expect.objectContaining({
+      expected_modified: 'revision-1',
+      base_metadata: { title: 'Document 1' },
+      metadata: { title: 'My title' },
+    })));
+  });
+
   it('reports an analysis refresh failure and allows retry', async () => {
       let calls = 0;
       documentCoreMock.mockImplementation((id: number) => {
