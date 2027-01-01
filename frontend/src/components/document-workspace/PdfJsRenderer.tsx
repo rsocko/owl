@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Hand, MoveHorizontal, Printer, RotateCw, Scan, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 // The legacy build supports older browsers. The viewer module reads the core from a global, so import the core first.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
@@ -7,6 +7,7 @@ import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/legacy/web/pdf_viewer.css';
 import '../../styles/pdf-js-viewer.css';
 import { attachZoomGestures } from './pdfZoomGestures';
+import { movePdfToPosition, readPdfScrollPosition, type PdfScrollHandle, type PdfScrollSync } from './pdfScrollSync';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -39,6 +40,7 @@ export default function PdfJsRenderer({
   downloadUrl,
   printUrl,
   onError,
+  scrollSync,
 }: {
   url: string;
   fragment: string;
@@ -46,6 +48,7 @@ export default function PdfJsRenderer({
   downloadUrl?: string;
   printUrl: string;
   onError: () => void;
+  scrollSync?: PdfScrollSync;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -53,6 +56,9 @@ export default function PdfJsRenderer({
   const eventBusRef = useRef<EventBus | null>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const scrollSyncRef = useRef(scrollSync);
+  scrollSyncRef.current = scrollSync;
+  const scrollHandleRef = useRef<PdfScrollHandle | null>(null);
   const [page, setPage] = useState(1);
   const [pageInput, setPageInput] = useState('1');
   const [pageCount, setPageCount] = useState(0);
@@ -62,6 +68,7 @@ export default function PdfJsRenderer({
   const findInputRef = useRef<HTMLInputElement>(null);
   const [matches, setMatches] = useState<{ current: number; total: number } | null>(null);
   const [password, setPassword] = useState<PasswordRequest | null>(null);
+  const passwordId = useId();
   const [handTool, setHandTool] = useState(false);
   const [dragging, setDragging] = useState(false);
   const dragRef = useRef<{ pointerId: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -106,6 +113,35 @@ export default function PdfJsRenderer({
   const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
     if (dragRef.current?.pointerId === event.pointerId) endDrag();
   };
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || !scrollSync) return;
+    let expectedScroll: number | null = null;
+    const handle = {
+      read: () => readPdfScrollPosition(container),
+      move: (position: Parameters<typeof movePdfToPosition>[1]) => {
+        expectedScroll = movePdfToPosition(container, position);
+      },
+    };
+    scrollHandleRef.current = handle;
+    if (viewerRef.current?.pagesCount && handle.read()) scrollSync.register(handle);
+    const onScroll = () => {
+      if (expectedScroll !== null && Math.abs(container.scrollTop - expectedScroll) < 1) {
+        expectedScroll = null;
+        return;
+      }
+      expectedScroll = null;
+      const position = handle.read();
+      if (position) scrollSyncRef.current?.onScroll(position);
+    };
+    container.addEventListener('scroll', onScroll);
+    return () => {
+      container.removeEventListener('scroll', onScroll);
+      scrollHandleRef.current = null;
+      scrollSync.register(null);
+    };
+  }, [scrollSync]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -160,6 +196,7 @@ export default function PdfJsRenderer({
         const target = Number(params.get('page'));
         if (target > 1) viewer.currentPageNumber = Math.min(target, viewer.pagesCount);
         setPageCount(viewer.pagesCount);
+        if (scrollHandleRef.current) scrollSyncRef.current?.register(scrollHandleRef.current);
       });
       eventBus.on('pagechanging', ({ pageNumber }: { pageNumber: number }) => {
         setPage(pageNumber);
@@ -330,8 +367,8 @@ export default function PdfJsRenderer({
       ) : null}
       {password ? (
         <form className="owl-pdf-password" onSubmit={submitPassword}>
-          <label htmlFor="owl-pdf-password">{password.incorrect ? 'Incorrect password. Try again.' : 'This PDF is password protected.'}</label>
-          <input id="owl-pdf-password" name="password" type="password" autoComplete="off" autoFocus />
+          <label htmlFor={passwordId}>{password.incorrect ? 'Incorrect password. Try again.' : 'This PDF is password protected.'}</label>
+          <input id={passwordId} name="password" type="password" autoComplete="off" autoFocus />
           <button type="submit" title="Open with this password">Open</button>
         </form>
       ) : null}
