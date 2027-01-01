@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
@@ -37,6 +37,10 @@ class LLMTestRequest(BaseModel):
 
 class CurrencySettingsUpdate(BaseModel):
     default_currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+class ViewerSettingsUpdate(BaseModel):
+    default_pdf_viewer: Literal["browser", "owl"]
 
 
 class CorrespondentCategoryTagsUpdate(BaseModel):
@@ -126,6 +130,22 @@ async def update_currency_settings(body: CurrencySettingsUpdate) -> dict[str, st
 
     set_triage_setting("default_currency", body.default_currency)
     return {"default_currency": body.default_currency}
+
+
+@router.get("/viewer-settings")
+async def get_viewer_settings() -> dict[str, str]:
+    from doc_intelligence_hub.modules.triage.database import get_triage_setting
+
+    viewer = get_triage_setting("default_pdf_viewer", "browser")
+    return {"default_pdf_viewer": "owl" if viewer == "owl" else "browser"}
+
+
+@router.put("/viewer-settings")
+async def update_viewer_settings(body: ViewerSettingsUpdate) -> dict[str, str]:
+    from doc_intelligence_hub.modules.triage.database import set_triage_setting
+
+    set_triage_setting("default_pdf_viewer", body.default_pdf_viewer)
+    return {"default_pdf_viewer": body.default_pdf_viewer}
 
 
 async def _paperless_status(request: Request) -> dict[str, Any]:

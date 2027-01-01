@@ -44,6 +44,7 @@ import { legacyOcrQueueTarget } from './lib/ocrNavigation';
 import { legacySourceTarget } from './lib/routeTargets';
 import { WorkspaceNavigationProvider } from './components/document-workspace/WorkspaceNavigationGuard';
 import { CurrencySettingsProvider } from './components/CurrencySettings';
+import { ViewerSettingsProvider } from './components/document-workspace/ViewerSettings';
 import TagCatalogProvider from './components/tags/TagCatalogProvider';
 
 /** Redirect legacy /eob/matches/:matchId to the unified workspace. */
@@ -116,6 +117,7 @@ export function CanonicalActionRedirect() {
 function AppShell() {
   return (
     <CurrencySettingsProvider>
+    <ViewerSettingsProvider>
     <TagCatalogProvider>
     <WorkspaceNavigationProvider>
       <TooltipProvider>
@@ -195,6 +197,7 @@ function AppShell() {
       </TooltipProvider>
     </WorkspaceNavigationProvider>
     </TagCatalogProvider>
+    </ViewerSettingsProvider>
     </CurrencySettingsProvider>
   );
 }
