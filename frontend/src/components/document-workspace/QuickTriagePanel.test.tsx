@@ -11,7 +11,11 @@ vi.mock('../../lib/api', async (importOriginal) => {
     ...actual,
     endpoints: {
       intake: { quickTriage: vi.fn(), saveQuickTriage: vi.fn() },
-      documentSources: { seriesContext: vi.fn(), confirmSeriesSuggestion: vi.fn() },
+      documentSources: {
+        seriesContext: vi.fn(), seriesSuggestions: vi.fn(), confirmSeriesSuggestion: vi.fn(),
+        previewSeriesCorrection: vi.fn(), applySeriesCorrection: vi.fn(), dismissSeriesSuggestion: vi.fn(),
+        addSeriesMembers: vi.fn(),
+      },
     },
   };
 });
@@ -31,6 +35,115 @@ beforeEach(() => {
   vi.mocked(endpoints.intake.quickTriage).mockReset()
     .mockResolvedValue({ answers: ['series'], note: '', revision: 1 });
   vi.mocked(endpoints.documentSources.seriesContext).mockReset();
+  vi.mocked(endpoints.documentSources.seriesSuggestions).mockReset()
+    .mockResolvedValue({ candidates: [], limited: false });
+  vi.mocked(endpoints.documentSources.previewSeriesCorrection).mockReset();
+  vi.mocked(endpoints.documentSources.applySeriesCorrection).mockReset();
+  vi.mocked(endpoints.documentSources.addSeriesMembers).mockReset();
+});
+
+it('can find and explicitly choose a series when there is no suggestion', async () => {
+  const series = {
+    id: 's1', source_correspondent_id: 1, name: 'Monthly statement', kind: 'statement' as const,
+    document_ids: [2], membership_revision: 1, created_at: '', updated_at: '',
+  };
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [series] });
+  vi.mocked(endpoints.documentSources.addSeriesMembers).mockResolvedValue(series);
+  render(<Panel />);
+  fireEvent.click(await screen.findByText('Find a series'));
+  fireEvent.change(screen.getByLabelText("Search this correspondent's series"), { target: { value: 'monthly' } });
+  expect(screen.getByRole('link', { name: 'Set up a new series' })).toHaveAttribute('href', '#/sources/1/series/new');
+  fireEvent.click(screen.getByRole('button', { name: 'Choose series' }));
+  await waitFor(() => expect(endpoints.documentSources.addSeriesMembers).toHaveBeenCalledWith('s1', [42]));
+});
+
+it('previews an alternative series before moving a confirmed member', async () => {
+  const source = {
+    id: 's1', source_correspondent_id: 1, name: 'Current', kind: 'statement' as const,
+    document_ids: [42], membership_revision: 1, created_at: '', updated_at: '',
+  };
+  const target = { ...source, id: 's2', name: 'Alternative', document_ids: [2] };
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ series: [source, target] });
+  vi.mocked(endpoints.documentSources.seriesSuggestions).mockResolvedValue({
+    candidates: [{ series_id: 's2', fingerprint: 'fp', reasons: ['Same source'],
+      evidence_document: { id: 2, title: 'Statement', created: '' } }], limited: false,
+  });
+  const correction = { operation: 'move', document_ids: [42], target_series_id: 's2' };
+  const preview = { source, target, correction, affected_matches: [], affected_schedule_matches: [], can_apply: true };
+  vi.mocked(endpoints.documentSources.previewSeriesCorrection).mockResolvedValue(preview);
+  vi.mocked(endpoints.documentSources.applySeriesCorrection).mockResolvedValue({});
+  render(<Panel />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Review switch' }));
+  expect(await screen.findByText(/current membership will be replaced/)).toBeTruthy();
+  expect(endpoints.documentSources.applySeriesCorrection).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm switch' }));
+  await waitFor(() => expect(endpoints.documentSources.applySeriesCorrection).toHaveBeenCalledWith(
+    's1', { correction, preview, resolutions: [] },
+  ));
+});
+
+it('requires the membership editor when a switch affects period assignments', async () => {
+  const source = {
+    id: 's1', source_correspondent_id: 1, name: 'Current', kind: 'statement' as const,
+    document_ids: [42], membership_revision: 1, created_at: '', updated_at: '',
+  };
+  const target = { ...source, id: 's2', name: 'Alternative', document_ids: [2] };
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ series: [source, target] });
+  vi.mocked(endpoints.documentSources.seriesSuggestions).mockResolvedValue({
+    candidates: [{ series_id: 's2', fingerprint: 'fp', reasons: ['Same source'],
+      evidence_document: { id: 2, title: 'Statement', created: '' } }], limited: false,
+  });
+  vi.mocked(endpoints.documentSources.previewSeriesCorrection).mockResolvedValue({
+    source, target, correction: { operation: 'move', document_ids: [42], target_series_id: 's2' },
+    affected_matches: [{ document_id: 42, period_key: '2026-01' }], affected_schedule_matches: [], can_apply: true,
+  });
+  render(<Panel />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Review switch' }));
+  expect(await screen.findByRole('link', { name: 'Open series membership editor' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Confirm switch' })).toBeNull();
+  expect(endpoints.documentSources.applySeriesCorrection).not.toHaveBeenCalled();
+});
+
+it('does not blindly retry a series switch when its result is uncertain', async () => {
+  const source = {
+    id: 's1', source_correspondent_id: 1, name: 'Current', kind: 'statement' as const,
+    document_ids: [42], membership_revision: 1, created_at: '', updated_at: '',
+  };
+  const target = { ...source, id: 's2', name: 'Alternative', document_ids: [2] };
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ series: [source, target] });
+  vi.mocked(endpoints.documentSources.seriesSuggestions).mockResolvedValue({
+    candidates: [{ series_id: 's2', fingerprint: 'fp', reasons: ['Same source'],
+      evidence_document: { id: 2, title: 'Statement', created: '' } }], limited: false,
+  });
+  vi.mocked(endpoints.documentSources.previewSeriesCorrection).mockResolvedValue({
+    source, target, correction: { operation: 'move', document_ids: [42], target_series_id: 's2' },
+    affected_matches: [], affected_schedule_matches: [], can_apply: true,
+  });
+  vi.mocked(endpoints.documentSources.applySeriesCorrection).mockRejectedValue(new Error('Connection lost'));
+  render(<Panel />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Review switch' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm switch' }));
+  expect(await screen.findByText(/Check series membership before attempting another change/)).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Review switch' }).every((button) => button.hasAttribute('disabled'))).toBe(true);
+  expect(endpoints.documentSources.applySeriesCorrection).toHaveBeenCalledTimes(1);
+});
+
+it('blocks another choice after an uncertain suggested-series confirmation', async () => {
+  const series = {
+    id: 's1', source_correspondent_id: 1, name: 'Statements', kind: 'statement' as const,
+    document_ids: [2], membership_revision: 1, created_at: '', updated_at: '',
+  };
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ series: [series] });
+  vi.mocked(endpoints.documentSources.seriesSuggestions).mockResolvedValue({
+    candidates: [{ series_id: 's1', fingerprint: 'fp', reasons: ['Same source'],
+      evidence_document: { id: 2, title: 'Statement', created: '' } }], limited: false,
+  });
+  vi.mocked(endpoints.documentSources.confirmSeriesSuggestion).mockRejectedValue(new Error('Connection lost'));
+  render(<Panel />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose series' }));
+  expect(await screen.findByText(/Check series membership before attempting another change/)).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Inspect series membership' })).toHaveAttribute('href', '#/coverage/series/s1');
+  expect(screen.getAllByRole('button', { name: 'Choose series' }).every((button) => button.hasAttribute('disabled'))).toBe(true);
 });
 
 it('distinguishes loading and unavailable series details from no matches', async () => {
@@ -66,7 +179,7 @@ it('shows title-rule results and links to period review after choosing a series'
   }} />);
   const choose = await screen.findByRole('button', { name: 'Choose series' });
   await waitFor(() => expect(choose.hasAttribute('disabled')).toBe(false));
-  expect(screen.getByText(/may apply its automatic title rule/)).toBeTruthy();
+  expect(screen.getAllByText(/may apply its automatic title rule/).length).toBeGreaterThan(0);
   fireEvent.click(choose);
   expect(await screen.findByText(/Confirmed one automatic title change/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Review series period' }));

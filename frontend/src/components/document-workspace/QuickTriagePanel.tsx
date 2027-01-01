@@ -8,7 +8,7 @@ import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
 import type { DocumentSeries } from '../../lib/documentSources';
 import { toggleQuickAnswer, type QuickTriageAnswer } from '../../lib/quickTriage';
-import { SeriesReviewContext } from './seriesReview';
+import { SeriesReviewContext, useSeriesReview } from './seriesReview';
 import type useQuickTriage from './useQuickTriage';
 import '../../styles/quick-triage.css';
 
@@ -35,6 +35,15 @@ const keep: Choice[] = [
 ];
 
 type QuickState = ReturnType<typeof useQuickTriage>;
+type MoveCorrection = { operation: 'move'; document_ids: number[]; target_series_id: string };
+type MovePreview = {
+  correction: MoveCorrection;
+  source: DocumentSeries;
+  target: DocumentSeries | null;
+  affected_matches: unknown[];
+  affected_schedule_matches: unknown[];
+  can_apply: boolean;
+};
 
 function ChoiceGroup({ title, choices, tone, quick, shortcuts = false }: {
   title: string; choices: Choice[]; tone: string; quick: QuickState; shortcuts?: boolean;
@@ -59,12 +68,16 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   documentId: number; sourceRevision: string; onChanged: () => void; onRelated: () => void;
 }) {
   const review = useContext(SeriesReviewContext);
-  const [context, setContext] = useState<{ documentId: number; series: DocumentSeries[] } | null>(null);
+  const [context, setContext] = useState<{ documentId: number; correspondentId: number | null; series: DocumentSeries[] } | null>(null);
   const [contextError, setContextError] = useState('');
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [movePreview, setMovePreview] = useState<MovePreview | null>(null);
+  const [moveUncertain, setMoveUncertain] = useState(false);
+  const [uncertainSeriesId, setUncertainSeriesId] = useState('');
+  const [seriesSearch, setSeriesSearch] = useState('');
   const activeDocument = useRef(documentId);
   useEffect(() => {
     const controller = new AbortController();
@@ -72,17 +85,22 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
     setContext(null);
     setContextError('');
     void endpoints.documentSources.seriesContext(documentId, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setContext({ documentId, series: (result as { series: DocumentSeries[] }).series });
+      if (!controller.signal.aborted) {
+        const data = result as { correspondent_id?: number | null; series: DocumentSeries[] };
+        setContext({ documentId, correspondentId: data.correspondent_id ?? null, series: data.series });
+      }
     }).catch((reason: unknown) => {
       if (!controller.signal.aborted) setContextError(reason instanceof Error ? reason.message : 'Series could not be loaded.');
     });
     return () => { controller.abort(); activeDocument.current = -1; };
   }, [documentId, sourceRevision, revision]);
 
-  if (!review) return null;
-  const entries = review.result?.candidates || [];
   const current = context?.documentId === documentId
     ? context.series.find((series) => series.document_ids.includes(documentId)) : undefined;
+  const alternativeReview = useSeriesReview(documentId, Boolean(current), sourceRevision, true);
+  if (!review) return null;
+  const activeReview = current ? alternativeReview : review;
+  const entries = activeReview.result?.candidates || [];
   const act = async (id: string, fingerprint: string, dismiss: boolean) => {
     setBusy(id);
     setError('');
@@ -96,10 +114,76 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
       }
       if (activeDocument.current !== documentId) return;
       setRevision((value) => value + 1);
+      activeReview.refresh();
       review.refresh();
       onChanged();
     } catch (reason) {
-      if (activeDocument.current === documentId) setError(reason instanceof Error ? reason.message : 'Series could not be updated.');
+      if (activeDocument.current === documentId) {
+        const message = reason instanceof Error ? reason.message : 'Series could not be updated.';
+        if (dismiss) setError(message);
+        else {
+          setMoveUncertain(true);
+          setUncertainSeriesId(id);
+          setError(`${message} Check series membership before attempting another change.`);
+        }
+      }
+    } finally { if (activeDocument.current === documentId) setBusy(''); }
+  };
+  const previewMove = async (target: DocumentSeries) => {
+    if (!current || moveUncertain) return;
+    setBusy(target.id);
+    setError('');
+    setMovePreview(null);
+    const correction: MoveCorrection = { operation: 'move', document_ids: [documentId], target_series_id: target.id };
+    try {
+      const result = await endpoints.documentSources.previewSeriesCorrection(current.id, correction) as MovePreview;
+      if (activeDocument.current === documentId) setMovePreview(result);
+    } catch (reason) {
+      if (activeDocument.current === documentId) setError(reason instanceof Error ? reason.message : 'The series change could not be previewed.');
+    } finally { if (activeDocument.current === documentId) setBusy(''); }
+  };
+  const chooseSeries = async (target: DocumentSeries) => {
+    if (current) { await previewMove(target); return; }
+    if (moveUncertain) return;
+    setBusy(target.id);
+    setError('');
+    try {
+      const updated = await endpoints.documentSources.addSeriesMembers(target.id, [documentId]);
+      if (activeDocument.current !== documentId) return;
+      setConfirmation(`Added to ${updated.name}. ${updated.title_addition?.message ?? 'Titles were not changed.'}`);
+      setRevision((value) => value + 1);
+      review.refresh();
+      onChanged();
+    } catch (reason) {
+      if (activeDocument.current === documentId) {
+        setMoveUncertain(true);
+        setUncertainSeriesId(target.id);
+        setError(`${reason instanceof Error ? reason.message : 'The series change could not be confirmed.'} Check series membership before attempting another change.`);
+      }
+    } finally { if (activeDocument.current === documentId) setBusy(''); }
+  };
+  const applyMove = async () => {
+    if (!movePreview || moveUncertain) return;
+    setBusy('move');
+    setError('');
+    try {
+      await endpoints.documentSources.applySeriesCorrection(movePreview.source.id, {
+        correction: movePreview.correction, preview: movePreview, resolutions: [],
+      });
+      if (activeDocument.current !== documentId) return;
+      setConfirmation(`Moved to ${movePreview.target?.name ?? 'the selected series'}. Review its period separately.`);
+      setMovePreview(null);
+      setRevision((value) => value + 1);
+      review.refresh();
+      alternativeReview.refresh();
+      onChanged();
+    } catch (reason) {
+      if (activeDocument.current === documentId) {
+        setMovePreview(null);
+        setMoveUncertain(true);
+        setUncertainSeriesId(movePreview.source.id);
+        setError(`${reason instanceof Error ? reason.message : 'The series change could not be confirmed.'} Check series membership before attempting another change.`);
+      }
     } finally { if (activeDocument.current === documentId) setBusy(''); }
   };
   const card = (entry: typeof entries[number]) => {
@@ -110,8 +194,8 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
       {entry.possible_overlap ? <p>Possible overlap with an existing document; review before confirming.</p> : null}
       <p>Choosing a series may apply its automatic title rule.</p>
       <div className="quick-triage-row">
-        <button type="button" className="btn" disabled={Boolean(busy) || !series}
-          onClick={() => void act(entry.series_id, entry.fingerprint, false)}>Choose series</button>
+        <button type="button" className="btn" disabled={Boolean(busy) || !series || moveUncertain}
+          onClick={() => { if (series && current) void previewMove(series); else void act(entry.series_id, entry.fingerprint, false); }}>{current ? 'Review switch' : 'Choose series'}</button>
         <button type="button" className="btn ghost" disabled={Boolean(busy)}
           aria-label={`Dismiss ${series?.name || 'series suggestion'}`}
           onClick={() => void act(entry.series_id, entry.fingerprint, true)}>Dismiss</button>
@@ -121,16 +205,37 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   return <section className="quick-triage-suggestion" aria-label="Series suggestions">
     <h4>Series match</h4>
     {contextError ? <p role="alert">Series details unavailable: {contextError} <button type="button" className="btn ghost" onClick={() => setRevision((value) => value + 1)}>Retry</button></p> : null}
-    {review.status === 'loading' || (!context && !contextError) ? <p role="status"><RefreshCw className="intake-spin" size={14} /> Checking for series matches…</p> : null}
-    {review.status === 'unavailable' ? <p role="alert">Series suggestions unavailable: {review.error} <button type="button" className="btn ghost" onClick={review.refresh}>Retry</button></p> : null}
+    {activeReview.status === 'loading' || (!context && !contextError) ? <p role="status"><RefreshCw className="intake-spin" size={14} /> Checking for series matches…</p> : null}
+    {activeReview.status === 'unavailable' ? <p role="alert">Series suggestions unavailable: {activeReview.error} <button type="button" className="btn ghost" onClick={activeReview.refresh}>Retry</button></p> : null}
     {error ? <p role="alert">{error}</p> : null}
     {confirmation ? <div role="status"><p>{confirmation}</p><button type="button" className="btn" onClick={onRelated}>Review series period</button></div> : null}
     {current ? <p>Current series: <strong>{current.name}</strong></p> : null}
-    {review.status === 'ready' && context?.documentId === documentId && !contextError && !entries.length && !current
+    {moveUncertain && uncertainSeriesId ? <p><a href={`#/coverage/series/${encodeURIComponent(uncertainSeriesId)}`}>Inspect series membership</a></p> : null}
+    {movePreview ? <div role="region" aria-label="Review series switch">
+      <p>Switch this document from <strong>{movePreview.source.name}</strong> to <strong>{movePreview.target?.name}</strong>? Its current membership will be replaced.</p>
+      {movePreview.affected_matches.length || movePreview.affected_schedule_matches.length || !movePreview.can_apply
+        ? <p>Period assignments need review before moving. <a href={`#/coverage/series/${encodeURIComponent(movePreview.source.id)}`}>Open series membership editor</a>.</p>
+        : <><p>No period assignments will be changed.</p><button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void applyMove()}>Confirm switch</button></>}
+      <button type="button" className="btn ghost" disabled={Boolean(busy)} onClick={() => setMovePreview(null)}>Cancel</button>
+    </div> : null}
+    {activeReview.status === 'ready' && context?.documentId === documentId && !contextError && !entries.length && !current
       ? <p>No series matches found.</p> : null}
-    {review.result?.limited ? <p>Results are limited; other matches may exist.</p> : null}
+    {activeReview.result?.limited ? <p>Results are limited; other matches may exist.</p> : null}
     {entries[0] ? card(entries[0]) : null}
     {entries.length > 1 ? <details><summary>See other matches ({entries.length - 1})</summary>{entries.slice(1).map(card)}</details> : null}
+    {context && !contextError ? <details>
+      <summary>Find a series</summary>
+      <label>Search this correspondent's series <input value={seriesSearch} onChange={(event) => setSeriesSearch(event.target.value)} /></label>
+      <p>Choosing a series may apply its automatic title rule.</p>
+      {context.series.filter((series) => series.id !== current?.id && series.name.toLocaleLowerCase().includes(seriesSearch.trim().toLocaleLowerCase())).map((series) =>
+        <div className="quick-triage-row" key={series.id}><span>{series.name}</span>
+          <button type="button" className="btn" disabled={Boolean(busy) || moveUncertain} onClick={() => void chooseSeries(series)}>{current ? 'Review switch' : 'Choose series'}</button>
+        </div>)}
+      {!context.series.some((series) => series.id !== current?.id && series.name.toLocaleLowerCase().includes(seriesSearch.trim().toLocaleLowerCase()))
+        ? <p>No series match this search.</p> : null}
+      {context.correspondentId ? <a href={`#/sources/${context.correspondentId}/series/new`}>Set up a new series</a>
+        : <p>Set a correspondent to find or create a series.</p>}
+    </details> : null}
   </section>;
 }
 

@@ -366,8 +366,8 @@ export const endpoints = {
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),
-    seriesSuggestions: (documentId: number, signal?: AbortSignal) =>
-      api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions`, signal),
+    seriesSuggestions: (documentId: number, signal?: AbortSignal, includeAlternatives = false) =>
+      api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions${includeAlternatives ? '?include_alternatives=true' : ''}`, signal),
     dismissSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
       api.post(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/dismiss`, { fingerprint }),
     confirmSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>

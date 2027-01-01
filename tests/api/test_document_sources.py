@@ -3283,6 +3283,36 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     assert confirmed.status_code == 200
     assert confirmed.json()["document_ids"] == [1, 2]
     assert client.get("/api/documents/2/series-suggestions").json()["candidates"] == []
+    alternatives = client.get(
+        "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+    ).json()["candidates"]
+    assert [candidate["series_id"] for candidate in alternatives] == [series_ids[2]]
+    alternative = alternatives[0]
+    attempt = client.post(
+        f"/api/documents/1/series-suggestions/{series_ids[2]}/confirm",
+        json={"fingerprint": alternative["fingerprint"]},
+    )
+    assert attempt.status_code == 409
+    assert (
+        client.post(
+            f"/api/documents/1/series-suggestions/{series_ids[2]}/dismiss",
+            json={"fingerprint": alternative["fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert (
+        client.get(
+            "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+        ).json()["candidates"]
+        == []
+    )
+    documents[4]["modified"] = "v2"
+    assert (
+        client.get(
+            "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+        ).json()["candidates"][0]["series_id"]
+        == series_ids[2]
+    )
 
 
 def test_document_series_suggestions_match_invoice_number_without_account_evidence(

@@ -44,9 +44,13 @@ reappear automatically. Accepting an answer does not confirm an action or a
 match.
 
 For **Series** or **Statement**, quick triage shows available series candidates
-with their evidence. Choosing or dismissing a candidate is explicit. Choosing
-a series may apply its automatic title rule; use **Review series period** to
-continue in Related. Relevant action and related-document reviewers can be
+with their evidence. Choosing or dismissing a candidate is explicit. Search
+the correspondent's other series or open guided setup when no candidate fits.
+To change an existing membership, review and confirm the proposed switch. If it
+affects period assignments, use the membership editor to resolve them instead.
+If the switch result is uncertain, check membership before trying again.
+Choosing a series may apply its automatic title rule; use **Review series
+period** to continue in Related. Relevant action and related-document reviewers can be
 expanded in quick triage. The Tyrion evidence panel distinguishes a search in
 progress, no matches, and unavailable or unchecked evidence. Recording evidence
 does not complete a Pay action.

@@ -950,7 +950,9 @@ async def document_series_context(request: Request, document_id: int) -> dict:
 
 
 @router.get("/documents/{document_id}/series-suggestions")
-async def document_series_suggestions(request: Request, document_id: int) -> dict:
+async def document_series_suggestions(
+    request: Request, document_id: int, include_alternatives: bool = False
+) -> dict:
     client = make_paperless_client(request, timeout=60.0)
     database = _database(request)
     try:
@@ -959,9 +961,15 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
         if not isinstance(correspondent_id, int) or isinstance(correspondent_id, bool):
             return {"candidates": [], "limited": False}
         series_list = database.list_series(correspondent_id)
-        if any(document_id in series.document_ids for series in series_list):
+        if not include_alternatives and any(
+            document_id in series.document_ids for series in series_list
+        ):
             return {"candidates": [], "limited": False}
-        sampled_series = [series for series in series_list if series.document_ids]
+        sampled_series = [
+            series
+            for series in series_list
+            if series.document_ids and document_id not in series.document_ids
+        ]
         limited = len(sampled_series) > 20
         sampled_series = sampled_series[:20]
         if not sampled_series:
@@ -1102,7 +1110,7 @@ async def dismiss_document_series_suggestion(
 async def _validate_series_suggestion(
     request: Request, document_id: int, series_id: str, fingerprint: str
 ) -> None:
-    result = await document_series_suggestions(request, document_id)
+    result = await document_series_suggestions(request, document_id, include_alternatives=True)
     if not any(
         candidate["series_id"] == series_id and candidate["fingerprint"] == fingerprint
         for candidate in result["candidates"]
