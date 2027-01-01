@@ -79,7 +79,7 @@ _DEFAULT_SCHEDULES = DEFAULT_SCHEDULES
 
 @router.get("/schedules")
 async def get_schedules(request: Request) -> dict[str, Any]:
-    """Get current schedule configuration for all DI Hub modules.
+    """Get current schedule configuration for all OWL modules.
 
     If the built-in scheduler is running, returns live schedule state
     including next_run and last_run info.
@@ -237,7 +237,7 @@ async def update_retention_policy(body: RetentionPolicyUpdate) -> dict[str, Any]
 
 @router.post("/cleanup")
 async def run_cleanup(request: Request, body: CleanupRequest) -> dict[str, Any]:
-    """Trigger a data cleanup across all DI Hub modules.
+    """Trigger a data cleanup across all OWL modules.
 
     With ``dry_run=true`` (default), returns a preview of what *would*
     be deleted.  Set ``dry_run=false`` to actually delete stale records

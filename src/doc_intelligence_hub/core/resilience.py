@@ -29,7 +29,7 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 
 class HubError(Exception):
-    """Base exception for all Document Intelligence Hub errors."""
+    """Base exception for all OWL Document IQ errors."""
 
     pass
 

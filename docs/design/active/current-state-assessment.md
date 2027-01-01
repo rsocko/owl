@@ -4,7 +4,7 @@ sidebar_label: State Assessment
 sidebar_position: 1
 ---
 
-# Document Intelligence Hub — Current State Assessment
+# OWL Document IQ — Current State Assessment
 
 *Date: 2026-07-23*
 
@@ -12,7 +12,7 @@ sidebar_position: 1
 
 ## Executive Summary
 
-The Document Intelligence Hub is a **well-designed but partially implemented** unified platform for Paperless-ngx document analysis. The architecture and design documentation are comprehensive, the project skeleton is in place, and two of three core modules have working code. However, the project has **duplicate GitHub issues** that need cleanup, and no module has been tested end-to-end against a live Paperless instance.
+OWL Document IQ is a **well-designed but partially implemented** unified platform for Paperless-ngx document analysis. The architecture and design documentation are comprehensive, the project skeleton is in place, and two of three core modules have working code. However, the project has **duplicate GitHub issues** that need cleanup, and no module has been tested end-to-end against a live Paperless instance.
 
 ---
 
@@ -158,7 +158,7 @@ All design docs are comprehensive and implementation-ready:
 
 ### ✅ API Integration Test Suite (Added July 2026)
 
-A comprehensive integration test suite covering all DI Hub REST endpoints was added:
+A comprehensive integration test suite covering all OWL REST endpoints was added:
 
 | Test File | Endpoints | Tests |
 |-----------|-----------|-------|
@@ -169,7 +169,7 @@ A comprehensive integration test suite covering all DI Hub REST endpoints was ad
 | `tests/api/test_alerts.py` | `/api/insights/alerts/*` (list, acknowledge, resolve, summary, cleanup) | 16 |
 | `tests/api/test_admin.py` | `/api/admin/*` (weights, schedules) | 6 |
 | `tests/api/test_mc_connector.py` | MC connector flat-array endpoints | 10 |
-| **Total** | **All DI Hub REST endpoints** | **85** |
+| **Total** | **All OWL REST endpoints** | **85** |
 
 Tests use FastAPI TestClient with mocked Paperless/LLM and in-memory SQLite. Run with `pytest tests/api/ -v`.
 

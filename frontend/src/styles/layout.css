@@ -156,12 +156,12 @@
 }
 .app-main:has(> .series-index) { padding: 0; }
 
-@media (max-width: 1150px) {
+@media (max-width: 1250px) {
   .topnav-links { display: none; }
   .topnav-hamburger { display: inline-flex; align-items: center; justify-content: center; }
 }
 
-@media (min-width: 1151px) {
+@media (min-width: 1251px) {
   .topnav-mobile-menu { display: none; }
 }
 
@@ -175,7 +175,7 @@
   }
 }
 
-@media (max-width: 380px) {
+@media (max-width: 480px) {
   :root { --topnav-height: 96px; }
   .topnav { flex-wrap: wrap; align-content: center; gap: 0 10px; padding: 4px 12px; }
   .topnav-brand { order: 1; }

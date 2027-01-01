@@ -1,8 +1,10 @@
-# Document Intelligence Hub
+# OWL Document IQ
 
 ## Overview
 
-The **Document Intelligence Hub** is a unified platform that consolidates three Paperless-ngx–centric document analysis experiments into a single service with a unified web UI. It runs as a single Docker container on the homelab alongside the existing n8n instance.
+**OWL Document IQ** (OWL) is a unified platform that consolidates three Paperless-ngx–centric document analysis experiments into a single service with a unified web UI. It runs as a single Docker container on the homelab alongside the existing n8n instance.
+
+**Organize. Watch. Learn.**
 
 **OWL is an independent platform**, designed to complement and work with
 Paperless-ngx. OWL is separately owned and maintained; it is not part of,
@@ -38,7 +40,7 @@ Building them separately means **3 deployments, 3 databases, 3 UIs, and 3 copies
                     └──────────────┬───────────────────┘
                                    │ REST API
                     ┌──────────────▼───────────────────┐
-                    │    Document Intelligence Hub       │
+                    │         OWL Document IQ             │
                     │       (single Docker container)    │
                     ├──────────────────────────────────┤
                     │  Core Layer                       │
@@ -81,7 +83,7 @@ Building them separately means **3 deployments, 3 databases, 3 UIs, and 3 copies
 
 | Service | Description | Deploy |
 |---------|-------------|--------|
-| **Document Intelligence Hub** | All document intelligence + web UI | 1 Docker container |
+| **OWL Document IQ** | All document intelligence + web UI | 1 Docker container |
 | **n8n** | Workflow automation (pre-existing) | Already running |
 
 **Separate projects (not part of this hub):**
@@ -95,7 +97,7 @@ One web app with sidebar navigation, combining all feature modules into a single
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  📊 Document Intelligence Hub                      ⚙️   │
+│  📊 OWL Document IQ                                ⚙️   │
 ├──────┬──────────────────────────────────────────────────┤
 │      │                                                   │
 │  🏠  │  Dashboard (Home)                                 │

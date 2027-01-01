@@ -47,7 +47,7 @@ filing (titles, tags, correspondents, document types, dates, language), tag
 taxonomy management, action cases, review queues, and OCR rescue — all via AI
 with human-in-the-loop approval gates.
 
-Our Document Intelligence Hub focuses on **domain-specific deep analysis** that
+OWL Document IQ focuses on **domain-specific deep analysis** that
 Tagvico doesn't attempt: recurring statement detection, EOB-to-bill matching,
 and urgency-scored action triage.
 
@@ -66,7 +66,7 @@ graph TB
 
   subgraph Services["Homelab Services"]
     TV["Tagvico v3.1.2<br/>(Node.js, port 8090)"]
-    DI["DI Hub API<br/>(FastAPI, port 8071)"]
+    DI["OWL API<br/>(FastAPI, port 8071)"]
     OL["Ollama<br/>(GPU inference)"]
   end
 
@@ -94,8 +94,8 @@ graph TB
 1. Document ingested → Paperless-ngx (OCR, storage)
 2. Tagvico polls → files metadata (title, tags, correspondent, doc type)
 3. Tagvico marks processed → adds tag "tagvico/processed"
-4. DI Hub polls → reads enriched document (benefits from Tagvico's filing)
-5. DI Hub runs domain analysis (statements, EOB matching, action queue)
+4. OWL polls → reads enriched document (benefits from Tagvico's filing)
+5. OWL runs domain analysis (statements, EOB matching, action queue)
 6. MC connector pulls from both → unified task/alert/triage view
 ```
 
@@ -150,7 +150,7 @@ Two methods (both stateless, no browser session required):
 | `/health` | GET | Settings | Connector health check |
 | `/api/health` | GET | Settings | Provider + Paperless health |
 
-### Endpoints for DI Hub Service-to-Service
+### Endpoints for OWL Service-to-Service
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -221,7 +221,7 @@ services:
 | Service | Internal Port | External Port | Purpose |
 |---|---|---|---|
 | Tagvico | 3000 | 8090 | Web UI + API |
-| DI Hub | 8001 | 8071 | API + Admin |
+| OWL | 8001 | 8071 | API + Admin |
 | Paperless-ngx | 8000 | 8000 | Document system of record |
 | Ollama | 11434 | 11434 | LLM inference |
 
@@ -302,8 +302,8 @@ COPILOT_MODEL=gpt-5.4-mini
 Copilot-powered AI into any Node.js/TypeScript application. The pattern Tagvico
 uses is directly replicable:
 
-#### For DI Hub (Python)
-The SDK also ships as a Python package. Our FastAPI-based DI Hub could use it
+#### For OWL (Python)
+The SDK also ships as a Python package. Our FastAPI-based OWL could use it
 instead of (or alongside) the Bifrost/Ollama path:
 
 ```python
@@ -394,7 +394,7 @@ export class TagvicoConnector implements IConnector {
 
 ---
 
-## DI Hub Integration Points
+## OWL Integration Points
 
 ### Service-to-Service Calls (DI → Tagvico)
 
@@ -406,7 +406,7 @@ export class TagvicoConnector implements IConnector {
 
 ### Sequencing Coordination
 
-DI Hub should process documents **after** Tagvico has filed them. Options:
+OWL should process documents **after** Tagvico has filed them. Options:
 
 1. **Tag-based trigger (recommended):** DI watches for `tagvico/processed` tag
 2. **Timing offset:** Tagvico polls every 5 min, DI polls every 30 min
@@ -440,7 +440,7 @@ DI Hub should process documents **after** Tagvico has filed them. Options:
 - Configure GitHub Copilot as secondary provider
 - Device auth flow (one-time)
 - Evaluate quality improvement vs Ollama baseline
-- If beneficial, explore Copilot SDK in DI Hub and MC directly
+- If beneficial, explore Copilot SDK in OWL and MC directly
 
 ---
 

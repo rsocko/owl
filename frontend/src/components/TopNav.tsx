@@ -271,7 +271,7 @@ export function TopNav() {
 
   return (
     <nav className="topnav" ref={navRef} aria-label="Primary navigation">
-      <NavLink className="topnav-brand" to="/" aria-label="OWL home"><img src={owlMark} alt="" width="24" height="24" />OWL</NavLink>
+      <NavLink className="topnav-brand" to="/" aria-label="OWL Document IQ home"><img src={owlMark} alt="" width="24" height="24" />OWL Document IQ</NavLink>
       <div className="topnav-links">
         {NAV_ENTRIES.map((entry) => {
           if (!isNavGroup(entry)) {

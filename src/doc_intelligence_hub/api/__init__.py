@@ -1,4 +1,4 @@
-"""Unified FastAPI application exports for the Document Intelligence Hub."""
+"""Unified FastAPI application exports for OWL Document IQ."""
 
 from doc_intelligence_hub.api.app import create_app, main
 

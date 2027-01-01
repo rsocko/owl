@@ -7,7 +7,7 @@ sidebar_position: 1
 # Shared: Paperless-ngx Integration
 
 This directory contains design documentation that applies across all modules
-of the Document Intelligence Hub.
+of OWL Document IQ.
 
 ## Paperless-ngx Setup
 

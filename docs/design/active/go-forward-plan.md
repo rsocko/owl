@@ -4,11 +4,11 @@ sidebar_label: Go-Forward Plan
 sidebar_position: 2
 ---
 
-# Doc Intelligence — Gap Analysis, Duplicate Check & Go-Forward Plan
+# OWL Document IQ — Gap Analysis, Duplicate Check & Go-Forward Plan
 
 *Date: 2026-07-25 · Updated: 2026-07-26*
 
-This document captures the results of a comprehensive audit comparing all 14 UI mockups, 30+ design docs, the full frontend/backend implementation, and ~55 open GitHub issues for the Document Intelligence Hub. It identifies gaps, duplicates, and provides a phased go-forward plan.
+This document captures the results of a comprehensive audit comparing all 14 UI mockups, 30+ design docs, the full frontend/backend implementation, and ~55 open GitHub issues for OWL Document IQ. It identifies gaps, duplicates, and provides a phased go-forward plan.
 
 ---
 

@@ -1,4 +1,4 @@
-# Document Intelligence Hub — local deployment
+# OWL Document IQ — local deployment
 #
 # Usage:
 #   docker compose up -d --build             # Build and start all services
@@ -6,7 +6,7 @@
 #   docker compose logs -f                   # Follow logs
 #
 services:
-  # Document Intelligence Hub — unified API with /admin, /statements, /api/*
+  # OWL Document IQ — unified API with /admin, /statements, /api/*
   hub:
     build:
       context: .

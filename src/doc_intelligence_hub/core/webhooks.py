@@ -1,4 +1,4 @@
-"""Outbound webhook dispatcher for Document Intelligence Hub.
+"""Outbound webhook dispatcher for OWL Document IQ.
 
 Dispatches JSON payloads to registered webhook URLs with timeout and retry
 logic. Delivery attempts are logged to a SQLite ``webhook_log`` table.

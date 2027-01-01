@@ -12,7 +12,7 @@ sources:
   - "https://github.com/arturict/tagvico-ai/blob/main/docs/providers/copilot.md"
 related:
   - "[Tagvico Integration Plan](./tagvico-integration.md)"
-  - "[DI Hub LLM Client](../src/doc_intelligence_hub/core/llm.py)"
+  - "[OWL LLM Client](../src/doc_intelligence_hub/core/llm.py)"
 tracking:
   github_label: "copilot-sdk-provider"
   repos:
@@ -31,7 +31,7 @@ pay-per-token costs. With unlimited GitHub Copilot Enterprise access, this is
 effectively free GPT-5.4-mini inference for all homelab services.
 
 **The best integration path:** Add a Copilot SDK backend to Bifrost so all
-existing services (DI Hub, MC, etc.) get cloud model access with **zero code
+existing services (OWL, MC, etc.) get cloud model access with **zero code
 changes** — just an env var swap.
 
 ---
@@ -40,7 +40,7 @@ changes** — just an env var swap.
 
 ```mermaid
 sequenceDiagram
-  participant App as Your Service (DI Hub / MC / Tagvico)
+  participant App as Your Service (OWL / MC / Tagvico)
   participant SDK as Copilot SDK (library in-process)
   participant GH as GitHub Copilot API
   participant LLM as Model (GPT-5.4-mini via OpenAI)
@@ -82,7 +82,7 @@ sequenceDiagram
 
 ```mermaid
 graph LR
-  DI["DI Hub<br/>(Python, existing code)"]
+  DI["OWL<br/>(Python, existing code)"]
   MC["Mission Control<br/>(Node.js, existing code)"]
   BF["Bifrost Gateway"]
   SDK["Copilot SDK Backend<br/>(new Bifrost route)"]
@@ -102,12 +102,12 @@ graph LR
 **How it works:**
 - Add a new route/backend to Bifrost that uses the Copilot SDK internally
 - Bifrost exposes it as an OpenAI-compatible endpoint (it already does this)
-- DI Hub changes ONE env var: `LLM_MODEL=gpt-5.4-mini` (Bifrost routes to Copilot)
+- OWL changes ONE env var: `LLM_MODEL=gpt-5.4-mini` (Bifrost routes to Copilot)
 - MC changes ONE env var if using Bifrost for its AI features
-- **No code changes in DI Hub or MC.** They still call the same OpenAI-compatible API.
+- **No code changes in OWL or MC.** They still call the same OpenAI-compatible API.
 
 **Why this is the best option:**
-- DI Hub's `llm.py` already calls `client.chat.completions.create()` via Bifrost
+- OWL's `llm.py` already calls `client.chat.completions.create()` via Bifrost
 - Bifrost already abstracts model routing — this is just another backend
 - All services get cloud models immediately without touching their code
 - Bifrost can do smart routing: try Ollama first, fallback to Copilot on failure
@@ -117,7 +117,7 @@ graph LR
 
 ```mermaid
 graph LR
-  DI["DI Hub (Python)"] -->|"copilot-sdk"| GH["GitHub Copilot API"]
+  DI["OWL (Python)"] -->|"copilot-sdk"| GH["GitHub Copilot API"]
   MC["MC (Node.js)"] -->|"@github/copilot-sdk"| GH
   TV["Tagvico"] -->|"@github/copilot-sdk"| GH
 ```
@@ -129,7 +129,7 @@ Each service integrates the SDK directly. This is what Tagvico does today.
 
 ### Option C: Hybrid (Bifrost + Direct for Specific Features)
 
-- **Bifrost route** for standard chat completions (DI Hub extraction, action classification)
+- **Bifrost route** for standard chat completions (OWL extraction, action classification)
 - **Direct SDK** in MC for agentic features (multi-turn chat, tool use in AI assistant)
 - **Direct SDK** in Tagvico (already built-in)
 
@@ -229,7 +229,7 @@ routes:
     fallback: copilot  # If Ollama fails, try Copilot
 ```
 
-### DI Hub Usage (Zero Changes Required)
+### OWL Usage (Zero Changes Required)
 
 ```dotenv
 # Just change the model name — Bifrost handles routing
@@ -238,9 +238,9 @@ LLM_API_KEY=bifrost
 LLM_MODEL=gpt-5.4-mini   # ← Was phi3:mini, now routes to Copilot via Bifrost
 ```
 
-DI Hub's `llm.py` calls `client.chat.completions.create(model="gpt-5.4-mini")`
+OWL's `llm.py` calls `client.chat.completions.create(model="gpt-5.4-mini")`
 → Bifrost receives it → routes to Copilot backend → returns OpenAI-compatible
-response. **DI Hub never knows it's talking to GitHub Copilot.**
+response. **OWL never knows it's talking to GitHub Copilot.**
 
 ---
 
@@ -273,7 +273,7 @@ Request with header X-Privacy: standard → Ollama with Copilot fallback
 Request without header → Default route (model-based)
 ```
 
-DI Hub could set this per-module:
+OWL could set this per-module:
 - EOB matching (medical data): `X-Privacy: strict` → always Ollama
 - Action queue (general triage): `X-Privacy: standard` → Ollama + fallback
 - Statement tracker: `X-Privacy: standard` → fast cloud is fine
@@ -284,7 +284,7 @@ DI Hub could set this per-module:
 
 MC already uses Vercel AI SDK with configurable providers. Two paths:
 
-### Path 1: Via Bifrost (same as DI Hub)
+### Path 1: Via Bifrost (same as OWL)
 
 If MC's AI calls go through Bifrost, it gets Copilot for free too.
 
@@ -386,7 +386,7 @@ With unlimited GitHub Copilot Enterprise:
 |---|---|---|---|
 | Tagvico filing (all via Ollama) | ~200 docs | $0 | Adequate (phi3:mini) |
 | Tagvico filing (all via Copilot) | ~200 docs | $0 (enterprise pool) | Excellent (gpt-5.4-mini) |
-| DI Hub action classification | ~50 docs/month | $0 | Excellent |
+| OWL action classification | ~50 docs/month | $0 | Excellent |
 | MC AI assistant | ~100 queries/month | $0 | Excellent |
 | **Total incremental cost** | | **$0** | |
 
@@ -410,13 +410,13 @@ vs. OpenAI Direct at $0.75/1M input tokens + $4.50/1M output tokens:
 - Add Copilot SDK backend to Bifrost
 - Implement OpenAI-compatible translation layer
 - Add model-based routing rules
-- Test: DI Hub calls `gpt-5.4-mini` through Bifrost → gets Copilot response
-- **DI Hub gets cloud models with zero code changes**
+- Test: OWL calls `gpt-5.4-mini` through Bifrost → gets Copilot response
+- **OWL gets cloud models with zero code changes**
 
 ### Phase 3: Smart Routing (Week 3-4)
 - Add fallback chain (Ollama → Copilot on failure)
 - Add privacy-aware routing header
-- DI Hub modules set appropriate privacy level per-call
+- OWL modules set appropriate privacy level per-call
 - **Best of both worlds: local privacy + cloud quality + resilience**
 
 ### Phase 4: MC Direct SDK (Future, Optional)
