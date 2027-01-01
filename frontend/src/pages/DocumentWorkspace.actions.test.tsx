@@ -535,8 +535,10 @@ describe('DocumentWorkspace actions mode', () => {
       transaction_ref: 'transaction-document-only',
       revision: 2,
     })));
-    expect(await screen.findByText('Confirmed evidence links')).toBeInTheDocument();
-    expect(screen.getByText(/City Utilities · \$82.45 · 10\/18\/2026 · posted/)).toBeInTheDocument();
+    expect(await screen.findByText('Confirmed evidence')).toBeInTheDocument();
+    expect(screen.getByText('$82.45 · 10/18/2026')).toBeInTheDocument();
+    expect(screen.getByText('City Utilities')).toBeInTheDocument();
+    expect(screen.getByText('Posted transaction')).toBeInTheDocument();
     expect(createActionMock).not.toHaveBeenCalled();
   });
 
