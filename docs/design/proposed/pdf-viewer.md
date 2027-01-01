@@ -276,7 +276,8 @@ replaced documents afterwards. See
 
 ## Phases
 
-1. **Measure.** Check Range and linearization. Record time to first page and
+1. **Measure** with `tools/measure_preview.py` and the OWL HTTP metrics. Check
+   Range and linearization. Record time to first page and
    memory for small, large, scanned, CJK and password-protected documents, on
    desktop and mobile.
 2. **Stream** the preview. Useful on its own (private caching is already done).
