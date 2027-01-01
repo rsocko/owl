@@ -2,9 +2,9 @@ import {
   Archive, BadgeCheck, CalendarDays, Check, CircleDollarSign, ClipboardCheck,
   Copy, FileCheck2, FileText, Folder, HeartPulse, Link2, ListChecks, Mail,
   PlusCircle, Receipt, RefreshCw, Repeat2, Search, ShieldCheck, Signature,
-  Trash2, Wallet, type LucideIcon,
+  Sparkles, Trash2, Wallet, type LucideIcon,
 } from 'lucide-react';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
 import type { DocumentSeries } from '../../lib/documentSources';
 import { toggleQuickAnswer, type QuickTriageAnswer } from '../../lib/quickTriage';
@@ -44,9 +44,10 @@ function ChoiceGroup({ title, choices, tone, quick, shortcuts = false }: {
     <div className={`quick-triage-choices${shortcuts ? ' quick-triage-money-grid' : ''}`}>
       {choices.map(({ id, label, icon: Icon }, index) => {
         const selected = quick.draft.answers.includes(id);
+        const suggested = quick.suggested.includes(id);
         return <button key={id} type="button" className="quick-triage-choice" aria-pressed={selected}
           disabled={!quick.loaded} onClick={() => quick.changeAnswers((values) => toggleQuickAnswer(values, id))}>
-          <span><Icon size={15} aria-hidden="true" />{label}{selected ? <Check size={14} aria-hidden="true" /> : null}</span>
+          <span><Icon size={15} aria-hidden="true" />{label}{suggested ? <Sparkles size={14} aria-label="Suggested by OWL" /> : selected ? <Check size={14} aria-hidden="true" /> : null}</span>
           {shortcuts ? <kbd>{index + 1}</kbd> : null}
         </button>;
       })}
@@ -133,16 +134,22 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   </section>;
 }
 
-export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onActions, onSeriesChanged }: {
+export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence }: {
   documentId: number; sourceRevision: string; quick: QuickState;
-  onRelated: () => void; onActions: () => void; onSeriesChanged: () => void;
+  onRelated: () => void; onSeriesChanged: () => void;
+  actionReview: ReactNode; actionReviewDirty: boolean; relatedReview: ReactNode;
+  groupReview: ReactNode; groupPending: boolean;
+  paymentEvidence: ReactNode;
 }) {
   const answers = quick.draft.answers;
   const showSeries = answers.includes('series') || answers.includes('statement');
   const showActions = answers.some((answer) => ['pay', 'respond', 'sign', 'schedule', 'renew_cancel', 'review', 'bill_invoice', 'statement'].includes(answer));
   const showRelated = answers.some((answer) => ['proof_of_payment', 'payment_notice', 'eob_claim', 'related_document'].includes(answer));
+  const showPayment = answers.some((answer) => ['pay', 'bill_invoice', 'statement', 'proof_of_payment', 'payment_notice'].includes(answer));
   return <div className="quick-triage">
-    <div className="quick-triage-heading"><div><h3>Quick triage</h3><p>Choose all that apply. Answers do not confirm a match or complete an action.</p><p>AI-suggested answers are not available yet.</p></div>
+    <div className="quick-triage-heading"><div><h3>Quick triage</h3><p>Choose all that apply. Answers do not confirm a match or complete an action.</p>
+      {quick.suggested.length ? <p><Sparkles size={14} aria-hidden="true" /> Suggested from existing actions. <button type="button" className="btn ghost" onClick={quick.acceptSuggested}>Accept suggested answers</button></p>
+        : <p>Suggestions from existing actions appear when available.</p>}</div>
       <span role="status">{quick.status === 'saving' ? 'Saving…' : quick.status === 'ready' ? 'Saved' : quick.status === 'loading' ? 'Loading…' : 'Not saved'}</span>
     </div>
     {quick.status === 'error' || quick.status === 'conflict' ? <div className="quick-triage-error" role="alert">
@@ -160,12 +167,19 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
     {answers.includes('other') ? <label className="quick-triage-note">What else should OWL know?
       <textarea maxLength={500} rows={2} value={quick.draft.note} onChange={(event) => quick.changeNote(event.target.value)} />
     </label> : null}
-    {(showSeries || showActions || showRelated || answers.includes('group')) ? <section className="quick-triage-next">
+    {(showSeries || showActions || showRelated || showPayment || actionReviewDirty || answers.includes('group') || groupPending) ? <section className="quick-triage-next">
       <h3><ListChecks size={16} aria-hidden="true" /> Next steps</h3>
       {showSeries ? <SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /> : null}
-      {showActions ? <div className="quick-triage-suggestion"><strong>Actions</strong><p>Review proposed actions and amounts before confirming.</p><button type="button" className="btn" onClick={onActions}>Review actions</button></div> : null}
-      {showRelated ? <div className="quick-triage-suggestion"><strong>Related documents</strong><p>Review possible links without confirming them automatically.</p><button type="button" className="btn" onClick={onRelated}>Review related documents</button></div> : null}
-      {answers.includes('group') ? <div className="quick-triage-suggestion"><strong>Group or project</strong><p>Group suggestions and membership are not yet available in quick triage.</p></div> : null}
+      {showPayment ? <section className="quick-triage-suggestion" aria-label="Tyrion transaction evidence"><h4>Tyrion transaction evidence</h4>{paymentEvidence}</section> : null}
+      {showActions || actionReviewDirty ? <div className="quick-triage-suggestion"><details>
+        <summary>Actions{actionReviewDirty ? ' · unsaved edits' : ''}</summary>
+        <p>Review proposed actions and amounts before confirming.</p>{actionReview}
+      </details></div> : null}
+      {showRelated ? <div className="quick-triage-suggestion"><details>
+        <summary>Related documents and payments</summary>
+        <p>Review possible links without confirming them automatically.</p>{relatedReview}
+      </details></div> : null}
+      {answers.includes('group') || groupPending ? groupReview : null}
     </section> : null}
   </div>;
 }

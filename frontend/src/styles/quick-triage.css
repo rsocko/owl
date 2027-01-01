@@ -28,6 +28,8 @@
 .quick-triage-suggestion h4 { margin: 0; }
 .quick-triage-candidate { margin-top: 8px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); }
 .quick-triage-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.quick-triage-groups { list-style: none; padding: 0; margin: 8px 0; }
+.quick-triage-groups li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; }
 .quick-triage-suggestion details { margin-top: 8px; }
 @media (max-width: 600px) {
   .quick-triage-money-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

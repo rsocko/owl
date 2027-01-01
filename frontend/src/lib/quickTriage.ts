@@ -1,3 +1,5 @@
+import type { DocumentAction } from './documentActions';
+
 export type QuickTriageAnswer =
   | 'pay' | 'respond' | 'sign' | 'schedule' | 'renew_cancel' | 'review' | 'nothing'
   | 'bill_invoice' | 'statement' | 'eob_claim' | 'proof_of_payment' | 'payment_notice'
@@ -6,6 +8,7 @@ export type QuickTriageAnswer =
 
 export interface QuickTriage {
   answers: QuickTriageAnswer[];
+  touched_answers?: QuickTriageAnswer[];
   note: string;
   revision: number;
 }
@@ -17,6 +20,19 @@ export const actionAnswers: QuickTriageAnswer[] = [
 export const quickMoneyAnswers: QuickTriageAnswer[] = [
   'bill_invoice', 'statement', 'eob_claim', 'proof_of_payment', 'payment_notice', 'money_owed',
 ];
+
+export function suggestedAnswersFromActions(actions: readonly DocumentAction[]): QuickTriageAnswer[] {
+  const mapping: Record<string, QuickTriageAnswer | undefined> = {
+    PAY: 'pay', RESPOND: 'respond', SIGN: 'sign', SCHEDULE: 'schedule',
+    CANCEL: 'renew_cancel', RENEW: 'renew_cancel', REVIEW: 'review',
+  };
+  return [...new Set(actions.flatMap((action) => {
+    if (action.origin !== 'inferred' || action.status?.toLowerCase() !== 'pending'
+      || (action.confidence ?? 0) < 70) return [];
+    const answer = mapping[action.action_type?.toUpperCase() ?? ''];
+    return answer ? [answer] : [];
+  }))];
+}
 
 export function toggleQuickAnswer(answers: QuickTriageAnswer[], answer: QuickTriageAnswer): QuickTriageAnswer[] {
   if (answers.includes(answer)) return answers.filter((item) => item !== answer);

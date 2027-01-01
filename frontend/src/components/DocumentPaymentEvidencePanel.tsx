@@ -160,7 +160,10 @@ export default function DocumentPaymentEvidencePanel({
   const runCheck = async () => {
     const amountMinor = Math.round(Number(criteria.amount) * 100);
     if (!criteria.payee.trim() || !Number.isSafeInteger(amountMinor) || amountMinor < 1
-      || !/^[A-Z]{3}$/.test(criteria.currency) || (!criteria.billDate && !criteria.dueDate)) return;
+      || !/^[A-Z]{3}$/.test(criteria.currency) || (!criteria.billDate && !criteria.dueDate)) {
+      setError('Enter a payee, positive amount, three-letter currency, and a document or due date.');
+      return;
+    }
     setBusy(true);
     setError('');
     try {
@@ -236,6 +239,8 @@ export default function DocumentPaymentEvidencePanel({
         {paymentCheck?.checked_at ? <small>Last checked {new Date(paymentCheck.checked_at).toLocaleString()}</small> : null}
       </div>
       {loading ? <p role="status">Loading payment status…</p> : null}
+      {!loading && paymentCheck?.state === 'unchecked' ? <p role="status">Transactions have not been checked.</p> : null}
+      {paymentCheck?.state === 'checking' ? <p role="status">Still searching transaction records…</p> : null}
       {error || paymentCheck?.message ? <p role="alert">{error || paymentCheck?.message}</p> : null}
       {paymentCheck?.state === 'source_unavailable' ? <p role="status">The transaction source is unavailable. Retry the check when it is available.</p> : null}
       {paymentCheck?.candidates.length ? (

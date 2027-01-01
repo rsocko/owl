@@ -318,6 +318,7 @@ export default function DocumentActionsPanel({
   documentTitle,
   onOpenNotes,
   showDocumentPayment = false,
+  hideDocumentPayment = false,
 }: {
   actions: DocumentAction[];
   selectedActionId: number | null;
@@ -341,6 +342,7 @@ export default function DocumentActionsPanel({
   onPaymentDismissal?: (undo: PaymentDismissalUndo | null) => void;
   onOpenNotes?: () => void;
   showDocumentPayment?: boolean;
+  hideDocumentPayment?: boolean;
 }) {
   const [sortByUrgency, setSortByUrgency] = useState(false);
   const attemptedPaymentSearches = useRef(new Map<number, PaymentDiscoverySearch | undefined>());
@@ -747,7 +749,7 @@ export default function DocumentActionsPanel({
         </div>
       ) : null}
 
-      {documentId && (showDocumentPayment || !selectedAction
+      {documentId && !hideDocumentPayment && (showDocumentPayment || !selectedAction
         || normalizeDocumentActionType(selectedAction.action_type) !== 'PAY'
         || !selectedAction.obligation_id) ? (
         <DocumentPaymentEvidencePanel

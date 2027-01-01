@@ -1024,11 +1024,11 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(pay).toBeEnabled());
     fireEvent.click(pay);
     await waitFor(() => expect(saveQuickTriageMock).toHaveBeenCalledWith(1, {
-      answers: ['pay'], note: '', expected_revision: 0,
+      answers: ['pay'], touched_answers: ['pay'], note: '', expected_revision: 0,
     }));
     fireEvent.keyDown(document.body, { key: '2' });
     await waitFor(() => expect(saveQuickTriageMock).toHaveBeenLastCalledWith(1, {
-      answers: ['pay', 'statement'], note: '', expected_revision: 1,
+      answers: ['pay', 'statement'], touched_answers: ['pay', 'statement'], note: '', expected_revision: 1,
     }));
     expect(saveDocumentMock).not.toHaveBeenCalled();
   });

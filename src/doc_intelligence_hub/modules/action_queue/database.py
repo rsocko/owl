@@ -220,6 +220,7 @@ class IntakeQuickTriage(Base):
 
     document_id = Column(Integer, primary_key=True)
     answers = Column(JSON, nullable=False, default=list)
+    touched_answers = Column(JSON, nullable=False, default=list)
     note = Column(Text, nullable=False, default="")
     revision = Column(Integer, nullable=False, default=1)
     updated_at = Column(
@@ -803,6 +804,9 @@ def _migrate_missing_columns(engine):
     inspector = sa_inspect(engine)
 
     _expected_additions: dict[str, list[tuple[str, str]]] = {
+        "intake_quick_triage": [
+            ("touched_answers", "JSON DEFAULT '[]' NOT NULL"),
+        ],
         "check_writeback_operations": [
             ("authority_digest", "TEXT"),
         ],

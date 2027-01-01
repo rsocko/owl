@@ -140,16 +140,36 @@ _T = TypeVar("_T")
 
 
 QuickTriageAnswer = Literal[
-    "pay", "respond", "sign", "schedule", "renew_cancel", "review", "nothing",
-    "bill_invoice", "statement", "eob_claim", "proof_of_payment", "payment_notice",
-    "money_owed", "series", "group", "related_document", "reference", "tax_record",
-    "warranty", "legal_identity", "duplicate", "junk", "other",
+    "pay",
+    "respond",
+    "sign",
+    "schedule",
+    "renew_cancel",
+    "review",
+    "nothing",
+    "bill_invoice",
+    "statement",
+    "eob_claim",
+    "proof_of_payment",
+    "payment_notice",
+    "money_owed",
+    "series",
+    "group",
+    "related_document",
+    "reference",
+    "tax_record",
+    "warranty",
+    "legal_identity",
+    "duplicate",
+    "junk",
+    "other",
 ]
 _QUICK_TRIAGE_ACTIONS = {"pay", "respond", "sign", "schedule", "renew_cancel", "review"}
 
 
 class QuickTriageSave(BaseModel):
     answers: list[QuickTriageAnswer] = Field(max_length=23)
+    touched_answers: list[QuickTriageAnswer] | None = Field(default=None, max_length=23)
     note: str = Field(default="", max_length=500)
     expected_revision: int = Field(ge=0)
 
@@ -157,6 +177,10 @@ class QuickTriageSave(BaseModel):
     def validate_answers(self) -> "QuickTriageSave":
         if len(set(self.answers)) != len(self.answers):
             raise ValueError("Triage answers must be unique.")
+        if self.touched_answers is not None and len(set(self.touched_answers)) != len(
+            self.touched_answers
+        ):
+            raise ValueError("Touched triage answers must be unique.")
         if "nothing" in self.answers and _QUICK_TRIAGE_ACTIONS.intersection(self.answers):
             raise ValueError("Nothing cannot be selected with another action.")
         return self
@@ -194,6 +218,7 @@ async def get_quick_triage(request: Request, document_id: int) -> dict[str, Any]
         row = db.get(IntakeQuickTriage, document_id)
         return {
             "answers": row.answers if row else [],
+            "touched_answers": row.touched_answers if row else [],
             "note": row.note if row else "",
             "revision": row.revision if row else 0,
         }
@@ -207,6 +232,10 @@ async def save_quick_triage(
     init_db()
     with get_session() as db:
         values = {"answers": body.answers, "note": body.note}
+        if body.touched_answers is not None:
+            values["touched_answers"] = body.touched_answers
+        elif body.expected_revision == 0:
+            values["touched_answers"] = []
         if body.expected_revision == 0:
             result = db.execute(
                 sqlite_insert(IntakeQuickTriage)
@@ -233,7 +262,13 @@ async def save_quick_triage(
                 detail="Quick triage changed elsewhere. Reload before saving your changes.",
             )
         db.commit()
-        return {**values, "revision": body.expected_revision + 1}
+        row = db.get(IntakeQuickTriage, document_id)
+        return {
+            "answers": row.answers,
+            "touched_answers": row.touched_answers,
+            "note": row.note,
+            "revision": row.revision,
+        }
 
 
 def _dismissed_suggestion_keys(document_id: int) -> list[str]:

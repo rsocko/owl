@@ -207,7 +207,7 @@
 </head>
 <body>
   <a class="skip" href="#triage">Skip to triage</a>
-  <div class="prototype"><a href="../index.html">← All OWL mockups</a><span>Design prototype · synthetic documents · no writes</span><label class="demo-ai">Demo AI state <select id="demo-ai"><option value="ready">Ready</option><option value="analyzing">Analyzing</option><option value="unavailable">Unavailable</option></select></label><label class="demo-ai">Demo save <select id="demo-save"><option value="working">Working</option><option value="failing">Failing</option></select></label><button type="button" id="demo-evidence">Demo: new series evidence</button><button id="reset" type="button">Reset demo</button></div>
+  <div class="prototype"><a href="../index.html">← All OWL mockups</a><span>Design prototype · synthetic documents · no writes</span><label class="demo-ai">Demo AI state <select id="demo-ai"><option value="ready">Ready</option><option value="analyzing">Analyzing</option><option value="unavailable">Unavailable</option></select></label><label class="demo-ai">Demo Tyrion <select id="demo-tyrion"><option value="candidate">Candidate</option><option value="checking">Still searching</option><option value="no-match">No match</option><option value="unavailable">Not checked / unavailable</option></select></label><label class="demo-ai">Demo save <select id="demo-save"><option value="working">Working</option><option value="failing">Failing</option></select></label><button type="button" id="demo-evidence">Demo: new series evidence</button><button id="reset" type="button">Reset demo</button></div>
   <header class="topnav">
     <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5 7.5 5 12 8l4.5-3L20 9.5V15a8 8 0 0 1-16 0Z"/><circle cx="9" cy="13" r="1.5"/><circle cx="15" cy="13" r="1.5"/><path d="m10.5 16 1.5 1.2 1.5-1.2"/></svg></span><span>OWL<small>Organize. Watch. Learn.</small></span></div>
     <nav class="nav" aria-label="Workspace"><span class="active">Inbox</span><span>Actions</span><span>Needs Review</span></nav>
@@ -428,14 +428,29 @@
     }
     function renderSteps() {
       const d = doc(), a = d.answers, sections = [];
+      const tyrion = () => {
+        if (!['Pay','Statement','Bill or invoice','Proof of payment','Payment notice'].some(answer => a.includes(answer))) return '';
+        const status = el('demo-tyrion').value;
+        const message = status === 'checking' ? '<p role="status">Still searching transaction records…</p>'
+          : status === 'no-match' ? '<p>No matching transactions found in this check.</p>'
+          : status === 'unavailable' ? '<p>Not checked · transaction source unavailable. No conclusion about payment.</p>'
+          : `<div class="candidate"><strong>Possible transaction · ${d.source === 'statement' ? '$215.00 · Harbor Bank' : d.source === 'receipt' ? '$84.20 · Northline Energy' : '$6,900.00 · Oak &amp; Co'}</strong><p>Sample posted transaction · amount and payee are possible matches. Review the date and account.</p><span class="state ${d.transactionReviewed ? 'confirmed' : ''}">${d.transactionReviewed ? 'Evidence recorded in demo' : 'Possible evidence · not confirmed'}</span><div class="row"><button type="button" class="small-button" data-transaction-review>${d.transactionReviewed ? 'Remove evidence' : 'Record evidence'}</button></div></div>`;
+        return `<div class="detail"><div class="detail-head"><strong>Tyrion transaction evidence</strong><span class="ai-tag">Possible match</span></div>${message}<p>Evidence is not proof of payment. Recording a match never marks an action paid or complete.</p></div>`;
+      };
       if (aiState !== 'ready') {
         const message = aiState === 'analyzing' ? 'Analysis is still running. Suggestions will appear when ready.' : 'Analysis is unavailable. Try again when the service is available.';
-        el('steps').innerHTML = `<div class="detail"><p>${message}</p>${a.includes('Pay') ? '<label>Amount<input data-field="amount" placeholder="$0.00"></label><label>Due date<input data-field="due" type="date"></label>' : ''}${a.includes('Proof of payment') ? '<label>Find an invoice<input data-field="invoiceSearch" placeholder="Search documents"></label>' : ''}</div>${a.includes('Series') || a.includes('Statement') || d.series || d.seriesRevisit ? renderSeries(d, false) : ''}`;
+        el('steps').innerHTML = `<div class="detail"><p>${message}</p>${a.includes('Pay') ? '<label>Amount<input data-field="amount" placeholder="$0.00"></label><label>Due date<input data-field="due" type="date"></label>' : ''}${a.includes('Proof of payment') ? '<label>Find an invoice<input data-field="invoiceSearch" placeholder="Search documents"></label>' : ''}</div>${a.includes('Series') || a.includes('Statement') || d.series || d.seriesRevisit ? renderSeries(d, false) : ''}${tyrion()}`;
         renderSuggestionSummary();
         return;
       }
       if (a.includes('Series') || a.includes('Statement') || d.series || d.seriesRevisit) sections.push(renderSeries(d, true));
+      if (tyrion()) sections.push(tyrion());
       if ((a.includes('Pay') || a.includes('Statement') || a.includes('Bill or invoice')) && !a.includes('Nothing') && !(a.includes('Bill or invoice') && a.includes('Proof of payment'))) sections.push(`<div class="detail"><div class="detail-head"><strong>Actions · ${d.source === 'statement' ? '2 items' : 'proposed'}</strong><span class="ai-tag">AI extracted</span></div><p>Review each item separately. Selecting Pay does not complete it.</p>${d.source === 'statement' ? [ ['1842','$215.00'],['7316','$146.00'] ].map(([id,amount]) => `<div class="item"><div class="item-head"><strong>Pay loan · •••• ${id}</strong><span class="state ${d.actionsConfirmed.includes(id) ? 'confirmed' : ''}">${d.actionsConfirmed.includes(id) ? 'Confirmed' : 'Proposed'}</span></div><p>${escapeHtml(d['amount'+id] || amount)} · due ${escapeHtml(d['due'+id] || '2026-11-05')} · ${d['paid'+id] ? 'paid date ' + escapeHtml(d['paid'+id]) : 'paid date not recorded'}</p><div class="row"><button type="button" class="small-button" data-action-id="${id}">${d.actionsConfirmed.includes(id) ? 'Undo confirmation' : 'Confirm action'}</button><button type="button" class="link" data-toggle="edit-${id}">Edit details</button></div><div id="edit-${id}" hidden><label>Amount<input data-field="amount${id}" value="${escapeHtml(d['amount'+id] || amount)}"></label><label>Due date<input data-field="due${id}" value="${escapeHtml(d['due'+id] || '2026-11-05')}" type="date"></label><label>Paid date<input data-field="paid${id}" value="${escapeHtml(d['paid'+id] || '')}" type="date"></label></div></div>`).join('') + '<p>Statement total $361.00 is context, not a third action.</p>' : '<label>Amount<input data-field="amount" placeholder="$0.00"></label><label>Due date<input data-field="due" type="date"></label><p>Action details are a proposal until confirmed. For autopay, OWL would watch for payment instead.</p>'}</div>`);
+      if ((a.includes('Pay') || a.includes('Statement')) && !a.includes('Nothing')) {
+        const payments = d.manualPayments || [];
+        const form = d.manualPayForm ? `<div class="item"><strong>New Pay action</strong><label>Payee<input data-field="manualPayee" value="${escapeHtml(d.manualPayee ?? d.correspondent)}"></label><label>Amount<input data-field="manualAmount" inputmode="decimal" value="${escapeHtml(d.manualAmount || '')}"></label><label>Pay-by date<input data-field="manualDue" type="date" value="${escapeHtml(d.manualDue || '')}"></label><label>Loan or account ID (optional)<input data-field="manualAccount" value="${escapeHtml(d.manualAccount || '')}"></label><p id="manual-payment-error" role="alert"></p><button type="button" class="small-button" data-save-manual-payment>Save</button></div>` : '';
+        sections.push(`<div class="detail"><strong>Manual payments</strong><p>Add each payment as a separate Pay action.</p>${payments.map((payment, index) => `<div class="item"><strong>${escapeHtml(payment.payee)} · ${escapeHtml(payment.amount)}</strong><p>Pay by ${escapeHtml(payment.due)}${payment.account ? ` · ${escapeHtml(payment.account)}` : ''} · ${payment.complete ? 'Complete' : 'Open'}</p><button type="button" class="small-button" data-manual-complete="${index}">${payment.complete ? 'Reopen' : 'Mark complete'}</button></div>`).join('')}${form}${!d.manualPayForm ? `<div class="row"><button type="button" class="small-button" data-add-action>${payments.length ? 'Add another payment' : 'Add action'}</button></div>${d.manualChooseType ? '<button type="button" class="link" data-add-pay>Pay</button>' : ''}` : ''}</div>`);
+      }
       const otherActions = groups.actions.filter(x => !['Pay','Nothing'].includes(x) && a.includes(x));
       if (otherActions.length) sections.push(`<div class="detail"><strong>Other work to review</strong><p>${otherActions.map(escapeHtml).join(' · ')}</p><label>Due date<input data-field="otherDue" type="date" value="${escapeHtml(d.otherDue || '')}"></label><p>OWL will suggest details for review; no action is completed automatically.</p></div>`);
       if (a.includes('Bill or invoice') && a.includes('Proof of payment')) sections.push('<div class="detail"><strong>Paid bill</strong><p>OWL will propose the payment link; it will not propose a new Pay action.</p></div>');
@@ -455,7 +470,6 @@
       const links = el('suggestion-links');
       links.innerHTML = '';
       el('suggestion-message').textContent = aiState === 'analyzing' ? (unsaved ? 'Analysis is running. Retry saving before moving on.' : 'You can move on while analysis runs. Existing choices stay put.') : aiState === 'unavailable' ? 'Suggestions are unavailable; your choices stay put.' : '';
-      if (aiState !== 'ready') return;
       const details = [...el('steps').querySelectorAll(':scope > .detail')].filter(item => item.querySelector('strong'));
       details.forEach((detail, index) => {
         detail.id = `suggestion-${index}`;
@@ -463,7 +477,7 @@
         const label = detail.querySelector('strong').textContent;
         links.insertAdjacentHTML('beforeend', `<button type="button" data-suggestion-target="${detail.id}">${escapeHtml(label)} ↓</button>`);
       });
-      if (!details.length) el('suggestion-message').textContent = 'No suggestions for the selected answers yet.';
+      if (!details.length && aiState === 'ready') el('suggestion-message').textContent = 'No suggestions for the selected answers yet.';
     }
     function render() {
       const d = doc();
@@ -527,6 +541,25 @@
       if (button.hasAttribute('data-series-not')) { snapshot(); doc().seriesNotApplicable = true; doc().seriesRevisit = false; save(); return render(); }
       if (button.hasAttribute('data-series-reconsider')) { snapshot(); doc().seriesNotApplicable = false; doc().seriesRevisit = false; save(); return render(); }
       if (button.hasAttribute('data-series-remove')) { snapshot(); doc().series = false; doc().seriesNewSuggestionPending = false; delete doc().seriesChoice; save(); return render(); }
+      if (button.hasAttribute('data-transaction-review')) { snapshot(); doc().transactionReviewed = !doc().transactionReviewed; save(); return render(); }
+      if (button.hasAttribute('data-add-action')) {
+        if ((doc().manualPayments || []).length) { doc().manualPayForm = true; doc().manualChooseType = false; }
+        else doc().manualChooseType = true;
+        return render();
+      }
+      if (button.hasAttribute('data-add-pay')) { doc().manualPayee = doc().manualPayee ?? doc().correspondent; doc().manualPayForm = true; doc().manualChooseType = false; return render(); }
+      if (button.hasAttribute('data-save-manual-payment')) {
+        const d = doc();
+        if (!d.manualPayee?.trim() || !d.manualAmount?.trim() || !d.manualDue) { el('manual-payment-error').textContent = 'Enter a payee, amount, and pay-by date.'; return; }
+        snapshot();
+        (d.manualPayments ||= []).push({ payee: d.manualPayee.trim(), amount: d.manualAmount.trim(), due: d.manualDue, account: (d.manualAccount || '').trim(), complete: false });
+        d.manualAmount = ''; d.manualDue = ''; d.manualAccount = ''; d.manualPayForm = false;
+        save(); return render();
+      }
+      if (button.hasAttribute('data-manual-complete')) {
+        snapshot(); const payment = doc().manualPayments[Number(button.dataset.manualComplete)]; payment.complete = !payment.complete;
+        save(); return render();
+      }
       if (button.dataset.actionId) { snapshot(); const id = button.dataset.actionId; doc().actionsConfirmed = doc().actionsConfirmed.includes(id) ? doc().actionsConfirmed.filter(x => x !== id) : [...doc().actionsConfirmed,id]; save(); return render(); }
       if (button.dataset.decision) {
         snapshot(); const d = doc(), key = button.dataset.decision;
@@ -539,7 +572,7 @@
       if (button.id === 'revert-title') { snapshot(); doc().title = doc().originalTitle; doc().titleEdited = false; save(); return render(); }
       if (button.id === 'accept-title') { snapshot(); doc().titleReviewed = true; save(); return render(); }
       if (button.id === 'undo' && undoState) { docs = JSON.parse(undoState); undoState = null; save(); return render(); }
-      if (button.id === 'reset') { docs = structuredClone(initial); current = docs[0].id; queue = 'new'; reviewView = 'documents'; undoState = null; aiState = 'ready'; el('demo-ai').value = aiState; el('demo-save').value = 'working'; save(); return render(); }
+      if (button.id === 'reset') { docs = structuredClone(initial); current = docs[0].id; queue = 'new'; reviewView = 'documents'; undoState = null; aiState = 'ready'; el('demo-ai').value = aiState; el('demo-tyrion').value = 'candidate'; el('demo-save').value = 'working'; save(); return render(); }
       if (button.id === 'next' || button.id === 'keep-inbox') {
         snapshot();
         if (queue !== 'new' && button.id === 'keep-inbox') { doc().filed = true; if (!save()) doc().filed = false; return render(); }
@@ -562,6 +595,7 @@
       }
       render();
     });
+    el('demo-tyrion').addEventListener('change', render);
     el('compact-view').addEventListener('change', event => { reviewView = event.target.value; renderQueue(); });
     el('compact-doc').addEventListener('change', event => {
       const entry = compactEntries[Number(event.target.value)];

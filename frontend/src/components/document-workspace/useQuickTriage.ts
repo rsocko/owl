@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, endpoints } from '../../lib/api';
-import type { QuickTriage, QuickTriageAnswer } from '../../lib/quickTriage';
+import { actionAnswers, type QuickTriageAnswer } from '../../lib/quickTriage';
 
-type Draft = Pick<QuickTriage, 'answers' | 'note'>;
+type Draft = { answers: QuickTriageAnswer[]; touched_answers: QuickTriageAnswer[]; note: string };
 type Status = 'loading' | 'ready' | 'saving' | 'error' | 'conflict';
 type Session = {
   id: number;
@@ -17,12 +17,20 @@ type Session = {
   error: string;
 };
 
-const emptyDraft = (): Draft => ({ answers: [], note: '' });
+const emptyDraft = (): Draft => ({ answers: [], touched_answers: [], note: '' });
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 const message = (error: unknown) => error instanceof Error ? error.message : 'Quick triage could not be saved.';
 
-export default function useQuickTriage(documentId: number | null) {
+function pendingSuggestions(draft: Draft, suggestions: QuickTriageAnswer[]): QuickTriageAnswer[] {
+  return suggestions.filter((answer) => !draft.answers.includes(answer)
+    && !draft.touched_answers.includes(answer)
+    && !(draft.answers.includes('nothing') && actionAnswers.includes(answer)));
+}
+
+export default function useQuickTriage(documentId: number | null, suggestions: QuickTriageAnswer[] = []) {
   const sessionRef = useRef<Session | null>(null);
+  const suggestionsRef = useRef(suggestions);
+  suggestionsRef.current = suggestions;
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<{ id: number | null; draft: Draft; status: Status; error: string; loaded: boolean; unsaved: boolean }>({
     id: documentId, draft: emptyDraft(), status: 'loading', error: '', loaded: false, unsaved: false,
@@ -78,7 +86,7 @@ export default function useQuickTriage(documentId: number | null) {
     publish(session);
     void endpoints.intake.quickTriage(documentId, controller.signal).then((result) => {
       if (!session.active) return;
-      session.saved = { answers: result.answers, note: result.note };
+      session.saved = { answers: result.answers, touched_answers: result.touched_answers ?? [], note: result.note };
       session.desired = session.saved;
       session.revision = result.revision;
       session.loaded = true;
@@ -111,7 +119,7 @@ export default function useQuickTriage(documentId: number | null) {
     try {
       const current = await endpoints.intake.quickTriage(session.id);
       if (!session.active) return;
-      const remote = { answers: current.answers, note: current.note };
+      const remote = { answers: current.answers, touched_answers: current.touched_answers ?? [], note: current.note };
       if (current.revision === session.uncertain.revision && sameDraft(remote, session.saved)) {
         session.revision = current.revision;
       } else if (current.revision === session.uncertain.revision + 1 && sameDraft(remote, session.uncertain.sent)) {
@@ -139,10 +147,30 @@ export default function useQuickTriage(documentId: number | null) {
   }, [flush, publish]);
   const reloadSaved = useCallback(() => setReload((value) => value + 1), []);
 
+  const displayed = state.id === documentId ? state : {
+    draft: emptyDraft(), status: 'loading' as const, error: '', loaded: false, unsaved: false,
+  };
+  const suggested = displayed.loaded ? pendingSuggestions(displayed.draft, suggestions) : [];
   return {
-    ...(state.id === documentId ? state : { draft: emptyDraft(), status: 'loading' as const, error: '', loaded: false, unsaved: false }),
-    changeAnswers: (changeAnswers: (answers: QuickTriageAnswer[]) => QuickTriageAnswer[]) =>
-      change((draft) => ({ ...draft, answers: changeAnswers(draft.answers) })),
+    ...displayed,
+    draft: { ...displayed.draft, answers: [...displayed.draft.answers, ...suggested] },
+    suggested,
+    changeAnswers: (changeAnswers: (answers: QuickTriageAnswer[]) => QuickTriageAnswer[]) => change((draft) => {
+      const before = [...draft.answers, ...pendingSuggestions(draft, suggestionsRef.current)];
+      const after = changeAnswers(before);
+      const changed = [...new Set([...before, ...after])].filter((answer) => before.includes(answer) !== after.includes(answer));
+      const answers = draft.answers.filter((answer) => !changed.includes(answer) || after.includes(answer));
+      for (const answer of changed) if (after.includes(answer) && !answers.includes(answer)) answers.push(answer);
+      return { ...draft, answers, touched_answers: [...new Set([...draft.touched_answers, ...changed])] };
+    }),
+    acceptSuggested: () => change((draft) => {
+      const accepted = pendingSuggestions(draft, suggestionsRef.current);
+      return {
+        ...draft,
+        answers: [...draft.answers, ...accepted],
+        touched_answers: [...new Set([...draft.touched_answers, ...accepted])],
+      };
+    }),
     changeNote: (note: string) => change((draft) => ({ ...draft, note })),
     retry, reloadSaved,
   };

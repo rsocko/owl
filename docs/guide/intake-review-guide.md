@@ -37,12 +37,24 @@ unsaved local edits. Navigation and filing are blocked while a save is pending.
 OWL checks Paperless access using its configured account before reading or
 writing these answers.
 
-For **Series** or **Statement**, quick triage shows existing series candidates
+OWL can preselect answers suggested by fresh, high-confidence inferred actions.
+They remain suggestions until accepted, but still reveal the relevant next
+steps. Deselecting a suggestion saves that choice so the same answer does not
+reappear automatically. Accepting an answer does not confirm an action or a
+match.
+
+For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Choosing
 a series may apply its automatic title rule; use **Review series period** to
-continue in Related. Action and related-document review currently
-open their existing tabs; automatic answer suggestions and group membership
-are not yet available in quick triage.
+continue in Related. Relevant action and related-document reviewers can be
+expanded in quick triage. The Tyrion evidence panel distinguishes a search in
+progress, no matches, and unavailable or unchecked evidence. Recording evidence
+does not complete a Pay action.
+
+For **Group or project**, search open registered groups and add the document
+explicitly. A new group can be created before adding the document. Paperless
+changes may take time; if a result is uncertain, check the task or document
+before retrying. Other metadata edits remain separate from group membership.
 
 ## Read-only document investigation pilot
 

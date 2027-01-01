@@ -24,7 +24,8 @@ import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import useQuickTriage from '../useQuickTriage';
 import QuickTriagePanel from '../QuickTriagePanel';
-import { quickMoneyAnswers, toggleQuickAnswer } from '../../../lib/quickTriage';
+import QuickTriageGroups from '../QuickTriageGroups';
+import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../../lib/quickTriage';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
@@ -40,6 +41,7 @@ import {
   type DocumentActionStatus,
 } from '../../../lib/documentActions';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
+import DocumentPaymentEvidencePanel from '../../DocumentPaymentEvidencePanel';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
@@ -120,8 +122,10 @@ export default function InboxWorkflow() {
   });
   const [nextQueueCursor, setNextQueueCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(requestedDocument ? Number(requestedDocument) : null);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const [groupPending, setGroupPending] = useState(false);
   const [quickEnabled, setQuickEnabled] = useState(requestedTab === 'quick');
-  const quick = useQuickTriage(quickEnabled ? selectedId : null);
   const previousTab = useRef<ReviewTab>('metadata');
   const [focusedId, setFocusedId] = useState<number | null>(selectedId);
   const [queueQuery, setQueueQuery] = useState('');
@@ -155,6 +159,10 @@ export default function InboxWorkflow() {
   const [loadingCore, setLoadingCore] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [loadingActions, setLoadingActions] = useState(false);
+  const quick = useQuickTriage(
+    quickEnabled ? selectedId : null,
+    core?.analysis.status === 'fresh' && !loadingActions ? suggestedAnswersFromActions(actions) : [],
+  );
   const [queueError, setQueueError] = useState('');
   const [queueMoreError, setQueueMoreError] = useState('');
   const [coreError, setCoreError] = useState('');
@@ -180,8 +188,8 @@ export default function InboxWorkflow() {
   queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
-  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey) || quick.unsaved;
-  useUnsavedWorkspaceWarning(dirty || actionPanelDirty || quick.unsaved);
+  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey) || quick.unsaved || groupPending;
+  useUnsavedWorkspaceWarning(dirty || actionPanelDirty || quick.unsaved || groupPending);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
   const filteredQueue = useMemo(() => {
@@ -426,7 +434,31 @@ export default function InboxWorkflow() {
     setSearchParams(nextParams, { replace: true });
   };
 
+  useEffect(() => {
+    try { setGroupPending(selectedId != null && Boolean(sessionStorage.getItem(`owl:quick-triage-group:${selectedId}`))); }
+    catch { setGroupPending(false); }
+  }, [selectedId]);
+
+  const groupAdded = useCallback((documentId: number, tagId: number, name: string) => {
+    if (selectedIdRef.current !== documentId) return;
+    const addTag = (draft: MetadataDraft | null) => draft && ({
+      ...draft, tags: draft.tags.includes(String(tagId)) ? draft.tags : [...draft.tags, String(tagId)],
+    });
+    setMetadata(addTag);
+    setBaseline(addTag);
+    setCore((current) => current && current.document.id === documentId ? {
+      ...current,
+      document: { ...current.document, tags: [...new Set([...(current.document.tags ?? []), tagId])] },
+      taxonomies: { ...current.taxonomies, tags: current.taxonomies.tags.some((tag) => tag.id === tagId)
+        ? current.taxonomies.tags : [...current.taxonomies.tags, { id: tagId, name }] },
+    } : current);
+  }, []);
+
   const chooseTab = (next: ReviewTab) => {
+    if (groupPending && next !== 'quick' && next !== tab) {
+      showToast('Check the pending group change before switching tabs.', 'error');
+      return;
+    }
     if (actionPanelDirty && next !== tab) {
       showToast('Save or discard action edits before switching tabs.', 'error');
       return;
@@ -1037,7 +1069,7 @@ export default function InboxWorkflow() {
               activeTab={tab}
               showCounts
               onDeleted={() => leaveDeletedDocument(selectedId)}
-              deleteBlocked={dirty || actionPanelDirty || quick.unsaved}
+              deleteBlocked={dirty || actionPanelDirty || quick.unsaved || groupPending}
               seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onReviewPayment={(actionId) => {
@@ -1095,8 +1127,48 @@ export default function InboxWorkflow() {
                   {coreError ? <ErrorState message={`Document metadata unavailable: ${coreError}`} onRetry={() => void loadDocument(selectedId)} /> : null}
                   {tab === 'quick' && !coreError ? (
                     <QuickTriagePanel documentId={selectedId} sourceRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
-                      quick={quick} onActions={() => chooseTab('actions')} onRelated={() => chooseTab('related')}
-                      onSeriesChanged={() => setRelationshipRefreshKey((value) => value + 1)} />
+                      quick={quick} onRelated={() => chooseTab('related')}
+                      onSeriesChanged={() => setRelationshipRefreshKey((value) => value + 1)}
+                      actionReviewDirty={actionEditorDirty}
+                      groupPending={groupPending}
+                      paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} />}
+                      groupReview={<QuickTriageGroups
+                        key={selectedId} documentId={selectedId} tagIds={core?.document.tags ?? []}
+                        writesEnabled={Boolean(core?.write_enabled)} disabled={Boolean(busyKey)}
+                        onAdded={groupAdded} onPendingChange={setGroupPending}
+                      />}
+                      actionReview={<DocumentActionsTab
+                        documentId={selectedId}
+                        actions={actions}
+                        selectedActionId={selectedActionId}
+                        onSelectAction={(id) => { setPaymentFocus(null); setSelectedActionId(id); }}
+                        paymentFocus={paymentFocus}
+                        hideDocumentPayment
+                        busy={Boolean(busyKey)}
+                        error={actionError}
+                        loading={loadingActions}
+                        onDirtyChange={setActionPanelDirty}
+                        onOpenNotes={() => chooseTab('notes')}
+                        onRefresh={reloadCurrentDocument}
+                        onSave={updateAction}
+                        onCreate={addAction}
+                        onStatus={updateActionStatus}
+                      />}
+                      relatedReview={<DocumentRelatedTab><DocumentRelationshipsPanel
+                        key={selectedId}
+                        document={{
+                          id: selectedId,
+                          title,
+                          created: metadata?.created || core?.document.created,
+                          document_type_name: core && metadata
+                            ? optionName(core.taxonomies.document_types, metadata.document_type)
+                            : selectedQueueItem?.document_type_name,
+                        }}
+                        onToast={showToast}
+                        refreshKey={relationshipRefreshKey}
+                        allowAutomaticReceiptLinking={false}
+                      /></DocumentRelatedTab>}
+                    />
                   ) : null}
                   {tab === 'metadata' && !coreError ? (
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
@@ -1188,13 +1260,13 @@ export default function InboxWorkflow() {
 
             <footer className="intake-footer">
               <div className="intake-footer-left">
-                <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>
-                <span className={dirty || actionPanelDirty || quick.unsaved ? 'intake-dirty' : ''}>{dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}</span>
+                <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>
+                <span className={dirty || actionPanelDirty || quick.unsaved || groupPending ? 'intake-dirty' : ''}>{groupPending ? 'Group change pending · open Quick triage' : dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}</span>
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
               <div className="intake-footer-actions">
                 <SaveSplitButton
-                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved}
+                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending}
                   saving={busyKey === 'save'}
                   canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
@@ -1202,11 +1274,11 @@ export default function InboxWorkflow() {
                 />
                 {pendingActions.length ? (
                   <>
-                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
-                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
+                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
+                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
                   </>
                 ) : (
-                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
+                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
                 )}
               </div>
             </footer>

@@ -22,7 +22,8 @@ function Panel({ review, onRelated = vi.fn() }: { review?: SeriesReview; onRelat
     status: 'ready', result: { candidates: [], limited: false }, error: '', refresh: vi.fn(),
   }}>
     <QuickTriagePanel documentId={42} sourceRevision="" quick={quick}
-      onRelated={onRelated} onActions={vi.fn()} onSeriesChanged={vi.fn()} />
+      onRelated={onRelated} onSeriesChanged={vi.fn()}
+      actionReview={null} actionReviewDirty={false} relatedReview={null} groupReview={null} groupPending={false} paymentEvidence={null} />
   </SeriesReviewContext.Provider>;
 }
 
