@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import Request
 from sqlalchemy import case, or_
@@ -79,16 +79,56 @@ def begin_arrival_analysis(document_id: int) -> dict | None:
     init_db()
     db = get_session()
     try:
-        work_id = _enqueue_arrival_work(db, document_id, "arrival-analysis")
+        now = _utcnow()
+        work_id = f"arrival-analysis:{document_id}"
+        _quarantine_arrival_analysis(db, now, [work_id])
+        token = uuid.uuid4().hex
+        statement = insert(AutomaticPaymentWork).values(
+            id=work_id,
+            document_id=document_id,
+            generation=1,
+            status="running",
+            available_at=now,
+            lease_token=token,
+            lease_until=now + LEASE_FOR,
+        )
+        result = db.execute(
+            statement.on_conflict_do_update(
+                index_elements=["id"],
+                set_={
+                    "generation": AutomaticPaymentWork.generation + 1,
+                    "status": "running",
+                    "available_at": now,
+                    "lease_token": token,
+                    "lease_until": now + LEASE_FOR,
+                    "error_code": None,
+                },
+                where=AutomaticPaymentWork.status == "completed",
+            )
+        )
+        generation = (
+            db.query(AutomaticPaymentWork.generation)
+            .filter_by(id=work_id, lease_token=token)
+            .scalar()
+            if result.rowcount
+            else None
+        )
         db.commit()
+        if generation is None:
+            return None
+        return {
+            "id": work_id,
+            "document_id": document_id,
+            "action_ids": None,
+            "generation": generation,
+            "token": token,
+        }
     finally:
         db.close()
-    jobs = _claim([work_id], limit=1)
-    return jobs[0] if jobs else None
 
 
-def finish_arrival_analysis(job: dict, complete: bool) -> None:
-    _release(job, complete, None if complete else "arrival_analysis_incomplete")
+def finish_arrival_analysis(job: dict, complete: bool) -> bool:
+    return _release(job, complete, None if complete else "arrival_analysis_incomplete")
 
 
 def arrival_needs_payment_search(result: dict) -> bool:
@@ -96,35 +136,6 @@ def arrival_needs_payment_search(result: dict) -> bool:
         not item.get("skipped") or item.get("reason") == "already_processed"
         for item in result["results"]
     )
-
-
-async def _recover_arrival_analysis(document_id: int) -> bool:
-    from doc_intelligence_hub.modules.analysis.models import TriggerType
-    from doc_intelligence_hub.modules.analysis.rule_executor import execute_trigger
-
-    result = await execute_trigger(
-        trigger_type=TriggerType.DOCUMENT_ADDED,
-        document_id=document_id,
-        rule_ids=["action-queue-trigger"],
-        dry_run=False,
-    )
-    if result.get("errors") or any(
-        not item.get("success", True) or item.get("reason") == "already_pending"
-        for item in result["results"]
-    ):
-        logger.warning(
-            "Arrival analysis recovery incomplete for document %s: %s", document_id, result
-        )
-        return False
-    if not arrival_needs_payment_search(result):
-        logger.warning(
-            "Persisted arrival recovery blocked by current rule/filter for document %s: %s",
-            document_id,
-            result,
-        )
-        return False
-    queue_arrival_payment_work(document_id)
-    return True
 
 
 def queue_arrival_payment_work(document_id: int) -> str:
@@ -145,11 +156,84 @@ def queue_review_payment_work(db: Session, action_ids: list[int]) -> list[str]:
     ]
 
 
+def _quarantine_arrival_analysis(
+    db: Session, now: datetime, work_ids: list[str] | None = None
+) -> None:
+    # Legacy pending records do not distinguish unstarted work from failed side effects.
+    query = db.query(AutomaticPaymentWork).filter(
+        AutomaticPaymentWork.id.startswith("arrival-analysis:"),
+        or_(
+            AutomaticPaymentWork.status == "pending",
+            (AutomaticPaymentWork.status == "running") & (AutomaticPaymentWork.lease_until <= now),
+        ),
+    )
+    if work_ids is not None:
+        query = query.filter(AutomaticPaymentWork.id.in_(work_ids))
+    query.update(
+        {
+            "status": "needs_reconciliation",
+            "lease_token": None,
+            "lease_until": None,
+            "error_code": "arrival_analysis_outcome_uncertain",
+        },
+        synchronize_session=False,
+    )
+
+
+def list_arrival_reconciliation(after: int, limit: int) -> list[dict]:
+    init_db()
+    db = get_session()
+    try:
+        _quarantine_arrival_analysis(db, _utcnow())
+        rows = (
+            db.query(AutomaticPaymentWork)
+            .filter(
+                AutomaticPaymentWork.id.startswith("arrival-analysis:"),
+                AutomaticPaymentWork.status == "needs_reconciliation",
+                AutomaticPaymentWork.document_id > after,
+            )
+            .order_by(AutomaticPaymentWork.document_id)
+            .limit(limit)
+            .all()
+        )
+        result = [
+            {"document_id": row.document_id, "generation": row.generation, "status": row.status}
+            for row in rows
+        ]
+        db.commit()
+        return result
+    finally:
+        db.close()
+
+
+def acknowledge_arrival_reconciliation(document_id: int, generation: int) -> bool:
+    init_db()
+    db = get_session()
+    try:
+        updated = (
+            db.query(AutomaticPaymentWork)
+            .filter_by(
+                id=f"arrival-analysis:{document_id}",
+                status="needs_reconciliation",
+                generation=generation,
+            )
+            .update(
+                {"status": "completed", "error_code": "operator_reconciled"},
+                synchronize_session=False,
+            )
+        )
+        db.commit()
+        return bool(updated)
+    finally:
+        db.close()
+
+
 def _claim(work_ids: list[str] | None, limit: int) -> list[dict]:
     init_db()
     db = get_session()
     try:
         now = _utcnow()
+        _quarantine_arrival_analysis(db, now, work_ids)
         eligible = or_(
             (AutomaticPaymentWork.status == "pending") & (AutomaticPaymentWork.available_at <= now),
             (AutomaticPaymentWork.status == "running") & (AutomaticPaymentWork.lease_until <= now),
@@ -187,22 +271,44 @@ def _claim(work_ids: list[str] | None, limit: int) -> list[dict]:
         db.close()
 
 
-def _release(job: dict, complete: bool, error: str | None) -> None:
+def _release(job: dict, complete: bool, error: str | None) -> bool:
     db = get_session()
     try:
         now = _utcnow()
         changed = AutomaticPaymentWork.generation != job["generation"]
-        db.query(AutomaticPaymentWork).filter_by(id=job["id"], lease_token=job["token"]).update(
-            {
-                "status": case((changed, "pending"), else_="completed" if complete else "pending"),
-                "available_at": case((changed, now), else_=now + RETRY_AFTER),
-                "lease_until": None,
-                "lease_token": None,
-                "error_code": error,
-            },
-            synchronize_session=False,
+        updated = (
+            db.query(AutomaticPaymentWork)
+            .filter(
+                AutomaticPaymentWork.id == job["id"],
+                AutomaticPaymentWork.status == "running",
+                AutomaticPaymentWork.lease_token == job["token"],
+                AutomaticPaymentWork.lease_until > now,
+            )
+            .update(
+                {
+                    "status": (
+                        "needs_reconciliation"
+                        if job["id"].startswith("arrival-analysis:") and not complete
+                        else case(
+                            (changed, "pending"), else_="completed" if complete else "pending"
+                        )
+                    ),
+                    "available_at": case((changed, now), else_=now + RETRY_AFTER),
+                    "lease_until": None,
+                    "lease_token": None,
+                    "error_code": (
+                        "arrival_analysis_outcome_uncertain"
+                        if job["id"].startswith("arrival-analysis:") and not complete
+                        else error
+                    ),
+                },
+                synchronize_session=False,
+            )
         )
         db.commit()
+        if not updated:
+            logger.warning("Automatic work lease lost before its outcome could be recorded")
+        return bool(updated)
     finally:
         db.close()
 
@@ -216,9 +322,7 @@ async def drain_payment_work(request: Request, work_ids: list[str] | None = None
     for job in _claim(work_ids, limit=1):
         try:
             async with asyncio.timeout(10 * 60):
-                if job["id"].startswith("arrival-analysis:"):
-                    complete = await _recover_arrival_analysis(job["document_id"])
-                elif job["document_id"] is not None:
+                if job["document_id"] is not None:
                     complete = await _run_arrival(request, job["document_id"])
                 else:
                     complete = await _run_after_review(request, job["action_ids"])
@@ -226,12 +330,7 @@ async def drain_payment_work(request: Request, work_ids: list[str] | None = None
             logger.exception("Automatic payment work failed for %s", job["id"])
             _release(job, False, "automatic_payment_work_failed")
         else:
-            incomplete = (
-                "arrival_analysis_incomplete"
-                if job["id"].startswith("arrival-analysis:")
-                else "payment_search_incomplete"
-            )
-            _release(job, complete, None if complete else incomplete)
+            _release(job, complete, None if complete else "payment_search_incomplete")
 
 
 async def payment_work_worker(app) -> None:
