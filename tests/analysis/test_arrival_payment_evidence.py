@@ -68,6 +68,11 @@ def tyrion(tmp_path, monkeypatch):
         lambda _: credentials,
     )
     monkeypatch.setattr(
+        "doc_intelligence_hub.api.routers.payment_reconciliation."
+        "load_statement_config_from_request",
+        lambda _: SimpleNamespace(source=SimpleNamespace(paperless_url=None)),
+    )
+    monkeypatch.setattr(
         TyrionBillMatchingClient, "bill_match_capabilities", AsyncMock(return_value=None)
     )
     check = AsyncMock(side_effect=_no_match)
