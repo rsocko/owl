@@ -2,7 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../../lib/api';
 import { initialMetadata, type IntakeCore, type IntakeSavePayload } from './documentDetailsModel';
-import useRealMetadataAutosave from './useMetadataAutosave';
+import useRealMetadataAutosave, {
+  MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot,
+} from './useMetadataAutosave';
 
 vi.mock('../../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/api')>();
@@ -12,10 +14,11 @@ vi.mock('../../lib/api', async (importOriginal) => {
 const save = vi.mocked(endpoints.intake.saveDocument);
 const load = vi.mocked(endpoints.intake.documentCore);
 const useMetadataAutosave = (options: Partial<Parameters<typeof useRealMetadataAutosave>[0]> = {}) =>
-  useRealMetadataAutosave({ ...options, beforeDispatch: options.beforeDispatch ?? (() => {}) });
-const core = (title = 'Original', modified = 'v1'): IntakeCore => ({
+  useRealMetadataAutosave({ onRecoveryUpdate: () => {}, ...options, beforeDispatch: options.beforeDispatch ?? (() => {}) });
+let documentId = 42;
+const core = (title = 'Original', modified = 'v1', id = documentId): IntakeCore => ({
   document: {
-    id: 42, title, modified, tags: [1], review_fields: [
+    id, title, modified, tags: [1], review_fields: [
       { field: 3, field_key: 'account_identifier', name: 'Account', value: 'recovered',
         stored_value: 'stored', recovered_from_document: true, editable: true, audit: false },
     ],
@@ -36,6 +39,7 @@ const titleConflict = (remote = 'Remote') => new ApiError('Conflict', 409, {
 });
 
 beforeEach(() => {
+  documentId += 1;
   save.mockReset();
   load.mockReset();
 });
@@ -409,7 +413,8 @@ it('recovers in-flight snapshots without silently resubmitting them', async () =
   act(() => second.result.current.restore(core('Other', 'v9'), snapshot));
   expect(second.result.current.expectedModified).toBe('v1');
   await act(async () => second.result.current.retry());
-  expect(second.result.current.error).toMatch(/may still complete/);
+  expect(second.result.current.status).toBe('saving');
+  expect(second.result.current.unsaved).toBe(true);
   expect(save).toHaveBeenCalledTimes(1);
 });
 
@@ -422,12 +427,494 @@ it('cannot bypass an unresolved request by clearing or reinitializing the same h
   await waitFor(() => expect(result.current.status).toBe('error'));
   const uncertainSnapshot = result.current.snapshot()!;
   act(() => result.current.clear());
-  expect(() => init(result)).toThrow(/completion cannot be proven/);
-  expect(() => act(() => result.current.restore(core(), cleanSnapshot))).toThrow(/completion cannot be proven/);
-  act(() => result.current.restore(core(), uncertainSnapshot));
+  init(result);
+  expect(result.current.draft?.title).toBe('First');
+  expect(() => act(() => result.current.restore(core(), cleanSnapshot))).toThrow(/recovery draft/);
+  expect(result.current.draft?.title).toBe('First');
+  expect(result.current.getRecoveryLocks().find((item) => item.documentId === documentId)
+    ?.recoveryLock.incomingSnapshots).toContainEqual(cleanSnapshot);
+  expect(() => act(() => result.current.restore(core(), uncertainSnapshot))).toThrow(/Recovery is blocked/);
   await act(async () => result.current.retry());
   expect(result.current.unsaved).toBe(true);
   expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('preserves the detached draft and publishes a conditional late completion without changing another document', async () => {
+  let finish!: (value: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  const stored = new Map<number, MetadataAutosaveSnapshot>();
+  const onSaved = vi.fn();
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useMetadataAutosave({
+    debounceMs: 20,
+    beforeDispatch: (snapshot) => { stored.set(snapshot.documentId, snapshot); },
+    onSaved,
+    onRecoveryUpdate: (update) => {
+      updates.push(update);
+      if (JSON.stringify(stored.get(update.documentId)) !== JSON.stringify(update.previousSnapshot)) {
+        throw new MetadataAutosaveRecoveryError('Stored draft diverged', JSON.stringify(stored.get(update.documentId)));
+      }
+      stored.set(update.documentId, update.snapshot);
+    },
+  }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Later edit' })));
+  stored.set(documentId, result.current.snapshot()!);
+  const otherId = documentId + 100000;
+  init(result, core('Other', 'b1', otherId));
+  expect(updates.at(-1)).toMatchObject({ documentId, outcome: 'pending', snapshot: { draft: { title: 'Later edit' } } });
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Other draft' })));
+  await act(async () => finish(success('v2')));
+  const completed = updates.at(-1)!;
+  expect(completed).toMatchObject({
+    documentId, outcome: 'saved', canRemoveSnapshot: false,
+    previousSnapshot: { draft: { title: 'Later edit' }, uncertain: { sent: { title: 'First' } } },
+    snapshot: { draft: { title: 'Later edit' }, storedBaseline: { title: 'First' }, uncertain: null },
+  });
+  expect(stored.get(documentId)).toEqual(completed.snapshot);
+  expect(result.current.draft?.title).toBe('Other draft');
+  expect(onSaved).not.toHaveBeenCalled();
+});
+
+it('does not replace a newer persisted snapshot with a late completion', async () => {
+  let finish!: (value: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  const stored = new Map<number, MetadataAutosaveSnapshot>();
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useMetadataAutosave({
+    debounceMs: 0,
+    beforeDispatch: (snapshot) => { stored.set(snapshot.documentId, snapshot); },
+    onRecoveryUpdate: (update) => {
+      updates.push(update);
+      if (JSON.stringify(stored.get(update.documentId)) !== JSON.stringify(update.previousSnapshot)) {
+        throw new MetadataAutosaveRecoveryError('Stored draft diverged', JSON.stringify(stored.get(update.documentId)));
+      }
+      stored.set(update.documentId, update.snapshot);
+    },
+  }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  stored.set(documentId, result.current.snapshot()!);
+  init(result, core('Other', 'b1', documentId + 100000));
+  const newer = structuredClone(stored.get(documentId)!);
+  newer.draft.title = 'Newer elsewhere';
+  newer.versions = { ...newer.versions, title: (newer.versions?.title ?? 0) + 1 };
+  stored.set(documentId, newer);
+  await act(async () => finish(success('v2')));
+  expect(updates.at(-1)?.outcome).toBe('saved');
+  expect(stored.get(documentId)).toEqual(newer);
+  expect(() => act(() => result.current.restore(core(), newer))).toThrow(/Recovery is blocked/);
+  expect(result.current.draft?.title).toBe('Other');
+});
+
+it('locks a failed recovery update across navigation, late success, and remount', async () => {
+  let finish!: (value: unknown) => void;
+  const onRecoveryUpdate = vi.fn(() => { throw new Error('Storage unavailable'); });
+  const onRecoveryBlocked = vi.fn();
+  const beforeDispatch = vi.fn();
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const first = renderHook(() => useMetadataAutosave({
+    debounceMs: 0, onRecoveryUpdate, onRecoveryBlocked, beforeDispatch,
+  }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'Later' })));
+  const pending = first.result.current.snapshot()!;
+  init(first.result, core('Other', 'b1', documentId + 100000));
+  expect(onRecoveryUpdate).toHaveBeenCalledOnce();
+  expect(first.result.current.getRecoveryLocks().find((item) => item.documentId === documentId))
+    .toMatchObject({ recoveryLock: { message: 'Storage unavailable', previousSnapshot: pending, attemptedSnapshot: pending } });
+  first.unmount();
+  await act(async () => finish(success('v2')));
+  expect(onRecoveryUpdate).toHaveBeenCalledOnce();
+  expect(onRecoveryBlocked).toHaveBeenCalledWith(documentId);
+
+  const second = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryBlocked, beforeDispatch }));
+  init(second.result);
+  expect(second.result.current).toMatchObject({
+    status: 'error', unsaved: true, draft: { title: 'Later' }, storedBaseline: { title: 'First' },
+    recoveryLock: { message: 'Storage unavailable' },
+  });
+  expect(second.result.current.getRecoveries().find((item) => item.documentId === documentId))
+    .toMatchObject({ outcome: 'saved', canRemoveSnapshot: false, recoveryLock: { message: 'Storage unavailable' } });
+  act(() => {
+    second.result.current.change((draft) => ({ ...draft, title: 'Must not be written' }));
+    second.result.current.undo();
+    second.result.current.dismissPostSaveWarning();
+  });
+  await act(async () => second.result.current.retry());
+  expect(second.result.current.draft?.title).toBe('Must not be written');
+  expect(second.result.current.postSaveWarning).toMatch(/Storage unavailable/);
+  expect(second.result.current.forgetRecovery(documentId, second.result.current.snapshot()!)).toBe(false);
+  act(() => second.result.current.clear());
+  init(second.result);
+  expect(second.result.current.draft?.title).toBe('Must not be written');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(beforeDispatch).toHaveBeenCalledTimes(1);
+});
+
+it('retains the competing raw record and rejects restore without retrying a failed comparison', async () => {
+  let finish!: (value: unknown) => void;
+  let stored = '';
+  const onRecoveryUpdate = vi.fn((update: MetadataAutosaveRecoveryUpdate) => {
+    if (stored !== JSON.stringify(update.previousSnapshot)) {
+      throw new MetadataAutosaveRecoveryError('Different stored draft', stored);
+    }
+    stored = JSON.stringify(update.snapshot);
+  });
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const first = renderHook(() => useMetadataAutosave({
+    debounceMs: 0, onRecoveryUpdate, beforeDispatch: (snapshot) => { stored = JSON.stringify(snapshot); },
+  }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'Later' })));
+  stored = JSON.stringify(first.result.current.snapshot());
+  init(first.result, core('Other', 'b1', documentId + 100000));
+  const newer = JSON.parse(stored) as MetadataAutosaveSnapshot;
+  newer.draft.title = 'External';
+  newer.versions = { ...newer.versions, title: (newer.versions?.title ?? 0) + 1 };
+  stored = JSON.stringify(newer);
+  await act(async () => finish(success('v2')));
+  const lock = first.result.current.getRecoveryLocks().find((item) => item.documentId === documentId)!;
+  expect(lock.recoveryLock).toMatchObject({
+    message: 'Different stored draft', storedValue: stored,
+    previousSnapshot: { draft: { title: 'Later' }, uncertain: { sent: { title: 'First' } } },
+    attemptedSnapshot: { draft: { title: 'Later' }, storedBaseline: { title: 'First' }, uncertain: null },
+  });
+  expect(JSON.parse(stored)).toEqual(newer);
+  expect(() => act(() => first.result.current.restore(core(), newer))).toThrow(/Recovery is blocked/);
+  expect(first.result.current.getRecoveryLocks().find((item) => item.documentId === documentId)!
+    .recoveryLock.incomingSnapshots).toContainEqual(newer);
+  const calls = onRecoveryUpdate.mock.calls.length;
+  first.unmount();
+  const second = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate }));
+  init(second.result);
+  await act(async () => second.result.current.retry());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(onRecoveryUpdate).toHaveBeenCalledTimes(calls);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(stored).toEqual(JSON.stringify(newer));
+});
+
+it('reconstitutes a persisted recovery lock without scheduling a write', async () => {
+  let finish!: (value: unknown) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const first = renderHook(() => useMetadataAutosave({
+    debounceMs: 0, onRecoveryUpdate: () => { throw new Error('Persistence failed'); },
+  }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  first.unmount();
+  await act(async () => finish(success('v2')));
+  const observer = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  const saved = structuredClone(observer.result.current.getRecoveryLocks().find((item) => item.documentId === documentId)!.snapshot);
+  const recoveredId = documentId + 1000000;
+  saved.documentId = recoveredId;
+  saved.recoveryLock!.previousSnapshot.documentId = recoveredId;
+  saved.recoveryLock!.attemptedSnapshot.documentId = recoveredId;
+  act(() => observer.result.current.restore(core('Original', 'v1', recoveredId), saved));
+  expect(observer.result.current.recoveryLock?.message).toBe('Persistence failed');
+  act(() => observer.result.current.clear());
+  init(observer.result, core('Original', 'v1', recoveredId));
+  await act(async () => observer.result.current.retry());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(observer.result.current.unsaved).toBe(true);
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('locks if a detached request has no recovery update callback', async () => {
+  let finish!: (value: unknown) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const first = renderHook(() => useRealMetadataAutosave({ debounceMs: 0, beforeDispatch: () => {} }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  first.unmount();
+  await act(async () => finish(success('v2')));
+  const second = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  init(second.result);
+  expect(second.result.current.recoveryLock?.message).toMatch(/callback is required/);
+  await act(async () => second.result.current.retry());
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the recovery lock after a definitive late rejection', async () => {
+  let reject!: (error: unknown) => void;
+  const callback = vi.fn(() => { throw new Error('Storage unavailable'); });
+  save.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+  const first = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: callback }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  first.unmount();
+  await act(async () => reject(new ApiError('Invalid', 422, {})));
+  const second = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  init(second.result);
+  expect(second.result.current.snapshot()?.uncertain).toBeNull();
+  expect(second.result.current.getRecoveries().find((item) => item.documentId === documentId))
+    .toMatchObject({ outcome: 'rejected', canRemoveSnapshot: false });
+  act(() => second.result.current.change((draft) => ({ ...draft, title: 'Corrected' })));
+  await act(async () => second.result.current.retry());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(second.result.current.draft?.title).toBe('Corrected');
+  expect(callback).toHaveBeenCalledOnce();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('locks divergent restored baselines even when the visible draft is unchanged', async () => {
+  let finish!: (value: unknown) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const competing = result.current.snapshot()!;
+  competing.storedBaseline.title = 'Different baseline';
+  expect(() => act(() => result.current.restore(core(), competing))).toThrow(/recovery draft/);
+  expect(result.current.getRecoveryLocks().find((item) => item.documentId === documentId)
+    ?.recoveryLock.incomingSnapshots).toContainEqual(competing);
+  await act(async () => finish(success('v2')));
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Must not write' })));
+  await act(async () => result.current.retry());
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect(result.current.draft?.title).toBe('Must not write');
+  expect(result.current.recoveryLock).not.toBeNull();
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('allows conditional removal only after a fully settled late save', async () => {
+  let finish!: (value: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  const stored = new Map<number, MetadataAutosaveSnapshot>();
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const { result } = renderHook(() => useMetadataAutosave({
+    debounceMs: 0,
+    beforeDispatch: (snapshot) => { stored.set(snapshot.documentId, snapshot); },
+    onRecoveryUpdate: (update) => {
+      updates.push(update);
+      if (JSON.stringify(stored.get(update.documentId)) === JSON.stringify(update.previousSnapshot)) {
+        if (update.canRemoveSnapshot) stored.delete(update.documentId);
+        else stored.set(update.documentId, update.snapshot);
+      }
+    },
+  }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const old = result.current.snapshot()!;
+  init(result, core('Other', 'b1', documentId + 100000));
+  expect(result.current.forgetRecovery(documentId, old)).toBe(false);
+  await act(async () => finish(success('v2')));
+  const completed = updates.at(-1)!;
+  expect(completed).toMatchObject({ outcome: 'saved', canRemoveSnapshot: true, documentId });
+  expect(stored.has(documentId)).toBe(false);
+  expect(result.current.forgetRecovery(documentId, old)).toBe(false);
+  expect(result.current.forgetRecovery(documentId, completed.snapshot)).toBe(true);
+});
+
+it('reattaches across remount, retains newer edits, and waits for the original response', async () => {
+  let finish!: (value: unknown) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(success('v3'));
+  const first = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const stale = first.result.current.snapshot()!;
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'Later' })));
+  first.unmount();
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  const second = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: (update) => updates.push(update) }));
+  act(() => second.result.current.restore(core(), stale));
+  expect(second.result.current.draft?.title).toBe('Later');
+  expect(second.result.current.status).toBe('saving');
+  expect(save).toHaveBeenCalledTimes(1);
+  await act(async () => finish(success('v2')));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  expect(payload(1)).toMatchObject({ metadata: { title: 'Later' }, base_metadata: { title: 'First' } });
+  expect(updates[0]).toMatchObject({ documentId, outcome: 'saved', canRemoveSnapshot: false });
+  await waitFor(() => expect(second.result.current.unsaved).toBe(false));
+});
+
+it('prevents a second mounted hook from writing the same document while a save is unresolved', async () => {
+  let finish!: (value: unknown) => void;
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  const first = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  const second = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  expect(() => init(second.result)).toThrow(/already open/);
+  expect(save).toHaveBeenCalledTimes(1);
+  first.unmount();
+  init(second.result);
+  expect(second.result.current.status).toBe('saving');
+  await act(async () => finish(success('v2')));
+  expect(second.result.current.storedBaseline?.title).toBe('First');
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it.each([422, 409])('handles a definitive late HTTP %i without affecting the active document', async (status) => {
+  let fail!: (reason: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
+    .mockResolvedValueOnce(success('v2'));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: (update) => updates.push(update) }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  init(result, core('Other', 'b1', documentId + 100000));
+  await act(async () => fail(new ApiError('Rejected', status)));
+  expect(result.current.draft?.title).toBe('Other');
+  expect(updates.at(-1)).toMatchObject({ documentId, outcome: 'rejected', snapshot: { uncertain: null, draft: { title: 'First' } } });
+  init(result);
+  expect(result.current.status).toBe('error');
+  await act(async () => result.current.retry());
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+});
+
+it('preserves a late source conflict for the original document', async () => {
+  let fail!: (reason: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: (update) => updates.push(update) }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  init(result, core('Other', 'b1', documentId + 100000));
+  await act(async () => fail(titleConflict()));
+  expect(updates.at(-1)).toMatchObject({ documentId, outcome: 'conflict', canRemoveSnapshot: false });
+  expect(result.current.draft?.title).toBe('Other');
+  init(result);
+  expect(result.current.status).toBe('conflict');
+  expect(result.current.conflict?.conflicts[0].paperless_value).toBe('Remote');
+});
+
+it('reports a resolved conflict as reconciled rather than leaving a stale conflict', async () => {
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockRejectedValueOnce(titleConflict());
+  load.mockResolvedValue(core('Remote', 'v2'));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: (update) => { updates.push(update); } }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(result.current.status).toBe('conflict'));
+  await act(async () => result.current.resolveConflict({ title: 'paperless' }));
+  init(result, core('Other', 'b1', documentId + 100000));
+  expect(updates.at(-1)).toMatchObject({ documentId, outcome: 'reconciled', canRemoveSnapshot: true });
+});
+
+it('retains undo intent and later edits after a late definitive rejection', async () => {
+  let fail!: (reason: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockResolvedValueOnce(success('v2'))
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
+    .mockResolvedValueOnce(success('v3'))
+    .mockResolvedValueOnce(success('v4'));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: (update) => { updates.push(update); } }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(result.current.canUndo).toBe(true));
+  act(() => result.current.undo());
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Later' })));
+  init(result, core('Other', 'b1', documentId + 100000));
+  await act(async () => fail(new ApiError('Rejected', 422)));
+  expect(updates.at(-1)).toMatchObject({ outcome: 'rejected', snapshot: { draft: { title: 'Later' }, uncertain: null } });
+  expect(updates.at(-1)?.snapshot.pendingUndo).not.toBeNull();
+  init(result);
+  await act(async () => result.current.retry());
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(4));
+  expect(payload(2)).toMatchObject({ metadata: { title: 'Original' }, base_metadata: { title: 'First' } });
+  expect(payload(3)).toMatchObject({ metadata: { title: 'Later' }, base_metadata: { title: 'Original' } });
+});
+
+it('does not strand conflict resolution when navigation interrupts its refresh', async () => {
+  let finishRefresh!: (value: unknown) => void;
+  save.mockRejectedValueOnce(titleConflict());
+  load.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0 }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(result.current.status).toBe('conflict'));
+  let resolving!: Promise<void>;
+  act(() => { resolving = result.current.resolveConflict({ title: 'owl' }); });
+  init(result, core('Other', 'b1', documentId + 100000));
+  init(result);
+  await act(async () => { finishRefresh(core('Remote', 'v2')); await resolving; });
+  expect(result.current.status).toBe('conflict');
+  expect(result.current.error).toMatch(/Retry the refresh/);
+  expect(result.current.draft?.title).toBe('First');
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('surfaces an asynchronous post-save callback failure after navigation without changing the new document', async () => {
+  let rejectNotification!: (error: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockResolvedValueOnce(success('v2'));
+  const { result } = renderHook(() => useMetadataAutosave({
+    debounceMs: 0,
+    onSaved: () => new Promise<void>((_resolve, reject) => { rejectNotification = reject; }),
+    onRecoveryUpdate: (update) => { updates.push(update); },
+  }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(result.current.storedBaseline?.title).toBe('First'));
+  init(result, core('Other', 'b1', documentId + 100000));
+  expect(updates.at(-1)?.canRemoveSnapshot).toBe(false);
+  await act(async () => rejectNotification(new Error('Notification failed')));
+  expect(result.current.draft?.title).toBe('Other');
+  expect(updates.at(-1)).toMatchObject({
+    documentId, outcome: 'saved', canRemoveSnapshot: false,
+    snapshot: { postSaveWarning: expect.stringContaining('Notification failed') },
+  });
+});
+
+it('waits for a detached post-save callback before allowing snapshot removal', async () => {
+  let finishNotification!: () => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockResolvedValueOnce(success('v2'));
+  const { result } = renderHook(() => useMetadataAutosave({
+    debounceMs: 0,
+    onSaved: () => new Promise<void>((resolve) => { finishNotification = resolve; }),
+    onRecoveryUpdate: (update) => { updates.push(update); },
+  }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(result.current.storedBaseline?.title).toBe('First'));
+  init(result, core('Other', 'b1', documentId + 100000));
+  expect(updates.at(-1)?.canRemoveSnapshot).toBe(false);
+  await act(async () => finishNotification());
+  expect(updates.at(-1)).toMatchObject({ documentId, outcome: 'saved', canRemoveSnapshot: true });
+  expect(result.current.draft?.title).toBe('Other');
+});
+
+it('keeps a late network failure locked while permitting other documents', async () => {
+  let fail!: (reason: unknown) => void;
+  const updates: MetadataAutosaveRecoveryUpdate[] = [];
+  save.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, onRecoveryUpdate: (update) => updates.push(update) }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'First' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  init(result, core('Other', 'b1', documentId + 100000));
+  await act(async () => fail(new Error('Connection lost')));
+  expect(updates.at(-1)).toMatchObject({ documentId, outcome: 'uncertain', snapshot: { uncertain: { sent: { title: 'First' } } } });
+  expect(result.current.draft?.title).toBe('Other');
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Later' })));
+  await act(async () => result.current.retry());
+  expect(result.current.error).toMatch(/completion cannot be proven/);
+  expect(result.current.getRecoveries().find((item) => item.documentId === documentId)?.snapshot.draft.title).toBe('Later');
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(load).not.toHaveBeenCalled();
 });
 
 it('uses the latest identifier class and incorporates an externally saved tag', async () => {
@@ -435,7 +922,7 @@ it('uses the latest identifier class and incorporates an externally saved tag', 
   const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 20 }));
   init(result);
   act(() => {
-    result.current.addSavedTag(42, 2);
+    result.current.addSavedTag(documentId, 2);
     result.current.change((draft) => ({ ...draft, customFields: { ...draft.customFields, '3': 'chosen' } }));
     result.current.setIdentifierClass('policy');
   });
@@ -604,7 +1091,7 @@ it('keeps a concurrently saved tag from being assumed included in an in-flight t
   init(result);
   act(() => result.current.change((draft) => ({ ...draft, tags: ['1', '3'] })));
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
-  act(() => result.current.addSavedTag(42, 2));
+  act(() => result.current.addSavedTag(documentId, 2));
   await act(async () => finish(success('v2')));
   expect(result.current.status).toBe('error');
   expect(result.current.snapshot()?.uncertain).toBeNull();

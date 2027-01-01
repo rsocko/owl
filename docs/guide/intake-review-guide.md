@@ -343,13 +343,26 @@ revision when the edited fields still match their loaded values, preserving
 unrelated Paperless edits, including background updates. Filing decisions
 still require review on a changed revision unless the request is a replay.
 
-Navigation and filing wait for pending metadata saves. **Next document** moves
-to the next loaded item without filing or confirming an action, including while
-analysis is running. Use **Load more** at the end of the loaded queue. If a
-save fails, the draft remains visible and **Check metadata save** checks its
-status without blindly sending it again. A request whose outcome is uncertain
-may remain blocked; checking a document cannot prove an earlier write is no
-longer in flight.
+**Next document** moves to the next loaded item without filing or confirming an
+action, including while analysis or a metadata save is running. Before moving,
+OWL stores and verifies the latest draft in this tab; if storage fails, it
+keeps the document open. The queue marks documents with pending metadata drafts,
+and its count remains visible when a document is filtered out. Filing still
+waits for metadata saves. Other unsaved action, note, quick-triage, and group
+changes must be resolved before moving.
+
+If a metadata request has an unknown outcome, OWL retains the draft and pauses
+further writes for that document, including group and series changes. You can
+continue with other documents and return to the draft. A definitive response
+received later can clear the lock, but a Paperless read cannot prove that an
+earlier request has finished. If no definitive response arrives, the draft
+remains blocked; investigate the request with an administrator rather than
+retrying it blindly. A definitively rejected save can be corrected or retried.
+If recovery versions differ or cannot be saved, OWL retains the versions and
+locks the document rather than choosing one. Restoring this tab keeps that lock;
+there is no automatic unlock. Do not clear the recovery data while investigating.
+If OWL cannot retain the recovery evidence, restore browser storage before
+leaving that document or closing the tab.
 
 Unsaved metadata drafts are kept in this tab's session storage for recovery
 after a reload or navigation. They can contain sensitive document metadata,
@@ -357,7 +370,10 @@ including account identifiers; anyone with access to the browser session may
 read them. They are not a durable backup and may be lost when the tab or
 browser session closes. OWL warns before leaving with unsaved changes and
 pauses autosave if browser storage is unavailable, so an unconfirmed request
-cannot be dispatched without its recovery record.
+cannot be dispatched without its recovery record. This lock is local to the
+browser tab: other tabs, clients, and direct Paperless edits are not locked.
+There is no durable Paperless operation status for recovering an unknown outcome
+after a server or browser crash.
 
 If the same field changed in both places, OWL shows the loaded, current
 Paperless, and reviewed OWL values. Choose **Keep Paperless** or **Apply OWL**
