@@ -376,6 +376,24 @@ received later can clear the lock, but a Paperless read cannot prove that an
 earlier request has finished. If no definitive response arrives, the draft
 remains blocked; investigate the request with an administrator rather than
 retrying it blindly. A definitively rejected save can be corrected or retried.
+
+**Administrator-assisted recovery** is available only after an unknown request
+has returned, not while OWL is still awaiting its response. It is an explicit
+manual override, not proof of success: an administrator must stop and drain
+every prior OWL/Paperless write to this document, including queued tasks and
+other clients. A refresh, elapsed time, or reload is not sufficient. If the
+administrator cannot establish that the earlier request can no longer run, keep
+the document locked. The operator must type the exact attestation shown.
+OWL retains the original request and draft before changing the recovery state;
+storage failure or divergence prevents the override. The previous outcome stays
+marked unknown. **Retry metadata save** then checks the draft against current
+Paperless values and requires field-level review when they conflict.
+
+**Download sensitive recovery evidence** exports the draft and this tab's
+retained request/recovery records as JSON, without unlocking or writing to
+Paperless. Save that file in an appropriately protected location before closing
+the tab; it may contain full account identifiers and other sensitive metadata.
+This is a manual backup, not an automatic server-side recovery record.
 If recovery versions differ or cannot be saved, OWL retains the versions and
 locks the document rather than choosing one. Restoring this tab keeps that lock;
 there is no automatic unlock. Do not clear the recovery data while investigating.
@@ -398,6 +416,11 @@ Paperless, and reviewed OWL values. Choose **Keep Paperless** or **Apply OWL**
 for each conflict, or choose **Continue editing** without discarding the draft.
 Paperless revision checks and the subsequent write are separate requests, so a
 concurrent outside edit in that narrow interval cannot be excluded.
+OWL does not claim cross-client conditional-update protection. The upstream
+[Paperless document view](https://github.com/paperless-ngx/paperless-ngx/blob/dev/src/documents/views.py)
+uses serializer update without an `If-Match` check; its conditional decorators
+apply to read endpoints. This is evidence about upstream development code, not
+verification of the deployed Paperless version.
 
 | Control | Result |
 |---|---|

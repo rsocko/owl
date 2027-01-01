@@ -75,6 +75,7 @@ type Options = {
   onSaved?: (result: SaveResult | null, payload: IntakeSavePayload) => void;
   onRecoveryUpdate?: (update: MetadataAutosaveRecoveryUpdate) => void;
   onRecoveryBlocked?: (documentId: number) => void;
+  beforeManualRecovery?: (original: MetadataAutosaveSnapshot, recovered: MetadataAutosaveSnapshot) => void;
 };
 type Session = {
   active: boolean;
@@ -137,6 +138,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : '
 const addWarning = (current: string, warning: string) => current.includes(warning) ? current : [current, warning].filter(Boolean).join(' ');
 const conflictText = 'Metadata changed elsewhere. Review the conflict before continuing.';
 const uncertainText = 'The previous request may still complete after a read. Its completion cannot be proven; further writes are blocked. Preserve the recovery snapshot.';
+export const MANUAL_RECOVERY_CONFIRMATION = 'An administrator has stopped and drained all previous writes to this document.';
 const disabledText = 'Metadata writes are disabled. Your draft has not been saved.';
 const conflictValue = (field: Field, value: unknown): string | string[] => {
   if (field === 'tags') return Array.isArray(value) ? value.map(String) : [];
@@ -711,6 +713,45 @@ export default function useMetadataAutosave(options: Options) {
     }
   }, [beforeRequest, publish, schedule]);
 
+  const recoverAfterAdministratorDrain = useCallback((confirmation: string) => {
+    const s = ref.current;
+    if (!s || !s.active || s.running || s.recoveryLock || !s.uncertain
+      || confirmation !== MANUAL_RECOVERY_CONFIRMATION) return false;
+    const persist = optionsRef.current.beforeManualRecovery;
+    if (!persist) return false;
+    const original = sessionSnapshot(s);
+    const recovered = copy(original);
+    recovered.uncertain = null;
+    recovered.postSaveWarning = addWarning(s.postSaveWarning,
+      'The previous save outcome is still unknown. An operator attested that an administrator stopped and drained prior writes; review the draft against Paperless before saving again.');
+    try {
+      const before = JSON.stringify(original);
+      const result: unknown = persist(copy(original), copy(recovered));
+      if (result && (typeof result === 'object' || typeof result === 'function')
+        && typeof (result as PromiseLike<unknown>).then === 'function') {
+        void Promise.resolve(result).catch(() => {});
+        throw new Error('Manual recovery evidence must be persisted synchronously.');
+      }
+      if (!s.active || ref.current !== s || JSON.stringify(sessionSnapshot(s)) !== before) {
+        throw new Error('The draft changed during manual recovery.');
+      }
+    } catch (error) {
+      s.error = `Manual recovery was not applied. Preserve the original draft. ${errorText(error)}`;
+      publish(s);
+      return false;
+    }
+    if (s.timer) clearTimeout(s.timer);
+    s.timer = null;
+    trackedOperations.delete(s.core.document.id);
+    s.uncertain = null;
+    s.recovering = true;
+    s.status = 'error';
+    s.error = 'Prior writes were manually declared drained, not successful. Review current Paperless values before saving this draft.';
+    s.postSaveWarning = recovered.postSaveWarning ?? '';
+    publish(s);
+    return true;
+  }, [publish]);
+
   const resolveConflict = useCallback(async (choices: Record<string, ConflictChoice>) => {
     const s = ref.current;
     if (!s || s.recoveryLock || s.running || s.status !== 'conflict') return;
@@ -871,5 +912,5 @@ export default function useMetadataAutosave(options: Options) {
     publish(s);
   }, [publish]);
 
-  return { ...state, initialize, clear, change, retry, undo, resolveConflict, setIdentifierClass, addSavedTag, snapshot, restore, dismissPostSaveWarning, getRecoveries, getRecoveryLocks, forgetRecovery };
+  return { ...state, initialize, clear, change, retry, recoverAfterAdministratorDrain, undo, resolveConflict, setIdentifierClass, addSavedTag, snapshot, restore, dismissPostSaveWarning, getRecoveries, getRecoveryLocks, forgetRecovery };
 }

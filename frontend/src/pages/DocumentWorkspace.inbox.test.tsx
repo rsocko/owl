@@ -1216,6 +1216,71 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Document 1'));
   });
 
+  it('retains original evidence during administrator recovery and requires a fresh conflict review', async () => {
+    saveDocumentMock.mockRejectedValueOnce(new Error('Connection lost'));
+    const first = renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Keep my draft' } });
+    await screen.findByText('Connection lost', {}, { timeout: 3000 });
+    const original = window.sessionStorage.getItem('owl:inbox-metadata-draft:1');
+    fireEvent.click(screen.getByRole('button', { name: 'Administrator-assisted recovery' }));
+    expect(screen.getByRole('button', { name: 'Retain draft for a new review' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Administrator recovery confirmation'), {
+      target: { value: 'An administrator has stopped and drained all previous writes to this document.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retain draft for a new review' }));
+    await screen.findByText(/Prior writes were manually declared drained/);
+    expect(screen.getByLabelText('Title')).toHaveValue('Keep my draft');
+    expect(saveDocumentMock).toHaveBeenCalledTimes(1);
+    const evidenceKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('owl:inbox-metadata-manual-recovery:1:'));
+    expect(evidenceKey).toBeDefined();
+    const evidence = JSON.parse(window.sessionStorage.getItem(evidenceKey!) || '{}');
+    expect(evidence.original).toEqual(JSON.parse(original || '{}'));
+    expect(JSON.parse(window.sessionStorage.getItem('owl:inbox-metadata-draft:1') || '{}').uncertain).toBeNull();
+    first.unmount();
+    documentCoreMock.mockResolvedValueOnce({ ...core(1), document: { ...core(1).document, title: 'External title', modified: 'v2' } });
+    renderPage('/inbox?document=1');
+    expect(await screen.findByLabelText('Title')).toHaveValue('Keep my draft');
+    expect(saveDocumentMock).toHaveBeenCalledTimes(1);
+    documentCoreMock.mockResolvedValueOnce({ ...core(1), document: { ...core(1).document, title: 'External title', modified: 'v2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry metadata save' }));
+    await screen.findByText('Paperless changed while you were reviewing');
+    expect(saveDocumentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('exports sensitive recovery evidence without unlocking or resubmitting an unknown save', async () => {
+    saveDocumentMock.mockRejectedValueOnce(new Error('Connection lost'));
+    renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Export this draft' } });
+    await screen.findByText('Connection lost', {}, { timeout: 3000 });
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recovery');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Download sensitive recovery evidence' }));
+      const blob = createUrl.mock.calls[0][0] as Blob;
+      const text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsText(blob);
+      });
+      const exported = JSON.parse(text);
+      expect(exported.documentId).toBe(1);
+      expect(exported.snapshot.draft.title).toBe('Export this draft');
+      expect(exported.snapshot.uncertain).not.toBeNull();
+      expect(exported.evidence['owl:inbox-metadata-draft:1']).toContain('Export this draft');
+      expect(exported.warning).toContain('unknown save is not successful');
+      const anchor = click.mock.instances[0];
+      expect(anchor).toBeInstanceOf(HTMLAnchorElement);
+      if (!(anchor instanceof HTMLAnchorElement)) throw new Error('Recovery download did not create an anchor.');
+      expect(anchor.download).toBe('owl-metadata-recovery-1.json');
+      expect(screen.getByRole('button', { name: 'Save & file' })).toBeDisabled();
+      expect(saveDocumentMock).toHaveBeenCalledTimes(1);
+    } finally {
+      click.mockRestore();
+      createUrl.mockRestore();
+    }
+  });
+
   it('preserves an unconfirmed draft when cycling and locks writes on return', async () => {
     saveDocumentMock.mockRejectedValueOnce(new Error('Connection lost'));
     renderPage('/inbox?document=1');

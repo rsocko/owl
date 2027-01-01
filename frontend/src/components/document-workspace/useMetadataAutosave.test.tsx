@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError, endpoints } from '../../lib/api';
 import { initialMetadata, type IntakeCore, type IntakeSavePayload } from './documentDetailsModel';
 import useRealMetadataAutosave, {
-  MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot,
+  MANUAL_RECOVERY_CONFIRMATION, MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot,
 } from './useMetadataAutosave';
 
 vi.mock('../../lib/api', async (importOriginal) => {
@@ -42,6 +42,83 @@ beforeEach(() => {
   documentId += 1;
   save.mockReset();
   load.mockReset();
+});
+
+it('requires explicit administrator attestation and evidence persistence without calling an unknown save successful', async () => {
+  save.mockRejectedValueOnce(new Error('Connection lost'));
+  const persist = vi.fn();
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, beforeManualRecovery: persist }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Keep draft' })));
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  act(() => expect(result.current.recoverAfterAdministratorDrain('I refreshed Paperless')).toBe(false));
+  expect(persist).not.toHaveBeenCalled();
+  expect(result.current.snapshot()?.uncertain).not.toBeNull();
+  act(() => expect(result.current.recoverAfterAdministratorDrain(MANUAL_RECOVERY_CONFIRMATION)).toBe(true));
+  expect(persist).toHaveBeenCalledWith(
+    expect.objectContaining({ uncertain: expect.any(Object), draft: expect.objectContaining({ title: 'Keep draft' }) }),
+    expect.objectContaining({ uncertain: null, draft: expect.objectContaining({ title: 'Keep draft' }) }),
+  );
+  expect(result.current.status).toBe('error');
+  expect(result.current.unsaved).toBe(true);
+  expect(result.current.postSaveWarning).toContain('still unknown');
+  expect(save).toHaveBeenCalledTimes(1);
+  load.mockResolvedValueOnce(core('External title', 'v2'));
+  await act(async () => result.current.retry());
+  expect(result.current.status).toBe('conflict');
+  expect(result.current.draft?.title).toBe('Keep draft');
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('keeps uncertainty locked when administrator recovery evidence cannot be saved', async () => {
+  save.mockRejectedValueOnce(new Error('Connection lost'));
+  const { result } = renderHook(() => useMetadataAutosave({
+    debounceMs: 0, beforeManualRecovery: () => { throw new Error('Storage full'); },
+  }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Keep draft' })));
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  const before = result.current.snapshot();
+  act(() => expect(result.current.recoverAfterAdministratorDrain(MANUAL_RECOVERY_CONFIRMATION)).toBe(false));
+  expect(result.current.snapshot()?.uncertain).toEqual(before?.uncertain);
+  expect(result.current.error).toContain('not applied');
+  expect(result.current.draft?.title).toBe('Keep draft');
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
+it('rejects asynchronous evidence persistence and cannot use manual recovery to bypass a divergent lock', async () => {
+  save.mockRejectedValueOnce(new Error('Connection lost'));
+  const persist = vi.fn(async () => {});
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, beforeManualRecovery: persist }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Keep draft' })));
+  await waitFor(() => expect(result.current.status).toBe('error'));
+  act(() => expect(result.current.recoverAfterAdministratorDrain(MANUAL_RECOVERY_CONFIRMATION)).toBe(false));
+  expect(result.current.snapshot()?.uncertain).not.toBeNull();
+  expect(result.current.error).toContain('synchronously');
+  const locked = result.current.snapshot()!;
+  locked.recoveryLock = {
+    message: 'Divergent drafts', previousSnapshot: structuredClone(locked),
+    attemptedSnapshot: structuredClone(locked), incomingSnapshots: [],
+  };
+  act(() => result.current.clear());
+  expect(() => act(() => result.current.restore(core(), locked))).toThrow();
+  act(() => result.current.initialize(core(), initialMetadata(core()), initialMetadata(core(), true), 'service_account'));
+  act(() => expect(result.current.recoverAfterAdministratorDrain(MANUAL_RECOVERY_CONFIRMATION)).toBe(false));
+  expect(result.current.recoveryLock).not.toBeNull();
+  expect(persist).toHaveBeenCalledTimes(1);
+});
+
+it('does not manually release an in-flight request', async () => {
+  save.mockImplementationOnce(() => new Promise(() => {}));
+  const persist = vi.fn();
+  const { result } = renderHook(() => useMetadataAutosave({ debounceMs: 0, beforeManualRecovery: persist }));
+  init(result);
+  act(() => result.current.change((draft) => ({ ...draft, title: 'Pending' })));
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  act(() => expect(result.current.recoverAfterAdministratorDrain(MANUAL_RECOVERY_CONFIRMATION)).toBe(false));
+  expect(persist).not.toHaveBeenCalled();
+  expect(result.current.snapshot()?.uncertain).not.toBeNull();
 });
 
 it('serializes in-flight edits, retaining the original revision and omitting recovered fields', async () => {

@@ -23,7 +23,7 @@ import NamingRuleSuggestion from '../NamingRuleSuggestion';
 import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import useQuickTriage from '../useQuickTriage';
-import useMetadataAutosave, { MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot } from '../useMetadataAutosave';
+import useMetadataAutosave, { MANUAL_RECOVERY_CONFIRMATION, MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot } from '../useMetadataAutosave';
 import QuickTriagePanel from '../QuickTriagePanel';
 import QuickTriageGroups from '../QuickTriageGroups';
 import QuickTriageInvoiceLinks from '../QuickTriageInvoiceLinks';
@@ -188,6 +188,9 @@ export default function InboxWorkflow() {
   const expectedDrafts = useRef(new Map<number, string | null>());
   const [autosaveConflictOpen, setAutosaveConflictOpen] = useState(false);
   const [autosaveConflictChoices, setAutosaveConflictChoices] = useState<Record<string, ConflictChoice>>({});
+  const [manualRecoveryOpen, setManualRecoveryOpen] = useState(false);
+  const [manualRecoveryConfirmation, setManualRecoveryConfirmation] = useState('');
+  const [manualRecoveryError, setManualRecoveryError] = useState('');
   const persistMetadataSnapshot = useCallback((documentId: number, value: string | null) => {
     const key = metadataDraftKey(documentId);
     if (!expectedDrafts.current.has(documentId)
@@ -229,6 +232,18 @@ export default function InboxWorkflow() {
   const autosave = useMetadataAutosave({
     onRecoveryUpdate: updateMetadataRecovery,
     onRecoveryBlocked: preserveRecoveryLock,
+    beforeManualRecovery: (original, recovered) => {
+      const key = metadataDraftKey(original.documentId);
+      if (sessionStorage.getItem(metadataLockKey(original.documentId)) !== null
+        || sessionStorage.getItem(key) !== JSON.stringify(original)) {
+        throw new Error('Recovery data changed. Neither version will be overwritten.');
+      }
+      const evidenceKey = `owl:inbox-metadata-manual-recovery:${original.documentId}:${crypto.randomUUID()}`;
+      const evidence = JSON.stringify({ recordedAt: new Date().toISOString(), confirmation: MANUAL_RECOVERY_CONFIRMATION, original });
+      sessionStorage.setItem(evidenceKey, evidence);
+      if (sessionStorage.getItem(evidenceKey) !== evidence) throw new Error('Recovery evidence could not be retained.');
+      persistMetadataSnapshot(original.documentId, JSON.stringify(recovered));
+    },
     getSuggestionSelections: () => selectedSuggestions.current,
     beforeDispatch: (snapshot) => {
       try {
@@ -503,6 +518,7 @@ export default function InboxWorkflow() {
     setCore(null);
     setLockedSnapshot(null);
     setLockedDocumentId(null);
+    setManualRecoveryOpen(false);
     setMetadata(null);
     setAutosaveWarning('');
     setDraftStorageError('');
@@ -799,6 +815,38 @@ export default function InboxWorkflow() {
       }
     } else if (!autosave.recoveryLock && !lockedSnapshot && dirty && !window.confirm('Discard unsaved metadata changes and open another document?')) return;
     activateDocument(id);
+  };
+
+  const downloadMetadataRecovery = () => {
+    if (selectedId === null) return;
+    let url: string | undefined;
+    try {
+      const evidence: Record<string, string | null> = {};
+      for (let index = 0; index < sessionStorage.length; index += 1) {
+        const key = sessionStorage.key(index);
+        if (key === metadataDraftKey(selectedId) || key === metadataLockKey(selectedId)
+          || key?.startsWith(`owl:inbox-metadata-manual-recovery:${selectedId}:`)) {
+          evidence[key] = sessionStorage.getItem(key);
+        }
+      }
+      const snapshot = metadataSnapshot() ?? lockedSnapshot;
+      const blob = new Blob([JSON.stringify({
+        documentId: selectedId, exportedAt: new Date().toISOString(), snapshot, evidence,
+        warning: 'Sensitive metadata. An unknown save is not successful; a Paperless read does not prove prior writes have finished.',
+      }, null, 2)], { type: 'application/json' });
+      url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `owl-metadata-recovery-${selectedId}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      const downloadUrl = url;
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
+    } catch {
+      if (url) URL.revokeObjectURL(url);
+      setRecoveryError('Recovery evidence could not be exported. Keep this tab open and preserve its drafts before continuing.');
+    }
   };
 
   const reloadCurrentDocument = async () => {
@@ -1607,6 +1655,11 @@ export default function InboxWorkflow() {
                 {autosave.canUndo ? <Button disabled={autosave.status === 'error' || autosave.status === 'conflict'} onClick={autosave.undo}>Undo metadata save</Button> : null}
                 {autosave.status === 'error' && !metadataWriteLocked ? <Button onClick={() => void autosave.retry()}>Retry metadata save</Button> : null}
                 {!lockedSnapshot && !autosave.recoveryLock && autosave.snapshot()?.uncertain && autosave.status === 'error' ? <span role="alert">This save's outcome is unknown. Further writes to this document are paused; a Paperless refresh cannot prove the earlier save has finished. You can continue with another document while this draft remains in this tab.</span> : null}
+                {!lockedSnapshot && !autosave.recoveryLock && autosave.snapshot()?.uncertain && autosave.status === 'error' ? <Button onClick={() => {
+                  setManualRecoveryConfirmation('');
+                  setManualRecoveryError('');
+                  setManualRecoveryOpen(true);
+                }}>Administrator-assisted recovery</Button> : null}
                 {lockedDocumentId === selectedId || lockedSnapshot || autosave.recoveryLock ? <span role="alert">Recovery versions differ or could not be saved. All writes to this document are paused. Keep this tab open and contact an administrator; do not clear its recovery data.</span> : null}
                 {autosave.conflict ? <Button onClick={() => setAutosaveConflictOpen(true)}>Review metadata conflict</Button> : null}
                 {autosave.error ? <span role="alert">{autosave.error}</span> : null}
@@ -1614,6 +1667,7 @@ export default function InboxWorkflow() {
                   <button type="button" className="btn ghost" onClick={autosave.dismissPostSaveWarning}>Dismiss</button></span> : null}
                 {draftStorageError && draftStorageError !== autosave.error ? <span role="alert">{draftStorageError}</span> : null}
                 {recoveryError ? <span role="alert">{recoveryError}</span> : null}
+                {metadataWriteLocked || autosave.postSaveWarning ? <Button onClick={downloadMetadataRecovery}>Download sensitive recovery evidence</Button> : null}
                 {autosaveWarning ? <span role="alert">{autosaveWarning}</span> : null}
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
@@ -1688,6 +1742,27 @@ export default function InboxWorkflow() {
               </fieldset>
             ))}
           </div>
+        </Modal>
+      ) : null}
+      {manualRecoveryOpen ? (
+        <Modal title="Recover an unknown save after stopping prior writes"
+          onClose={() => setManualRecoveryOpen(false)}
+          footer={<>
+            <Button variant="ghost" onClick={() => setManualRecoveryOpen(false)}>Keep locked</Button>
+            <Button disabled={manualRecoveryConfirmation !== MANUAL_RECOVERY_CONFIRMATION} onClick={() => {
+              if (autosave.recoverAfterAdministratorDrain(manualRecoveryConfirmation)) setManualRecoveryOpen(false);
+              else setManualRecoveryError('Recovery was not applied. Keep the document locked and check the save error.');
+            }}>Retain draft for a new review</Button>
+          </>}>
+          <p>This does not prove or mark the previous save successful. Do not proceed based on a Paperless refresh, elapsed time, or a browser reload.</p>
+          <p>An administrator must first stop and drain every prior OWL and Paperless write to this document, including queued tasks and other clients. If they cannot establish that the earlier request can no longer run, keep the document locked.</p>
+          <p>The original request and draft will remain in this tab's recovery evidence. They are sensitive metadata and are not a durable backup. Keep the tab open. The draft must be reviewed against current Paperless values before it can be saved again.</p>
+          <Button onClick={downloadMetadataRecovery}>Download sensitive recovery evidence</Button>
+          <label>After the administrator has completed these steps, type exactly: <strong>{MANUAL_RECOVERY_CONFIRMATION}</strong>
+            <input aria-label="Administrator recovery confirmation" value={manualRecoveryConfirmation}
+              onChange={(event) => setManualRecoveryConfirmation(event.target.value)} />
+          </label>
+          {manualRecoveryError ? <p role="alert">{manualRecoveryError}</p> : null}
         </Modal>
       ) : null}
       {writeConflict ? (
