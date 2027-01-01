@@ -20,7 +20,9 @@ from doc_intelligence_hub.core.performance import (
     ObservedSourceConnection,
     PerformanceMiddleware,
     PerformanceTelemetry,
+    connect_observed,
 )
+from doc_intelligence_hub.core.webhooks import WebhookDB
 
 
 @pytest.fixture
@@ -147,18 +149,229 @@ def test_sqlite_busy_and_transactions_are_recorded_without_sql_or_parameters(met
         remove()
     operations = points(reader, "owl.sqlite.operation.duration")
     assert any(
-        p.attributes == {"backend": "source", "operation": "execute", "result": "busy"}
+        p.attributes
+        == {
+            "backend": "source",
+            "database": "statements",
+            "operation": "execute",
+            "result": "busy",
+        }
         for p in operations
     )
     assert any(
-        p.attributes == {"backend": "sqlalchemy", "operation": "execute", "result": "busy"}
+        p.attributes
+        == {"backend": "sqlalchemy", "database": "other", "operation": "execute", "result": "busy"}
         for p in operations
     )
     assert any(
-        p.attributes == {"backend": "source", "result": "commit"}
+        p.attributes == {"backend": "source", "database": "statements", "result": "commit"}
         for p in points(reader, "owl.sqlite.transaction.duration")
     )
     assert "private-value" not in repr(operations)
+
+
+def test_raw_cursor_fetch_context_and_rollback_metrics(metrics, tmp_path):
+    telemetry, reader = metrics
+    remove = telemetry.install_sqlite_observers()
+    conn = connect_observed(tmp_path / "secret-path.db", database_id="receipt_intake")
+    try:
+        conn.execute("CREATE TABLE sample (value TEXT)")
+        with conn:
+            conn.cursor().execute("INSERT INTO sample VALUES (?)", ("private-value",))
+        assert conn.execute("SELECT value FROM sample").fetchone() == ("private-value",)
+        assert conn.cursor().execute("SELECT value FROM sample").fetchall() == [("private-value",)]
+        conn.execute("INSERT INTO sample VALUES ('discard')")
+        conn.rollback()
+    finally:
+        conn.close()
+        remove()
+    operations = points(reader, "owl.sqlite.operation.duration")
+    assert {"execute", "fetchone", "fetchall", "context_exit", "rollback"} <= {
+        p.attributes["operation"] for p in operations
+    }
+    assert {p.attributes["database"] for p in operations} == {"receipt_intake"}
+    transactions = points(reader, "owl.sqlite.transaction.duration")
+    assert {p.attributes["result"] for p in transactions} == {"ended", "rollback"}
+    assert "private-value" not in repr(operations)
+    assert "secret-path" not in repr(operations)
+
+
+def test_successful_contended_write_is_timed_not_classified_as_busy(metrics, tmp_path):
+    telemetry, reader = metrics
+    remove = telemetry.install_sqlite_observers()
+    path = tmp_path / "contention.db"
+    locker = sqlite3.connect(path)
+    locker.execute("CREATE TABLE sample (value TEXT)")
+    locker.execute("BEGIN EXCLUSIVE")
+    started = threading.Event()
+    errors = []
+
+    def writer():
+        conn = connect_observed(path, database_id="webhooks", timeout=2)
+        try:
+            started.set()
+            conn.execute("INSERT INTO sample VALUES ('x')")
+            conn.commit()
+        except Exception as exc:
+            errors.append(exc)
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=writer)
+    try:
+        thread.start()
+        assert started.wait(1)
+        time.sleep(0.15)
+        locker.rollback()
+        thread.join(timeout=3)
+        assert not thread.is_alive()
+        assert not errors
+    finally:
+        locker.rollback()
+        locker.close()
+        thread.join(timeout=3)
+        remove()
+    operations = points(reader, "owl.sqlite.operation.duration")
+    writes = [p for p in operations if p.attributes["operation"] == "execute"]
+    assert len(writes) == 1
+    assert writes[0].attributes["result"] == "ok"
+    assert writes[0].sum >= 0.1
+
+
+def test_locked_cursor_and_failed_commit_are_observed(metrics, tmp_path):
+    telemetry, reader = metrics
+    remove = telemetry.install_sqlite_observers()
+    path = tmp_path / "commit.db"
+    reader_conn = sqlite3.connect(path)
+    writer = connect_observed(path, database_id="webhooks", timeout=0)
+    shared_uri = "file:owl-telemetry-lock-test?mode=memory&cache=shared"
+    shared_locker = sqlite3.connect(shared_uri, uri=True)
+    shared_writer = connect_observed(shared_uri, database_id="receipt_intake", uri=True, timeout=0)
+    try:
+        reader_conn.execute("CREATE TABLE sample (value TEXT)")
+        reader_conn.execute("BEGIN")
+        reader_conn.execute("SELECT * FROM sample").fetchall()
+        writer.execute("INSERT INTO sample VALUES ('x')")
+        with pytest.raises(sqlite3.OperationalError):
+            writer.commit()
+        assert writer.in_transaction
+        writer.rollback()
+
+        shared_locker.execute("CREATE TABLE sample (value TEXT)")
+        shared_locker.execute("BEGIN")
+        shared_locker.execute("INSERT INTO sample VALUES ('x')")
+        with pytest.raises(sqlite3.OperationalError):
+            shared_writer.cursor().execute("INSERT INTO sample VALUES ('y')")
+    finally:
+        shared_locker.rollback()
+        shared_locker.close()
+        shared_writer.close()
+        reader_conn.rollback()
+        reader_conn.close()
+        writer.close()
+        remove()
+    operations = points(reader, "owl.sqlite.operation.duration")
+    assert any(
+        p.attributes
+        == {"backend": "raw", "database": "webhooks", "operation": "commit", "result": "busy"}
+        for p in operations
+    )
+    assert any(
+        p.attributes
+        == {
+            "backend": "raw",
+            "database": "receipt_intake",
+            "operation": "execute",
+            "result": "locked",
+        }
+        for p in operations
+    )
+    transactions = points(reader, "owl.sqlite.transaction.duration")
+    assert any(p.attributes["result"] == "rollback" for p in transactions)
+    assert not any(p.attributes["result"] == "commit" for p in transactions)
+
+
+def test_wal_size_observed_without_paths_and_custom_identity_is_bounded(metrics, tmp_path):
+    telemetry, reader = metrics
+    remove = telemetry.install_sqlite_observers()
+    path = tmp_path / "secret-filename.db"
+    conn = connect_observed(path, database_id="webhooks")
+    other = connect_observed(tmp_path / "other.db", database_id="private-identity")
+    try:
+        assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        conn.execute("PRAGMA wal_autocheckpoint=0")
+        conn.execute("CREATE TABLE sample (value TEXT)")
+        conn.execute("INSERT INTO sample VALUES ('private-value')")
+        conn.commit()
+        other.execute("SELECT 1").fetchone()
+        wal = points(reader, "owl.sqlite.wal.size")
+        assert len(wal) == 1
+        assert wal[0].attributes == {"database": "webhooks"}
+        assert wal[0].value == (tmp_path / "secret-filename.db-wal").stat().st_size
+        assert wal[0].value > 0
+        assert "secret-filename" not in repr(wal)
+        operations = points(reader, "owl.sqlite.operation.duration")
+        assert {p.attributes["database"] for p in operations} == {"webhooks", "other"}
+        assert "private-identity" not in repr(operations)
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        assert points(reader, "owl.sqlite.wal.size")[0].value == 0
+    finally:
+        conn.close()
+        other.close()
+        remove()
+
+
+def test_sqlalchemy_database_identity_and_disabled_raw_observation(metrics, tmp_path):
+    telemetry, reader = metrics
+    conn = connect_observed(tmp_path / "private.db", database_id="webhooks")
+    conn.execute("SELECT 1").fetchone()
+    assert not points(reader, "owl.sqlite.operation.duration")
+    remove = telemetry.install_sqlite_observers()
+    engine = create_engine(f"sqlite:///{tmp_path / 'actions.db'}")
+    try:
+        with engine.begin() as session:
+            session.execute(text("SELECT 1")).fetchone()
+        conn.execute("SELECT 2").fetchone()
+    finally:
+        remove()
+        engine.dispose()
+        conn.close()
+    records = points(reader, "owl.sqlite.operation.duration")
+    assert {p.attributes["database"] for p in records} == {"actions", "webhooks"}
+    assert "private.db" not in repr(records)
+
+
+def test_raw_store_reports_role_for_custom_path(metrics, tmp_path):
+    telemetry, reader = metrics
+    remove = telemetry.install_sqlite_observers()
+    store = WebhookDB(str(tmp_path / "custom-private-name.db"))
+    try:
+        store.connect().execute("SELECT 1").fetchone()
+    finally:
+        store.close()
+        remove()
+    records = points(reader, "owl.sqlite.operation.duration")
+    assert any(p.attributes["database"] == "webhooks" for p in records)
+    assert any(p.attributes["operation"] == "fetchone" for p in records)
+    assert "custom-private-name" not in repr(records)
+
+
+def test_unobserved_transaction_does_not_reuse_previous_start_time(metrics, tmp_path):
+    telemetry, reader = metrics
+    remove = telemetry.install_sqlite_observers()
+    conn = connect_observed(tmp_path / "test.db", database_id="webhooks")
+    try:
+        conn.execute("CREATE TABLE sample (value TEXT)")
+        conn.execute("INSERT INTO sample VALUES ('first')")
+        remove()
+        conn.rollback()
+        conn.execute("INSERT INTO sample VALUES ('second')")
+        remove = telemetry.install_sqlite_observers()
+        conn.commit()
+        assert not points(reader, "owl.sqlite.transaction.duration")
+    finally:
+        conn.close()
+        remove()
 
 
 @pytest.mark.asyncio
