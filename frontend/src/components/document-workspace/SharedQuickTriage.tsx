@@ -5,6 +5,7 @@ import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } fro
 import type { DocumentAction } from '../../lib/documentActions';
 import type { IntakeCore } from './documentDetailsModel';
 import QuickTriageGroups from './QuickTriageGroups';
+import QuickTriageInvoiceLinks from './QuickTriageInvoiceLinks';
 import QuickTriagePanel from './QuickTriagePanel';
 import useQuickTriage from './useQuickTriage';
 import DocumentRelatedTab from './tabs/DocumentRelatedTab';
@@ -52,6 +53,8 @@ export default function SharedQuickTriage({ core, actions, actionsLoading, actio
     actionReview={actionReview} actionReviewDirty={actionReviewDirty}
     groupPending={groupPending}
     paymentEvidence={<DocumentPaymentEvidencePanel key={documentId} documentId={documentId} />}
+    invoiceReview={<QuickTriageInvoiceLinks key={documentId} documentId={documentId}
+      documentTitle={core.document.title} refreshKey={`${core.document.modified}:${revision}`} />}
     groupReview={<QuickTriageGroups key={documentId} documentId={documentId}
       correspondentId={core.document.correspondent} tagIds={core.document.tags ?? []}
       writesEnabled={core.write_enabled} disabled={false}

@@ -18,6 +18,7 @@ vi.mock('../DocumentRelationshipsPanel', () => ({
     <div>Automatic linking: {String(allowAutomaticReceiptLinking)}</div>,
 }));
 vi.mock('./QuickTriageGroups', () => ({ default: () => <div>Groups</div> }));
+vi.mock('./QuickTriageInvoiceLinks', () => ({ default: () => <div>Invoice review</div> }));
 
 beforeEach(() => {
   vi.mocked(endpoints.intake.quickTriage).mockReset().mockResolvedValue({ answers: [], note: '', revision: 0 });
@@ -47,3 +48,18 @@ it.each([['Inbox', [1]], ['filed', []]] as const)(
     expect(payload.answers).toEqual(['related_document']);
   },
 );
+
+it('offers the invoice reviewer for payment notices without accepting a link', async () => {
+  vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: ['payment_notice'], note: '', revision: 1 });
+  const core: IntakeCore = {
+    document: { id: 42, title: 'Notice', modified: '1', tags: [] },
+    analysis: { status: 'fresh', available: true, reasons: [], analyzer_version: '1', current_source_fingerprint: '1' },
+    taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
+    preview_url: '', write_enabled: true,
+  };
+  render(<SharedQuickTriage core={core} actions={[]} actionsLoading={false}
+    actionReview={null} actionReviewDirty={false} onRelated={vi.fn()} onChanged={vi.fn()}
+    onDirtyChange={vi.fn()} onToast={vi.fn()} />);
+  expect(await screen.findByText('Invoice review')).toBeInTheDocument();
+  expect(endpoints.intake.saveQuickTriage).not.toHaveBeenCalled();
+});
