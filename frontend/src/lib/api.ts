@@ -7,6 +7,7 @@
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
 import type { SeriesBrowsePage } from './documentSources';
+import type { DocumentAction } from './documentActions';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
 import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
 
@@ -215,8 +216,8 @@ export const endpoints = {
   status: () => api.get('/api/status'),
   stats: () => api.get('/api/stats'),
   documentGroups: {
-    list: (correspondentId?: number) => api.get<import('./documentGroups').GroupCatalog>(
-      `/api/document-groups${correspondentId == null ? '' : `?correspondent_id=${correspondentId}`}`,
+    list: (correspondentId?: number, excludeDocumentId?: number) => api.get<import('./documentGroups').GroupCatalog>(
+      `/api/document-groups${correspondentId == null ? '' : `?correspondent_id=${correspondentId}${excludeDocumentId == null ? '' : `&exclude_document_id=${excludeDocumentId}`}`}`,
     ),
     settings: (rootTagId: number | null) => api.put<{ root_tag_id: number | null }>(
       '/api/document-groups/settings', { root_tag_id: rootTagId },
@@ -372,8 +373,17 @@ export const endpoints = {
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),
-    seriesSuggestions: (documentId: number, signal?: AbortSignal) =>
-      api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions`, signal),
+    seriesSuggestions: (documentId: number, signal?: AbortSignal, includeAlternatives = false, includeDecision = false) => {
+      const params = new URLSearchParams();
+      if (includeAlternatives) params.set('include_alternatives', 'true');
+      if (includeDecision) params.set('include_decision', 'true');
+      const query = params.toString();
+      return api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions${query ? `?${query}` : ''}`, signal);
+    },
+    markNotSeries: (documentId: number, fingerprint: string) =>
+      api.put(`/api/documents/${documentId}/series-relevance`, { fingerprint }),
+    clearNotSeries: (documentId: number) =>
+      api.delete(`/api/documents/${documentId}/series-relevance`),
     dismissSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
       api.post(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/dismiss`, { fingerprint }),
     confirmSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
@@ -590,7 +600,7 @@ export const endpoints = {
     clearTodoDocument: (id: number) => api.delete(`/api/queue/todo-documents/${id}`),
     actions: (params?: string) => api.get(`/api/queue/actions${params ? `?${params}` : ''}`),
     action: (id: string) => api.get(`/api/queue/actions/${id}`),
-    updateAction: (id: string, body: unknown) => api.patch(`/api/queue/actions/${id}`, body),
+    updateAction: (id: string, body: unknown) => api.patch<DocumentAction>(`/api/queue/actions/${id}`, body),
     actionNotes: (id: string) => api.get(`/api/queue/actions/${id}/notes`),
     createActionNote: (id: string, note: string) =>
       api.post(`/api/queue/actions/${id}/notes`, { note }),
@@ -599,8 +609,11 @@ export const endpoints = {
       api.get(`/api/queue/actions/${id}/link-candidates${query ? `?q=${encodeURIComponent(query)}` : ''}`),
     linkAction: (id: string, relatedActionId: number) =>
       api.post(`/api/queue/actions/${id}/link`, { related_action_id: relatedActionId }),
-    linkDocument: (id: string, relatedDocumentId: number) =>
-      api.post(`/api/queue/actions/${id}/link`, { related_document_id: relatedDocumentId }),
+    linkDocument: (id: string, relatedDocumentId: number, confirmDistinctPayment = false) =>
+      api.post(`/api/queue/actions/${id}/link`, {
+        related_document_id: relatedDocumentId,
+        ...(confirmDistinctPayment ? { confirm_distinct_payment: true } : {}),
+      }),
     replaceSource: (id: string, documentId: number, version: number) =>
       api.post(`/api/queue/actions/${id}/replace-source`, { document_id: documentId, version }),
     unlinkDocument: (id: string, relatedDocumentId: number) =>
@@ -646,6 +659,8 @@ export const endpoints = {
       api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
     paymentReviewSummary: (documentId: number, signal?: AbortSignal) =>
       api.get<import('./documentActions').PaymentReviewSummary>(`/api/payment-reconciliation/v2/documents/${documentId}/review-summary`, signal),
+    searchProposalPayment: (documentId: number, actionId: number) =>
+      api.post<{ status: 'queued' | 'checking' }>(`/api/payment-reconciliation/v2/documents/${documentId}/proposals/${actionId}/search`),
     refreshPaymentTag: (id: string) =>
       api.post<{
         payment_tag: import('./documentActions').PaymentTagEvidence;
@@ -731,6 +746,37 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    quickTriage: (id: number, signal?: AbortSignal) =>
+      api.get<import('./quickTriage').QuickTriage>(`/api/intake/documents/${id}/quick-triage`, signal),
+    saveQuickTriage: (id: number, data: { answers: import('./quickTriage').QuickTriageAnswer[]; touched_answers?: import('./quickTriage').QuickTriageAnswer[]; note: string; expected_revision: number }) =>
+      api.put<import('./quickTriage').QuickTriage>(`/api/intake/documents/${id}/quick-triage`, data),
+    quickTriageReviews: (id: number, signal?: AbortSignal) =>
+      api.get<Array<{
+        status: 'pending' | 'resolved';
+        reason: string;
+        metadata: {
+          decision: string;
+          triage_revision: number;
+          suggestion_signature?: string;
+          suggested_labels?: string[];
+          freshness?: 'fresh' | 'stale' | 'unverified';
+          outcome?: 'reviewed' | 'set_aside';
+        };
+      }>>(`/api/intake/documents/${id}/quick-triage/reviews`, signal),
+    reviewQuickTriageDecision: (id: number, decision: string, expected_revision: number) =>
+      api.put<{ decision: string; revision: number }>(
+        `/api/intake/documents/${id}/quick-triage/reviews/${encodeURIComponent(decision)}`,
+        { expected_revision },
+      ),
+    reviewQuickTriageSuggestions: (id: number, expected_signature: string, outcome: 'reviewed' | 'set_aside' = 'reviewed') =>
+      api.put<{ decision: string; signature: string }>(
+        `/api/intake/documents/${id}/quick-triage/suggestions/review`,
+        { expected_signature, outcome },
+      ),
+    reopenQuickTriageSuggestions: (id: number, expected_signature: string) =>
+      api.delete<{ decision: string; signature: string }>(
+        `/api/intake/documents/${id}/quick-triage/suggestions/review?expected_signature=${encodeURIComponent(expected_signature)}`,
+      ),
     relationshipMetadata: (documentId: number) => api.get<{
       id: number;
       title: string;
@@ -793,7 +839,7 @@ export const endpoints = {
       amount?: string;
       createdAfter?: string;
       createdBefore?: string;
-    }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment'; signal?: AbortSignal }) => {
+    }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment' | 'invoice'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
       if (filters) {
@@ -1018,8 +1064,23 @@ export const endpoints = {
     graph: (actionId: number) => api.get(`/api/relationships/graph?action_id=${actionId}`),
     propose: (body: unknown) => api.post('/api/relationships/propose', body),
     create: (body: unknown) => api.post('/api/relationships', body),
-    createPaymentEvidence: (body: { left_document_id: number; right_document_id: number; existing_relationship_only?: boolean }) =>
+    createPaymentEvidence: (body: {
+      left_document_id: number; right_document_id: number; existing_relationship_only?: boolean;
+      payment_document_id?: number; evidence_status?: 'posted' | 'pending' | 'scheduled';
+      action_id?: number; confirm_distinct_payment?: boolean;
+    }) =>
       api.post('/api/relationships/payment-evidence', body),
+    paymentLinks: (documentId: number, signal?: AbortSignal) =>
+      api.get<{
+        document_id: number;
+        count: number;
+        links: Array<{
+          relationship_id: string; payment_document_id: number; invoice_document_id: number;
+          evidence_status: 'posted' | 'pending' | 'scheduled'; needs_review: boolean;
+          counted: boolean; counted_action_ids: number[];
+          pay_actions: Array<{ id: number; title: string; status: string; amount: number | null; currency: string | null; due_date: string | null }>;
+        }>;
+      }>(`/api/relationships/payment-links/${documentId}`, signal),
     confirmPaymentEvidence: (id: string) =>
       api.post(`/api/relationships/${id}/confirm-payment-evidence`),
     remove: (id: string) => api.delete(`/api/relationships/${id}`),

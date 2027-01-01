@@ -181,6 +181,9 @@ export interface SeriesSuggestion {
 export interface SeriesSuggestions {
   candidates: SeriesSuggestion[];
   limited: boolean;
+  decision_fingerprint?: string;
+  not_series?: boolean;
+  current_member?: boolean;
 }
 
 export interface WebsiteLookup {

@@ -154,6 +154,17 @@ class RuleBasedAnalyzer:
 
         # Detect action type
         action_type, confidence = self._detect_action_type(text, tags)
+        loan_identifiers = {
+            identifier.lower()
+            for identifier in re.findall(
+                r"\bloan\s*(?:number|no\.?|#|id)\s*[:#]?\s*([A-Z0-9][\w-]+)",
+                content,
+                re.IGNORECASE,
+            )
+        }
+        if len(loan_identifiers) > 1:
+            # This fallback cannot associate installment details with individual loans.
+            action_type, confidence = "REVIEW", 50
 
         if action_type is None:
             return {

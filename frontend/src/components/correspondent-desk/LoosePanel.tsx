@@ -20,7 +20,7 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
   filter: LooseFilter;
   onFilter: (filter: LooseFilter) => void;
   onStandalone: (document: SourceDocument, value: boolean) => void;
-  onLink: (bill: ActivityBill, receipt: SourceDocument) => void;
+  onLink: (bill: ActivityBill, receipt: SourceDocument, distinct: boolean) => void;
   onRead: (documentIds: number[]) => void;
   busy: boolean;
 }) {
@@ -28,6 +28,7 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
   const [type, setType] = useState('');
   const [page, setPage] = useState(0);
   const [linking, setLinking] = useState<{ documentId: number; actionId: string } | null>(null);
+  const [distinctPayment, setDistinctPayment] = useState(false);
   const [found, setFound] = useState<Record<number, string>>({});
   const [checking, setChecking] = useState(false);
 
@@ -113,7 +114,7 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
                   <button type="button" className="activity-document-link" disabled={busy} aria-label={`Undo standalone for ${item.title}`} onClick={() => onStandalone(item, false)}>Undo</button></>
                   : receipt ? <><span className="correspondents-status review">To match</span>
                     {choices.length ? <button type="button" className="activity-document-link" disabled={busy} aria-label={`Link ${item.title} to a bill`}
-                      onClick={() => setLinking({ documentId: item.id, actionId: String(choices[0].action_id) })}>Link to a bill</button> : null}
+                      onClick={() => { setDistinctPayment(false); setLinking({ documentId: item.id, actionId: String(choices[0].action_id) }); }}>Link to a bill</button> : null}
                     <button type="button" className="activity-document-link" disabled={busy || !context.desk} aria-label={`Mark ${item.title} standalone`} onClick={() => onStandalone(item, true)}>Mark standalone</button></> : null}
             </div>
             {linking?.documentId === item.id ? <div className="desk-link-bill">
@@ -122,9 +123,11 @@ export default function LoosePanel({ documents, seriesNames, context, standalone
                   {bill.title}{bill.amount != null ? ` · ${money(bill.amount, bill.currency, context.defaultCurrency)}` : ''}{sameAmount(item, bill) ? ' · same amount' : ''}{bill.status === 'completed' ? ' · paid' : ''}
                 </option>)}
               </select></label>
+              <label><input type="checkbox" checked={distinctPayment} onChange={(event) => setDistinctPayment(event.target.checked)} />
+                This is a separate payment, not another document for an already recorded payment.</label>
               <Button size="sm" variant="primary" disabled={busy} onClick={() => {
                 const bill = choices.find((entry) => String(entry.action_id) === linking.actionId);
-                if (bill) onLink(bill, item);
+                if (bill) onLink(bill, item, distinctPayment);
                 setLinking(null);
               }}>Link receipt</Button>
               <Button size="sm" onClick={() => setLinking(null)}>Cancel</Button>

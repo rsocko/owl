@@ -428,11 +428,11 @@ class TestMCSourceActions:
         assert type_resp.json()["action_type"] == "REVIEW"
         assert urgency_resp.json()["urgency"] == "LOW"
         assert amount_resp.json()["amount"] == 42.25
-        enricher.sync_document_amount.assert_awaited_once_with(
-            action["document_id"], 42.25, source="action_queue"
-        )
+        enricher.sync_document_amount.assert_not_awaited()
         db = get_session()
         try:
+            stored = db.query(Action).filter_by(id=int(action_id)).one()
+            assert stored.amount == 42.25
             feedback = (
                 db.query(ActionFeedback)
                 .filter_by(action_id=int(action_id), feedback_type="wrong_amount")

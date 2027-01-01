@@ -28,6 +28,27 @@ and has its own lifecycle, independent of the document's other actions. Mark it
 done, remind yourself later, or choose **Won't do** as appropriate. OWL does not
 offer a way to detach an action into a standalone task outside OWL.
 
+Choose `PAY` to track a payment before AI has run. Saving immediately enables the
+same receipt and transaction evidence workflow as an inferred payment. The first
+payment can start with Document Amount and Document Due Date; review those defaults.
+The saved payment amount and pay-by date belong to that action. Editing them does
+not change Paperless document facts or other payments on the document.
+
+For another payment, use **Save and add another payment**. Only the payee carries
+over; enter the next amount and pay-by date, and optionally a **Loan/account ID**.
+You can add or correct that ID on an existing payment. Each payment retains its
+own evidence, coverage, and completion control; there is no separate obligation
+management screen.
+
+User-entered values and corrections survive re-analysis and relationship refresh.
+Conflicting later analysis, related-document evidence, or Document Amount changes
+appear as **Suggested** values beside the action field. **Why suggested?** shows
+the supporting explanation. Applying a suggestion changes the draft only; choose
+**Save action** to accept it. Dismissing keeps the saved value and suppresses the
+same proposal when it is seen again; a different proposed value can appear later.
+Payment coverage is recalculated after an amount correction, but evidence never
+automatically completes an action.
+
 Paperless remains the source of document metadata. Inbox saves refresh existing
 Action Queue snapshots immediately; external Paperless edits are picked up by
 the scheduled incremental reconciliation (every 15 minutes by default). This
@@ -166,6 +187,29 @@ instructions. Deposit status is
 unknown, so OWL does not assume a deposit is still needed. If the same document
 also contains outstanding-payment language, OWL routes it for review. Re-analysis
 updates unreviewed inferred actions; human-corrected classifications are preserved.
+
+### Multi-loan and multi-account statements
+
+OWL extracts a separate payment action for each loan or account that has a
+payment due. Each action keeps its own identifier, required installment amount,
+currency, payment schedule (when stated), due date, and supporting quotations.
+Payment due dates are not paid dates; a paid date requires completed-payment
+evidence, and scheduled payments do not count as paid.
+
+The statement total is informational, not another payment action. Editing an
+item's amount changes only that action in OWL; Paperless document amounts and
+metadata refreshes do not replace item amounts. Missing or ambiguous item
+details go to Needs Review.
+When AI analysis is unavailable, a recognized multi-loan statement is sent for
+review instead of treating a statement total as a single payment.
+
+Re-analysis matches items by identifier rather than title or order and preserves
+reviewed actions and their payment links. Payment coverage is tracked separately
+for each action; a shared payment must be allocated without exceeding its amount.
+Coverage never automatically completes an action: the operator completes each
+loan action separately. Internal obligation records remain backend bookkeeping,
+not an additional user-facing workflow. Document-level relationships do not
+automatically consolidate separate loans.
 The optional **Extract check details** feature can suggest an existing directional
 check type when it identifies the direction; suggestions require user review.
 

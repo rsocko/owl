@@ -8,6 +8,7 @@ import type { MetadataState, PageCountState } from './comparisonRows';
 import DeleteDocumentConfirmation from './DeleteDocumentConfirmation';
 import type { IntakeCore } from './documentDetailsModel';
 import DocumentPreviewPane from './DocumentPreviewPane';
+import QuickTriageDialog from './QuickTriageDialog';
 import type { PdfScrollHandle, PdfScrollPosition, PdfScrollSync } from './pdfScrollSync';
 import PrimaryRows, { usePrimaryChoice, type ComparisonPeriod } from './PrimaryChoice';
 import RelationshipRows from './RelationshipRows';
@@ -51,6 +52,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   const deletionGeneration = useRef(new Map<number, number>());
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [quickDocument, setQuickDocument] = useState<number | null>(null);
   const [dismissed, setDismissed] = useState<number[]>([]);
   const [actionMessage, setActionMessage] = useState('');
   const [actionError, setActionError] = useState('');
@@ -337,6 +339,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
             </select> : <h3>{heading(id)}</h3>}
             {pages?.status === 'ready' ? <span className="text-muted">{pages.count} {pages.count === 1 ? 'page' : 'pages'}</span> : null}
             <div className="document-comparison-actions" aria-label={`Actions for document ${id}`}>
+              {!gone ? <Button size="sm" disabled={busyId !== null} onClick={() => setQuickDocument(id)}>Quick triage</Button> : null}
               {!gone && state?.status === 'ready' && state.core.paperless_url
                 ? <a className="btn sm" href={state.core.paperless_url} target="_blank" rel="noopener noreferrer">Open in Paperless</a> : null}
               {!gone && onReviewPeriod && reviewableIds.includes(id) ? <Button size="sm" onClick={() => onReviewPeriod(id)}>Review period match</Button> : null}
@@ -358,6 +361,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
       })}
     </div>
     </div>
+    {quickDocument !== null ? <QuickTriageDialog documentId={quickDocument} onClose={() => setQuickDocument(null)} /> : null}
     {confirmingDelete !== null ? <DeleteDocumentConfirmation documentId={confirmingDelete}
       title={(() => {
         const state = metadata[confirmingDelete];

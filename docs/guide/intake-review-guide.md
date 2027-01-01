@@ -23,6 +23,103 @@ more** at the end of the list to retrieve the next page.
 Paperless must contain a tag named `Inbox`. If that tag is missing, OWL reports
 the configuration problem instead of showing an empty or broader queue.
 
+## Quick triage
+
+Open **Quick triage** in Inbox, a Documents view, Action Queue, or a Needs Review
+item with a source document. The document remains in its originating view;
+returning preserves the selection and navigation context. Filing is not required.
+It is also available in document previews, OCR focus, and comparison viewers.
+Filing controls remain in Inbox only. Quick triage's suggested answers remain
+unaccepted until you choose them.
+
+When action analysis runs on a filed or confirmed document, it preserves existing
+actions and offers changes as suggestions. Newly inferred actions and a proposed
+no-action classification go to Needs Review; they are not applied automatically.
+
+Open **Quick triage** to record what a document is. In Inbox and the Documents
+workspace, `Q` also toggles it. Select multiple
+answers; **Nothing** excludes the other action choices. The six money choices
+also have shortcuts `1`–`6` while quick triage is open. **Other** has an optional
+note. Choices and the note save to OWL as you change them; they do not update
+Paperless metadata, file a document, complete an action, or confirm a link.
+
+Quick triage reports save failures and offers retry. If another client changed
+the answers, reload the saved version before continuing; reloading discards
+unsaved local edits. Navigation and filing are blocked while a save is pending.
+OWL checks Paperless access using its configured account before reading or
+writing these answers.
+
+OWL can preselect answers suggested by fresh, high-confidence inferred actions.
+They remain suggestions until accepted, but still reveal the relevant next
+steps. Deselecting a suggestion saves that choice so the same answer does not
+reappear automatically. Accepting an answer does not confirm an action or a
+match.
+
+Saved answers create separate follow-ups in **Needs Review** for the relevant
+areas, including actions, series, payment evidence, related documents, groups,
+tax details, and notes. Filter by **Quick triage** and view them by decision or
+by document. Review each area and choose **Mark reviewed** either there or in
+quick triage's **Review progress**. This records the review only: it does not
+confirm a match or complete a payment. Changing the answers relevant to an area
+reopens its follow-up; an unrelated note edit does not. Unaccepted suggested
+answers have their own Needs Review follow-up and do not create saved-answer
+follow-ups. Reviewing a suggestion records that it was seen; it does not accept
+the answer. A changed AI suggestion set reopens its follow-up, while choosing
+or dismissing a suggested answer prevents it from resurfacing as an unaccepted
+suggestion. Needs Review lists AI suggestion follow-ups from stored results and
+labels them **unverified**, so the same items and counts appear on every
+refresh. Opening the document in quick triage compares the analysis with the
+current document. Only a fresh result can be marked reviewed. If the result is
+outdated or cannot be checked, **Set aside** (in Needs Review or quick triage)
+closes the follow-up without accepting any suggested answer. It still requires
+access to the document. A set-aside follow-up appears under resolved items,
+where you can **Reopen** it, and returns on its own if the suggested actions
+change or OWL re-analyzes a changed document. If the check fails, choose
+**Check again**.
+
+For **Series** or **Statement**, quick triage shows available series candidates
+with their evidence. Choosing or dismissing a candidate is explicit. Search
+the correspondent's other series or open guided setup when no candidate fits.
+Choose **Not a series** to set aside the current evidence, or **Reconsider
+series** to undo that decision. New matching evidence or changed series details
+can bring suggestions back; the decision does not remove a confirmed membership.
+To change an existing membership, review and confirm the proposed switch. If it
+affects period assignments, use the membership editor to resolve them instead.
+If the switch result is uncertain, check membership before trying again.
+Choosing a series may apply its automatic title rule; use **Review series
+period** to continue in Related. Relevant action and related-document reviewers can be
+expanded in quick triage. The Tyrion evidence panel distinguishes a search in
+progress, no matches, and unavailable or unchecked evidence. Recording evidence
+does not complete a Pay action. Pending transactions are not posted payments.
+If saving an evidence decision is unconfirmed, retry the same decision; OWL
+retains its request in browser session storage to avoid submitting a different
+decision while the first may still be running.
+
+For **Proof of payment** or **Payment notice**, review the suggested invoices
+under **Link payment to an invoice**, or search by title, document ID, or
+Paperless URL. Suggestions include invoices without a Pay action. Choose whether
+the evidence is posted, pending, or scheduled before linking; pending and
+scheduled notices are not counted as paid. A notice can be confirmed as posted
+later. When an invoice has several payment actions, choose the action for this
+payment or link the document without allocating it. Check whether a receipt and
+another receipt or transaction describe the same payment before confirming a
+separate payment; multiple partial payments may each be linked. Linking never
+completes a Pay action or changes its amount. If a link save is unconfirmed,
+use the document link notification to check its status before trying again.
+
+In the expanded Actions reviewer, use **Add action** to add a payment, or
+**Save and add another payment** for another item on the same document. Only
+the payee carries over; each amount, pay-by date, and optional loan/account ID
+belongs to its own payment. Later conflicting values are suggestions until
+reviewed and saved. See [Document actions](action-queue-guide.md) for details.
+
+For **Group or project**, OWL suggests open groups containing other documents
+from the same saved correspondent. This is a hint, not proof of membership;
+review and add a suggested group explicitly, or search open registered groups.
+A new group can be created before adding the document. Paperless
+changes may take time; if a result is uncertain, check the task or document
+before retrying. Other metadata edits remain separate from group membership.
+
 ## Read-only document investigation pilot
 
 The investigation API answers a question using Paperless OCR for one primary
@@ -115,6 +212,8 @@ Choose **Needs Review**, then a subtype to see its pending count and focus on
 that kind of decision; **All pending reviews** includes every subtype. Use
 **Load more reviews** when more results are available. Inbox is also loaded in pages.
 Counts describe the underlying queues, not cards skipped during this session.
+Quick-triage follow-ups are linked to Needs Review rather than shown as mobile
+cards, and are excluded from the mobile card counts.
 The sort control orders loaded cards, not the entire server-side queue.
 Each category and Needs Review subtype has its own icon and color; these show the
 kind of work, never its status or urgency. The progress line follows your current
@@ -237,26 +336,106 @@ The selected document is stored in the `document` query parameter, so a review
 can be bookmarked or shared, for example
 `#/inbox?document=123&tab=actions`.
 
+### Payment evidence for suggested payments
+
+Quick Triage and Needs Review show a separate **Transaction search for suggested
+payments** section for PAY suggestions that are still waiting for approval. Each
+suggestion has its own result: not checked (including a missing amount or a
+scheduled search), searching, source unavailable, no match, or possible matches.
+While a search stays scheduled, OWL checks again at widening intervals. Correcting a
+suggestion's amount, payee or date queues a new search, and **Search again** repeats
+one on demand. These results are
+read-only. They do not link a transaction, mark anything paid, or create an
+action. Approve or correct the suggestion before reviewing transactions. Evidence
+for accepted actions and for the document itself is shown separately.
+
 ## Metadata and filing decisions
 
-Paperless remains authoritative. OWL loads the current `modified` revision and
-compares it again immediately before writeback. OWL sends only fields changed
-in the workspace. For **Save changes**, OWL applies a draft over a newer
+Paperless remains authoritative. Operator metadata edits save automatically
+after a short pause. The footer shows pending, saving, saved, or failed status;
+**Undo metadata save** reverses the most recently saved batch. Later edits are
+preserved while a save is in progress. OWL loads the current `modified`
+revision and compares it again immediately before writeback. OWL sends only
+fields changed by the operator. OWL applies a draft over a newer
 revision when the edited fields still match their loaded values, preserving
 unrelated Paperless edits, including background updates. Filing decisions
 still require review on a changed revision unless the request is a replay.
 
+**Next document** moves to the next loaded item without filing or confirming an
+action, including while analysis or a metadata save is running. Before moving,
+OWL stores and verifies the latest draft in this tab; if storage fails, it
+keeps the document open. The queue marks documents with pending metadata drafts,
+and its count remains visible when a document is filtered out. Filing still
+waits for metadata saves. Other unsaved action, note, quick-triage, and group
+changes must be resolved before moving.
+
+If a metadata request has an unknown outcome, OWL retains the draft and pauses
+further writes for that document, including group and series changes. You can
+continue with other documents and return to the draft. A definitive response
+received later can clear the lock, but a Paperless read cannot prove that an
+earlier request has finished. If no definitive response arrives, the draft
+remains blocked; investigate the request with an administrator rather than
+retrying it blindly. A definitively rejected save can be corrected or retried.
+
+**Administrator-assisted recovery** is available only after an unknown request
+has returned, not while OWL is still awaiting its response. It is an explicit
+manual override, not proof of success: an administrator must stop and drain
+every prior OWL/Paperless write to this document, including queued tasks and
+other clients. A refresh, elapsed time, or reload is not sufficient. If the
+administrator cannot establish that the earlier request can no longer run, keep
+the document locked. The operator must type the exact attestation shown.
+OWL retains the original request and draft before changing the recovery state;
+storage failure or divergence prevents the override. The previous outcome stays
+marked unknown. **Retry metadata save** then checks the draft against current
+Paperless values and requires field-level review when they conflict.
+
+**Download sensitive recovery evidence** exports the draft and this tab's
+retained request/recovery records as JSON, without unlocking or writing to
+Paperless. Save that file in an appropriately protected location before closing
+the tab; it may contain full account identifiers and other sensitive metadata.
+This is a manual backup, not an automatic server-side recovery record.
+The retained manual-recovery archive is not deleted by a subsequent clean save
+or by dismissing the warning. Its download control remains available when that
+document is reopened in this tab, including after reload; archived evidence
+alone is not shown as an unsaved draft. The archive is still session storage and
+can be lost when the tab/browser session closes or storage is cleared.
+If the page stops after storing the recovered draft but before updating its
+in-memory state, restoring that draft pauses autosave. Even later edits wait
+until explicit **Retry metadata save** performs the fresh source/conflict check.
+If recovery versions differ or cannot be saved, OWL retains the versions and
+locks the document rather than choosing one. Restoring this tab keeps that lock;
+there is no automatic unlock. Do not clear the recovery data while investigating.
+If OWL cannot retain the recovery evidence, restore browser storage before
+leaving that document or closing the tab.
+
+Unsaved metadata drafts are kept in this tab's session storage for recovery
+after a reload or navigation. They can contain sensitive document metadata,
+including account identifiers; anyone with access to the browser session may
+read them. They are not a durable backup and may be lost when the tab or
+browser session closes. OWL warns before leaving with unsaved changes and
+pauses autosave if browser storage is unavailable, so an unconfirmed request
+cannot be dispatched without its recovery record. This lock is local to the
+browser tab: other tabs, clients, and direct Paperless edits are not locked.
+There is no durable Paperless operation status for recovering an unknown outcome
+after a server or browser crash.
+
 If the same field changed in both places, OWL shows the loaded, current
 Paperless, and reviewed OWL values. Choose **Keep Paperless** or **Apply OWL**
 for each conflict, or choose **Continue editing** without discarding the draft.
-If a prior request succeeded but its response was lost, matching values are
-treated as an idempotent replay rather than written again.
+Paperless revision checks and the subsequent write are separate requests, so a
+concurrent outside edit in that narrow interval cannot be excluded.
+OWL does not claim cross-client conditional-update protection. The upstream
+[Paperless document view](https://github.com/paperless-ngx/paperless-ngx/blob/dev/src/documents/views.py)
+uses serializer update without an `If-Match` check; its conditional decorators
+apply to read endpoints. This is evidence about upstream development code, not
+verification of the deployed Paperless version.
 
 | Control | Result |
 |---|---|
 | **Save changes** | Persist metadata without changing Inbox disposition |
 | **Save & next** | Persist metadata, keep the `Inbox` tag, and open the next document in the current queue |
-| **Defer & next** | Discard unsaved metadata changes, keep the `Inbox` tag, and advance |
+| **Next document** | Open the next loaded document without filing or confirming an action |
+| **Defer & next** | Keep the `Inbox` tag and advance after pending metadata saves finish |
 | **Save & file** | Persist metadata, remove the `Inbox` tag, and advance |
 | **File only** | File the document while leaving proposed actions pending |
 | **Confirm action(s) & file** | Confirm active actions and file the document |
@@ -315,7 +494,10 @@ Identifier are editable in the metadata panel. Account Identifier shows the
 exact Paperless value in this trusted review flow and requires an identifier
 type when changed so OWL can validate the value before writing it back. For
 legacy masked Paperless values, OWL restores a single confidently labeled exact
-match from the document text and stages it for review and save.
+match from the document text and stages it for review. Saving an unrelated field
+or filing does not apply the recovered value; explicitly save or edit it to accept it.
+Identifier type is used for validation; Paperless does not store it separately,
+so changing only the type cannot be saved as metadata.
 
 Paperless stores the full identifier, including separators. OWL masks identifiers
 in general-purpose responses and correction history and excludes exact values
@@ -422,6 +604,10 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents` | List documents tagged `Inbox` |
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
+| `GET /api/intake/documents/{id}/quick-triage` | Load saved quick-triage answers, note, and revision |
+| `PUT /api/intake/documents/{id}/quick-triage` | Save answers and note with an expected revision |
+| `PUT /api/intake/documents/{id}/quick-triage/suggestions/review` | Mark the current AI suggestion set reviewed or set it aside, with its expected signature |
+| `DELETE /api/intake/documents/{id}/quick-triage/suggestions/review` | Reopen the current AI suggestion set with its expected signature |
 | `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true&source=ml` or `source=ai` refreshes one source, and `if_stale=true` avoids rechecking fresh results |
 | `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |

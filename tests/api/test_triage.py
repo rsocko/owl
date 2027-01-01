@@ -391,6 +391,91 @@ class TestTriageResolve:
         finally:
             session.close()
 
+    def test_confirming_held_payment_proposal_creates_its_obligation(self, client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        with get_session() as session:
+            action = Action(
+                document_id=778,
+                document_title="Filed bill",
+                action_type="PAY",
+                title="Pay bill",
+                amount=25.0,
+                confidence=90,
+                origin="analysis_proposal",
+                action_ready=False,
+                review_state="needs_review",
+            )
+            session.add(action)
+            session.commit()
+            action_id = action.id
+        item = create_action_classification_review(
+            action_id=action_id,
+            document_id=778,
+            confidence=90,
+            reason="Review the new action",
+            metadata={"title": "Pay bill", "action_type": "PAY"},
+        )
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.lifecycle.project_action_metadata",
+            new=AsyncMock(),
+        ):
+            response = client.post(
+                f"/api/triage/queue/{item['id']}/resolve",
+                json={"action": "confirm"},
+            )
+        assert response.status_code == 200
+        with get_session() as session:
+            action = session.get(Action, action_id)
+            assert action.origin == "inferred"
+            assert action.action_ready is True
+            assert action.obligation_id is not None
+            assert action.status == "pending"
+
+    def test_incomplete_correction_keeps_payment_proposal_held(self, client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        with get_session() as session:
+            action = Action(
+                document_id=779,
+                document_title="Filed bill",
+                action_type="PAY",
+                title="Pay bill",
+                amount=None,
+                confidence=90,
+                origin="analysis_proposal",
+                action_ready=False,
+                review_state="needs_review",
+            )
+            session.add(action)
+            session.commit()
+            action_id = action.id
+        item = create_action_classification_review(
+            action_id=action_id,
+            document_id=779,
+            confidence=90,
+            reason="Review the new action",
+            metadata={"title": "Pay bill", "action_type": "PAY"},
+        )
+        with patch(
+            "doc_intelligence_hub.modules.action_queue.lifecycle.project_action_metadata",
+            new=AsyncMock(),
+        ):
+            response = client.post(
+                f"/api/triage/queue/{item['id']}/resolve",
+                json={"action": "correct", "payload": {"title": "Pay the bill"}},
+            )
+        assert response.status_code == 200
+        with get_session() as session:
+            action = session.get(Action, action_id)
+            assert action.origin == "analysis_proposal"
+            assert action.action_ready is False
+            assert action.obligation_id is None
+
     def test_action_classification_confirm_keeps_incomplete_source_in_review(self, client):
         from doc_intelligence_hub.modules.action_queue.database import (
             Action,

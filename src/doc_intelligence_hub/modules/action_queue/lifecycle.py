@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy.orm import Session, object_session
 
@@ -42,6 +42,9 @@ CLASSIFICATION_FIELDS = {
     "due_date",
     "amount",
     "urgency",
+    "item_identifier",
+    "currency",
+    "paid_date",
 }
 
 
@@ -164,6 +167,19 @@ def mark_human_corrections(
     }
     corrected.update(str(field) for field in fields)
     action.human_corrected_fields = sorted(corrected)
+    if isinstance(action.relationship_base_snapshot, dict):
+        action.relationship_base_snapshot = {
+            **action.relationship_base_snapshot,
+            **{
+                field: (
+                    getattr(action, field).isoformat()
+                    if isinstance(getattr(action, field), date)
+                    else getattr(action, field)
+                )
+                for field in fields
+                if field in action.relationship_base_snapshot
+            },
+        }
     if classification_reviewed:
         action.human_reviewed = True
 
@@ -208,6 +224,7 @@ async def project_action_metadata(
     action: Action,
     *,
     action_status: str | None,
+    include_action_amount: bool = True,
 ) -> None:
     """Project current durable facts while replacing stale action inference."""
     if not settings.write_to_paperless or not action.document_id:
@@ -217,7 +234,7 @@ async def project_action_metadata(
     await PaperlessEnricher().enrich_document(
         action.document_id,
         {
-            "amount": action.amount,
+            "amount": action.amount if include_action_amount else None,
             "extracted_data": action.extracted_data or {},
         },
         action_status=action_status,
@@ -406,8 +423,6 @@ def record_action_feedback(
         recalculate_action_risk(action)
     elif feedback_type == "wrong_amount" and corrected_amount_supplied:
         action.amount = corrected_amount
-        action.document_amount = corrected_amount
-        action.document_amount_overridden = True
         mark_human_corrections(action, {"amount"})
         action_changed = True
         recalculate_action_risk(action)

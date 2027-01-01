@@ -90,7 +90,7 @@ export default function DocumentWorkspaceDocumentView({
   const [counts, setCounts] = useState<{ documentId: number; related?: number[]; notes?: number; relatedError?: boolean; notesError?: boolean } | null>(null);
   const hasRelatedTab = tabs.some((tab) => tab.key === 'related');
   const hasNotesTab = tabs.some((tab) => tab.key === 'notes');
-  const seriesReview = useSeriesReview(document.id, showCounts && hasRelatedTab, seriesRevision);
+  const seriesReview = useSeriesReview(document.id, showCounts && hasRelatedTab, seriesRevision, false, true);
   const seriesNeedsReview = seriesReview.status === 'ready' && Boolean(seriesReview.result?.candidates.length);
   const actionRevision = JSON.stringify(countActions?.map((action) => [
     action.id, action.status, action.action_type, action.obligation_id, action.title, action.version,
