@@ -21,10 +21,14 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from doc_intelligence_hub.api.arrival_payment_evidence import (
+    check_payment_evidence_after_review,
+    prepare_review_payment_checks,
+)
 from doc_intelligence_hub.modules.triage.database import (
     CorrectionEvent,
     bulk_confirm_by_threshold,
@@ -522,7 +526,9 @@ async def get_item(item_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.post("/queue/{item_id}/resolve")
-async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> dict[str, Any]:
+async def resolve_item(
+    item_id: str, body: ResolveRequest, request: Request, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     """Resolve a triage queue item with the given action."""
     current = get_queue_item(item_id)
     if not current:
@@ -537,7 +543,7 @@ async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> 
                 status_code=409,
                 detail="This action-classification review is already resolved",
             )
-        return await _resolve_action_classification(current, body, request)
+        return await _resolve_action_classification(current, body, request, background_tasks)
     if current["item_type"] == "ocr_quality_review":
         if current["status"] not in {"pending", "deferred"}:
             raise HTTPException(status_code=409, detail="This OCR review is already resolved")
@@ -553,7 +559,7 @@ async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> 
 
 
 async def _resolve_action_classification(
-    item: dict[str, Any], body: ResolveRequest, request: Request
+    item: dict[str, Any], body: ResolveRequest, request: Request, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
     """Apply action review outcomes through Action Queue lifecycle helpers."""
     from doc_intelligence_hub.modules.action_queue.database import (
@@ -690,7 +696,7 @@ async def _resolve_action_classification(
 
                     value = date.fromisoformat(value)
                 setattr(action, field, value)
-                if field == "amount":
+                if field == "amount" and (action.action_type or "").upper() != "PAY":
                     siblings = db.query(Action).filter_by(document_id=action.document_id).all()
                     for sibling in siblings:
                         sibling.document_amount = value
@@ -809,6 +815,7 @@ async def _resolve_action_classification(
                 await project_action_metadata(
                     action,
                     action_status=action.status or "pending",
+                    include_action_amount=(action.action_type or "").upper() != "PAY",
                 )
             except Exception as exc:
                 db.rollback()
@@ -818,6 +825,7 @@ async def _resolve_action_classification(
                 ) from exc
 
         action.version = original_version + 1
+        payment_action_ids = prepare_review_payment_checks(db, [action, *created_actions])
         db.commit()
         if body.action == "no_action":
             import logging
@@ -826,6 +834,10 @@ async def _resolve_action_classification(
                 db, action, "not_an_action", logger=logging.getLogger(__name__)
             )
         resolved = resolve_queue_item(item["id"], body.action, resolution_payload)
+        if payment_action_ids and resolved:
+            background_tasks.add_task(
+                check_payment_evidence_after_review, request, payment_action_ids
+            )
         return {
             **(resolved or item),
             "action_id": action.id,

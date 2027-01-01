@@ -199,6 +199,30 @@ async def test_pay_action_awaiting_review_gets_a_document_check(tyrion):
 
 
 @pytest.mark.asyncio
+async def test_multiple_held_payments_never_use_document_total(tyrion, monkeypatch):
+    _add_actions({"ready": False}, {"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount="USD999.00")
+
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+    await evidence.check_payment_evidence_after_review(tyrion.request, [1, 2])
+
+    tyrion.check.assert_not_awaited()
+    assert _rows(DocumentPaymentCheck) == []
+    assert _rows(Obligation) == []
+
+
+@pytest.mark.asyncio
+async def test_post_approval_checks_are_idempotent_and_ignore_held_siblings(tyrion):
+    _add_actions({}, {"ready": False})
+
+    await evidence.check_payment_evidence_after_review(tyrion.request, [1, 2])
+    await evidence.check_payment_evidence_after_review(tyrion.request, [1, 2])
+
+    assert tyrion.check.await_count == 1
+    assert [run.action_id for run in _rows(PaymentCheckRun)] == [1]
+
+
+@pytest.mark.asyncio
 async def test_finished_pay_action_is_left_alone(tyrion):
     _add_actions({"status": "completed"})
 

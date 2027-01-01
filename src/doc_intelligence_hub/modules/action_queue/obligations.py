@@ -9,6 +9,7 @@ from datetime import date, datetime
 from difflib import SequenceMatcher
 from typing import Any
 
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from .database import (
@@ -1176,6 +1177,8 @@ def backfill_obligations(db: Session) -> int:
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.action_ready.is_(True),
+            or_(Action.origin != "analysis_proposal", Action.human_reviewed.is_(True)),
             Action.superseded_by_action_id.is_(None),
             Action.obligation_id.is_(None),
         )
@@ -1198,6 +1201,8 @@ def backfill_obligations(db: Session) -> int:
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.action_ready.is_(True),
+            or_(Action.origin != "analysis_proposal", Action.human_reviewed.is_(True)),
             Action.superseded_by_action_id.is_(None),
         )
         .all()

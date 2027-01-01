@@ -14,6 +14,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException, Request
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.api.routers import make_paperless_client
 from doc_intelligence_hub.api.routers.payment_reconciliation import (
@@ -33,6 +34,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     get_session,
     init_db,
 )
+from doc_intelligence_hub.modules.action_queue.obligations import ensure_obligation
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     DocumentPaymentCheckRequest,
     PaymentCheckRequest,
@@ -51,27 +53,81 @@ _NON_PAYABLE_STATEMENT = re.compile(r"\b(bank|brokerage|investment)\b", re.IGNOR
 _AMOUNT = re.compile(r"([A-Z]{3})?\$?(\d+(?:\.\d{1,2})?)")
 
 
+def prepare_review_payment_checks(db: Session, actions: list[Action]) -> list[int]:
+    """Attach independent payment scopes as part of the operator's approval."""
+    ids = []
+    for action in actions:
+        if (
+            action.action_ready
+            and (action.origin != "analysis_proposal" or action.human_reviewed)
+            and (action.action_type or "").upper() == "PAY"
+            and action.status in _OPEN_STATUSES
+            and action.superseded_by_action_id is None
+        ):
+            ensure_obligation(db, action)
+            ids.append(action.id)
+    return ids
+
+
+async def check_payment_evidence_after_review(request: Request, action_ids: list[int]) -> None:
+    """Check only the approved actions, without falling back to a document total."""
+    try:
+        if not _effective_bill_matching_credentials(request)["url"]:
+            return
+        init_db()
+        db = get_session()
+        try:
+            targets = _action_targets(db, set(action_ids))
+        finally:
+            db.close()
+        await _check_targets(request, targets)
+    except Exception:
+        logger.exception("Post-review payment evidence failed for actions %s", action_ids)
+
+
+def _action_targets(db: Session, action_ids: set[int]) -> list[tuple[int, str]]:
+    service = PaymentReconciliationService(db)
+    targets = []
+    for action_id in sorted(action_ids):
+        for action, obligation in service.background_check_candidates(
+            now=_utcnow(), limit=1, action_id=action_id
+        ):
+            if action.origin == "analysis_proposal" and not action.human_reviewed:
+                continue
+            if (
+                not db.query(PaymentCheckRun.id)
+                .filter_by(obligation_id=obligation.id, status="completed")
+                .first()
+            ):
+                targets.append((action.id, service._action_revision(action, obligation)))
+    return targets
+
+
+async def _check_targets(request: Request, targets: list[tuple[int, str]]) -> None:
+    for action_id, revision in targets:
+        try:
+            await _check_payment(
+                request,
+                action_id,
+                PaymentCheckRequest(
+                    revision=revision,
+                    idempotency_key=f"arrival:{uuid.uuid4().hex}",
+                ),
+                background=True,
+            )
+        except HTTPException as exc:
+            logger.warning("Automatic payment check not run for action %s: %s", action_id, exc)
+        except Exception:
+            logger.exception("Automatic payment check failed for action %s", action_id)
+
+
 async def check_payment_evidence_on_arrival(request: Request, document_id: int) -> None:
     """Best effort: a failure leaves the payment state unchecked, never 'no match'."""
     try:
         if not _effective_bill_matching_credentials(request)["url"]:
             return
         targets, check_document, criteria = _plan(document_id)
-        for action_id, revision in targets:
-            try:
-                await _check_payment(
-                    request,
-                    action_id,
-                    PaymentCheckRequest(
-                        revision=revision,
-                        idempotency_key=f"arrival:{uuid.uuid4().hex}",
-                    ),
-                    background=True,
-                )
-            except HTTPException as exc:
-                logger.warning("Arrival payment check not run for action %s: %s", action_id, exc)
-            except Exception:
-                logger.exception("Arrival payment check failed for action %s", action_id)
+        await _check_targets(request, targets)
         if check_document:
             await _check_document(request, document_id, criteria)
     except Exception:
@@ -100,19 +156,14 @@ def _plan(document_id: int) -> tuple[list[tuple[int, str]], bool, dict | None]:
             .all()
         )
         obligation_ids = {action.obligation_id for action in actions if action.obligation_id}
-        service = PaymentReconciliationService(db)
-        targets = []
         # Each obligation (for example, each loan on one document) is checked on its own.
-        for sibling in db.query(Action).filter(Action.obligation_id.in_(obligation_ids)).all():
-            for action, obligation in service.background_check_candidates(
-                now=_utcnow(), limit=1, action_id=sibling.id
-            ):
-                if (
-                    not db.query(PaymentCheckRun.id)
-                    .filter_by(obligation_id=obligation.id, status="completed")
-                    .first()
-                ):
-                    targets.append((action.id, service._action_revision(action, obligation)))
+        targets = _action_targets(
+            db,
+            {
+                sibling.id
+                for sibling in db.query(Action).filter(Action.obligation_id.in_(obligation_ids))
+            },
+        )
 
         # Actions held for review have no obligation yet, so only the document can be searched.
         unready = [

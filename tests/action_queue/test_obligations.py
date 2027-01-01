@@ -235,6 +235,20 @@ def test_reused_reference_with_different_due_date_stays_separate(db):
     assert second.superseded_by_action_id is None
 
 
+@pytest.mark.parametrize("ready", [False, True])
+def test_backfill_does_not_accept_review_held_payments(db, ready):
+    held = _pay_action(1, "Unreviewed loan statement")
+    held.action_ready = ready
+    held.origin = "analysis_proposal"
+    held.review_state = "needs_review"
+    db.add(held)
+    db.commit()
+
+    assert backfill_obligations(db) == 0
+    assert held.obligation_id is None
+    assert db.query(Obligation).count() == 0
+
+
 def test_backfill_groups_legacy_invoice_actions(db):
     _relationship(2, 1)
     original = _pay_action(1, "Utility invoice")

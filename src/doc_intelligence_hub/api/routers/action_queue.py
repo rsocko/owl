@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 from sqlalchemy import String as SAString
@@ -1651,7 +1651,7 @@ async def get_action(request: Request, action_id: int) -> dict[str, Any]:
 
 @router.patch("/actions/{action_id}")
 async def update_action(
-    request: Request, action_id: int, body: ActionUpdateRequest
+    request: Request, action_id: int, body: ActionUpdateRequest, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
     """Update an action's editable fields and/or status.
 
@@ -1662,6 +1662,11 @@ async def update_action(
     Also syncs the status change to Paperless custom fields (best-effort).
     """
     _sync_action_queue_settings(request)
+    from doc_intelligence_hub.api.arrival_payment_evidence import (
+        check_payment_evidence_after_review,
+        prepare_review_payment_checks,
+    )
+
     init_db()
     db = get_session()
     try:
@@ -1672,6 +1677,7 @@ async def update_action(
             raise HTTPException(status_code=404, detail=f"Action {action_id} not found")
 
         # Optimistic locking: reject if version doesn't match
+        was_ready = action.action_ready
         if body.version is not None and action.version != body.version:
             from fastapi import HTTPException
 
@@ -1937,6 +1943,9 @@ async def update_action(
             )
         if status_changed:
             sync_obligation_status(db, action)
+        payment_action_ids = prepare_review_payment_checks(
+            db, [action] if not was_ready and action.action_ready else []
+        )
         db.commit()
         if routed_to_review:
             try:
@@ -1965,6 +1974,10 @@ async def update_action(
                 logger=logging.getLogger(__name__),
             )
 
+        if payment_action_ids:
+            background_tasks.add_task(
+                check_payment_evidence_after_review, request, payment_action_ids
+            )
         return _serialize_action_with_siblings(db, action)
     finally:
         db.close()
@@ -2877,12 +2890,19 @@ _BULK_ACTION_STATUS: dict[str, str] = {
 
 
 @router.post("/actions/bulk")
-async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, Any]:
+async def bulk_action(
+    request: Request, body: BulkActionRequest, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     """Apply an action to multiple action queue items at once.
 
     Also syncs status changes to Paperless custom fields (best-effort).
     """
     from fastapi import HTTPException
+
+    from doc_intelligence_hub.api.arrival_payment_evidence import (
+        check_payment_evidence_after_review,
+        prepare_review_payment_checks,
+    )
 
     _sync_action_queue_settings(request)
     target_status = _BULK_ACTION_STATUS.get(body.action)
@@ -2916,6 +2936,7 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
 
         affected = 0
         sync_actions: list[Action] = []
+        newly_ready: list[Action] = []
         for action in actions:
             if action.status == target_status:
                 if action.last_synced_status != target_status:
@@ -2932,6 +2953,7 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
                 )
                 if previous_status == "not_an_action" and target_status == "pending":
                     mark_action_ready(action)
+                    newly_ready.append(action)
                 action.version = (action.version or 1) + 1
                 sync_obligation_status(db, action)
                 db.add(
@@ -2952,6 +2974,7 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
             affected += 1
             sync_actions.append(action)
 
+        payment_action_ids = prepare_review_payment_checks(db, newly_ready)
         db.commit()
 
         # Sync status to Paperless for affected actions (best-effort)
@@ -2962,6 +2985,10 @@ async def bulk_action(request: Request, body: BulkActionRequest) -> dict[str, An
             for action in sync_actions:
                 await sync_action_status(db, action, target_status, logger=log)
 
+        if payment_action_ids:
+            background_tasks.add_task(
+                check_payment_evidence_after_review, request, payment_action_ids
+            )
         return {"affected": affected, "action": body.action}
     finally:
         db.close()
@@ -3048,7 +3075,9 @@ def _replace_action_metadata(
             ).value
             current_amount = float(amount) if amount is not None else None
             values["document_amount"] = current_amount
-            if current_amount is not None or action.document_amount is not None:
+            if (action.action_type or "").upper() != "PAY" and (
+                current_amount is not None or action.document_amount is not None
+            ):
                 values["amount"] = current_amount
             values["document_amount_overridden"] = (
                 action.document_amount_overridden or current_amount != action.document_amount

@@ -64,6 +64,18 @@ Results are candidates only. OWL never records or confirms a payment, creates an
 action, or completes one from this search. Dismissed transactions stay dismissed,
 and completed checks are not repeated.
 
+Accepting or correcting action classification in Needs Review, or using Inbox's
+**Confirm and file**, schedules checks for the ready, open PAY actions that were
+accepted. Each receives its own obligation and is searched with its own amount,
+payee, and date, never the statement total. A near or overdue due date is not
+required to start the check. Restoring a false-positive action through Action
+Queue also schedules a check when it becomes ready.
+
+Use `GET /api/payment-reconciliation/v2/documents/{id}/review-summary` to refresh
+the document and action evidence after approval. Scheduling alone is not payment
+coverage; the result may still be unchecked, checking, unavailable, or no match.
+Quick Triage answers alone do not accept action classification.
+
 A payment that is **unchecked** was never successfully searched; it does not mean
 that no payment exists. That is the state when Tyrion is not configured, criteria
 are incomplete, or the search did not start. An unreachable Tyrion is reported as
@@ -73,10 +85,13 @@ Limitations:
 
 - A document without a PAY action needs a **Document Amount** already in
   Paperless; arrival does not extract one just for this search.
-- A document with several PAY actions held for review is not searched, because a
-  document has only one check.
-- After a held action is approved, check it manually or enable the scheduled
-  payment evidence refresh, which is off by default.
+- Several PAY actions held for review cannot share a document check. They are
+  checked independently after acceptance. Before acceptance, separate proposal
+  evidence would require its own storage/projection contract; the existing
+  action check requires an accepted obligation.
+- An action missing its own amount, payee, or date stays unchecked after approval.
+- Automatic checks do not repeat a completed check. Use the existing manual
+  check or scheduled refresh to search again later.
 - The search runs in memory, so a restart can lose it.
 
 ## Paperless Workflow setup

@@ -1953,7 +1953,7 @@ class TestRefreshAction:
         assert action["version"] == 2
         assert latest_resp.status_code == 200
         assert latest_resp.json()["document_amount"] == 200.0
-        assert latest_resp.json()["amount"] == 200.0
+        assert action["amount"] == latest_resp.json()["amount"] == 125.5
 
     def test_refresh_action_clears_removed_metadata(self, seeded_client):
         from unittest.mock import AsyncMock, patch
