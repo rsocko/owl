@@ -46,6 +46,7 @@ interface PaymentCandidate {
   status?: 'posted' | 'pending' | null;
   account_display_name?: string | null;
   account_last_four?: string | null;
+  category_name?: string | null;
   confidence?: string | null;
   score?: number | null;
   rank?: number | null;
@@ -1553,6 +1554,7 @@ function PaymentCheckPanel({
                     {item.account_last_four ? <span className="payment-account-last-four">•••• {item.account_last_four}</span> : null}
                     {item.match_reasons?.includes('account_exact') ? <Check className="payment-exact" size={14} aria-label="Exact account" /> : null}
                   </dd></div>
+                  {item.category_name ? <div><dt>Category</dt><dd>{item.category_name}</dd></div> : null}
                 </dl>
                   <details className={`payment-score ${['high', 'medium', 'low'].includes(item.confidence || '') ? item.confidence : 'unscored'}`}>
                     <summary aria-label={`Match reasons for ${item.payee || `candidate ${index + 1}`}: ${item.confidence || 'unscored'}${item.score == null ? '' : `, ${item.score.toFixed(0)}% score`}`}>{item.confidence ? item.confidence.slice(0, 1).toUpperCase() : '—'}{item.score == null ? '' : ` · ${item.score.toFixed(0)}%`}</summary>

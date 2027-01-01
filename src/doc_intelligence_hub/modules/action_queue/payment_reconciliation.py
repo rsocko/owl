@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
@@ -32,6 +33,8 @@ from .database import (
     PaymentReconciliationCase,
     PaymentRelationshipEvent,
 )
+from .match_context import category_names, protected_transaction_refs
+from .match_policy import MatchPreferences, apply_match_policy, hidden_notice
 
 EvidenceSource = Literal["tyrion_receipt", "tyrion_bill_match", "legacy_receipt"]
 MatchState = Literal[
@@ -78,6 +81,9 @@ TYRION_CHECK_STALE_AFTER = timedelta(
     seconds=TYRION_BILL_MATCH_TIMEOUT_SECONDS + TYRION_CHECK_FINALIZATION_GRACE_SECONDS
 )
 TYRION_BILL_MATCH_CONNECTOR_REF = "tyrion-bill-matching-v2"
+# Check mode asks for more candidates than it shows so that hidden ones do not use up slots.
+DEFAULT_CHECK_CANDIDATE_LIMIT = 10
+_CANDIDATE_POOL_SIZE = 25
 BACKGROUND_CHECK_FRESH_FOR = timedelta(hours=24)
 BACKGROUND_CHECK_RETRY_AFTER = timedelta(hours=6)
 
@@ -129,6 +135,26 @@ def _digest(payload: object) -> str:
 def _stable_id(prefix: str, *parts: str) -> str:
     value = uuid.uuid5(uuid.NAMESPACE_URL, ":".join(("owl", prefix, *parts))).hex
     return f"{prefix}_{value}"
+
+
+def _request_preferences(
+    preferences: MatchPreferences | None,
+    request_payload: dict,
+    protected_refs: set[str],
+) -> MatchPreferences:
+    """Anchor ranking to the dates that were actually sent to TYRION."""
+
+    def parsed(value: str | None) -> date | None:
+        return date.fromisoformat(value) if value else None
+
+    search = request_payload.get("search") or {}
+    return replace(
+        preferences or MatchPreferences(),
+        bill_date=parsed(request_payload.get("billDate")),
+        due_date=parsed(request_payload.get("dueDate")),
+        explicit_start=parsed(search.get("startDate")),
+        protected_refs=protected_refs,
+    )
 
 
 def _validate_source_reference(value: str | None) -> str | None:
@@ -1387,6 +1413,11 @@ class DocumentPaymentReconciliationService:
         link_by_ref = {link.transaction_ref: link for link in links}
         response = check.response_payload if check and check.response_payload else {}
         raw_candidates = response.get("candidates") or []
+        names = category_names(
+            self.db,
+            self.bill_matching_connector_ref,
+            [raw["transactionRef"] for raw in raw_candidates],
+        )
         candidates = []
         for raw in raw_candidates:
             transaction_ref = raw["transactionRef"]
@@ -1415,6 +1446,8 @@ class DocumentPaymentReconciliationService:
                     "can_reject": not link or link.state != "rejected",
                 }
             )
+            if transaction_ref in names:
+                candidates[-1]["category_name"] = names[transaction_ref]
         match_status = response.get("matchStatus")
         selected = next(
             (item for item in candidates if item["id"] == response.get("selectedTransactionRef")),
@@ -1466,6 +1499,7 @@ class DocumentPaymentReconciliationService:
                 if link.state == "confirmed"
             ],
             "search_context": response.get("searchContext"),
+            **({"notice": response["owlNotice"]} if response.get("owlNotice") else {}),
         }
 
     def start_check(
@@ -1495,6 +1529,7 @@ class DocumentPaymentReconciliationService:
             billDate=request.bill_date,
             dueDate=request.due_date,
             reference=request.reference,
+            candidateLimit=_CANDIDATE_POOL_SIZE,
         )
         if existing is None:
             check = DocumentPaymentCheck(
@@ -1544,7 +1579,12 @@ class DocumentPaymentReconciliationService:
         return check, tyrion_request, False
 
     def finish_check(
-        self, document_id: int, run_id: str, response: TyrionBillMatchResponseV2
+        self,
+        document_id: int,
+        run_id: str,
+        response: TyrionBillMatchResponseV2,
+        *,
+        preferences: MatchPreferences | None = None,
     ) -> dict:
         check = self.db.get(DocumentPaymentCheck, document_id)
         if not check or check.run_id != run_id or check.status != "checking":
@@ -1553,8 +1593,20 @@ class DocumentPaymentReconciliationService:
             raise ValueError("tyrion_request_ref_mismatch")
         if response.bill_ref != f"paperless:{document_id}":
             raise ValueError("tyrion_bill_ref_mismatch")
+        response, hidden = apply_match_policy(
+            response,
+            _request_preferences(
+                preferences,
+                check.request_payload,
+                protected_transaction_refs(self.db, document_id),
+            ),
+            limit=DEFAULT_CHECK_CANDIDATE_LIMIT,
+        )
+        payload = response.model_dump(by_alias=True, mode="json")
+        if hidden:
+            payload["owlNotice"] = hidden_notice(hidden)
         check.status = "completed"
-        check.response_payload = response.model_dump(by_alias=True, mode="json")
+        check.response_payload = payload
         check.error_code = None
         check.checked_at = response.search_context.searched_at.replace(tzinfo=None)
         self.db.commit()
@@ -1984,6 +2036,14 @@ class PaymentReconciliationService:
             if latest_run and latest_run.response_payload
             else None
         )
+        names = category_names(
+            self.db,
+            self.bill_matching_connector_ref,
+            [
+                candidate.get("transactionRef")
+                for candidate in (raw_candidates if isinstance(raw_candidates, list) else [])
+            ],
+        )
         visible_raw_candidates = (
             [
                 candidate
@@ -2062,6 +2122,11 @@ class PaymentReconciliationService:
                         )
                     ),
                     "receipt_association": candidate.get("receiptAssociation"),
+                    **(
+                        {"category_name": names[candidate["transactionRef"]]}
+                        if candidate.get("transactionRef") in names
+                        else {}
+                    ),
                 }
                 for candidate in visible_raw_candidates
             ]
@@ -2645,7 +2710,11 @@ class PaymentReconciliationService:
                 reviewedPayeeRefs=reviewed_refs,
                 search=TyrionBillSearchV3(
                     mode=search.mode,
-                    candidateLimit=search.candidate_limit or (10 if search.mode == "check" else 50),
+                    candidateLimit=(
+                        search.candidate_limit or 50
+                        if search.mode == "discovery"
+                        else max(search.candidate_limit or 0, _CANDIDATE_POOL_SIZE)
+                    ),
                     excludedTransactionRefs=excluded_refs,
                     startDate=search.start_date,
                     endDate=search.end_date,
@@ -2668,6 +2737,7 @@ class PaymentReconciliationService:
                 dueDate=action.due_date,
                 billDate=action.document_date,
                 reference=action.reference,
+                candidateLimit=_CANDIDATE_POOL_SIZE,
             )
             request_payload = tyrion_request.model_dump(by_alias=True, mode="json")
         request_digest = _digest(request_payload)
@@ -2778,6 +2848,8 @@ class PaymentReconciliationService:
         connector_ref: str,
         mapped_payee_hints: list[tuple[str, str | None, str | None]] | None = None,
         mapping_notice: str | None = None,
+        preferences: MatchPreferences | None = None,
+        candidate_limit: int | None = None,
     ) -> dict:
         run = self.db.query(PaymentCheckRun).filter_by(id=run_id).one()
         action = self.db.query(Action).filter_by(id=run.action_id).one()
@@ -2785,6 +2857,16 @@ class PaymentReconciliationService:
             raise ValueError("tyrion_request_ref_mismatch")
         if response.bill_ref != f"paperless:{action.document_id}":
             raise ValueError("tyrion_bill_ref_mismatch")
+        response, hidden = apply_match_policy(
+            response,
+            _request_preferences(
+                preferences,
+                run.request_payload,
+                protected_transaction_refs(self.db, action.document_id),
+            ),
+            limit=candidate_limit,
+        )
+        mapping_notice = " ".join(filter(None, [mapping_notice, hidden_notice(hidden)])) or None
         snapshot = self._payment_check_snapshot(
             run,
             action,

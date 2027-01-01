@@ -508,6 +508,18 @@ class PayeeReviewService:
             (row["display_hint"], row["account_name"], row["account_last_four"]) for row in rows
         ]
 
+    def list_active_payees(self, connector_ref: str | None = None) -> list[tuple[str, str]]:
+        """Return ``(payee_ref, display_hint)`` for every active TYRION payee."""
+        sql = """SELECT payee_ref, display_hint FROM tyrion_payee_candidates
+                 WHERE deployment_id = ? AND active = 1"""
+        params = [self.deployment_id]
+        if connector_ref:
+            sql += " AND connector_ref = ?"
+            params.append(connector_ref)
+        sql += " ORDER BY display_hint COLLATE NOCASE, payee_ref"
+        rows = self.database.connect().execute(sql, params).fetchall()
+        return list({row["payee_ref"]: row["display_hint"] for row in rows}.items())
+
     def reviewed_payee_refs_for_correspondent(
         self, connector_ref: str, correspondent_id: int
     ) -> tuple[list[str], int]:

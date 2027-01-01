@@ -2331,6 +2331,23 @@ def test_document_only_transaction_check_and_confirmation(client, monkeypatch) -
         db.close()
 
 
+def test_category_mappings_are_replaced_and_offered_with_match_options(client) -> None:
+    url = "/api/payment-reconciliation/v2/category-mappings"
+    mapping = {
+        "source_kind": "tag",
+        "source_id": 4,
+        "category_id": "c1",
+        "category_name": "Power",
+    }
+    assert client.put(url, json={"mappings": [mapping, mapping]}).json() == {"mappings": [mapping]}
+
+    options = client.get("/api/payment-reconciliation/v2/match-options")
+    assert options.status_code == 200, options.text
+    assert options.json()["mappings"] == [mapping]
+
+    assert client.put(url, json={"mappings": []}).json() == {"mappings": []}
+
+
 def test_payment_review_summary_does_not_finalize_expired_checks(client) -> None:
     _seed_obligation()
     db = get_session()
