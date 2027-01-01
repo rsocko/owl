@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentPreviewPane from './DocumentPreviewPane';
+import { endpoints } from '../../lib/api';
+import { ViewerSettingsProvider } from './ViewerSettings';
 
 // jsdom has no canvas, so PDF.js itself is replaced.
 vi.mock('./PdfJsRenderer', () => ({
@@ -88,23 +90,38 @@ describe('DocumentPreviewPane', () => {
     expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
   });
 
-  it('switches one view to the OWL viewer and only saves the default on request', async () => {
+  it('switches one view to the OWL viewer without changing the saved default', async () => {
     fetchMock.mockImplementation(async () => pdf());
     render(<DocumentPreviewPane title="Bill" previewUrl="/api/statements/documents/7/preview" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Use OWL viewer' }));
     expect(await screen.findByTestId('owl-viewer')).toHaveTextContent('/api/documents/7/download');
     expect(screen.queryByTitle('Preview of Bill')).not.toBeInTheDocument();
-    expect(localStorage.getItem('owl:pdf-viewer')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Make default' }));
-    expect(localStorage.getItem('owl:pdf-viewer')).toBe('owl');
-    expect(screen.queryByRole('button', { name: 'Make default' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Use browser viewer' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use browser viewer' }));
+    expect(screen.getByTitle('Preview of Bill')).toBeInTheDocument();
+  });
+
+  it('opens the saved default viewer without showing the browser viewer first', async () => {
+    let resolve!: (value: { default_pdf_viewer: 'owl' }) => void;
+    vi.spyOn(endpoints.viewerSettings, 'get').mockReturnValue(new Promise((done) => { resolve = done; }));
+    fetchMock.mockImplementation(async () => pdf());
+    render(<ViewerSettingsProvider><DocumentPreviewPane title="Bill" previewUrl="/preview/1" /></ViewerSettingsProvider>);
+    await waitFor(() => expect(URL.createObjectURL).toHaveBeenCalled());
+    expect(screen.queryByTitle('Preview of Bill')).not.toBeInTheDocument();
+    resolve({ default_pdf_viewer: 'owl' });
+    expect(await screen.findByTestId('owl-viewer')).toBeInTheDocument();
+  });
+
+  it('uses the browser viewer when the setting cannot be read', async () => {
+    vi.spyOn(endpoints.viewerSettings, 'get').mockRejectedValue(new Error('offline'));
+    fetchMock.mockImplementation(async () => pdf());
+    render(<ViewerSettingsProvider><DocumentPreviewPane title="Bill" previewUrl="/preview/1" /></ViewerSettingsProvider>);
+    expect(await screen.findByTitle('Preview of Bill')).toBeInTheDocument();
   });
 
   it('falls back to the browser viewer with a message when PDF.js fails', async () => {
-    localStorage.setItem('owl:pdf-viewer', 'owl');
     fetchMock.mockImplementation(async () => pdf());
     render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use OWL viewer' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Fail viewer' }));
     expect(screen.getByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#view=FitH');
     expect(screen.getByRole('status')).toHaveTextContent('OWL viewer could not open this file');

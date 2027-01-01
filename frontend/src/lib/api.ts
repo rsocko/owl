@@ -298,6 +298,12 @@ export const endpoints = {
       '/api/currency-settings', { default_currency: defaultCurrency },
     ),
   },
+  viewerSettings: {
+    get: () => api.get<{ default_pdf_viewer: 'browser' | 'owl' }>('/api/viewer-settings'),
+    update: (defaultPdfViewer: 'browser' | 'owl') => api.put<{ default_pdf_viewer: 'browser' | 'owl' }>(
+      '/api/viewer-settings', { default_pdf_viewer: defaultPdfViewer },
+    ),
+  },
   sourceCategoryTags: {
     get: () => api.get<{
       tag_ids: number[];
