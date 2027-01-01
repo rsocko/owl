@@ -336,6 +336,16 @@ The selected document is stored in the `document` query parameter, so a review
 can be bookmarked or shared, for example
 `#/inbox?document=123&tab=actions`.
 
+### Payment evidence for suggested payments
+
+Quick Triage and Needs Review show a separate **Transaction search for suggested
+payments** section for PAY suggestions that are still waiting for approval. Each
+suggestion has its own result: not checked (including a missing amount),
+searching, source unavailable, no match, or possible matches. These results are
+read-only. They do not link a transaction, mark anything paid, or create an
+action. Approve or correct the suggestion before reviewing transactions. Evidence
+for accepted actions and for the document itself is shown separately.
+
 ## Metadata and filing decisions
 
 Paperless remains authoritative. Operator metadata edits save automatically

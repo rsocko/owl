@@ -27,6 +27,7 @@ import DuplicateDetail from '../../../pages/DuplicateDetail';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
+import ProposalPaymentEvidence from '../ProposalPaymentEvidence';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
@@ -2159,6 +2160,18 @@ export default function ReviewWorkflow() {
                       </div>
                     )}
                   </Card>
+                  {selectedReviewCanResolve && itemDocumentId(selectedItem) !== null ? (
+                    <ProposalPaymentEvidence
+                      key={selectedItem.id}
+                      documentId={itemDocumentId(selectedItem) as number}
+                      actions={[{
+                        id: Number(selectedItem.metadata?.action_id ?? selectedItem.target_id),
+                        title: itemTitle(selectedItem),
+                        action_type: String(selectedItem.metadata?.action_type ?? 'REVIEW'),
+                        origin: 'analysis_proposal',
+                      }]}
+                    />
+                  ) : null}
                   </>
                   ) : null}
                   {documentTab === 'metadata' ? (

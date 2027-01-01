@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import { endpoints } from '../../lib/api';
-import type { PaymentReviewSummary } from '../../lib/documentActions';
+import type { PaymentProposalEvidence, PaymentReviewSummary } from '../../lib/documentActions';
+
+export function isProposalSearching(proposal: PaymentProposalEvidence) {
+  return proposal.state === 'checking' || proposal.state === 'searching' || Boolean(proposal.search_scheduled);
+}
 
 export function notifyPaymentReviewChanged(documentId: number) {
   window.dispatchEvent(new CustomEvent('owl-payment-review-changed', { detail: { documentId } }));
@@ -33,7 +37,8 @@ export function usePaymentReview(documentId: number, enabled: boolean, actionRev
     return () => { controller.abort(); window.removeEventListener('owl-payment-review-changed', changed); };
   }, [documentId, enabled, revision, actionRevision]);
   const result = state.documentId === documentId ? state.result : null;
-  const checking = result && (result.document.state === 'checking' || result.actions.some((action) => action.state === 'checking'));
+  const checking = result && (result.document.state === 'checking' || result.actions.some((action) => action.state === 'checking')
+    || Object.values(result.proposals ?? {}).some(isProposalSearching));
   useEffect(() => {
     if (!enabled || !checking) return;
     const timer = window.setInterval(() => setRevision((value) => value + 1), 5000);

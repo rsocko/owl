@@ -1,9 +1,44 @@
 export type DocumentActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'CANCEL' | 'RENEW' | 'DISPUTE' | 'TASK';
 export type DocumentActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
+export interface PaymentProposalCandidate {
+  id: string;
+  payee: string;
+  amount: number;
+  currency: string;
+  transaction_date: string;
+  status: 'posted' | 'pending';
+  account_display_name?: string | null;
+  account_last_four?: string | null;
+  match_reasons?: string[];
+  // Proposal candidates are never recorded or reviewable until the action is approved.
+  recorded: false;
+  can_confirm: false;
+  can_reject: false;
+}
+
+export interface PaymentProposalEvidence {
+  scope: 'proposal';
+  state: string;
+  reason?: string | null;
+  criteria?: {
+    payee?: string | null;
+    amount_minor?: number | null;
+    currency?: string | null;
+    bill_date?: string | null;
+    due_date?: string | null;
+    reference?: string | null;
+  } | null;
+  candidates: PaymentProposalCandidate[];
+  search_context?: Record<string, unknown> | null;
+  checked_at?: string | null;
+  search_scheduled?: boolean;
+}
+
 export interface PaymentReviewSummary {
   document: { state: string; needs_review: boolean };
   actions: Array<{ action_id: number; title: string; state: string; needs_review: boolean }>;
+  proposals?: Record<string, PaymentProposalEvidence>;
 }
 
 export interface DocumentAction {

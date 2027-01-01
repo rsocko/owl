@@ -390,12 +390,12 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   </section>;
 }
 
-export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, invoiceReview }: {
+export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, invoiceReview, proposalEvidence }: {
   documentId: number; sourceRevision: string; quick: QuickState;
   onRelated: () => void; onSeriesChanged: () => void;
   actionReview: ReactNode; actionReviewDirty: boolean; relatedReview: ReactNode;
   groupReview: ReactNode; groupPending: boolean;
-  paymentEvidence: ReactNode; invoiceReview: ReactNode;
+  paymentEvidence: ReactNode; invoiceReview: ReactNode; proposalEvidence?: ReactNode;
 }) {
   const answers = quick.draft.answers;
   const showSeries = answers.includes('series') || answers.includes('statement');
@@ -425,6 +425,7 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
       <textarea maxLength={500} rows={2} value={quick.draft.note} onChange={(event) => quick.changeNote(event.target.value)} />
     </label> : null}
     <QuickReviewProgress key={documentId} documentId={documentId} quick={quick} blocked={actionReviewDirty || groupPending} />
+    {proposalEvidence}
     {(showSeries || showActions || showRelated || showPayment || actionReviewDirty || answers.includes('group') || groupPending) ? <section className="quick-triage-next">
       <h3><ListChecks size={16} aria-hidden="true" /> Next steps</h3>
       {showSeries ? <SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /> : null}

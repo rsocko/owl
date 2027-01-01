@@ -44,6 +44,7 @@ import {
 } from '../../../lib/documentActions';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
 import DocumentPaymentEvidencePanel from '../../DocumentPaymentEvidencePanel';
+import ProposalPaymentEvidence from '../ProposalPaymentEvidence';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
@@ -1450,6 +1451,7 @@ export default function InboxWorkflow() {
                       actionReviewDirty={actionEditorDirty}
                       groupPending={groupPending}
                       paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} />}
+                      proposalEvidence={<ProposalPaymentEvidence key={selectedId} documentId={selectedId} actions={actions} />}
                       invoiceReview={<QuickTriageInvoiceLinks key={selectedId} documentId={selectedId} documentTitle={title}
                         refreshKey={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`} />}
                       groupReview={<QuickTriageGroups
