@@ -134,6 +134,8 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
 from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
     DECISIONS,
+    advance_freshness_cursor,
+    get_freshness_cursor,
     invalidate_changed_reviews,
     list_ai_suggestion_document_ids,
     list_quick_triage_reviews,
@@ -1177,9 +1179,13 @@ def _analysis_freshness_payload(
 
 
 async def fresh_action_analysis_document_ids(
-    request: Request, document_ids: set[int]
+    request: Request, document_ids: set[int], *, rotation: str | None = None
 ) -> tuple[set[int], set[int], set[int]]:
-    """Check current Paperless inputs before exposing inferred-action suggestions."""
+    """Check current Paperless inputs before exposing inferred-action suggestions.
+
+    With ``rotation``, a pass that runs out of time is resumed by the next call
+    using the same name, so every document is eventually checked.
+    """
     if not document_ids:
         return set(), set(), set()
     try:
@@ -1206,11 +1212,17 @@ async def fresh_action_analysis_document_ids(
                 continue
             (fresh if status == FreshnessStatus.FRESH.value else not_fresh).add(document["id"])
 
+    # Batches in check order, and whether each got an answer before the deadline.
+    batches: list[list[int]] = []
+    settled: list[bool] = []
+    cursor: int | None = None
+
     async def check_all() -> None:
         taxonomies = await _load_taxonomies(client)
         semaphore = asyncio.Semaphore(_FRESHNESS_CONCURRENCY)
 
-        async def check_batch(batch: list[int]) -> None:
+        async def check_batch(index: int) -> None:
+            batch = batches[index]
             async with semaphore:
                 try:
                     page = await client.list_document_page(
@@ -1220,22 +1232,41 @@ async def fresh_action_analysis_document_ids(
                     await run_in_threadpool(classify, set(batch), page.results, taxonomies)
                 except Exception:
                     logger.exception("Could not verify a quick-triage freshness batch")
+                settled[index] = True
 
-        # Newest first, so a deadline drops the oldest suggestions.
-        ordered = sorted(document_ids, reverse=True)
-        await asyncio.gather(
-            *(
-                check_batch(ordered[start : start + _FRESHNESS_BATCH_SIZE])
-                for start in range(0, len(ordered), _FRESHNESS_BATCH_SIZE)
-            )
+        # Newest first, resuming below the last document an earlier pass reached.
+        ordered = sorted(
+            document_ids,
+            key=lambda value: (cursor is not None and value >= cursor, -value),
         )
+        batches.extend(
+            ordered[start : start + _FRESHNESS_BATCH_SIZE]
+            for start in range(0, len(ordered), _FRESHNESS_BATCH_SIZE)
+        )
+        settled.extend([False] * len(batches))
+        await asyncio.gather(*(check_batch(index) for index in range(len(batches))))
 
     try:
+        if rotation:
+            try:
+                cursor = await run_in_threadpool(get_freshness_cursor, rotation)
+            except Exception:
+                logger.exception("Could not read the quick-triage freshness cursor")
         await asyncio.wait_for(check_all(), timeout=_FRESHNESS_DEADLINE_SECONDS)
     except Exception:
         logger.exception("Quick-triage freshness checks did not finish")
     finally:
         await client.aclose()
+    if rotation and not all(settled):
+        # Move past the finished prefix. A first batch that used the whole budget
+        # is passed over until the next cycle so it cannot block the others.
+        reached = max(1, settled.index(False))
+        try:
+            await run_in_threadpool(
+                advance_freshness_cursor, rotation, cursor, batches[reached - 1][-1]
+            )
+        except Exception:
+            logger.exception("Could not save the quick-triage freshness cursor")
     # Anything without a verdict is unverified and stays hidden.
     return set(fresh), set(not_fresh), document_ids - fresh - not_fresh
 

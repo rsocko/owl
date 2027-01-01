@@ -58,7 +58,9 @@ suggestion. AI suggestion follow-ups appear only while the source action
 analysis is fresh; stale, unknown, running, or unverifiable analysis is hidden
 until freshness can be confirmed. Freshness checks share a time limit. If some
 do not finish, Needs Review says so and still shows every saved-answer
-follow-up.
+follow-up. Later refreshes resume where the checks stopped, so on very large
+libraries different AI follow-ups appear on successive refreshes and counts
+cover only those checked that time.
 
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search

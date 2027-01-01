@@ -7,13 +7,14 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     IntakeQuickTriage,
+    IntakeQuickTriageFreshnessCursor,
     IntakeQuickTriageReview,
     IntakeQuickTriageSuggestionReview,
     get_session,
@@ -152,6 +153,36 @@ def _candidate_action_document_ids(document_id: int | None) -> set[int]:
         if document_id is not None:
             query = query.filter(Action.document_id == document_id)
         return {row[0] for row in query.distinct().all()}
+
+
+def get_freshness_cursor(scope: str) -> int | None:
+    init_db()
+    with get_session() as db:
+        row = db.get(IntakeQuickTriageFreshnessCursor, scope)
+        return row.document_id if row else None
+
+
+def advance_freshness_cursor(scope: str, previous: int | None, document_id: int) -> None:
+    """Move the cursor only if no other request or worker moved it first."""
+    init_db()
+    with get_session() as db:
+        if previous is None:
+            statement = (
+                sqlite_insert(IntakeQuickTriageFreshnessCursor)
+                .values(scope=scope, document_id=document_id)
+                .on_conflict_do_nothing(index_elements=["scope"])
+            )
+        else:
+            statement = (
+                update(IntakeQuickTriageFreshnessCursor)
+                .where(
+                    IntakeQuickTriageFreshnessCursor.scope == scope,
+                    IntakeQuickTriageFreshnessCursor.document_id == previous,
+                )
+                .values(document_id=document_id)
+            )
+        db.execute(statement)
+        db.commit()
 
 
 def list_quick_triage_reviews(

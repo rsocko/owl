@@ -260,7 +260,7 @@ async def review_queue(
 
         document_ids = await run_in_threadpool(list_ai_suggestion_document_ids, None, status)
         fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
-            request, set(document_ids)
+            request, set(document_ids), rotation=f"queue:{status}"
         )
         items = await run_in_threadpool(list_quick_triage_reviews, status, None, fresh_ids)
         return items, bool(failed_ids)
@@ -967,7 +967,7 @@ async def stats(request: Request) -> dict[str, Any]:
 
     document_ids = await run_in_threadpool(list_ai_suggestion_document_ids)
     fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
-        request, set(document_ids)
+        request, set(document_ids), rotation="stats"
     )
     if failed_ids:
         logger.warning(

@@ -257,6 +257,15 @@ class IntakeQuickTriageSuggestionReview(Base):
     reviewed_at = Column(DateTime, nullable=False)
 
 
+class IntakeQuickTriageFreshnessCursor(Base):
+    """Where the next over-budget AI suggestion freshness pass resumes."""
+
+    __tablename__ = "intake_quick_triage_freshness_cursors"
+
+    scope = Column(Text, primary_key=True)
+    document_id = Column(Integer, nullable=False)
+
+
 class CheckExtractionSnapshot(Base):
     """Review-only check suggestions for one source document revision."""
 

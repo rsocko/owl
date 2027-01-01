@@ -550,6 +550,70 @@ def test_incomplete_freshness_checks_keep_saved_answer_and_verified_reviews(
     assert body["errors"] == {}
 
 
+def test_over_budget_freshness_checks_eventually_reach_every_suggestion(
+    client, monkeypatch, mock_paperless
+):
+    from doc_intelligence_hub.api.routers import intake_review
+    from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
+        advance_freshness_cursor,
+        get_freshness_cursor,
+    )
+
+    install_context(monkeypatch)
+    monkeypatch.setattr(intake_review, "_FRESHNESS_DEADLINE_SECONDS", 0.5)
+    monkeypatch.setattr(intake_review, "_FRESHNESS_BATCH_SIZE", 1)
+    monkeypatch.setattr(intake_review, "_FRESHNESS_CONCURRENCY", 1)
+    monkeypatch.setattr(
+        intake_review,
+        "_analysis_freshness_payload",
+        lambda _document, _taxonomies: {"status": "fresh"},
+    )
+
+    async def list_page(*, page_size, scope_params, **_kwargs):
+        document_id = int(scope_params["id__in"])
+        if document_id == 72:
+            await asyncio.sleep(60)
+        return SimpleNamespace(results=({"id": document_id},))
+
+    mock_paperless.list_document_page.side_effect = list_page
+    session = get_action_session()
+    try:
+        session.add_all(
+            [
+                Action(
+                    document_id=document_id,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay bill",
+                    confidence=90,
+                    status="pending",
+                    origin="inferred",
+                )
+                for document_id in (71, 72, 73)
+            ]
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    seen = []
+    for _ in range(3):
+        body = client.get("/api/triage/review-queue?type=quick_triage").json()
+        assert set(body["errors"]) == {"quick_triage_suggestions"}
+        seen.append({item["target_id"] for item in body["items"]})
+        # Stats rotates on its own, so it cannot consume the queue's turn.
+        assert client.get("/api/triage/stats").status_code == 200
+
+    # 72 never finishes: it is passed over, and 71 behind it is still reached.
+    assert seen == [{"73"}, set(), {"71", "73"}]
+
+    # A slower request or worker cannot rewind a cursor that already moved.
+    current = get_freshness_cursor("queue:pending")
+    advance_freshness_cursor("queue:pending", current + 1, 1)
+    advance_freshness_cursor("queue:pending", None, 1)
+    assert get_freshness_cursor("queue:pending") == current
+
+
 def test_global_filter_sort_and_paging_includes_context_and_items_past_200(client, monkeypatch):
     install_context(monkeypatch)
     session = get_session()
