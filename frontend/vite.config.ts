@@ -51,6 +51,7 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    maxWorkers: 4,
     environmentOptions: {
       jsdom: {
         url: 'http://localhost:3000',
