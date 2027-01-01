@@ -9,6 +9,8 @@ services:
       PAPERLESS_API_TOKEN: ${PAPERLESS_API_TOKEN}
       STATEMENT_TRACKER_CONFIG: /app/config/config.paperless.yaml
       DOCUMENT_VIEWS_CONFIG: ${DOCUMENT_VIEWS_CONFIG:-}
+      OWL_ANALYZE_ON_ARRIVAL: ${OWL_ANALYZE_ON_ARRIVAL:-true}
+      OWL_PAPERLESS_WEBHOOK_TOKEN: ${OWL_PAPERLESS_WEBHOOK_TOKEN:-}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:11434/v1}
       LLM_API_KEY: ${LLM_API_KEY:-local-development}
       LLM_MODEL: ${LLM_MODEL:-phi3:mini}

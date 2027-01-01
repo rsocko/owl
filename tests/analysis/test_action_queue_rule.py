@@ -93,12 +93,15 @@ async def test_rule_surfaces_capacity_rejection(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_rule_surfaces_pipeline_failure(monkeypatch):
+@pytest.mark.parametrize(
+    "pipeline_result", [{"processed": 0, "failed": 1}, {"fetch_timed_out": True}]
+)
+async def test_rule_surfaces_pipeline_failure(monkeypatch, pipeline_result):
     trigger = AsyncMock(
         return_value=FastPathResult(
             status="completed",
             document_id=42,
-            pipeline_result={"processed": 0, "failed": 1},
+            pipeline_result=pipeline_result,
         )
     )
     monkeypatch.setattr(rule_module, "trigger_fast_path_analysis", trigger)
