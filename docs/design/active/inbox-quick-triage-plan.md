@@ -50,6 +50,12 @@ These record OWL intent. They map to Paperless type or tags only where
 configured, not into a second filing taxonomy. "Duplicate" and "junk" never
 delete anything.
 
+**Other** is always available, alone or with other answers, and takes a short
+free-text note. OWL saves the note with the document and the answers chosen.
+Review the notes from time to time: recurring ones become new answers, rename
+existing ones, or reveal a missing step. Promoting an answer is a deliberate
+change, not automatic, and the original note is kept.
+
 ## Today
 
 | Need | Today |
