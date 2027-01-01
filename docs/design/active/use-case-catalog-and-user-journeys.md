@@ -11,6 +11,7 @@ related:
   - "[Correspondent Intelligence and Acquisition](./correspondent-intelligence-and-acquisition.md)"
   - "[Document Sources, Expectations, and Coverage](./document-sources-expectations-and-coverage.md)"
   - "[Document Relationships](./document-relationships.md)"
+  - "[Inbox Quick Triage Plan](./inbox-quick-triage-plan.md)"
   - "[OWL Architecture](../../architecture/index.md)"
 ---
 
@@ -60,6 +61,38 @@ This establishes the key distinction:
 - **Inbox review determines whether Paperless metadata is ready.**
 - **Document Coverage determines whether expected evidence arrived.**
 
+## Operating modes
+
+The same use cases are worked in two modes. The modes change queue scope and
+pace, not ownership or trust rules.
+
+| Mode | Scope | Priority | Status |
+|---|---|---|---|
+| **New arrivals** | Documents added on or after an operator-chosen "start fresh" date | Fast, one-document-at-a-time triage on desktop (Journey 9) | Planned |
+| **Backlog** | Documents added before that date | Filtered, bounded bulk correction and assessment | Evolving |
+
+## Product priorities
+
+The core workflows largely exist. The work ahead is mainly consolidation and
+prioritization, not a rebuild.
+
+1. **A daily operating path:** new Inbox documents → urgent trusted actions →
+   consequential exceptions → important coverage gaps. Source evidence stays
+   visible and context carries between steps.
+2. **A deliberate cleanup path:** choose a bounded scope (correspondent, series,
+   review type, or document set), then see remaining work and durable progress.
+   The whole archive should not feel perpetually urgent.
+3. **Trust and noise reduction before more automation:** more relevant payment
+   candidates ([#923](https://github.com/rsocko/owl/issues/923)), better
+   missing-period prioritization
+   ([#817](https://github.com/rsocko/owl/issues/817)), actionable overview
+   signals ([#857](https://github.com/rsocko/owl/issues/857)), clearer
+   navigation ([#871](https://github.com/rsocko/owl/issues/871)), and faster
+   page transitions ([#922](https://github.com/rsocko/owl/issues/922)).
+
+For AI auto-fill in Journey 9, the third priority means provenance and review
+markers ship before, or with, automatic application.
+
 ## Use case catalog
 
 Status describes the product capability, not whether every UX detail is
@@ -79,6 +112,11 @@ complete:
 | O-4 | Record no action needed | Preserve a reviewable no-action decision without excluding later matching or re-analysis | OWL | Evolving |
 | O-5 | Correct OCR-derived information | Compare source evidence, correct extracted facts, or review a safer OCR candidate without replacing the original silently | OWL review; Paperless versions | Planned / evolving |
 | O-6 | Find a purposeful document view | Browse Paperless-backed saved views in Documents or OWL-derived queues in Needs Review | Paperless or OWL, by provider | Current |
+| O-7 | Say what a document is | Pick any combination of: needs action, is payment evidence, belongs to a series, reference only; OWL then asks only for the details those choices need | OWL | Planned |
+| O-8 | Quick triage new arrivals | Make the obvious decisions, move to the next document while AI works, and return later to confirm | OWL; Paperless for native metadata | Planned |
+| O-9 | Review values AI filled in | Tell AI-entered values from my own, and check, correct, or accept the unreviewed ones when I choose | OWL provenance; Paperless stores the values | Planned |
+| O-10 | Correct many documents at once | Set correspondent, document type, tags, custom fields, and variable-based titles across a selection | Paperless, invoked from OWL | Evolving (titles planned) |
+| O-11 | Clean up a bounded scope | Choose a correspondent, series, review type, or document set and see what remains and what is done | OWL | Planned |
 
 ### Watch: identify work, gaps, changes, and exceptions
 
@@ -95,6 +133,10 @@ complete:
 | W-9 | Monitor document coverage | Evaluate missing, late, due-soon, fulfilled, and intentionally unmonitored occurrences across document kinds | OWL | Current / evolving |
 | W-10 | Retrieve a missing document | Create a manual follow-up or invoke an approved email/API acquisition path, then verify that the expected occurrence was fulfilled | OWL policy/action; external acquisition execution | Planned / evolving |
 | W-11 | Detect changed or stale evidence | Re-evaluate affected results after material metadata, file, OCR, analyzer, or relationship changes | OWL | Evolving |
+| W-12 | Add actions to many documents | Add an action such as PAY to each selected document, with AI extracting its amount and due date for review | OWL | Planned |
+| W-13 | Track each item on a multi-item statement | One action per account or loan, each with its own identifier, amount, due date, and paid date | OWL | Evolving |
+| W-14 | Fill details from the series | Match a document to a series during intake and propose type, usual amount, and where to find values | OWL | Planned / evolving |
+| W-15 | Run the daily pass | Work new documents, urgent actions, consequential exceptions, and important gaps in that order without losing context | OWL | Planned |
 
 ### Learn: connect evidence and improve future decisions
 
@@ -106,6 +148,8 @@ complete:
 | L-4 | Check payment evidence | Ask Tyrion for bounded transaction candidates and explicitly confirm a posted payment before completing an obligation | Tyrion evidence; OWL lifecycle | Current / evolving |
 | L-5 | Verify downstream effects | See what changed, whether Paperless or Mission Control projection succeeded, and whether re-analysis completed | OWL audit and projection state | Evolving |
 | L-6 | Learn from corrections | Retain human decisions as evaluation and future suggestion evidence without allowing an unchanged model rerun to overwrite them | OWL | Evolving |
+| L-7 | Supersede a payment notification | Recognize a pending or scheduled payment notice and mark it superseded, never deleted, once the receipt or posted payment is linked, in either arrival order | OWL | Planned |
+| L-8 | Warn about possible duplicate payment evidence | Before linking, see that the invoice already has evidence and choose whether this is a duplicate or an additional payment | OWL | Planned |
 
 ## Primary end-to-end journeys
 
@@ -507,6 +551,42 @@ Bulk migration or repair requires preview-before-apply, bounded scopes, durable
 run progress, idempotency, per-item failures, and an aggregate result that does
 not hide partial success.
 
+### Journey 9: Quick triage new arrivals
+
+**Status:** Planned. It is a faster path through Journey 1, not a second set of
+trust rules. Sequencing is in the
+[Inbox Quick Triage Plan](./inbox-quick-triage-plan.md).
+
+**Trigger and context:** New documents arrived since the "start fresh" date and
+the operator, on desktop, wants to get through them quickly.
+
+**Desired outcome:** Each document gets the operator's quick judgment once; AI
+fills in the rest; anything uncertain or unchecked is easy to find later.
+
+**Happy path:**
+
+1. OWL has already started suggestions and extraction when the document arrived.
+2. The operator sees the preview, core metadata (correspondent, date, title,
+   type), and answers "what is this?" with one or more of: needs action (pick
+   the type), payment evidence, part of a series, reference only.
+3. OWL shows only the details those answers need: amount and due date for an
+   action, candidate invoices for payment evidence, candidate series for a
+   statement.
+4. The operator's edits save automatically. High-confidence AI values fill
+   empty fields and are marked as AI-entered and unreviewed.
+5. The operator moves on. Documents still being processed appear later in a
+   **Ready to confirm** queue; nothing interrupts the current document.
+6. The operator confirms or corrects, then files using the Journey 1 outcomes.
+
+**Rules:**
+
+- AI fills empty fields only and never overwrites an operator value.
+- Auto-save and auto-fill never file a document, complete a payment, delete a
+  document, or confirm a payment match.
+- Every AI-entered value keeps its source quotation and can be reverted.
+- Auto-save conflicts with a concurrent Paperless edit are shown, not resolved
+  silently.
+
 ## End-to-end routing
 
 ```mermaid
@@ -560,6 +640,11 @@ flowchart LR
 
 Every current route is either a primary journey entry, a specialist step, a
 supporting operational surface, or a compatibility redirect.
+
+> **Needs refresh:** this table and several "Evolving" labels predate the newer
+> correspondent, series, and review implementations. Verify against the
+> application before relying on them
+> ([#219](https://github.com/rsocko/owl/issues/219)).
 
 | Surface | Role | Journey coverage |
 |---|---|---|
