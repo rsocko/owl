@@ -150,9 +150,13 @@ async def test_inventory_is_read_only_and_stdout_summary_is_redacted(tmp_path: P
         batch_size=1, protected_output=protected
     )
 
+    summary.started_at = "2026-01-01T05:52:10.270017+00:00"
+    summary.finished_at = "2026-01-01T05:52:10.270017+00:00"
     serialized = summary.to_json()
+    redacted_payload = json.loads(serialized)
+    del redacted_payload["started_at"], redacted_payload["finished_at"]
     assert client.updates == []
-    assert "7001" not in serialized
+    assert "7001" not in json.dumps(redacted_payload)
     assert "field_id" not in serialized
     assert "Synthetic Provider" not in serialized
     assert "private.example.invalid" not in serialized
