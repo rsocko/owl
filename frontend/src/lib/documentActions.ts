@@ -13,32 +13,37 @@ export interface PaymentProposalCandidate {
   match_reasons?: string[];
   // Proposal candidates are never recorded or reviewable until the action is approved.
   recorded: false;
+  rejected?: boolean;
   can_confirm: false;
   can_reject: false;
 }
 
 export interface PaymentProposalEvidence {
+  action_id: number;
+  title: string;
   scope: 'proposal';
-  state: string;
-  reason?: string | null;
-  criteria?: {
-    payee?: string | null;
-    amount_minor?: number | null;
-    currency?: string | null;
-    bill_date?: string | null;
-    due_date?: string | null;
-    reference?: string | null;
+  state: 'unchecked' | 'checking' | 'source_unavailable' | 'no_match' | 'multiple_matches' | 'posted_match' | 'pending_match';
+  needs_review: boolean;
+  search_scheduled: boolean;
+  reason: string | null;
+  notice?: string;
+  criteria: {
+    payee: string;
+    amount_minor: number;
+    currency: string;
+    bill_date?: string;
+    due_date?: string;
+    reference?: string;
   } | null;
   candidates: PaymentProposalCandidate[];
-  search_context?: Record<string, unknown> | null;
-  checked_at?: string | null;
-  search_scheduled?: boolean;
+  search_context: Record<string, unknown> | null;
+  checked_at: string | null;
 }
 
 export interface PaymentReviewSummary {
   document: { state: string; needs_review: boolean };
   actions: Array<{ action_id: number; title: string; state: string; needs_review: boolean }>;
-  proposals?: Record<string, PaymentProposalEvidence>;
+  proposals?: PaymentProposalEvidence[];
 }
 
 export interface DocumentAction {

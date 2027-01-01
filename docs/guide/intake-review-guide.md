@@ -340,8 +340,9 @@ can be bookmarked or shared, for example
 
 Quick Triage and Needs Review show a separate **Transaction search for suggested
 payments** section for PAY suggestions that are still waiting for approval. Each
-suggestion has its own result: not checked (including a missing amount),
-searching, source unavailable, no match, or possible matches. These results are
+suggestion has its own result: not checked (including a missing amount or a
+scheduled search), searching, source unavailable, no match, or possible matches.
+While a search stays scheduled, OWL checks again at widening intervals. These results are
 read-only. They do not link a transaction, mark anything paid, or create an
 action. Approve or correct the suggestion before reviewing transactions. Evidence
 for accepted actions and for the document itself is shown separately.
