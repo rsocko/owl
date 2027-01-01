@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Printer, RotateCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Hand, Printer, RotateCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react';
 // The legacy build supports older browsers. The viewer module reads the core from a global, so import the core first.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
@@ -62,6 +62,50 @@ export default function PdfJsRenderer({
   const findInputRef = useRef<HTMLInputElement>(null);
   const [matches, setMatches] = useState<{ current: number; total: number } | null>(null);
   const [password, setPassword] = useState<PasswordRequest | null>(null);
+  const [handTool, setHandTool] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ pointerId: number; x: number; y: number; left: number; top: number } | null>(null);
+
+  const endDrag = () => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setDragging(false);
+    const container = containerRef.current;
+    if (drag && container?.hasPointerCapture(drag.pointerId)) container.releasePointerCapture(drag.pointerId);
+  };
+
+  useEffect(() => {
+    window.addEventListener('blur', endDrag);
+    return () => window.removeEventListener('blur', endDrag);
+  }, []);
+
+  useEffect(() => {
+    if (!handTool) endDrag();
+  }, [handTool]);
+
+  const startDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (!handTool || event.pointerType !== 'mouse' || event.button !== 0 || dragRef.current) return;
+    const target = event.target as Element;
+    if (target.closest('a, button, input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return;
+    const container = event.currentTarget;
+    const rect = container.getBoundingClientRect();
+    if (event.clientX >= rect.left + container.clientWidth || event.clientY >= rect.top + container.clientHeight) return;
+    event.preventDefault();
+    container.focus({ preventScroll: true });
+    dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, left: container.scrollLeft, top: container.scrollTop };
+    container.setPointerCapture(event.pointerId);
+    setDragging(true);
+  };
+
+  const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    event.currentTarget.scrollLeft = drag.left - (event.clientX - drag.x);
+    event.currentTarget.scrollTop = drag.top - (event.clientY - drag.y);
+  };
+  const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
+    if (dragRef.current?.pointerId === event.pointerId) endDrag();
+  };
 
   useEffect(() => {
     const container = containerRef.current;
@@ -211,8 +255,16 @@ export default function PdfJsRenderer({
   // The browser viewer's shortcuts, while focus is inside this viewer.
   const handleShortcut = (event: KeyboardEvent) => {
     const viewer = viewerRef.current;
-    if (!viewer || !ready || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (!viewer || !ready || event.altKey) return;
     const key = event.key.toLowerCase();
+    const target = event.target as HTMLElement;
+    if (key === 'h' && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.repeat
+      && !target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) {
+      setHandTool((active) => !active);
+      event.preventDefault();
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey)) return;
     if (key === 'f') openFind();
     else if (key === '+' || key === '=') viewer.increaseScale();
     else if (key === '-') viewer.decreaseScale();
@@ -247,6 +299,8 @@ export default function PdfJsRenderer({
           </button>
         </div>
         <div className="owl-pdf-group">
+          <button type="button" aria-label="Hand tool" title="Hand tool (H): drag to pan" aria-pressed={handTool} disabled={!ready}
+            onClick={() => setHandTool((active) => !active)}><Hand size={16} /></button>
           <button type="button" aria-label="Find in document" title="Find in document" aria-expanded={findOpen} disabled={!ready}
             onClick={() => (findOpen ? closeFind() : openFind())}><Search size={16} /></button>
           {downloadUrl ? <a href={downloadUrl} download aria-label="Download" title="Download"><Download size={16} /></a> : null}
@@ -278,7 +332,9 @@ export default function PdfJsRenderer({
         </form>
       ) : null}
       <div className="owl-pdf-stage">
-        <div ref={containerRef} className="owl-pdf-container" tabIndex={0}>
+        <div ref={containerRef} className={`owl-pdf-container${handTool ? ' owl-pdf-hand-tool' : ''}${dragging ? ' owl-pdf-dragging' : ''}`} tabIndex={0}
+          onPointerDown={startDrag} onPointerMove={moveDrag}
+          onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}>
           <div ref={pagesRef} className="pdfViewer" />
         </div>
       </div>
