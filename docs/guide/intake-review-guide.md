@@ -54,7 +54,9 @@ answers have their own Needs Review follow-up and do not create saved-answer
 follow-ups. Reviewing a suggestion records that it was seen; it does not accept
 the answer. A changed AI suggestion set reopens its follow-up, while choosing
 or dismissing a suggested answer prevents it from resurfacing as an unaccepted
-suggestion.
+suggestion. AI suggestion follow-ups appear only while the source action
+analysis is fresh; stale, unknown, running, or unverifiable analysis is hidden
+until freshness can be confirmed.
 
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search

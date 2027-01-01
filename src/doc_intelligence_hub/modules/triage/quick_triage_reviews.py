@@ -125,8 +125,25 @@ def invalidate_changed_reviews(
         )
 
 
+def list_ai_suggestion_document_ids(document_id: int | None = None) -> list[int]:
+    init_db()
+    with get_session() as db:
+        query = db.query(Action.document_id).filter(
+            Action.origin == "inferred",
+            Action.status == "pending",
+            Action.confidence >= 70,
+            Action.superseded_by_action_id.is_(None),
+            Action.action_type.in_(AI_ACTION_ANSWERS),
+        )
+        if document_id is not None:
+            query = query.filter(Action.document_id == document_id)
+        return sorted({row[0] for row in query.distinct().all()})
+
+
 def list_quick_triage_reviews(
-    status: str | None = None, document_id: int | None = None
+    status: str | None = None,
+    document_id: int | None = None,
+    fresh_document_ids: set[int] | None = None,
 ) -> list[dict[str, Any]]:
     init_db()
     with get_session() as db:
@@ -174,18 +191,25 @@ def list_quick_triage_reviews(
                         "created_at": triage.updated_at.isoformat() if triage.updated_at else None,
                     }
                 )
-        action_rows = db.query(Action).filter(
-            Action.origin == "inferred",
-            Action.status == "pending",
-            Action.confidence >= 70,
-            Action.superseded_by_action_id.is_(None),
-            Action.action_type.in_(AI_ACTION_ANSWERS),
+        fresh_ids = fresh_document_ids or set()
+        action_rows = (
+            db.query(Action).filter(
+                Action.origin == "inferred",
+                Action.status == "pending",
+                Action.confidence >= 70,
+                Action.superseded_by_action_id.is_(None),
+                Action.action_type.in_(AI_ACTION_ANSWERS),
+                Action.document_id.in_(fresh_ids),
+            )
+            if fresh_ids
+            else None
         )
-        if document_id is not None:
-            action_rows = action_rows.filter(Action.document_id == document_id)
         actions_by_document: dict[int, list[Action]] = {}
-        for action in action_rows.all():
-            actions_by_document.setdefault(action.document_id, []).append(action)
+        if action_rows is not None:
+            if document_id is not None:
+                action_rows = action_rows.filter(Action.document_id == document_id)
+            for action in action_rows.all():
+                actions_by_document.setdefault(action.document_id, []).append(action)
         triage_rows = db.query(IntakeQuickTriage).filter(
             IntakeQuickTriage.document_id.in_(actions_by_document)
         ).all() if actions_by_document else []
@@ -233,8 +257,16 @@ def list_quick_triage_reviews(
 
 
 def mark_ai_suggestions_reviewed(
-    db: Session, document_id: int, expected_signature: str
+    db: Session,
+    document_id: int,
+    expected_signature: str,
+    *,
+    analysis_is_fresh: bool,
 ) -> None:
+    if not analysis_is_fresh:
+        raise ValueError(
+            "Action analysis is no longer fresh. Reload this review before continuing."
+        )
     actions = (
         db.query(Action)
         .filter(

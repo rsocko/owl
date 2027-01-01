@@ -241,12 +241,34 @@ def test_quick_triage_followups_are_independent_revision_checked_and_revisitable
 def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_answers(
     client, monkeypatch, mock_paperless
 ):
+    from doc_intelligence_hub.api.routers import intake_review
+
     install_context(monkeypatch)
-    mock_paperless.get_document.side_effect = lambda document_id: {
-        "id": document_id,
-        "title": f"Document {document_id}",
-        "tags": [] if document_id == 42 else [1],
+    freshness = {
+        42: "fresh",
+        43: "fresh",
+        47: "stale",
+        48: "reanalyzing",
+        49: "not_analyzed",
     }
+    monkeypatch.setattr(
+        intake_review,
+        "_analysis_freshness_payload",
+        lambda document, _taxonomies: {
+            "status": freshness.get(document["id"], "fresh")
+        },
+    )
+
+    def get_document(document_id):
+        if document_id == 50:
+            raise RuntimeError("Paperless unavailable")
+        return {
+            "id": document_id,
+            "title": f"Document {document_id}",
+            "tags": [] if document_id == 42 else [1],
+        }
+
+    mock_paperless.get_document.side_effect = get_document
     session = get_action_session()
     try:
         session.add_all(
@@ -317,6 +339,42 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
                     note="",
                     revision=1,
                 ),
+                Action(
+                    document_id=47,
+                    document_title="Stale action",
+                    action_type="PAY",
+                    title="Stale inferred payment",
+                    confidence=95,
+                    status="pending",
+                    origin="inferred",
+                ),
+                Action(
+                    document_id=48,
+                    document_title="Running action",
+                    action_type="PAY",
+                    title="Reanalyzing inferred payment",
+                    confidence=95,
+                    status="pending",
+                    origin="inferred",
+                ),
+                Action(
+                    document_id=49,
+                    document_title="Unknown action",
+                    action_type="PAY",
+                    title="Unverified inferred payment",
+                    confidence=95,
+                    status="pending",
+                    origin="inferred",
+                ),
+                Action(
+                    document_id=50,
+                    document_title="Unavailable document",
+                    action_type="PAY",
+                    title="Unverified due to Paperless outage",
+                    confidence=95,
+                    status="pending",
+                    origin="inferred",
+                ),
             ]
         )
         session.commit()
@@ -330,9 +388,12 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
         session.close()
 
     queue_url = "/api/triage/review-queue?type=quick_triage"
-    items = client.get(queue_url).json()["items"]
+    response = client.get(queue_url)
+    items = response.json()["items"]
     suggestions = [item for item in items if item["metadata"]["decision"] == "suggestions"]
     assert {item["target_id"] for item in suggestions} == {"42", "43"}
+    assert not {"47", "48", "49", "50"} & {item["target_id"] for item in suggestions}
+    assert "quick_triage" in response.json()["errors"]
     assert len([item for item in suggestions if item["target_id"] == "42"]) == 1
     suggestion = next(item for item in suggestions if item["target_id"] == "42")
     assert suggestion["metadata"]["suggested_labels"] == ["Pay"]
@@ -387,6 +448,17 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
         "/api/intake/documents/42/quick-triage/suggestions/review",
         json={"expected_signature": signature},
     ).status_code == 409
+    assert client.get("/api/intake/documents/47/quick-triage/reviews").status_code == 200
+    assert not any(
+        item["metadata"]["decision"] == "suggestions"
+        for item in client.get("/api/intake/documents/47/quick-triage/reviews").json()
+    )
+    stale_signature = "0" * 64
+    assert client.put(
+        "/api/intake/documents/47/quick-triage/suggestions/review",
+        json={"expected_signature": stale_signature},
+    ).status_code == 409
+    assert client.get("/api/intake/documents/50/quick-triage/reviews").status_code == 502
 
 
 def test_global_filter_sort_and_paging_includes_context_and_items_past_200(client, monkeypatch):

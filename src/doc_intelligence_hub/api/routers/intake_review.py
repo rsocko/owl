@@ -135,6 +135,7 @@ from doc_intelligence_hub.modules.triage.database import init_db as init_triage_
 from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
     DECISIONS,
     invalidate_changed_reviews,
+    list_ai_suggestion_document_ids,
     list_quick_triage_reviews,
     mark_ai_suggestions_reviewed,
     mark_quick_triage_reviewed,
@@ -303,7 +304,16 @@ async def save_quick_triage(
 @router.get("/documents/{document_id}/quick-triage/reviews")
 async def get_quick_triage_reviews(request: Request, document_id: int) -> list[dict[str, Any]]:
     await _check_quick_triage_document(request, document_id)
-    return await run_in_threadpool(list_quick_triage_reviews, None, document_id)
+    suggestion_ids = await run_in_threadpool(list_ai_suggestion_document_ids, document_id)
+    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
+        request, set(suggestion_ids)
+    )
+    if failed_ids:
+        raise HTTPException(
+            status_code=503,
+            detail="Action-analysis freshness could not be verified. Retry review status.",
+        )
+    return await run_in_threadpool(list_quick_triage_reviews, None, document_id, fresh_ids)
 
 
 @router.put("/documents/{document_id}/quick-triage/reviews/{decision}")
@@ -345,11 +355,24 @@ async def review_quick_triage_decision(
 async def review_quick_triage_suggestions(
     request: Request, document_id: int, body: QuickTriageSuggestionReviewSave
 ) -> dict[str, str]:
-    await _check_quick_triage_document(request, document_id)
+    suggestion_ids = await run_in_threadpool(list_ai_suggestion_document_ids, document_id)
+    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
+        request, set(suggestion_ids)
+    )
+    if failed_ids:
+        raise HTTPException(
+            status_code=503,
+            detail="Action-analysis freshness could not be verified. Retry this review.",
+        )
     init_db()
     with get_session() as db:
         try:
-            mark_ai_suggestions_reviewed(db, document_id, body.expected_signature)
+            mark_ai_suggestions_reviewed(
+                db,
+                document_id,
+                body.expected_signature,
+                analysis_is_fresh=document_id in fresh_ids,
+            )
         except ValueError as exc:
             db.rollback()
             raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1148,6 +1171,57 @@ def _analysis_freshness_payload(
         "due_at": request["due_at"] if request else None,
         "last_error_code": request["last_error_code"] if request else None,
     }
+
+
+async def fresh_action_analysis_document_ids(
+    request: Request, document_ids: set[int]
+) -> tuple[set[int], set[int], set[int]]:
+    """Check current Paperless inputs before exposing inferred-action suggestions."""
+    if not document_ids:
+        return set(), set(), set()
+    try:
+        client = make_paperless_client(request, timeout=15.0)
+    except Exception:
+        logger.exception("Could not create Paperless client to check quick-triage freshness")
+        return set(), set(), set(document_ids)
+    try:
+        try:
+            taxonomies = await _load_taxonomies(client)
+        except Exception:
+            logger.exception("Could not load taxonomies to check quick-triage analysis freshness")
+            return set(), set(), set(document_ids)
+
+        semaphore = asyncio.Semaphore(8)
+
+        async def check_document(document_id: int) -> tuple[int, bool, bool]:
+            async with semaphore:
+                try:
+                    document = await client.get_document(document_id)
+                    freshness = await run_in_threadpool(
+                        _analysis_freshness_payload, document, taxonomies
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not verify action-analysis freshness for document %s", document_id
+                    )
+                    return document_id, False, True
+                return (
+                    document_id,
+                    freshness["status"] == FreshnessStatus.FRESH.value,
+                    False,
+                )
+
+        results = await asyncio.gather(*(check_document(value) for value in sorted(document_ids)))
+        fresh = {document_id for document_id, is_fresh, _failed in results if is_fresh}
+        failed = {document_id for document_id, _is_fresh, has_failed in results if has_failed}
+        not_fresh = {
+            document_id
+            for document_id, is_fresh, has_failed in results
+            if not is_fresh and not has_failed
+        }
+        return fresh, not_fresh, failed
+    finally:
+        await client.aclose()
 
 
 async def _run_targeted_analysis(

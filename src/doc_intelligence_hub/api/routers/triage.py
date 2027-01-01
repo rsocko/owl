@@ -49,6 +49,7 @@ from doc_intelligence_hub.modules.triage.paperless_sync import (
 )
 from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
     group_quick_triage_by_document,
+    list_ai_suggestion_document_ids,
     list_quick_triage_reviews,
 )
 from doc_intelligence_hub.modules.triage.review_queue import build_context_reviews, query_reviews
@@ -252,15 +253,24 @@ async def review_queue(
             for entry in histories
         ]
 
+    async def quick_triage_items() -> tuple[list[dict[str, Any]], bool]:
+        from doc_intelligence_hub.api.routers.intake_review import (
+            fresh_action_analysis_document_ids,
+        )
+
+        document_ids = await run_in_threadpool(list_ai_suggestion_document_ids)
+        fresh_ids, not_fresh_ids, failed_ids = await fresh_action_analysis_document_ids(
+            request, set(document_ids)
+        )
+        items = await run_in_threadpool(list_quick_triage_reviews, status, None, fresh_ids)
+        return items, bool(not_fresh_ids or failed_ids)
+
     tasks = await asyncio.gather(
         asyncio.wait_for(stored(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(inventory(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(coverage_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(assignment_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
-        asyncio.wait_for(
-            run_in_threadpool(list_quick_triage_reviews, status),
-            timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS,
-        ),
+        asyncio.wait_for(quick_triage_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         return_exceptions=True,
     )
     errors: dict[str, str] = {}
@@ -287,7 +297,12 @@ async def review_queue(
     inventory_result = None if isinstance(tasks[1], BaseException) else tasks[1]
     coverage = [] if isinstance(tasks[2], BaseException) else tasks[2]
     histories = [] if isinstance(tasks[3], BaseException) else tasks[3]
-    quick_triage = [] if isinstance(tasks[4], BaseException) else tasks[4]
+    quick_triage_result = ([], False) if isinstance(tasks[4], BaseException) else tasks[4]
+    quick_triage, freshness_incomplete = quick_triage_result
+    if freshness_incomplete and "quick_triage" not in errors:
+        errors["quick_triage"] = (
+            "Some AI follow-ups are hidden because their action analysis is not fresh or its freshness could not be verified."
+        )
     contextual: list[dict[str, Any]] = []
     if inventory_result is not None:
         sources, series = inventory_result
@@ -945,7 +960,20 @@ async def undo_item(item_id: str, request: Request) -> dict[str, Any]:
 async def stats(request: Request) -> dict[str, Any]:
     """Get queue statistics — counts by type and status."""
     result = get_queue_stats(naming_deployment=_naming_deployment(request))
-    quick_triage = await run_in_threadpool(list_quick_triage_reviews)
+    from doc_intelligence_hub.api.routers.intake_review import (
+        fresh_action_analysis_document_ids,
+    )
+
+    document_ids = await run_in_threadpool(list_ai_suggestion_document_ids)
+    fresh_ids, not_fresh_ids, failed_ids = await fresh_action_analysis_document_ids(
+        request, set(document_ids)
+    )
+    if not_fresh_ids or failed_ids:
+        logger.warning(
+            "Quick-triage statistics omitted suggestions with non-fresh or unverifiable analysis for %d documents",
+            len(not_fresh_ids | failed_ids),
+        )
+    quick_triage = await run_in_threadpool(list_quick_triage_reviews, None, None, fresh_ids)
     if quick_triage:
         counts = result["by_type_status"].setdefault("quick_triage", {})
         for item in quick_triage:
