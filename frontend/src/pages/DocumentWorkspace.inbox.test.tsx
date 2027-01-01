@@ -577,6 +577,40 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
   });
 
+  it('keeps failed payment edits and shows the save error in the action form', async () => {
+    documentActionsMock.mockResolvedValue({
+      actions: [{ id: 11, document_id: 1, action_type: 'PAY', title: 'Bill', amount: 50, status: 'pending', version: 1 }],
+    });
+    updateActionMock.mockRejectedValueOnce(new Error('Action changed elsewhere'));
+    renderPage('/inbox?document=1&tab=actions');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Amount' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
+    expect(await screen.findAllByText('Action changed elsewhere')).toHaveLength(2);
+    expect(screen.getByLabelText('Amount')).toHaveValue('75');
+    expect(screen.getByRole('button', { name: 'Discard action edits' })).toBeEnabled();
+  });
+
+  it('dismisses an action suggestion without discarding unsaved document details', async () => {
+    const action = {
+      id: 11, document_id: 1, action_type: 'PAY', title: 'Bill', amount: 50, status: 'pending', version: 1, origin: 'user',
+      field_suggestions: [{ id: 'amount-80', field: 'amount', value: 80, current_value: 50, source: 'analysis', reason: 'New evidence' }],
+    };
+    documentActionsMock.mockResolvedValue({ actions: [action] });
+    updateActionMock.mockResolvedValueOnce({ ...action, version: 2, field_suggestions: [] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderPage('/inbox?document=1&tab=metadata');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Unsaved document title' } });
+    fireEvent.click(screen.getByRole('tab', { name: /Actions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss 80 suggestion for Amount' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss 80 suggestion for Amount' })).not.toBeInTheDocument());
+    expect(updateActionMock).toHaveBeenCalledWith('11', { version: 1, dismiss_suggestion_id: 'amount-80' });
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
+    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved document title');
+    confirm.mockRestore();
+  });
+
   it('opens the payment review for the chosen action and protects unsaved action edits', async () => {
       documentActionsMock.mockResolvedValue({ actions: [
         { id: 11, document_id: 1, action_type: 'REVIEW', title: 'Review policy', summary: 'Details', status: 'pending' },
@@ -619,6 +653,40 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add action' }));
     expect(await screen.findByText('Creation failed')).toBeInTheDocument();
     expect(screen.getByLabelText('Title')).toHaveValue('New task');
+  });
+
+  it('creates independent payments from quick triage without carrying the first amount or loan ID', async () => {
+    quickTriageMock.mockResolvedValue({ answers: ['pay'], touched_answers: ['pay'], note: '', revision: 1 });
+    createActionMock
+      .mockResolvedValueOnce({ id: 11, document_id: 1, action_type: 'PAY', title: 'First', status: 'pending' })
+      .mockResolvedValueOnce({ id: 12, document_id: 1, action_type: 'PAY', title: 'Second', status: 'pending' });
+    renderPage('/inbox?document=1&tab=quick');
+    fireEvent.click(await screen.findByText('Actions'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add action' }));
+    await waitFor(() => expect(screen.queryByText('Loading document defaults…')).not.toBeInTheDocument());
+    const form = screen.getByLabelText('Type').closest<HTMLElement>('.action-workspace-form');
+    if (!form) throw new Error('New action form not found');
+    fireEvent.change(within(form).getByLabelText('Type'), { target: { value: 'PAY' } });
+    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'First' } });
+    fireEvent.change(within(form).getByLabelText('Payee'), { target: { value: 'Utility' } });
+    fireEvent.change(within(form).getByLabelText('Amount'), { target: { value: '50' } });
+    fireEvent.change(within(form).getByLabelText('Pay by'), { target: { value: '2027-02-01' } });
+    fireEvent.change(within(form).getByLabelText('Loan/account ID'), { target: { value: 'A-1' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save and add another payment' }));
+    await waitFor(() => expect(createActionMock).toHaveBeenCalledWith(1, expect.objectContaining({
+      amount: 50, due_date: '2027-02-01', item_identifier: 'A-1', payee_or_owner: 'Utility',
+    })));
+    await waitFor(() => expect(within(form).getByLabelText('Title')).toHaveValue(''));
+    expect(within(form).getByLabelText('Payee')).toHaveValue('Utility');
+    expect(within(form).getByLabelText('Amount')).toHaveValue('');
+    expect(within(form).getByLabelText('Pay by')).toHaveValue('');
+    expect(within(form).getByLabelText('Loan/account ID')).toHaveValue('');
+    fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'Second' } });
+    fireEvent.change(within(form).getByLabelText('Amount'), { target: { value: '75' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Add action' }));
+    await waitFor(() => expect(createActionMock).toHaveBeenLastCalledWith(1, expect.objectContaining({
+      amount: 75, due_date: null, payee_or_owner: 'Utility',
+    })));
   });
 
   it('uses the canonical action lifecycle controls inside Inbox Review', async () => {

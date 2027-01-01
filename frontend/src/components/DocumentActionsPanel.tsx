@@ -305,6 +305,7 @@ export default function DocumentActionsPanel({
   onCreate,
   onStatus,
   onRefresh,
+  onActionUpdate,
   busy = false,
   error = '',
   loading = false,
@@ -329,6 +330,7 @@ export default function DocumentActionsPanel({
   onCreate: (draft: DocumentActionDraft) => Promise<void>;
   onStatus: (action: DocumentAction, status: DocumentActionStatus, snoozedUntil?: string) => Promise<void>;
   onRefresh: () => Promise<void>;
+  onActionUpdate?: (action: DocumentAction) => void;
   busy?: boolean;
   error?: string;
   loading?: boolean;
@@ -428,10 +430,11 @@ export default function DocumentActionsPanel({
     setSuggestionBusy(true);
     setSaveError('');
     try {
-      await endpoints.actionQueue.updateAction(String(selectedAction.id), {
+      const updated = await endpoints.actionQueue.updateAction(String(selectedAction.id), {
         version: selectedAction.version, dismiss_suggestion_id: suggestion.id,
       });
-      await onRefresh();
+      if (onActionUpdate) onActionUpdate(updated);
+      else await onRefresh();
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not dismiss this suggestion. Refresh and try again.');
     } finally {

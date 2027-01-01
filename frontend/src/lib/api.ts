@@ -7,6 +7,7 @@
 
 import type { RecognitionConflict, RecognitionReview } from './documentSources';
 import type { SeriesBrowsePage } from './documentSources';
+import type { DocumentAction } from './documentActions';
 import { streamCheckExtraction, type CheckExtractionProgress } from './checkExtraction';
 import type { CheckExtractionResult } from '../components/document-workspace/documentDetailsModel';
 
@@ -581,7 +582,7 @@ export const endpoints = {
     clearTodoDocument: (id: number) => api.delete(`/api/queue/todo-documents/${id}`),
     actions: (params?: string) => api.get(`/api/queue/actions${params ? `?${params}` : ''}`),
     action: (id: string) => api.get(`/api/queue/actions/${id}`),
-    updateAction: (id: string, body: unknown) => api.patch(`/api/queue/actions/${id}`, body),
+    updateAction: (id: string, body: unknown) => api.patch<DocumentAction>(`/api/queue/actions/${id}`, body),
     actionNotes: (id: string) => api.get(`/api/queue/actions/${id}/notes`),
     createActionNote: (id: string, note: string) =>
       api.post(`/api/queue/actions/${id}/notes`, { note }),

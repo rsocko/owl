@@ -755,9 +755,28 @@ export default function InboxWorkflow() {
       showToast('Action saved.');
     } catch (error) {
       showToast(errorMessage(error), 'error');
+      throw error;
     } finally {
       setBusyKey('');
     }
+  };
+
+  const actionUpdated = (updated: DocumentAction) => {
+    if (typeof updated.document_id !== 'number' || typeof updated.action_type !== 'string'
+      || typeof updated.title !== 'string' || typeof updated.status !== 'string'
+      || typeof updated.version !== 'number' || !updated.origin) {
+      throw new Error('Updated action response is incomplete. Reload actions before continuing.');
+    }
+    const action: IntakeAction = {
+      ...updated,
+      document_id: updated.document_id,
+      action_type: updated.action_type,
+      title: updated.title,
+      status: updated.status,
+      version: updated.version,
+      origin: updated.origin,
+    };
+    setActions((current) => current.map((item) => item.id === action.id ? action : item));
   };
 
   const updateActionStatus = async (
@@ -1157,6 +1176,7 @@ export default function InboxWorkflow() {
                         onDirtyChange={setActionPanelDirty}
                         onOpenNotes={() => chooseTab('notes')}
                         onRefresh={reloadCurrentDocument}
+                        onActionUpdate={actionUpdated}
                         onSave={updateAction}
                         onCreate={addAction}
                         onStatus={updateActionStatus}
@@ -1233,6 +1253,7 @@ export default function InboxWorkflow() {
                       onDirtyChange={setActionPanelDirty}
                       onOpenNotes={() => chooseTab('notes')}
                       onRefresh={reloadCurrentDocument}
+                      onActionUpdate={actionUpdated}
                       onSave={updateAction}
                       onCreate={addAction}
                       onStatus={updateActionStatus}

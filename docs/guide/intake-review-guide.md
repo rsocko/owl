@@ -55,6 +55,12 @@ expanded in quick triage. The Tyrion evidence panel distinguishes a search in
 progress, no matches, and unavailable or unchecked evidence. Recording evidence
 does not complete a Pay action.
 
+In the expanded Actions reviewer, use **Add action** to add a payment, or
+**Save and add another payment** for another item on the same document. Only
+the payee carries over; each amount, pay-by date, and optional loan/account ID
+belongs to its own payment. Later conflicting values are suggestions until
+reviewed and saved. See [Document actions](action-queue-guide.md) for details.
+
 For **Group or project**, search open registered groups and add the document
 explicitly. A new group can be created before adding the document. Paperless
 changes may take time; if a result is uncertain, check the task or document
