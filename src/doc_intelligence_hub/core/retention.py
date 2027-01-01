@@ -1,7 +1,7 @@
-"""Data retention and cleanup for Document Intelligence Hub.
+"""Data retention and cleanup for OWL Document IQ.
 
 Provides configurable retention policies and cleanup functions for all
-DI Hub databases.  Each module's stale data can be purged independently,
+OWL databases.  Each module's stale data can be purged independently,
 and a unified ``run_cleanup`` orchestrator handles the full sweep with
 optional dry-run support.
 
@@ -478,7 +478,7 @@ def _get_db_size(path: Path) -> int:
 
 
 def vacuum_databases(statement_config: str | None = None) -> int:
-    """Run VACUUM on all DI Hub databases to reclaim disk space.
+    """Run VACUUM on all OWL databases to reclaim disk space.
 
     Returns:
         Total bytes reclaimed across all databases.
@@ -626,7 +626,7 @@ class TableStats:
 
 @dataclass
 class StorageStats:
-    """Full storage breakdown across all DI Hub databases."""
+    """Full storage breakdown across all OWL databases."""
 
     databases: list[dict[str, Any]] = field(default_factory=list)
     tables: list[TableStats] = field(default_factory=list)
@@ -651,7 +651,7 @@ class StorageStats:
 
 
 def get_storage_stats(statement_config: str | None = None) -> StorageStats:
-    """Gather storage usage across all DI Hub databases and tables."""
+    """Gather storage usage across all OWL databases and tables."""
     stats = StorageStats()
     paths = database_paths(statement_config)
 

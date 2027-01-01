@@ -4,10 +4,16 @@ sidebar_label: Branding
 sidebar_position: 5
 ---
 
-# OWL — Branding Rationale
+# OWL Document IQ — Branding Rationale
 
-> **Decision: OWL** — `service-005.example.invalid`
+> **Decision: OWL Document IQ** (short name: **OWL**) — `service-005.example.invalid`
 > Tagline: "Organize. Watch. Learn."
+
+Use the full name for product identity and introductions, and OWL for concise
+references within established workflows. Document IQ describes evidence-led
+document intelligence, not a promise of autonomous decisions or automatic
+model training from every correction. Technical package, image, and integration
+identifiers remain unchanged for compatibility.
 
 ## Why OWL
 
@@ -29,9 +35,9 @@ sidebar_position: 5
 
 ### Practical Strengths
 
-- **3 characters** — maximally tight subdomain (`service-005.example.invalid`)
+- **3-character short name** — compact in navigation and service references (`service-005.example.invalid`)
 - **Universal recognition** — no explanation needed; the qualities are instantly understood
-- **Accommodates growth** — every new feature maps naturally (gap detection → owl watching; EOB matching → owl seeing patterns; OCR quality → owl's sharp eyes)
+- **Accommodates growth** — the short name supports features such as gap detection, EOB matching, and OCR quality assessment
 - **Works as both API identity and app brand** — OWL has its own rich React/TypeScript UI with 10+ pages; the brand is user-facing, not just internal
 
 ## Brand Design Language
@@ -61,7 +67,7 @@ The OWL metaphor informs the visual identity:
 - Iris connotes *passing through* (messenger). OWL connotes *commanding knowledge* (wisdom + action). The service doesn't just relay — it triages, matches, decides, and alerts.
 - The vision/eye connection covers only the OCR layer. The service's primary value is organization and alerting.
 - OWL clicks on instinct. Iris requires explanation of the layered meaning.
-- 3 chars vs 4 chars.
+- The OWL short name is three characters versus four for Iris.
 - The "See · Deliver · Connect" tagline describes pipeline mechanics. "Organize. Watch. Learn." describes user value.
 
 ### Iris Remains Valid For
@@ -81,7 +87,7 @@ If a future service is primarily about message delivery, bridging systems, or vi
 
 ## Context in the Service Ecosystem
 
-- **OWL** — Document Intelligence Hub (organize, monitor, match documents)
+- **OWL Document IQ** (OWL) — document intelligence (organize, monitor, match documents)
 - **Mission Control** — Unified frontend dashboard (consumes OWL's API among others)
 - **Paperless-ngx** — Document storage/ingestion (upstream of OWL)
 
@@ -144,7 +150,7 @@ The app processes financial documents, medical EOBs, and time-sensitive actions.
 
 | Element | Adopt? | Rationale |
 |---------|--------|-----------|
-| Name + tagline ("OWL: Organize. Watch. Learn.") | Yes | Already used in top nav brand text |
+| Name + tagline ("OWL Document IQ: Organize. Watch. Learn.") | Yes | Full product identity and supporting tagline |
 | Owl icon/favicon | Yes | Small, distinctive, doesn't affect usability |
 | Deep navy dark theme (`#1A1B2E`) | Maybe | Current dark (`#0f1117`) is fine; navy adds slight warmth. Low priority. |
 | Amber as PRIMARY accent | No | Amber conflicts with `--warning` semantics. Status colors must be unambiguous in a finance/medical app. |
@@ -181,4 +187,5 @@ These are low-risk, zero-UX-impact additions that create identity without compro
 
 ## Decision Date
 
-July 2026. Revisit only if another bird-themed service name creates ecosystem confusion.
+OWL was selected in July 2026. The full product name became OWL Document IQ in
+January 2027; OWL remains the short name.

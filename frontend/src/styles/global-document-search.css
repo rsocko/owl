@@ -38,6 +38,6 @@
 .search-results-group li { padding: .5rem 0; overflow-wrap: anywhere; }
 .search-results-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; }
 @media (max-width: 720px) { .global-search-launch { width: auto; } .global-search-launch kbd { display: none; } .global-document-suggestions { position: fixed; top: calc(var(--topnav-height) + 8px); left: 12px; right: 12px; width: auto; max-height: calc(100dvh - var(--topnav-height) - 20px); } .global-search-footer span { display: none; } }
-@media (max-width: 380px) {
+@media (max-width: 480px) {
   .global-search-launch { width: 100%; min-height: 40px; }
 }

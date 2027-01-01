@@ -1,4 +1,4 @@
-# Data Retention Policy — Document Intelligence Hub
+# Data Retention Policy — OWL Document IQ
 #
 # Each module specifies how long to keep records (in days).
 # Set any value to 0 for infinite retention (never delete).

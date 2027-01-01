@@ -115,7 +115,7 @@ class ServerConfig(BaseModel):
 
 
 class HubConfig(BaseModel):
-    """Unified configuration for the Document Intelligence Hub.
+    """Unified configuration for OWL Document IQ.
 
     All modules read from this single configuration object.
     """

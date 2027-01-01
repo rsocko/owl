@@ -2,7 +2,7 @@
 
 > **Module:** Statement Tracking · **Phase:** 2 (Automation)
 
-The Document Intelligence Hub exposes webhook endpoints that integrate with
+OWL Document IQ exposes webhook endpoints that integrate with
 [n8n](https://n8n.io/) (or any HTTP-capable automation engine) to automate
 supported missing-statement retrieval workflows. This integration is an execution
 mechanism, not the authority for deciding that a document is expected. See
@@ -16,7 +16,7 @@ another external secret store. Credentialed browser automation is outside the in
 
 ```
 ┌─────────────────────────┐        ┌──────────────────┐
-│  DI Hub  (FastAPI)      │        │  n8n  Workflow    │
+│  OWL  (FastAPI)      │        │  n8n  Workflow    │
 │                         │        │                   │
 │  Scheduled gap check ───┼──POST──▶  Webhook trigger  │
 │    (recommendations)    │        │       │           │

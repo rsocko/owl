@@ -1,10 +1,10 @@
 ---
-title: OWL — Document Intelligence Hub
+title: OWL Document IQ
 sidebar_label: User Guide
 sidebar_position: 1
 ---
 
-# OWL 🦉 — Organize. Watch. Learn.
+# OWL Document IQ — Organize. Watch. Learn.
 
 OWL is a document intelligence application that turns your [Paperless-ngx](https://docs.paperless-ngx.com/) archive into an actionable system. It provides a built-in dashboard for triage, tracking, and matching workflows, and also feeds alerts into [Mission Control](https://service-004.example.invalid) for cross-service visibility. It classifies incoming documents, detects missing recurring statements, matches medical EOBs to bills, and surfaces alerts.
 

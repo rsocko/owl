@@ -820,7 +820,7 @@ No back-link needed — MC connector's existing `completeTask()` writeback handl
 
 ### Scheduling Implementation
 
-Uses the existing DI Hub scheduler (cron-based). Each rule has a `schedule` field:
+Uses the existing OWL scheduler (cron-based). Each rule has a `schedule` field:
 
 ```yaml
 schedule:
@@ -893,7 +893,7 @@ Since Paperless doesn't currently have an account identifier field, the system n
 
 ### Setup (one-time)
 1. Create custom field `account_identifier` in Paperless (type: text)
-2. Configure field ID in DI Hub settings
+2. Configure field ID in OWL settings
 
 ### Extraction Flow
 ```mermaid

@@ -6,7 +6,7 @@ sidebar_position: 2
 
 # Testing Guide
 
-The Document Intelligence Hub uses **pytest** with **pytest-asyncio** for testing. Tests are organized to mirror the source structure.
+OWL Document IQ uses **pytest** with **pytest-asyncio** for testing. Tests are organized to mirror the source structure.
 
 ## Running Tests
 

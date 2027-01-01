@@ -1,5 +1,5 @@
 /**
- * Lightweight API client for the Document Intelligence Hub FastAPI backend.
+ * Lightweight API client for the OWL Document IQ FastAPI backend.
  * In dev, Vite proxies /api and /health to http://localhost:8001 (see vite.config.ts).
  * In production the built frontend is served by the same FastAPI app, so relative
  * paths just work.

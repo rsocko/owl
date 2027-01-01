@@ -1,6 +1,6 @@
-# Document Intelligence Hub — Frontend
+# OWL Document IQ — Frontend
 
-React + TypeScript app built with Vite for the Document Intelligence Hub.
+React + TypeScript app built with Vite for OWL Document IQ.
 
 ## Stack
 
