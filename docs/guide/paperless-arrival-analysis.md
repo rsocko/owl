@@ -229,17 +229,20 @@ produce no proposal; inspect pipeline results or processing history instead.
 | Result | Meaning / action |
 | --- | --- |
 | 200, processed | Analysis completed; review its output |
-| 200, skipped | Off switch, non-Inbox document, disabled rule, already pending, or already processed; inspect the result |
+| 200, skipped | Off switch, non-Inbox document, disabled rule, or already processed; inspect the result |
 | 401 | Header is missing, malformed, or does not match OWL's dedicated token |
 | 422 | Invalid/missing document ID, or unsupported arrival rule selection |
-| 503 | Token not configured, document unavailable, capacity exceeded, or analysis failed; inspect OWL logs and retry after fixing the cause |
+| 503 | Token not configured, document unavailable, capacity exceeded, analysis failed, or a duplicate is still pending; inspect the result and retry if needed |
 | 404 | Wrong URL or deployed build does not contain this endpoint |
 
 Repeat the same event after successful processing: processing history normally
 skips it (`force` defaults to false). Concurrent duplicates are deduplicated
-within one hub process. Existing fast-path limits bound pending work and space
-out starts; the pipeline serializes fast-path and scheduled runs within that
-process. This is **not** cross-process deduplication or exactly-once delivery.
+within one hub process, but receive **503** while the first run is pending:
+its eventual outcome is not yet known. Check that outcome before retrying; a
+failed or interrupted first run still needs recovery. Existing fast-path limits
+bound pending work and space out starts; the pipeline serializes fast-path and
+scheduled runs within that process. This is **not** cross-process deduplication
+or exactly-once delivery.
 
 The webhook waits for analysis to finish; it is not an asynchronous enqueue/202
 acknowledgement. Large imports or slow AI may exceed Paperless/proxy timeouts.

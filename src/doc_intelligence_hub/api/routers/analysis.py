@@ -101,12 +101,14 @@ async def trigger_execution(
             rule_ids=rule_ids,
             dry_run=request.dry_run,
         )
-        if arrival and (
-            result.get("errors")
-            or any(
-                not item.get("success", True) or item.get("reason") == "already_pending"
-                for item in result["results"]
+        if arrival and any(item.get("reason") == "already_pending" for item in result["results"]):
+            raise_api_error(
+                503,
+                "arrival_analysis_pending",
+                "Arrival analysis is still in progress; check the result and retry if necessary.",
             )
+        if arrival and (
+            result.get("errors") or any(not item.get("success", True) for item in result["results"])
         ):
             raise_api_error(
                 503,
