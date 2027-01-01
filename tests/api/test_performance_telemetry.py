@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import time
 from unittest.mock import AsyncMock
 
@@ -7,9 +8,10 @@ import httpx
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from starlette.responses import StreamingResponse
 
 from doc_intelligence_hub.core.paperless import PaperlessClient, shared
-from doc_intelligence_hub.core.performance import PerformanceTelemetry
+from doc_intelligence_hub.core.performance import METRIC_VIEWS, PerformanceTelemetry
 
 
 def test_real_paperless_metrics_and_app_shutdown(app, mock_paperless, monkeypatch):
@@ -67,6 +69,46 @@ def test_real_paperless_metrics_and_app_shutdown(app, mock_paperless, monkeypatc
     assert len(shared._observers) == observers_before
     assert all(c.is_closed for c in pooled)
     assert app.state.performance_telemetry is None
+
+
+def test_streamed_response_records_first_byte_before_total_and_full_size(
+    app, mock_paperless, monkeypatch
+):
+    from doc_intelligence_hub.api import app as app_module
+    from doc_intelligence_hub.core.paperless import client as paperless_module
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader], views=METRIC_VIEWS, shutdown_on_exit=False)
+    telemetry = PerformanceTelemetry(provider)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setattr(app_module, "PerformanceTelemetry", lambda: telemetry)
+    monkeypatch.setattr(
+        paperless_module, "close_shared_paperless_clients", AsyncMock(), raising=False
+    )
+
+    async def chunks():
+        yield b"a" * 2000
+        await asyncio.sleep(0.05)
+        yield b"b" * 3000
+
+    @app.get("/stream-test")
+    async def probe():
+        return StreamingResponse(chunks())
+
+    with TestClient(app) as client:
+        assert len(client.get("/stream-test").content) == 5000
+        points = {
+            metric.name: point
+            for resource in reader.get_metrics_data().resource_metrics
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+            for point in metric.data.data_points
+            if point.attributes.get("route") == "/stream-test"
+        }
+    assert points["owl.http.server.response.body.size"].sum == 5000
+    assert 1024 in points["owl.http.server.response.body.size"].explicit_bounds
+    first_byte = points["owl.http.server.time_to_first_byte"].sum
+    assert points["owl.http.server.duration"].sum - first_byte >= 0.04
 
 
 def test_lifespan_registers_metrics_and_removes_observer(app, mock_paperless, monkeypatch):
