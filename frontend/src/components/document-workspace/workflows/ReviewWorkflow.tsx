@@ -1661,8 +1661,8 @@ export default function ReviewWorkflow() {
                   Document reviews could not be loaded: {sourceErrors.triage}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
                 </div> : null}
-                {sourceErrors.quick_triage ? <div className="triage-context-notice" role="alert">
-                  {sourceErrors.quick_triage}
+                {sourceErrors.quick_triage || sourceErrors.quick_triage_suggestions ? <div className="triage-context-notice" role="alert">
+                  {sourceErrors.quick_triage ?? sourceErrors.quick_triage_suggestions}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
                 </div> : null}
                 {quickReviewUncertain ? <div className="triage-context-notice" role="alert">

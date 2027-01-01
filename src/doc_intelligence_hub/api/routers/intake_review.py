@@ -156,6 +156,10 @@ from doc_intelligence_hub.modules.triage.relationships import (
 router = APIRouter(prefix="/api/intake", tags=["intake-review"])
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
+# Kept below the Needs Review source timeout so saved-answer reviews still load.
+_FRESHNESS_DEADLINE_SECONDS = 10.0
+_FRESHNESS_BATCH_SIZE = 100
+_FRESHNESS_CONCURRENCY = 4
 
 
 QuickTriageAnswer = Literal[
@@ -308,12 +312,13 @@ async def get_quick_triage_reviews(request: Request, document_id: int) -> list[d
     fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
         request, set(suggestion_ids)
     )
-    if failed_ids:
+    reviews = await run_in_threadpool(list_quick_triage_reviews, None, document_id, fresh_ids)
+    if failed_ids and not reviews:
         raise HTTPException(
             status_code=503,
             detail="Action-analysis freshness could not be verified. Retry review status.",
         )
-    return await run_in_threadpool(list_quick_triage_reviews, None, document_id, fresh_ids)
+    return reviews
 
 
 @router.put("/documents/{document_id}/quick-triage/reviews/{decision}")
@@ -355,10 +360,8 @@ async def review_quick_triage_decision(
 async def review_quick_triage_suggestions(
     request: Request, document_id: int, body: QuickTriageSuggestionReviewSave
 ) -> dict[str, str]:
-    suggestion_ids = await run_in_threadpool(list_ai_suggestion_document_ids, document_id)
-    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
-        request, set(suggestion_ids)
-    )
+    await _check_quick_triage_document(request, document_id)
+    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(request, {document_id})
     if failed_ids:
         raise HTTPException(
             status_code=503,
@@ -1184,44 +1187,57 @@ async def fresh_action_analysis_document_ids(
     except Exception:
         logger.exception("Could not create Paperless client to check quick-triage freshness")
         return set(), set(), set(document_ids)
-    try:
-        try:
-            taxonomies = await _load_taxonomies(client)
-        except Exception:
-            logger.exception("Could not load taxonomies to check quick-triage analysis freshness")
-            return set(), set(), set(document_ids)
+    fresh: set[int] = set()
+    not_fresh: set[int] = set()
 
-        semaphore = asyncio.Semaphore(8)
+    def classify(
+        batch: set[int], documents: tuple[dict, ...], taxonomies: dict[str, list[dict[str, Any]]]
+    ) -> None:
+        for document in documents:
+            # Paperless may ignore id__in, so never trust rows outside the batch.
+            if document.get("id") not in batch:
+                continue
+            try:
+                status = _analysis_freshness_payload(document, taxonomies)["status"]
+            except Exception:
+                logger.exception(
+                    "Could not verify action-analysis freshness for document %s", document["id"]
+                )
+                continue
+            (fresh if status == FreshnessStatus.FRESH.value else not_fresh).add(document["id"])
 
-        async def check_document(document_id: int) -> tuple[int, bool, bool]:
+    async def check_all() -> None:
+        taxonomies = await _load_taxonomies(client)
+        semaphore = asyncio.Semaphore(_FRESHNESS_CONCURRENCY)
+
+        async def check_batch(batch: list[int]) -> None:
             async with semaphore:
                 try:
-                    document = await client.get_document(document_id)
-                    freshness = await run_in_threadpool(
-                        _analysis_freshness_payload, document, taxonomies
+                    page = await client.list_document_page(
+                        page_size=len(batch),
+                        scope_params={"id__in": ",".join(map(str, batch))},
                     )
+                    await run_in_threadpool(classify, set(batch), page.results, taxonomies)
                 except Exception:
-                    logger.exception(
-                        "Could not verify action-analysis freshness for document %s", document_id
-                    )
-                    return document_id, False, True
-                return (
-                    document_id,
-                    freshness["status"] == FreshnessStatus.FRESH.value,
-                    False,
-                )
+                    logger.exception("Could not verify a quick-triage freshness batch")
 
-        results = await asyncio.gather(*(check_document(value) for value in sorted(document_ids)))
-        fresh = {document_id for document_id, is_fresh, _failed in results if is_fresh}
-        failed = {document_id for document_id, _is_fresh, has_failed in results if has_failed}
-        not_fresh = {
-            document_id
-            for document_id, is_fresh, has_failed in results
-            if not is_fresh and not has_failed
-        }
-        return fresh, not_fresh, failed
+        # Newest first, so a deadline drops the oldest suggestions.
+        ordered = sorted(document_ids, reverse=True)
+        await asyncio.gather(
+            *(
+                check_batch(ordered[start : start + _FRESHNESS_BATCH_SIZE])
+                for start in range(0, len(ordered), _FRESHNESS_BATCH_SIZE)
+            )
+        )
+
+    try:
+        await asyncio.wait_for(check_all(), timeout=_FRESHNESS_DEADLINE_SECONDS)
+    except Exception:
+        logger.exception("Quick-triage freshness checks did not finish")
     finally:
         await client.aclose()
+    # Anything without a verdict is unverified and stays hidden.
+    return set(fresh), set(not_fresh), document_ids - fresh - not_fresh
 
 
 async def _run_targeted_analysis(

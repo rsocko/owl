@@ -258,12 +258,12 @@ async def review_queue(
             fresh_action_analysis_document_ids,
         )
 
-        document_ids = await run_in_threadpool(list_ai_suggestion_document_ids)
-        fresh_ids, not_fresh_ids, failed_ids = await fresh_action_analysis_document_ids(
+        document_ids = await run_in_threadpool(list_ai_suggestion_document_ids, None, status)
+        fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
             request, set(document_ids)
         )
         items = await run_in_threadpool(list_quick_triage_reviews, status, None, fresh_ids)
-        return items, bool(not_fresh_ids or failed_ids)
+        return items, bool(failed_ids)
 
     tasks = await asyncio.gather(
         asyncio.wait_for(stored(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
@@ -299,9 +299,10 @@ async def review_queue(
     histories = [] if isinstance(tasks[3], BaseException) else tasks[3]
     quick_triage_result = ([], False) if isinstance(tasks[4], BaseException) else tasks[4]
     quick_triage, freshness_incomplete = quick_triage_result
-    if freshness_incomplete and "quick_triage" not in errors:
-        errors["quick_triage"] = (
-            "Some AI follow-ups are hidden because their action analysis is not fresh or its freshness could not be verified."
+    if freshness_incomplete:
+        # Separate key: saved-answer reviews loaded, so this must not block reviewing them.
+        errors["quick_triage_suggestions"] = (
+            "Some AI follow-ups are hidden because their freshness could not be verified."
         )
     contextual: list[dict[str, Any]] = []
     if inventory_result is not None:
@@ -965,13 +966,13 @@ async def stats(request: Request) -> dict[str, Any]:
     )
 
     document_ids = await run_in_threadpool(list_ai_suggestion_document_ids)
-    fresh_ids, not_fresh_ids, failed_ids = await fresh_action_analysis_document_ids(
+    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
         request, set(document_ids)
     )
-    if not_fresh_ids or failed_ids:
+    if failed_ids:
         logger.warning(
-            "Quick-triage statistics omitted suggestions with non-fresh or unverifiable analysis for %d documents",
-            len(not_fresh_ids | failed_ids),
+            "Quick-triage statistics omitted unverified suggestions for %d documents",
+            len(failed_ids),
         )
     quick_triage = await run_in_threadpool(list_quick_triage_reviews, None, None, fresh_ids)
     if quick_triage:

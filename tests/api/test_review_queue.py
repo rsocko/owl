@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
 from doc_intelligence_hub.modules.action_queue.database import Action, IntakeQuickTriage
 from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
@@ -268,7 +269,15 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
             "tags": [] if document_id == 42 else [1],
         }
 
+    def list_page(*, page_size, scope_params, **_kwargs):
+        ids = [int(value) for value in scope_params["id__in"].split(",")]
+        # Document 50 is missing from Paperless, so it can never be verified.
+        return SimpleNamespace(
+            results=tuple(get_document(value) for value in ids if value != 50)
+        )
+
     mock_paperless.get_document.side_effect = get_document
+    mock_paperless.list_document_page.side_effect = list_page
     session = get_action_session()
     try:
         session.add_all(
@@ -393,7 +402,8 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
     suggestions = [item for item in items if item["metadata"]["decision"] == "suggestions"]
     assert {item["target_id"] for item in suggestions} == {"42", "43"}
     assert not {"47", "48", "49", "50"} & {item["target_id"] for item in suggestions}
-    assert "quick_triage" in response.json()["errors"]
+    assert "quick_triage_suggestions" in response.json()["errors"]
+    assert "quick_triage" not in response.json()["errors"]
     assert len([item for item in suggestions if item["target_id"] == "42"]) == 1
     suggestion = next(item for item in suggestions if item["target_id"] == "42")
     assert suggestion["metadata"]["suggested_labels"] == ["Pay"]
@@ -459,6 +469,85 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
         json={"expected_signature": stale_signature},
     ).status_code == 409
     assert client.get("/api/intake/documents/50/quick-triage/reviews").status_code == 502
+    # Mutations keep the document existence check even with nothing to review.
+    assert client.put(
+        "/api/intake/documents/50/quick-triage/suggestions/review",
+        json={"expected_signature": stale_signature},
+    ).status_code == 502
+
+
+def test_incomplete_freshness_checks_keep_saved_answer_and_verified_reviews(
+    client, monkeypatch, mock_paperless
+):
+    from doc_intelligence_hub.api.routers import intake_review
+
+    install_context(monkeypatch)
+    monkeypatch.setattr(intake_review, "_FRESHNESS_DEADLINE_SECONDS", 0.5)
+    monkeypatch.setattr(intake_review, "_FRESHNESS_BATCH_SIZE", 1)
+    statuses = {61: "fresh", 62: "fresh", 63: "stale"}
+    monkeypatch.setattr(
+        intake_review,
+        "_analysis_freshness_payload",
+        lambda document, _taxonomies: {"status": statuses[document["id"]]},
+    )
+    checked: list[int] = []
+
+    async def list_page(*, page_size, scope_params, **_kwargs):
+        document_id = int(scope_params["id__in"])
+        checked.append(document_id)
+        if document_id == 62:
+            await asyncio.sleep(60)
+        return SimpleNamespace(results=({"id": document_id},))
+
+    mock_paperless.list_document_page.side_effect = list_page
+    session = get_action_session()
+    try:
+        session.add_all(
+            [
+                Action(
+                    document_id=document_id,
+                    document_title="Bill",
+                    action_type="PAY",
+                    title="Pay bill",
+                    confidence=90,
+                    status="pending",
+                    origin="inferred",
+                )
+                for document_id in (61, 62, 63, 64)
+            ]
+        )
+        session.add_all(
+            [
+                IntakeQuickTriage(
+                    document_id=60, answers=["tax_record"], touched_answers=[], note=""
+                ),
+                # Suppressed suggestion: must not cost a Paperless check.
+                IntakeQuickTriage(
+                    document_id=64, answers=["nothing"], touched_answers=[], note=""
+                ),
+            ]
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    body = client.get("/api/triage/review-queue?type=quick_triage").json()
+    assert {item["target_id"] for item in body["items"]} == {"60", "61"}
+    assert set(body["errors"]) == {"quick_triage_suggestions"}
+    assert sorted(checked) == [61, 62, 63]
+    stats = client.get("/api/triage/stats").json()
+    assert stats["by_type_status"]["quick_triage"] == {"pending": 2}
+
+    # Stale analysis alone is a normal state, not a load problem.
+    session = get_action_session()
+    try:
+        session.query(Action).filter(Action.document_id == 62).delete()
+        session.commit()
+    finally:
+        session.close()
+    body = client.get("/api/triage/review-queue?type=quick_triage").json()
+    assert {item["target_id"] for item in body["items"]} == {"60", "61"}
+    assert body["errors"] == {}
 
 
 def test_global_filter_sort_and_paging_includes_context_and_items_past_200(client, monkeypatch):

@@ -56,7 +56,9 @@ the answer. A changed AI suggestion set reopens its follow-up, while choosing
 or dismissing a suggested answer prevents it from resurfacing as an unaccepted
 suggestion. AI suggestion follow-ups appear only while the source action
 analysis is fresh; stale, unknown, running, or unverifiable analysis is hidden
-until freshness can be confirmed.
+until freshness can be confirmed. Freshness checks share a time limit. If some
+do not finish, Needs Review says so and still shows every saved-answer
+follow-up.
 
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search

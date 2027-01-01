@@ -125,7 +125,21 @@ def invalidate_changed_reviews(
         )
 
 
-def list_ai_suggestion_document_ids(document_id: int | None = None) -> list[int]:
+def list_ai_suggestion_document_ids(
+    document_id: int | None = None, status: str | None = None
+) -> list[int]:
+    """Documents whose suggestion would be listed, ignoring analysis freshness."""
+    candidates = _candidate_action_document_ids(document_id)
+    return sorted(
+        {
+            item["metadata"]["document_id"]
+            for item in list_quick_triage_reviews(status, document_id, candidates)
+            if item["metadata"]["decision"] == AI_SUGGESTIONS_DECISION
+        }
+    )
+
+
+def _candidate_action_document_ids(document_id: int | None) -> set[int]:
     init_db()
     with get_session() as db:
         query = db.query(Action.document_id).filter(
@@ -137,7 +151,7 @@ def list_ai_suggestion_document_ids(document_id: int | None = None) -> list[int]
         )
         if document_id is not None:
             query = query.filter(Action.document_id == document_id)
-        return sorted({row[0] for row in query.distinct().all()})
+        return {row[0] for row in query.distinct().all()}
 
 
 def list_quick_triage_reviews(
