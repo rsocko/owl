@@ -54,13 +54,12 @@ answers have their own Needs Review follow-up and do not create saved-answer
 follow-ups. Reviewing a suggestion records that it was seen; it does not accept
 the answer. A changed AI suggestion set reopens its follow-up, while choosing
 or dismissing a suggested answer prevents it from resurfacing as an unaccepted
-suggestion. AI suggestion follow-ups appear only while the source action
-analysis is fresh; stale, unknown, running, or unverifiable analysis is hidden
-until freshness can be confirmed. Freshness checks share a time limit. If some
-do not finish, Needs Review says so and still shows every saved-answer
-follow-up. Later refreshes resume where the checks stopped, so on very large
-libraries different AI follow-ups appear on successive refreshes and counts
-cover only those checked that time.
+suggestion. Needs Review lists AI suggestion follow-ups from stored results and
+labels them **unverified**, so the same items and counts appear on every
+refresh. Opening the document in quick triage compares the analysis with the
+current document. Only a fresh result can be marked reviewed. An outdated one
+stays listed until you re-evaluate the document or choose or dismiss the
+suggested answer. If the check fails, choose **Check again**.
 
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search

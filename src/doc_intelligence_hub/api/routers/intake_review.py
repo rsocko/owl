@@ -134,10 +134,7 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
 from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
     DECISIONS,
-    advance_freshness_cursor,
-    get_freshness_cursor,
     invalidate_changed_reviews,
-    list_ai_suggestion_document_ids,
     list_quick_triage_reviews,
     mark_ai_suggestions_reviewed,
     mark_quick_triage_reviewed,
@@ -158,10 +155,6 @@ from doc_intelligence_hub.modules.triage.relationships import (
 router = APIRouter(prefix="/api/intake", tags=["intake-review"])
 logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
-# Kept below the Needs Review source timeout so saved-answer reviews still load.
-_FRESHNESS_DEADLINE_SECONDS = 10.0
-_FRESHNESS_BATCH_SIZE = 100
-_FRESHNESS_CONCURRENCY = 4
 
 
 QuickTriageAnswer = Literal[
@@ -310,16 +303,17 @@ async def save_quick_triage(
 @router.get("/documents/{document_id}/quick-triage/reviews")
 async def get_quick_triage_reviews(request: Request, document_id: int) -> list[dict[str, Any]]:
     await _check_quick_triage_document(request, document_id)
-    suggestion_ids = await run_in_threadpool(list_ai_suggestion_document_ids, document_id)
-    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(
-        request, set(suggestion_ids)
-    )
-    reviews = await run_in_threadpool(list_quick_triage_reviews, None, document_id, fresh_ids)
-    if failed_ids and not reviews:
-        raise HTTPException(
-            status_code=503,
-            detail="Action-analysis freshness could not be verified. Retry review status.",
-        )
+    reviews = await run_in_threadpool(list_quick_triage_reviews, None, document_id)
+    for review in reviews:
+        if "freshness" not in review["metadata"]:
+            continue
+        freshness = await _action_analysis_freshness(request, document_id)
+        review["metadata"]["freshness"] = freshness
+        review["reason"] = {
+            "fresh": "Review AI suggestions",
+            "stale": "Outdated AI suggestions",
+            "unverified": "Unverified AI suggestions",
+        }[freshness]
     return reviews
 
 
@@ -363,8 +357,8 @@ async def review_quick_triage_suggestions(
     request: Request, document_id: int, body: QuickTriageSuggestionReviewSave
 ) -> dict[str, str]:
     await _check_quick_triage_document(request, document_id)
-    fresh_ids, _, failed_ids = await fresh_action_analysis_document_ids(request, {document_id})
-    if failed_ids:
+    freshness = await _action_analysis_freshness(request, document_id)
+    if freshness == "unverified":
         raise HTTPException(
             status_code=503,
             detail="Action-analysis freshness could not be verified. Retry this review.",
@@ -376,7 +370,7 @@ async def review_quick_triage_suggestions(
                 db,
                 document_id,
                 body.expected_signature,
-                analysis_is_fresh=document_id in fresh_ids,
+                analysis_is_fresh=freshness == "fresh",
             )
         except ValueError as exc:
             db.rollback()
@@ -1178,97 +1172,22 @@ def _analysis_freshness_payload(
     }
 
 
-async def fresh_action_analysis_document_ids(
-    request: Request, document_ids: set[int], *, rotation: str | None = None
-) -> tuple[set[int], set[int], set[int]]:
-    """Check current Paperless inputs before exposing inferred-action suggestions.
-
-    With ``rotation``, a pass that runs out of time is resumed by the next call
-    using the same name, so every document is eventually checked.
-    """
-    if not document_ids:
-        return set(), set(), set()
+async def _action_analysis_freshness(
+    request: Request, document_id: int
+) -> Literal["fresh", "stale", "unverified"]:
+    """Compare one document's inferred actions with its current Paperless inputs."""
     try:
         client = make_paperless_client(request, timeout=15.0)
-    except Exception:
-        logger.exception("Could not create Paperless client to check quick-triage freshness")
-        return set(), set(), set(document_ids)
-    fresh: set[int] = set()
-    not_fresh: set[int] = set()
-
-    def classify(
-        batch: set[int], documents: tuple[dict, ...], taxonomies: dict[str, list[dict[str, Any]]]
-    ) -> None:
-        for document in documents:
-            # Paperless may ignore id__in, so never trust rows outside the batch.
-            if document.get("id") not in batch:
-                continue
-            try:
-                status = _analysis_freshness_payload(document, taxonomies)["status"]
-            except Exception:
-                logger.exception(
-                    "Could not verify action-analysis freshness for document %s", document["id"]
-                )
-                continue
-            (fresh if status == FreshnessStatus.FRESH.value else not_fresh).add(document["id"])
-
-    # Batches in check order, and whether each got an answer before the deadline.
-    batches: list[list[int]] = []
-    settled: list[bool] = []
-    cursor: int | None = None
-
-    async def check_all() -> None:
-        taxonomies = await _load_taxonomies(client)
-        semaphore = asyncio.Semaphore(_FRESHNESS_CONCURRENCY)
-
-        async def check_batch(index: int) -> None:
-            batch = batches[index]
-            async with semaphore:
-                try:
-                    page = await client.list_document_page(
-                        page_size=len(batch),
-                        scope_params={"id__in": ",".join(map(str, batch))},
-                    )
-                    await run_in_threadpool(classify, set(batch), page.results, taxonomies)
-                except Exception:
-                    logger.exception("Could not verify a quick-triage freshness batch")
-                settled[index] = True
-
-        # Newest first, resuming below the last document an earlier pass reached.
-        ordered = sorted(
-            document_ids,
-            key=lambda value: (cursor is not None and value >= cursor, -value),
-        )
-        batches.extend(
-            ordered[start : start + _FRESHNESS_BATCH_SIZE]
-            for start in range(0, len(ordered), _FRESHNESS_BATCH_SIZE)
-        )
-        settled.extend([False] * len(batches))
-        await asyncio.gather(*(check_batch(index) for index in range(len(batches))))
-
-    try:
-        if rotation:
-            try:
-                cursor = await run_in_threadpool(get_freshness_cursor, rotation)
-            except Exception:
-                logger.exception("Could not read the quick-triage freshness cursor")
-        await asyncio.wait_for(check_all(), timeout=_FRESHNESS_DEADLINE_SECONDS)
-    except Exception:
-        logger.exception("Quick-triage freshness checks did not finish")
-    finally:
-        await client.aclose()
-    if rotation and not all(settled):
-        # Move past the finished prefix. A first batch that used the whole budget
-        # is passed over until the next cycle so it cannot block the others.
-        reached = max(1, settled.index(False))
         try:
-            await run_in_threadpool(
-                advance_freshness_cursor, rotation, cursor, batches[reached - 1][-1]
-            )
-        except Exception:
-            logger.exception("Could not save the quick-triage freshness cursor")
-    # Anything without a verdict is unverified and stays hidden.
-    return set(fresh), set(not_fresh), document_ids - fresh - not_fresh
+            document = await client.get_document(document_id)
+            taxonomies = await _load_taxonomies(client)
+            payload = await run_in_threadpool(_analysis_freshness_payload, document, taxonomies)
+        finally:
+            await client.aclose()
+    except Exception:
+        logger.exception("Could not verify action-analysis freshness for document %s", document_id)
+        return "unverified"
+    return "fresh" if payload["status"] == FreshnessStatus.FRESH.value else "stale"
 
 
 async def _run_targeted_analysis(

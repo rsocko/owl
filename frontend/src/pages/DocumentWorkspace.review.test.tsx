@@ -233,7 +233,7 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
-  it('reviews late AI suggestions without accepting them', async () => {
+  it('lists late AI suggestions as unverified and routes review to quick triage', async () => {
     reviewQueueMock.mockResolvedValue({
       items: [{
         id: 'quick:42:suggestions',
@@ -267,9 +267,9 @@ describe('Needs Review actions', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/AI suggestions: Pay/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
-    await waitFor(() => expect(reviewQuickSuggestionsMock).toHaveBeenCalledWith(42, 'a'.repeat(64)));
-    expect(reviewQuickMock).not.toHaveBeenCalled();
+    expect(screen.getByText(/Freshness unverified/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open quick triage' })).toBeInTheDocument();
   });
 
   it('keeps grouped quick-triage decisions independent and out of generic shortcuts', async () => {

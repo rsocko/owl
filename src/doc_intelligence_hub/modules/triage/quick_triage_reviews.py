@@ -7,14 +7,13 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     IntakeQuickTriage,
-    IntakeQuickTriageFreshnessCursor,
     IntakeQuickTriageReview,
     IntakeQuickTriageSuggestionReview,
     get_session,
@@ -126,70 +125,14 @@ def invalidate_changed_reviews(
         )
 
 
-def list_ai_suggestion_document_ids(
-    document_id: int | None = None, status: str | None = None
-) -> list[int]:
-    """Documents whose suggestion would be listed, ignoring analysis freshness."""
-    candidates = _candidate_action_document_ids(document_id)
-    return sorted(
-        {
-            item["metadata"]["document_id"]
-            for item in list_quick_triage_reviews(status, document_id, candidates)
-            if item["metadata"]["decision"] == AI_SUGGESTIONS_DECISION
-        }
-    )
-
-
-def _candidate_action_document_ids(document_id: int | None) -> set[int]:
-    init_db()
-    with get_session() as db:
-        query = db.query(Action.document_id).filter(
-            Action.origin == "inferred",
-            Action.status == "pending",
-            Action.confidence >= 70,
-            Action.superseded_by_action_id.is_(None),
-            Action.action_type.in_(AI_ACTION_ANSWERS),
-        )
-        if document_id is not None:
-            query = query.filter(Action.document_id == document_id)
-        return {row[0] for row in query.distinct().all()}
-
-
-def get_freshness_cursor(scope: str) -> int | None:
-    init_db()
-    with get_session() as db:
-        row = db.get(IntakeQuickTriageFreshnessCursor, scope)
-        return row.document_id if row else None
-
-
-def advance_freshness_cursor(scope: str, previous: int | None, document_id: int) -> None:
-    """Move the cursor only if no other request or worker moved it first."""
-    init_db()
-    with get_session() as db:
-        if previous is None:
-            statement = (
-                sqlite_insert(IntakeQuickTriageFreshnessCursor)
-                .values(scope=scope, document_id=document_id)
-                .on_conflict_do_nothing(index_elements=["scope"])
-            )
-        else:
-            statement = (
-                update(IntakeQuickTriageFreshnessCursor)
-                .where(
-                    IntakeQuickTriageFreshnessCursor.scope == scope,
-                    IntakeQuickTriageFreshnessCursor.document_id == previous,
-                )
-                .values(document_id=document_id)
-            )
-        db.execute(statement)
-        db.commit()
-
-
 def list_quick_triage_reviews(
-    status: str | None = None,
-    document_id: int | None = None,
-    fresh_document_ids: set[int] | None = None,
+    status: str | None = None, document_id: int | None = None
 ) -> list[dict[str, Any]]:
+    """List follow-ups from stored data only, so membership never depends on Paperless.
+
+    AI suggestions are marked ``unverified``; only the per-document view and the
+    review mutation compare them with the live document.
+    """
     init_db()
     with get_session() as db:
         review_query = db.query(IntakeQuickTriageReview)
@@ -236,29 +179,19 @@ def list_quick_triage_reviews(
                         "created_at": triage.updated_at.isoformat() if triage.updated_at else None,
                     }
                 )
-        fresh_ids = fresh_document_ids or set()
-        action_rows = (
-            db.query(Action).filter(
-                Action.origin == "inferred",
-                Action.status == "pending",
-                Action.confidence >= 70,
-                Action.superseded_by_action_id.is_(None),
-                Action.action_type.in_(AI_ACTION_ANSWERS),
-                Action.document_id.in_(fresh_ids),
-            )
-            if fresh_ids
-            else None
+        action_rows = db.query(Action).filter(
+            Action.origin == "inferred",
+            Action.status == "pending",
+            Action.confidence >= 70,
+            Action.superseded_by_action_id.is_(None),
+            Action.action_type.in_(AI_ACTION_ANSWERS),
         )
+        if document_id is not None:
+            action_rows = action_rows.filter(Action.document_id == document_id)
         actions_by_document: dict[int, list[Action]] = {}
-        if action_rows is not None:
-            if document_id is not None:
-                action_rows = action_rows.filter(Action.document_id == document_id)
-            for action in action_rows.all():
-                actions_by_document.setdefault(action.document_id, []).append(action)
-        triage_rows = db.query(IntakeQuickTriage).filter(
-            IntakeQuickTriage.document_id.in_(actions_by_document)
-        ).all() if actions_by_document else []
-        triage_by_document = {row.document_id: row for row in triage_rows}
+        for action in action_rows.all():
+            actions_by_document.setdefault(action.document_id, []).append(action)
+        triage_by_document = {row.document_id: row for row in triage_query.all()}
         for current_document_id, actions in sorted(actions_by_document.items()):
             suggestion = _ai_suggestion(actions, triage_by_document.get(current_document_id))
             if suggestion is None:
@@ -283,9 +216,10 @@ def list_quick_triage_reviews(
                     "source": "quick_triage",
                     "target_type": "document",
                     "target_id": str(current_document_id),
-                    "reason": "Review AI suggestions",
+                    "reason": "Unverified AI suggestions",
                     "metadata": {
                         "document_id": current_document_id,
+                        "freshness": "unverified",
                         "decision": AI_SUGGESTIONS_DECISION,
                         "triage_revision": triage.revision if triage else 0,
                         "suggestion_signature": signature,
@@ -377,7 +311,7 @@ def group_quick_triage_by_document(items: list[dict[str, Any]]) -> list[dict[str
                 "triage_revision": item["metadata"]["triage_revision"],
             }
         )
-        for field in ("suggestion_signature", "suggested_answers", "suggested_labels"):
+        for field in ("freshness", "suggestion_signature", "suggested_answers", "suggested_labels"):
             if field in item["metadata"]:
                 grouped[document_id]["metadata"]["decisions"][-1][field] = item["metadata"][field]
     return list(grouped.values())

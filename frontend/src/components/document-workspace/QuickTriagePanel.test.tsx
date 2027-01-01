@@ -50,6 +50,29 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.clearNotSeries).mockReset();
 });
 
+it.each([
+  ['stale', /Re-evaluate it/],
+  ['unverified', /could not be checked/],
+] as const)('keeps %s AI suggestions listed but not reviewable until verified', async (freshness, explanation) => {
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
+  vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: [], note: '', revision: 0 });
+  const review = (state: 'fresh' | 'stale' | 'unverified') => [{
+    status: 'pending' as const,
+    reason: 'AI suggestions',
+    metadata: {
+      decision: 'suggestions', triage_revision: 0, suggestion_signature: 'a'.repeat(64),
+      suggested_labels: ['Pay'], freshness: state,
+    },
+  }];
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue(review(freshness));
+  render(<Panel />);
+  expect(await screen.findByText(explanation)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue(review('fresh'));
+  fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeEnabled());
+});
+
 it('shows late AI suggestions as unaccepted follow-ups and marks only their review state', async () => {
   vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
   vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: [], note: '', revision: 0 });
@@ -61,6 +84,7 @@ it('shows late AI suggestions as unaccepted follow-ups and marks only their revi
       triage_revision: 0,
       suggestion_signature: 'a'.repeat(64),
       suggested_labels: ['Pay'],
+      freshness: 'fresh',
     },
   }]);
   vi.mocked(endpoints.intake.reviewQuickTriageSuggestions).mockResolvedValue({

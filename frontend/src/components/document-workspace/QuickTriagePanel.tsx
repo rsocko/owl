@@ -56,6 +56,8 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
   const active = useRef(documentId);
   active.current = documentId;
   const answerKey = quick.draft.answers.join('|');
+  // Inferred suggestions appear once analysis is fresh again, so recheck then.
+  const suggestedKey = quick.suggested.join('|');
   useEffect(() => () => { active.current = -1; }, []);
 
   useEffect(() => {
@@ -83,7 +85,7 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
       }
     });
     return () => controller.abort();
-  }, [documentId, quick.loaded, quick.unsaved, answerKey, refresh]);
+  }, [documentId, quick.loaded, quick.unsaved, answerKey, suggestedKey, refresh]);
 
   const markReviewed = async (review: (typeof reviews)[number]) => {
     setBusy(true);
@@ -120,12 +122,22 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
     {error ? <div role="alert">{error} <button type="button" className="btn" onClick={() => setRefresh((value) => value + 1)}>Check review status</button></div> : null}
     {loading || quick.unsaved ? <p role="status">Checking saved review status…</p>
       : !error && !pending.length ? <p>No quick-triage follow-ups need review.</p> : null}
-    {!loading && pending.map((review) => <div className="quick-triage-row" key={review.metadata.decision}>
-      <span>{review.reason}{review.metadata.suggested_labels?.length
-        ? ` · ${review.metadata.suggested_labels.join(', ')}` : ''}</span>
-      <button type="button" className="btn" disabled={busy || blocked || quick.unsaved || Boolean(error)}
-        onClick={() => void markReviewed(review)}>Mark reviewed</button>
-    </div>)}
+    {!loading && pending.map((review) => {
+      const unverified = review.metadata.decision === 'suggestions' && review.metadata.freshness !== 'fresh';
+      return <div className="quick-triage-row" key={review.metadata.decision}>
+        <span>{review.reason}{review.metadata.suggested_labels?.length
+          ? ` · ${review.metadata.suggested_labels.join(', ')}` : ''}
+          {unverified ? <><br />{review.metadata.freshness === 'stale'
+            ? 'The document changed or has not been analyzed since. Re-evaluate it before marking these reviewed.'
+            : 'The analysis could not be checked. Try again before marking these reviewed.'}</> : null}</span>
+        {unverified
+          ? <button type="button" className="btn" disabled={busy}
+              onClick={() => setRefresh((value) => value + 1)}>Check again</button>
+          : null}
+        <button type="button" className="btn" disabled={busy || blocked || quick.unsaved || Boolean(error) || unverified}
+          onClick={() => void markReviewed(review)}>Mark reviewed</button>
+      </div>;
+    })}
   </section>;
 }
 

@@ -256,7 +256,6 @@ type QuickReviewDecision = {
   decision: string;
   label: string;
   triage_revision: number;
-  suggestion_signature?: string;
   suggested_labels?: string[];
 };
 
@@ -264,15 +263,13 @@ function quickReviewDecisions(item: TriageItem): QuickReviewDecision[] {
   const metadata = item.metadata ?? {};
   const values: unknown[] = Array.isArray(metadata.decisions) ? metadata.decisions : [{
     decision: metadata.decision, label: item.reason, triage_revision: metadata.triage_revision,
-    suggestion_signature: metadata.suggestion_signature,
     suggested_labels: metadata.suggested_labels,
   }];
   return values.flatMap((value) => {
     if (!value || typeof value !== 'object') return [];
     const entry = value as Record<string, unknown>;
     if (typeof entry.decision !== 'string' || typeof entry.label !== 'string'
-      || typeof entry.triage_revision !== 'number' || !Number.isSafeInteger(entry.triage_revision)
-      || (entry.decision === 'suggestions' && typeof entry.suggestion_signature !== 'string')) return [];
+      || typeof entry.triage_revision !== 'number' || !Number.isSafeInteger(entry.triage_revision)) return [];
     const suggestedLabels = Array.isArray(entry.suggested_labels)
       ? entry.suggested_labels.filter((label): label is string => typeof label === 'string')
       : [];
@@ -280,7 +277,6 @@ function quickReviewDecisions(item: TriageItem): QuickReviewDecision[] {
       decision: entry.decision,
       label: entry.label,
       triage_revision: entry.triage_revision,
-      ...(typeof entry.suggestion_signature === 'string' ? { suggestion_signature: entry.suggestion_signature } : {}),
       ...(suggestedLabels.length ? { suggested_labels: suggestedLabels } : {}),
     }];
   });
@@ -1074,12 +1070,7 @@ export default function ReviewWorkflow() {
     if (documentId === null || quickReviewUncertain) return;
     setBusyAction(`${item.id}-${decision.decision}`);
     try {
-      if (decision.decision === 'suggestions') {
-        if (!decision.suggestion_signature) throw new Error('AI suggestions are unavailable. Refresh the queue.');
-        await endpoints.intake.reviewQuickTriageSuggestions(documentId, decision.suggestion_signature);
-      } else {
-        await endpoints.intake.reviewQuickTriageDecision(documentId, decision.decision, decision.triage_revision);
-      }
+      await endpoints.intake.reviewQuickTriageDecision(documentId, decision.decision, decision.triage_revision);
       if (!await loadData()) {
         setQuickReviewUncertain(true);
         setToast({ message: 'Review saved, but the queue could not be refreshed. Refresh before continuing.', tone: 'error' });
@@ -1661,8 +1652,8 @@ export default function ReviewWorkflow() {
                   Document reviews could not be loaded: {sourceErrors.triage}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
                 </div> : null}
-                {sourceErrors.quick_triage || sourceErrors.quick_triage_suggestions ? <div className="triage-context-notice" role="alert">
-                  {sourceErrors.quick_triage ?? sourceErrors.quick_triage_suggestions}
+                {sourceErrors.quick_triage ? <div className="triage-context-notice" role="alert">
+                  {sourceErrors.quick_triage}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
                 </div> : null}
                 {quickReviewUncertain ? <div className="triage-context-notice" role="alert">
@@ -1918,8 +1909,11 @@ export default function ReviewWorkflow() {
                           {decision.suggested_labels?.length
                             ? <p>AI suggestions: {decision.suggested_labels.join(', ')}. They remain unaccepted until you choose them in quick triage.</p>
                             : null}
+                          {decision.decision === 'suggestions' && selectedItem.status !== 'resolved'
+                            ? <p>Freshness unverified: the document may have changed since this analysis. Open quick triage to check it and mark it reviewed.</p>
+                            : null}
                         </div>
-                        {selectedItem.status === 'resolved' ? <span>Reviewed</span> : (
+                        {selectedItem.status === 'resolved' ? <span>Reviewed</span> : decision.decision === 'suggestions' ? null : (
                           <Button size="sm" disabled={busyAction !== null || quickReviewUncertain || itemDocumentId(selectedItem) === null}
                             onClick={() => void handleQuickReview(selectedItem, decision)}>Mark reviewed</Button>
                         )}

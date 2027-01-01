@@ -745,6 +745,7 @@ export const endpoints = {
           triage_revision: number;
           suggestion_signature?: string;
           suggested_labels?: string[];
+          freshness?: 'fresh' | 'stale' | 'unverified';
         };
       }>>(`/api/intake/documents/${id}/quick-triage/reviews`, signal),
     reviewQuickTriageDecision: (id: number, decision: string, expected_revision: number) =>
