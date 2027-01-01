@@ -8,7 +8,7 @@ import uuid
 from datetime import timedelta
 
 from fastapi import Request
-from sqlalchemy import or_
+from sqlalchemy import case, or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
@@ -45,20 +45,36 @@ def _enqueue(
     return work_id
 
 
+def enqueue_arrival_payment_work(db: Session, document_id: int) -> str:
+    """Queue an arrival in the caller's transaction."""
+    work_id = f"arrival:{document_id}"
+    statement = insert(AutomaticPaymentWork).values(
+        id=work_id,
+        document_id=document_id,
+        generation=1,
+        status="pending",
+        available_at=_utcnow(),
+    )
+    db.execute(
+        statement.on_conflict_do_update(
+            index_elements=["id"],
+            set_={
+                "generation": AutomaticPaymentWork.generation + 1,
+                "available_at": _utcnow(),
+                "status": case(
+                    (AutomaticPaymentWork.status == "running", "running"), else_="pending"
+                ),
+            },
+        )
+    )
+    return work_id
+
+
 def queue_arrival_payment_work(document_id: int) -> str:
     init_db()
     db = get_session()
     try:
-        # A delivered event can represent changed proposal inputs on a reanalysis.
-        work_id = f"arrival:{document_id}"
-        existing = db.get(AutomaticPaymentWork, work_id)
-        if existing:
-            existing.generation += 1
-            existing.available_at = _utcnow()
-            if existing.status != "running":
-                existing.status = "pending"
-        else:
-            _enqueue(db, work_id, document_id=document_id)
+        work_id = enqueue_arrival_payment_work(db, document_id)
         db.commit()
         return work_id
     finally:
@@ -117,17 +133,18 @@ def _claim(work_ids: list[str] | None, limit: int) -> list[dict]:
 def _release(job: dict, complete: bool, error: str | None) -> None:
     db = get_session()
     try:
-        row = (
-            db.query(AutomaticPaymentWork).filter_by(id=job["id"], lease_token=job["token"]).first()
+        now = _utcnow()
+        changed = AutomaticPaymentWork.generation != job["generation"]
+        db.query(AutomaticPaymentWork).filter_by(id=job["id"], lease_token=job["token"]).update(
+            {
+                "status": case((changed, "pending"), else_="completed" if complete else "pending"),
+                "available_at": case((changed, now), else_=now + RETRY_AFTER),
+                "lease_until": None,
+                "lease_token": None,
+                "error_code": error,
+            },
+            synchronize_session=False,
         )
-        if row is None:
-            return
-        changed = row.generation != job["generation"]
-        row.status = "completed" if complete and not changed else "pending"
-        row.available_at = _utcnow() if changed else _utcnow() + RETRY_AFTER
-        row.lease_until = None
-        row.lease_token = None
-        row.error_code = error
         db.commit()
     finally:
         db.close()

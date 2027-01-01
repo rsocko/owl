@@ -1,6 +1,7 @@
 """Tyrion payment evidence gathered after arrival analysis."""
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,6 +12,7 @@ from fastapi import BackgroundTasks, HTTPException
 
 from doc_intelligence_hub.api import arrival_payment_evidence as evidence
 from doc_intelligence_hub.api import automatic_payment_work as work
+from doc_intelligence_hub.api import proposal_payment_evidence as proposals
 from doc_intelligence_hub.api.proposal_payment_evidence import (
     proposal_projection,
     queue_changed_proposals,
@@ -388,6 +390,40 @@ async def test_changed_proposal_inputs_hide_old_candidates_and_recheck(tyrion, m
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("manual", [False, True])
+async def test_proposal_reset_and_search_intent_roll_back_together(tyrion, monkeypatch, manual):
+    _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+    old_digest = _rows(ProposalPaymentCheck)[0].input_digest
+    old_generation = _rows(AutomaticPaymentWork)[0].generation
+    if not manual:
+        db = get_session()
+        try:
+            db.get(Action, 1).amount = 250
+            db.commit()
+        finally:
+            db.close()
+    enqueue = proposals.enqueue_arrival_payment_work
+
+    def fail_after_enqueue(db, document_id):
+        enqueue(db, document_id)
+        raise RuntimeError("interrupted before commit")
+
+    monkeypatch.setattr(proposals, "enqueue_arrival_payment_work", fail_after_enqueue)
+    with pytest.raises(RuntimeError, match="interrupted before commit"):
+        if manual:
+            proposals.request_proposal_search(DOCUMENT_ID, 1)
+        else:
+            proposals.queue_changed_proposals()
+
+    check = _rows(ProposalPaymentCheck)[0]
+    assert check.input_digest == old_digest and check.status == "completed"
+    job = _rows(AutomaticPaymentWork)[0]
+    assert job.generation == old_generation and job.status == "completed"
+
+
+@pytest.mark.asyncio
 async def test_cancelled_proposal_search_is_recovered_after_lease_expiry(tyrion, monkeypatch):
     _add_actions({"ready": False})
     _paperless(monkeypatch, title="Loan statement", amount=None)
@@ -445,6 +481,24 @@ def test_redelivery_during_a_lease_keeps_new_work_pending(tyrion):
 
     (job,) = _rows(AutomaticPaymentWork)
     assert job.status == "pending" and job.generation == 2
+
+
+def test_concurrent_redeliveries_keep_every_generation(tyrion):
+    work.queue_arrival_payment_work(DOCUMENT_ID)
+
+    def enqueue(_):
+        db = get_session()
+        try:
+            work.enqueue_arrival_payment_work(db, DOCUMENT_ID)
+            db.commit()
+        finally:
+            db.close()
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        list(executor.map(enqueue, range(12)))
+
+    (job,) = _rows(AutomaticPaymentWork)
+    assert job.status == "pending" and job.generation == 13
 
 
 @pytest.mark.asyncio

@@ -14,7 +14,7 @@ from sqlalchemy import or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
-from doc_intelligence_hub.api.automatic_payment_work import queue_arrival_payment_work
+from doc_intelligence_hub.api.automatic_payment_work import enqueue_arrival_payment_work
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     AutomaticPaymentWork,
@@ -109,9 +109,8 @@ def queue_changed_proposals() -> None:
             _reset(check, digest, reason or "proposal_changed")
             if criteria:
                 document_ids.add(action.document_id)
-        # Queue first: a crash before the reset commits only repeats this detection.
         for document_id in document_ids:
-            queue_arrival_payment_work(document_id)
+            enqueue_arrival_payment_work(db, document_id)
         db.commit()
     finally:
         db.close()
@@ -141,10 +140,11 @@ def request_proposal_search(document_id: int, action_id: int) -> str | None:
             if check.input_digest == digest:
                 return None
         _reset(check, digest, None)
+        work_id = enqueue_arrival_payment_work(db, document_id)
         db.commit()
+        return work_id
     finally:
         db.close()
-    return queue_arrival_payment_work(document_id)
 
 
 def proposal_projection(db: Session, action: Action) -> dict:
