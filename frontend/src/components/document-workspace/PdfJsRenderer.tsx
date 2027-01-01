@@ -226,7 +226,7 @@ export default function PdfJsRenderer({
       <div className="owl-pdf-toolbar" role="toolbar" aria-label="PDF controls">
         <div className="owl-pdf-group">
           <button type="button" className="owl-pdf-optional" aria-label="Previous page" title="Previous page" disabled={!ready || page <= 1} onClick={() => goToPage(page - 1)}><ChevronLeft size={16} /></button>
-          <input aria-label="Page number" inputMode="numeric" value={pageInput} disabled={!ready}
+          <input aria-label="Page number" title="Page number (press Enter to go)" inputMode="numeric" value={pageInput} disabled={!ready}
             onChange={(event) => setPageInput(event.target.value)}
             onBlur={() => goToPage(Number(pageInput))}
             onKeyDown={(event) => { if (event.key === 'Enter') goToPage(Number(pageInput)); }} />
@@ -235,7 +235,7 @@ export default function PdfJsRenderer({
         </div>
         <div className="owl-pdf-group">
           <button type="button" className="owl-pdf-optional" aria-label="Zoom out" title="Zoom out" disabled={!ready} onClick={() => viewerRef.current?.decreaseScale()}><ZoomOut size={16} /></button>
-          <select aria-label="Zoom" value={scale.value} disabled={!ready}
+          <select aria-label="Zoom" title="Zoom level" value={scale.value} disabled={!ready}
             onChange={(event) => { if (viewerRef.current) viewerRef.current.currentScaleValue = event.target.value; }}>
             {ZOOM_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
             {ZOOM_PRESETS.some((preset) => preset.value === scale.value) ? null : <option value={scale.value}>{scale.percent}%</option>}
@@ -274,7 +274,7 @@ export default function PdfJsRenderer({
         <form className="owl-pdf-password" onSubmit={submitPassword}>
           <label htmlFor="owl-pdf-password">{password.incorrect ? 'Incorrect password. Try again.' : 'This PDF is password protected.'}</label>
           <input id="owl-pdf-password" name="password" type="password" autoComplete="off" autoFocus />
-          <button type="submit">Open</button>
+          <button type="submit" title="Open with this password">Open</button>
         </form>
       ) : null}
       <div className="owl-pdf-stage">

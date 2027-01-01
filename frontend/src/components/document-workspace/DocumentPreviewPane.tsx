@@ -112,8 +112,8 @@ export default function DocumentPreviewPane({
           <p>{current.message}</p>
         </div>
         <div className="document-recovery-buttons">
-          <button type="button" className="btn" onClick={() => setAttempt((value) => value + 1)}>Retry preview</button>
-          {paperlessUrl ? <a className="btn ghost" href={paperlessUrl} target="_blank" rel="noopener noreferrer">Check in Paperless</a> : null}
+          <button type="button" className="btn" title="Try loading the preview again" onClick={() => setAttempt((value) => value + 1)}>Retry preview</button>
+          {paperlessUrl ? <a className="btn ghost" title="Open this document in Paperless in a new tab" href={paperlessUrl} target="_blank" rel="noopener noreferrer">Check in Paperless</a> : null}
         </div>
         {current.availability === 'source_unavailable' ? recovery : null}
       </div>
@@ -149,20 +149,21 @@ export default function DocumentPreviewPane({
         {viewer === 'owl' && failed ? (
           <span role="status">OWL viewer could not open this file. Showing the browser viewer.</span>
         ) : null}
-        <button type="button" onClick={switchViewer}>
+        <button type="button" onClick={switchViewer}
+          title={useOwlViewer ? "Show this preview in your browser's PDF viewer" : "Show this preview in OWL's PDF viewer"}>
           {useOwlViewer ? 'Use browser viewer' : failed ? 'Retry OWL viewer' : 'Use OWL viewer'}
         </button>
         {override && override !== defaultViewer && !failed ? (
-          <button type="button" onClick={() => { setDefaultPdfViewer(override); setOverride(null); }}>
+          <button type="button" title="Always use this viewer in this browser" onClick={() => { setDefaultPdfViewer(override); setOverride(null); }}>
             Make default
           </button>
         ) : null}
         {onExpand ? (
-          <button type="button" onClick={onExpand}>
+          <button type="button" title="Expand the preview" onClick={onExpand}>
             <Maximize2 size={15} /> Expand
           </button>
         ) : null}
-        <a href={`${previewUrl.split('#')[0]}${fragment}`} target="_blank" rel="noopener noreferrer">
+        <a href={`${previewUrl.split('#')[0]}${fragment}`} title="Open the preview in a new tab" target="_blank" rel="noopener noreferrer">
           <ExternalLink size={15} /> Open preview
         </a>
       </div>
