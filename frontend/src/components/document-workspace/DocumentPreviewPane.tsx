@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
 import LoadingSkeleton from '../LoadingSkeleton';
 import { useViewerSettings, type PdfViewer } from './ViewerSettings';
+import type { PdfScrollSync } from './pdfScrollSync';
 
 // Loaded only when the OWL viewer is chosen, so browser-viewer users never download PDF.js.
 const PdfJsRenderer = lazy(() => import('./PdfJsRenderer').catch(() => ({
@@ -31,6 +32,9 @@ export default function DocumentPreviewPane({
   recovery,
   onAvailabilityChange,
   iframeTitle,
+  requireOwlViewer,
+  scrollSync,
+  onSyncUnavailable,
 }: {
   title: string;
   previewUrl: string;
@@ -39,6 +43,9 @@ export default function DocumentPreviewPane({
   recovery?: ReactNode;
   onAvailabilityChange?: (availability: PreviewAvailability) => void;
   iframeTitle?: string;
+  requireOwlViewer?: boolean;
+  scrollSync?: PdfScrollSync;
+  onSyncUnavailable?: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<PreviewState>({ url: previewUrl, availability: 'loading' });
@@ -46,9 +53,16 @@ export default function DocumentPreviewPane({
   const { defaultViewer } = useViewerSettings();
   const [override, setOverride] = useState<PdfViewer | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const viewer = override ?? defaultViewer;
+  const viewer = requireOwlViewer ? 'owl' : override ?? defaultViewer;
   const failed = failedUrl === previewUrl;
   const useOwlViewer = viewer === 'owl' && !failed;
+
+  useEffect(() => {
+    if (requireOwlViewer) {
+      setFailedUrl(null);
+      setOverride('owl');
+    }
+  }, [requireOwlViewer]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,6 +142,7 @@ export default function DocumentPreviewPane({
   const switchViewer = () => {
     setFailedUrl(null);
     setOverride(useOwlViewer ? 'browser' : 'owl');
+    if (requireOwlViewer && useOwlViewer) onSyncUnavailable?.();
   };
   const frame = <iframe title={label} src={`${current.blobUrl}${fragment}`} />;
   return (
@@ -141,7 +156,11 @@ export default function DocumentPreviewPane({
             label={label}
             downloadUrl={documentId ? endpoints.documents.downloadUrl(documentId) : undefined}
             printUrl={`${sourceUrl}${fragment}`}
-            onError={() => setFailedUrl(previewUrl)}
+            scrollSync={scrollSync}
+            onError={() => {
+              setFailedUrl(previewUrl);
+              if (requireOwlViewer) onSyncUnavailable?.();
+            }}
           />
         </Suspense>
       ) : frame}
