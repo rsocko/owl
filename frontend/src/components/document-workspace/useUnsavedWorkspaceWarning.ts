@@ -1,12 +1,13 @@
-import { useContext, useEffect } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { WorkspaceNavigationContext } from './WorkspaceNavigationGuard';
 
 export default function useUnsavedWorkspaceWarning(dirty: boolean, enabled = true) {
   const navigation = useContext(WorkspaceNavigationContext);
+  const source = useRef(Symbol('workspace'));
   useEffect(() => {
     if (!enabled) return undefined;
-    navigation?.setDirty(dirty);
-    return () => navigation?.setDirty(false);
+    navigation?.setDirty(dirty, source.current);
+    return () => navigation?.setDirty(false, source.current);
   }, [dirty, enabled, navigation]);
   useEffect(() => {
     if (!enabled || !dirty) return undefined;

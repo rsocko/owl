@@ -2,6 +2,11 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import OcrFocusInspector from './OcrFocusInspector';
 
+vi.mock('./document-workspace/QuickTriageDialog', () => ({
+  default: ({ documentId, onClose }: { documentId: number; onClose: () => void }) =>
+    <button onClick={onClose}>Return from triage {documentId}</button>,
+}));
+
 const mocks = vi.hoisted(() => ({
   documentDetail: vi.fn(),
   assessDocument: vi.fn(),
@@ -117,6 +122,13 @@ describe('OcrFocusInspector', () => {
     mocks.regionsDiff.mockResolvedValue({ removed_from_b: [], added_in_b: [], shifted: [] });
     mocks.annotationsList.mockResolvedValue({ annotations: [] });
     mocks.metadataGet.mockResolvedValue({ extracted_fields: [] });
+  });
+
+  it('returns from triage to the same OCR inspector', async () => {
+    render(<OcrFocusInspector documentId={501} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Quick triage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Return from triage 501' }));
+    expect(screen.getByRole('heading', { name: 'OCR focus inspector' })).toBeInTheDocument();
   });
 
   it('opens current-only focus mode and returns without changing the review outcome', async () => {

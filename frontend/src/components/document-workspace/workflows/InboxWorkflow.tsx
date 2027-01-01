@@ -123,7 +123,7 @@ interface IntakeAction extends DocumentAction {
   reference?: string | null;
   status: string;
   version: number;
-  origin: 'inferred' | 'user';
+  origin: 'inferred' | 'user' | 'analysis_proposal';
 }
 
 function matchesQueueFilter(item: IntakeListItem, query: string, filter: QueueFilter): boolean {

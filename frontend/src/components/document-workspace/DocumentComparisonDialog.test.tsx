@@ -3,6 +3,11 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
+vi.mock('./QuickTriageDialog', () => ({
+  default: ({ documentId, onClose }: { documentId: number; onClose: () => void }) =>
+    <button onClick={onClose}>Return from triage {documentId}</button>,
+}));
+
 const { core, settings, saveSettings, checksums, compareOcr, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, restoreDeletion, cleanUp } = vi.hoisted(() => ({
   core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), compareOcr: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
   saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
@@ -106,6 +111,16 @@ it('renders outside the opening page so its form styles cannot reach the control
   const { container } = render(<main className="series-editor"><DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} /></main>);
   expect(container.querySelector('dialog')).toBeNull();
   expect(document.body.querySelector(':scope > dialog')).not.toBeNull();
+});
+
+it('opens either comparison document and returns without closing the comparison', async () => {
+  const close = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={close} />);
+  const actions = await screen.findByLabelText('Actions for document 2');
+  fireEvent.click(within(actions).getByRole('button', { name: 'Quick triage' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Return from triage 2' }));
+  expect(screen.getByRole('button', { name: 'Close comparison' })).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
 });
 
 it('highlights different page counts and known metadata without AI', async () => {

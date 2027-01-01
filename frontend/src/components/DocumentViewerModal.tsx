@@ -7,6 +7,7 @@ import DocumentSummary from './DocumentSummary';
 import MonarchDeliveryAction from './MonarchDeliveryAction';
 import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
 import DocumentPreviewDetails from './document-workspace/DocumentPreviewDetails';
+import QuickTriageDialog from './document-workspace/QuickTriageDialog';
 import { documentSummaryLabel } from './documentSummaryFormat';
 import '../styles/document-preview.css';
 
@@ -45,6 +46,7 @@ export default function DocumentViewerModal({
   const titleId = useId();
   const detailsId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [quickDocument, setQuickDocument] = useState<number | null>(null);
   const [detailsVisited, setDetailsVisited] = useState(false);
   const [initialTab, setInitialTab] = useState<'details' | 'related'>('details');
   const [history, setHistory] = useState<{ rootId: number; documents: Array<{ id: number; title: string }> }>({
@@ -144,6 +146,7 @@ export default function DocumentViewerModal({
             {currentSummary ? <DocumentSummary summary={currentSummary} /> : currentTitle ?? `Document #${currentId}`}
           </div>
           <div className="doc-viewer-header-actions">
+            <button type="button" onClick={() => setQuickDocument(currentId)}>Quick triage</button>
             <button ref={detailsToggleRef} type="button" aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => {
               setDetailsVisited(true);
               setDetailsOpen((value) => !value);
@@ -215,6 +218,7 @@ export default function DocumentViewerModal({
           </aside>
         </div>
       </div>
+      {quickDocument !== null ? <QuickTriageDialog documentId={quickDocument} onClose={() => setQuickDocument(null)} /> : null}
     </dialog>
   );
 }

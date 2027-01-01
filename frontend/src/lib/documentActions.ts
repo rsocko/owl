@@ -46,7 +46,7 @@ export interface DocumentAction {
   } | null;
   version?: number | null;
   is_primary?: boolean;
-  origin?: 'inferred' | 'user';
+  origin?: 'inferred' | 'user' | 'analysis_proposal';
   obligation_id?: string | null;
   linked_documents?: Array<{
     document_id: number;

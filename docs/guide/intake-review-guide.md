@@ -28,8 +28,13 @@ the configuration problem instead of showing an empty or broader queue.
 Open **Quick triage** in Inbox, a Documents view, Action Queue, or a Needs Review
 item with a source document. The document remains in its originating view;
 returning preserves the selection and navigation context. Filing is not required.
+It is also available in document previews, OCR focus, and comparison viewers.
 Filing controls remain in Inbox only. Quick triage's suggested answers remain
 unaccepted until you choose them.
+
+When action analysis runs on a filed or confirmed document, it preserves existing
+actions and offers changes as suggestions. Newly inferred actions and a proposed
+no-action classification go to Needs Review; they are not applied automatically.
 
 Open **Quick triage** to record what a document is. In Inbox and the Documents
 workspace, `Q` also toggles it. Select multiple

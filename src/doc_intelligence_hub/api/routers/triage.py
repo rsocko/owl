@@ -680,6 +680,14 @@ async def _resolve_action_classification(
                     "review_state": "needs_review",
                     "reason": "Critical details are still missing.",
                 }
+            if action.origin == "analysis_proposal":
+                action.origin = "inferred"
+                if action.action_type == "PAY":
+                    from doc_intelligence_hub.modules.action_queue.obligations import (
+                        refresh_payment_obligation,
+                    )
+
+                    refresh_payment_obligation(db, action)
             mark_human_corrections(
                 action,
                 CLASSIFICATION_FIELDS,
@@ -687,6 +695,7 @@ async def _resolve_action_classification(
             )
             mark_action_ready(action)
         elif body.action == "correct":
+            held_proposal = action.origin == "analysis_proposal"
             if normalized_proposals is not None:
                 payload = normalized_proposals[0]
             corrected_type = payload.get("action_type")
@@ -718,7 +727,8 @@ async def _resolve_action_classification(
                 refresh_payment_obligation,
             )
 
-            refresh_payment_obligation(db, action)
+            if not held_proposal:
+                refresh_payment_obligation(db, action)
             if not action_has_critical_details(action):
                 reason = "Correction saved, but critical details are still missing."
                 action.version = original_version + 1
@@ -742,6 +752,9 @@ async def _resolve_action_classification(
                     "review_state": "needs_review",
                     "reason": reason,
                 }
+            if held_proposal:
+                action.origin = "inferred"
+                refresh_payment_obligation(db, action)
             mark_action_ready(action)
             if normalized_proposals is not None:
                 max_index = max(

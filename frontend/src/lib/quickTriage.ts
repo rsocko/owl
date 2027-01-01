@@ -27,7 +27,7 @@ export function suggestedAnswersFromActions(actions: readonly DocumentAction[]):
     CANCEL: 'renew_cancel', RENEW: 'renew_cancel', REVIEW: 'review',
   };
   return [...new Set(actions.flatMap((action) => {
-    if (action.origin !== 'inferred' || action.status?.toLowerCase() !== 'pending'
+    if (!['inferred', 'analysis_proposal'].includes(action.origin ?? '') || action.status?.toLowerCase() !== 'pending'
       || (action.confidence ?? 0) < 70) return [];
     const answer = mapping[action.action_type?.toUpperCase() ?? ''];
     return answer ? [answer] : [];

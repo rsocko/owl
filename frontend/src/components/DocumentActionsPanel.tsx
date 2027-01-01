@@ -857,7 +857,7 @@ export default function DocumentActionsPanel({
           <div className="selected-action-context">
             <div>
               <span>{selectedAction.status === 'not_an_action' ? 'Not an action' : selectedAction.status || 'pending'}</span>
-              <span>{selectedAction.is_primary === false || selectedAction.origin === 'user' ? 'Manual or split action' : 'Inferred'}</span>
+              <span>{selectedAction.origin === 'analysis_proposal' ? 'Suggested · review required' : selectedAction.is_primary === false || selectedAction.origin === 'user' ? 'Manual or split action' : 'Inferred'}</span>
               <span>{formatDate(selectedAction.due_date)}</span>
             </div>
             <strong>{Math.round(selectedAction.confidence ?? 0)}% confidence</strong>

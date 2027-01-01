@@ -898,6 +898,40 @@ class Pipeline:
                     stats["_unreadable"] += 1
                     continue
 
+                existing_actions = (
+                    db.query(Action)
+                    .filter(
+                        Action.document_id == doc_id,
+                        Action.superseded_by_action_id.is_(None),
+                    )
+                    .order_by(Action.is_primary.desc(), Action.id.asc())
+                    .all()
+                )
+                in_inbox = any(str(tag).strip().casefold() == "inbox" for tag in doc["tag_names"])
+                proposal_only = not in_inbox or any(
+                    action.origin in {"user", "analysis_proposal"}
+                    or action_has_human_classification(action)
+                    for action in existing_actions
+                )
+                if proposal_only:
+                    self._store_proposals(db, doc, assessment, actions, existing_actions)
+                    has_actions = bool(existing_actions or actions)
+                    self._record_history(
+                        db,
+                        doc_id,
+                        success=True,
+                        disposition="action_created" if has_actions else "no_action_needed",
+                        text_metrics=text_metrics,
+                        doc=doc,
+                    )
+                    db.commit()
+                    if not assessment.get("requires_action", True) or not actions:
+                        stats["no_action"] += 1
+                        stats["_no_action_determined"] += 1
+                    else:
+                        stats["processed"] += 1
+                    continue
+
                 # Handle "no action needed" documents
                 if not assessment.get("requires_action", True) or not actions:
                     console.print(
@@ -1481,6 +1515,110 @@ class Pipeline:
         console.print(f"[dim]Fetching documents tagged: {tags}[/dim]")
         return await self.paperless.list_documents(tags=tags, limit=fetch_limit)
 
+    def _store_proposals(
+        self,
+        db,
+        document: dict,
+        assessment: dict,
+        actions: list[dict],
+        existing_actions: list[Action],
+    ) -> None:
+        """Record reviewable inference without changing authoritative actions or projections."""
+        reason = assessment.get("reasoning") or "Later analysis of this document."
+        if not assessment.get("requires_action", True) or not actions:
+            from doc_intelligence_hub.modules.triage.database import (
+                create_action_classification_review,
+            )
+            from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+
+            if existing_actions:
+                init_triage_db()
+            for action in existing_actions:
+                if action.status == "not_an_action":
+                    continue
+                create_action_classification_review(
+                    action_id=action.id,
+                    document_id=action.document_id,
+                    confidence=assessment.get("overall_confidence", 0) or 0,
+                    reason="Later analysis suggests no action is needed. Review before changing this action.",
+                    metadata={
+                        "document_title": action.document_title,
+                        "title": action.title,
+                        "summary": action.summary,
+                        "action_type": action.action_type,
+                        "due_date": action.due_date.isoformat() if action.due_date else None,
+                        "amount": action.amount,
+                        "analysis_reasoning": reason,
+                        "proposed_no_action": True,
+                    },
+                )
+            return
+
+        unmatched = list(existing_actions)
+        seen_identities: set[str] = set()
+        for index, proposed in enumerate(actions):
+            identity = _action_analysis_identity(proposed)
+            if identity in seen_identities:
+                continue
+            seen_identities.add(identity)
+            existing = next(
+                (action for action in unmatched if action.analysis_identity == identity), None
+            )
+            if existing is None and not proposed.get("item_type"):
+                candidates = [
+                    action
+                    for action in unmatched
+                    if not action.item_type and action.title == proposed.get("title")
+                ]
+                if len(candidates) == 1:
+                    existing = candidates[0]
+            if (
+                existing is None
+                and len(actions) == 1
+                and len(unmatched) == 1
+                and not proposed.get("item_type")
+                and not unmatched[0].item_type
+                and unmatched[0].action_type == proposed.get("action_type")
+            ):
+                existing = unmatched[0]
+            if existing is None:
+                candidate = self._store_action(
+                    db,
+                    document,
+                    proposed,
+                    assessment,
+                    action_index=index,
+                    is_primary=False,
+                    force_new=True,
+                )
+                candidate.origin = "analysis_proposal"
+                route_action_to_review(
+                    db,
+                    candidate,
+                    reason="Later analysis suggested a new action. Review it before adding it to the queue.",
+                )
+                continue
+            unmatched.remove(existing)
+            fields = (
+                "action_type",
+                "title",
+                "summary",
+                "due_date",
+                "amount",
+                "urgency",
+                "payee_or_owner",
+                "reference",
+                "currency",
+                "paid_date",
+            )
+            for field in fields:
+                if field not in proposed:
+                    continue
+                value = proposed[field]
+                if field in {"due_date", "paid_date"}:
+                    value = self._parse_date(value)
+                propose_action_value(existing, field, value, source="analysis", reason=reason)
+
     def _store_action(
         self,
         db,
@@ -1490,6 +1628,7 @@ class Pipeline:
         action_index: int = 0,
         is_primary: bool = True,
         allow_protected_index_match: bool = False,
+        force_new: bool = False,
     ) -> Action:
         """Store or update an action in the internal database.
 
@@ -1542,17 +1681,21 @@ class Pipeline:
             for field in ("payment_schedule", "item_evidence", "item_review_reasons"):
                 extracted_data[field] = action_data.get(field)
         existing = (
-            db.query(Action)
-            .filter_by(document_id=doc_id, analysis_identity=analysis_identity)
-            .filter(
-                Action.parent_action_id.is_(None),
-                Action.superseded_by_action_id.is_(None),
+            None
+            if force_new
+            else (
+                db.query(Action)
+                .filter_by(document_id=doc_id, analysis_identity=analysis_identity)
+                .filter(
+                    Action.parent_action_id.is_(None),
+                    Action.superseded_by_action_id.is_(None),
+                )
+                .first()
             )
-            .first()
         )
 
         # Compatibility fallback for rows created before semantic identities existed.
-        if not existing and not is_item:
+        if not force_new and not existing and not is_item:
             indexed = (
                 db.query(Action)
                 .filter_by(document_id=doc_id, action_index=action_index)
@@ -1573,7 +1716,7 @@ class Pipeline:
             ):
                 existing = indexed
 
-        if not existing and not is_item:
+        if not force_new and not existing and not is_item:
             existing = (
                 db.query(Action)
                 .filter_by(document_id=doc_id, title=action_data["title"])
@@ -1587,7 +1730,7 @@ class Pipeline:
 
         # Re-evaluation may legitimately change both title and type. Reuse a
         # single pending review action so its deep link and audit trail survive.
-        if not existing and not is_item:
+        if not force_new and not existing and not is_item:
             review_candidates = (
                 db.query(Action)
                 .filter_by(document_id=doc_id, status="pending", review_state="needs_review")
@@ -1758,7 +1901,10 @@ class Pipeline:
             document["document_type_name"] = str(document_type)
 
         resolved_tags = []
-        for tag in document.get("tag_names", document.get("tags", [])):
+        tags = document.get("tag_names")
+        if not isinstance(tags, list):
+            tags = document.get("tags")
+        for tag in tags if isinstance(tags, list) else []:
             if isinstance(tag, int):
                 resolved_tags.append(self._tag_cache.get(tag, str(tag)))
             elif str(tag).isdigit():
