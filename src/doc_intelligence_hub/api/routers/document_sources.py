@@ -397,6 +397,7 @@ def _document_evidence(document: _SourceEvidenceRecord) -> SourceSeriesAnalysisD
 async def list_source_documents(
     request: Request, correspondent_id: int, include_ocr: bool = True
 ) -> list[SourceSeriesAnalysisDocument]:
+    request.state.source_documents_mode = "full" if include_ocr else "metadata"
     database = _database(request)
     client = make_paperless_client(request, timeout=60.0)
     try:
