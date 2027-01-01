@@ -31,6 +31,7 @@ Nothing here is implemented unless the "Today" column says so.
 | Payment notification after payment | Keep the document, mark it superseded |
 | Multi-item statement | One action per account or loan (example: Paperless document 11999, two loans with separate IDs, amounts, and paid dates) |
 | New vs. backlog | Operator-set "start fresh" date |
+| AI on new documents | Runs automatically, with a setting to turn it off |
 
 ## "What is this?"
 
