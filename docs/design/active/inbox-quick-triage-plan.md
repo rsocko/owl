@@ -193,6 +193,21 @@ series re-runs the dependent steps.
 | Payment to invoice | A receipt is matched to an open payment action; documents can be linked by hand | A visible intake step that proposes invoices, including ones with no open action, with search as fallback |
 | Actions | Scheduled analysis; the prompt favors one action per document | Extract on arrival or on demand, infer from the series, and create one action per item on multi-item statements |
 
+### Adding several payments by hand
+
+Confirmed design, not yet built. It uses the existing form, with no multi-item
+mode, wizard, allocation controls, or schedule editor, and no "obligation"
+wording.
+
+- **Add action → Pay →** amount, pay-by date, optional Loan/account ID **→
+  Save**.
+- **Add another payment** carries over only the payee; amount, date, and ID start
+  blank.
+- The first payment may be prefilled with the statement amount. Prefill never
+  overwrites an entered value or copies the statement total to later payments.
+- The same form adds or corrects the ID on an existing action.
+- Each payment saves and completes independently.
+
 ### Tyrion transaction evidence
 
 Transactions are evidence alongside invoices and receipts. Analysis on arrival
