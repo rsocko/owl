@@ -1,5 +1,5 @@
 ---
-name: OWL
+name: OWL Document IQ
 description: Evidence-led document intelligence and review workspace
 colors:
   canvas-light: "#f3f5f9"
@@ -59,10 +59,10 @@ components:
     padding: "8px 12px"
 ---
 
-# Design System: OWL
+# Design System: OWL Document IQ
 
 <!-- impeccable:design-map -->
-Name: OWL
+Name: OWL Document IQ
 Colors: canvas-light #f3f5f9, surface-light #ffffff, surface-hover-light #f3f5f9, border-light #cbd2de, text-light #18263c, text-muted-light #526179, action-light #1f5fa9, action-hover-light #174d89, success-light #14804d (+16 more in the frontmatter)
 Fonts: -apple-system (body)
 Type sizes: body 14px

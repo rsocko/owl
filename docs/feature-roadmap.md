@@ -6,7 +6,7 @@ sidebar_position: 8
 
 # OWL Feature Roadmap
 
-*OWL = Organize. Watch. Learn. — Document Intelligence Hub*
+*OWL Document IQ — Organize. Watch. Learn.*
 *Last updated: 2026-07-26*
 
 This document delineates what's **built and working today** versus what's **planned or envisioned** for each feature area.
@@ -226,7 +226,7 @@ release. See the [OCR Quality Implementation Plan](design/proposed/ocr-quality-i
 
 ## Cross-Platform Integration (Long-term Vision)
 
-These features span multiple services (DI Hub + Mission Control + Monarch + external):
+These features span multiple services (OWL + Mission Control + Monarch + external):
 
 | Feature | Priority | Effort | Issue |
 |---------|----------|--------|-------|

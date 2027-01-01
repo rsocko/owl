@@ -10,7 +10,7 @@ created: 2026-07-26
 
 ## Executive Summary
 
-A combined UX and architecture audit of the OWL Document Intelligence Hub reveals **12 critical UX issues** and **5 critical architecture gaps** that undermine the platform's core value proposition of unified document intelligence. The most impactful problems center on fragmented EOB workflows (3 pages for one task), unimplemented bulk operations in the Action Queue, and a completely missing OCR quality pipeline despite extensive design documentation. Addressing Priority 1–2 items first will resolve the most user-facing friction and close the gap between documented capabilities and actual implementation.
+A combined UX and architecture audit of OWL Document IQ reveals **12 critical UX issues** and **5 critical architecture gaps** that undermine the platform's core value proposition of unified document intelligence. The most impactful problems center on fragmented EOB workflows (3 pages for one task), unimplemented bulk operations in the Action Queue, and a completely missing OCR quality pipeline despite extensive design documentation. Addressing Priority 1–2 items first will resolve the most user-facing friction and close the gap between documented capabilities and actual implementation.
 
 ## Priority 1: Critical UX Issues
 

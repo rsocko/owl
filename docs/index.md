@@ -1,10 +1,10 @@
 ---
-title: OWL — Document Intelligence Hub
-sidebar_label: Document Intelligence
+title: OWL Document IQ
+sidebar_label: OWL Document IQ
 sidebar_position: 1
 ---
 
-# OWL 🦉 Documentation
+# OWL Document IQ Documentation
 
 > **Organize. Watch. Learn.** — Document intelligence for your Paperless-ngx archive.
 

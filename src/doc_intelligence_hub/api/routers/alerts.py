@@ -1,4 +1,4 @@
-"""Alerts API router — unified alert feed for DI Hub and Mission Control.
+"""Alerts API router — unified alert feed for OWL and Mission Control.
 
 Exposes:
     GET  /api/insights/alerts          — list alerts with filters
@@ -58,7 +58,7 @@ async def list_alerts(
 ) -> dict[str, Any]:
     """List alerts with optional filters.
 
-    Consumed by Mission Control's unified alert connector and the DI Hub UI.
+    Consumed by Mission Control's unified alert connector and the OWL UI.
     """
     init_db()
     db = get_session()

@@ -11,19 +11,20 @@ describe('TopNav', () => {
     vi.spyOn(endpoints.documentViews, 'browseCatalog').mockResolvedValue({ views: [] });
   });
 
-  it('identifies the application as OWL', () => {
+  it('identifies the application as OWL Document IQ', () => {
     render(
       <MemoryRouter>
         <TopNav />
       </MemoryRouter>,
     );
 
-    expect(screen.getByText('OWL')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'OWL home' })).toHaveAttribute('href', '/');
+    const brand = screen.getByRole('link', { name: 'OWL Document IQ home' });
+    expect(brand).toHaveTextContent('OWL Document IQ');
+    expect(brand).toHaveAttribute('href', '/');
     expect(screen.queryByText(/DI Hub/)).not.toBeInTheDocument();
-    expect(screen.getByText('OWL').querySelector('img')).toHaveAttribute('alt', '');
-    expect(screen.getByText('OWL').querySelector('img')).toHaveAttribute('width', '24');
-    expect(screen.getByText('OWL').querySelector('img')).toHaveAttribute('height', '24');
+    expect(brand.querySelector('img')).toHaveAttribute('alt', '');
+    expect(brand.querySelector('img')).toHaveAttribute('width', '24');
+    expect(brand.querySelector('img')).toHaveAttribute('height', '24');
   });
 
   it('uses the user-facing Needs Review label and route', () => {

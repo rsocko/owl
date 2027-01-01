@@ -1,4 +1,4 @@
-"""Paperless-ngx async API client — shared across all Document Intelligence Hub modules.
+"""Paperless-ngx async API client — shared across all OWL Document IQ modules.
 
 Provides:
 - Document CRUD (list, fetch, update, paginated queries)
