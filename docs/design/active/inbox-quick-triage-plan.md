@@ -34,13 +34,15 @@ Nothing here is implemented unless the "Today" column says so.
 
 ## "What is this?"
 
-Proposed answers, to be refined with real documents. AI preselects them, and
-any combination across groups is allowed.
+Proposed answers, to be refined with real documents. AI preselects them. A
+document can have several, across groups and within one. For example, a card
+statement can be **Pay** + **Statement** + **Series A**. Only "nothing" excludes
+the other actions.
 
 | Group | Answers | What OWL then asks for |
 |---|---|---|
-| Action | Pay, reply or submit, sign, schedule, renew or cancel, review, nothing | Due date; amount and payee for Pay |
-| Money | Bill or invoice, statement, EOB or claim, proof of payment, payment notice (pending or scheduled), money owed to me (refund, reimbursement, check received) | Amount, account; candidate invoices for proof of payment |
+| What I need to do | Pay, reply or submit, sign, schedule, renew or cancel, review, nothing | Due date; amount and payee for Pay |
+| Its part in a payment (skip if not about money) | Bill or invoice, statement, EOB or claim, proof of payment, payment notice (pending or scheduled), money owed to me (refund, reimbursement, check received) | Amount, account; candidate invoices for proof of payment |
 | Belongs with | A series, another document (updates, replaces, supports) | Candidate series or documents |
 | Keep | Reference, tax record, warranty, legal or identity record, duplicate, junk | Tax year where relevant |
 
@@ -150,10 +152,10 @@ Sizes are relative: S, M, L.
 | 3 Catch-up bulk | Inbox selection with bulk edit, AI run, and add action | M | Medium | #942 |
 | 3 | Variable-based bulk titles | M | Medium | #903 |
 | 3 | Multi-tag bulk edit and recovery | S | Medium | #882, #726 |
-| 4 Later | Duplicate payment evidence warning | S | Low | #925, #783 |
-| 4 | Payment notification superseded by receipt | M | Low | |
-| 4 | Highlight and zoom to source evidence | L | Low | #926, #927, #928 |
+| 4 Evidence | Highlight and zoom to source evidence | L | Medium | #926, #927, #928 |
 | 4 | Learned field locations per series or correspondent | L | Low | #134 |
+| 5 Payment noise | Duplicate payment evidence warning | S | Low | #925, #783 |
+| 5 | Payment notification superseded by receipt | M | Low | |
 
 Phase 1 proposals are accepted by the operator, so they do not wait for the
 provenance ledger. Automatic writing in Phase 2 does. AI values show their

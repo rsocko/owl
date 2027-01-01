@@ -117,7 +117,7 @@ complete:
 | O-4 | Record no action needed | Preserve a reviewable no-action decision without excluding later matching or re-analysis | OWL | Evolving |
 | O-5 | Correct OCR-derived information | Compare source evidence, correct extracted facts, or review a safer OCR candidate without replacing the original silently | OWL review; Paperless versions | Planned / evolving |
 | O-6 | Find a purposeful document view | Browse Paperless-backed saved views in Documents or OWL-derived queues in Needs Review | Paperless or OWL, by provider | Current |
-| O-7 | Say what a document is | Pick any combination of action needed, kind of money document, what it belongs with, and why to keep it; OWL then asks only for the details those choices need | OWL | Planned |
+| O-7 | Say what a document is | Pick several answers: what I need to do, its part in a payment, what it belongs with, and why to keep it; OWL then asks only for the details those choices need | OWL | Planned |
 | O-8 | Quick triage new arrivals | Make the obvious decisions, move to the next document while AI works, and return later to confirm | OWL; Paperless for native metadata | Planned |
 | O-9 | Review values AI filled in | Tell AI-entered values from my own, and check, correct, or accept the unreviewed ones when I choose | OWL provenance; Paperless stores the values | Planned |
 | O-10 | Correct many documents at once | Set correspondent, document type, tags, custom fields, and variable-based titles across a selection, including when catching up on weeks or months of uncaptured documents | Paperless, invoked from OWL | Evolving (titles and Inbox selection planned) |
@@ -572,9 +572,9 @@ fills in the rest; anything uncertain or unchecked is easy to find later.
 
 1. OWL has already started suggestions and extraction when the document arrived.
 2. The operator sees the preview, core metadata (correspondent, date, title,
-   type), and answers "what is this?" with one or more answers covering the
-   action needed, what kind of money document it is, what it belongs with, and
-   why to keep it. See the
+   type), and answers "what is this?" with one or more answers covering what
+   they need to do, its part in a payment, what it belongs with, and why to
+   keep it. See the
    [proposed answers](./inbox-quick-triage-plan.md#what-is-this).
 3. OWL shows only the details those answers need: amount and due date for an
    action, candidate invoices for proof of payment, candidate series for a
