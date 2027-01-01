@@ -31,7 +31,8 @@ function Panel({ review, onRelated = vi.fn() }: { review?: SeriesReview; onRelat
   }}>
     <QuickTriagePanel documentId={42} sourceRevision="" quick={quick}
       onRelated={onRelated} onSeriesChanged={vi.fn()}
-      actionReview={null} actionReviewDirty={false} relatedReview={null} groupReview={null} groupPending={false} paymentEvidence={null} />
+      actionReview={null} actionReviewDirty={false} relatedReview={null} groupReview={null} groupPending={false} paymentEvidence={null}
+      invoiceReview={<div>Invoice review</div>} />
   </SeriesReviewContext.Provider>;
 }
 
@@ -112,6 +113,12 @@ it('shows late AI suggestions as unaccepted follow-ups and marks only their revi
     'a'.repeat(64),
   ));
   expect(endpoints.intake.saveQuickTriage).not.toHaveBeenCalled();
+});
+
+it.each(['proof_of_payment', 'payment_notice'] as const)('shows invoice review for %s', async (answer) => {
+  vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: [answer], note: '', revision: 1 });
+  render(<Panel />);
+  expect(await screen.findByText('Invoice review')).toBeInTheDocument();
 });
 
 it('marks a saved decision reviewed and checks status after an uncertain write', async () => {

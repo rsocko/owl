@@ -132,6 +132,11 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+from doc_intelligence_hub.modules.triage.payment_links import (
+    evidence_status,
+    pay_action_summary,
+    pay_actions_by_document,
+)
 from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
     DECISIONS,
     close_ai_suggestions,
@@ -2429,7 +2434,7 @@ async def get_intake_relationship_candidates(
     created_after: date | None = None,
     created_before: date | None = None,
     stage: Literal["all", "quick", "references"] = "all",
-    purpose: Literal["related", "payment"] = "related",
+    purpose: Literal["related", "payment", "invoice"] = "related",
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
@@ -2620,9 +2625,9 @@ async def get_intake_relationship_candidates(
                     request, client.get_document_content(document_id)
                 )
                 reference_document_ids: set[int] = set()
-                if (
-                    isinstance(current_content, str)
-                    and classify_document_role(current_relationship_metadata) == "receipt"
+                if isinstance(current_content, str) and (
+                    purpose == "invoice"
+                    or classify_document_role(current_relationship_metadata) == "receipt"
                 ):
                     from doc_intelligence_hub.api.routers.document_sources import (
                         _database,
@@ -2822,15 +2827,45 @@ async def get_intake_relationship_candidates(
             logger.exception("Relationship candidate discovery failed")
             _raise_paperless_error(exc, "finding related documents")
 
+        # purpose=invoice: the operator said this document is proof (or notice) of a payment,
+        # whatever its title or type, so only existing payment links hide a candidate.
+        for_invoice = purpose == "invoice"
         linked_ids = {
             relationship["target_document_id"]
             if relationship["source_document_id"] == document_id
             else relationship["source_document_id"]
             for relationship in list_document_relationships(document_id)
+            if not for_invoice or evidence_status(relationship["reason_codes"])
         }
         dismissed_ids = (
-            _dismissed_relationship_ids(document_id) if not query and not search else set()
+            _dismissed_relationship_ids(
+                document_id,
+                DismissedPaymentEvidenceSuggestion
+                if for_invoice
+                else DismissedRelationshipSuggestion,
+            )
+            if not query and not search
+            else set()
         )
+        pay_actions: dict[int, list[dict[str, Any]]] = {}
+        pay_actions_unavailable = False
+        if for_invoice:
+            try:
+                init_db()
+                action_session = get_session()
+                try:
+                    pay_actions = {
+                        key: [pay_action_summary(action) for action in actions]
+                        for key, actions in pay_actions_by_document(
+                            action_session,
+                            {item["id"] for item in documents if isinstance(item.get("id"), int)},
+                        ).items()
+                    }
+                finally:
+                    action_session.close()
+            except (SQLAlchemyError, OSError):
+                logger.exception("Payment actions unavailable for invoice suggestions")
+                pay_actions_unavailable = True
         recorded_coverage: dict[int, dict] = {}
         payment_coverage_unavailable = False
         if not query and not search:
@@ -2908,8 +2943,47 @@ async def get_intake_relationship_candidates(
             )
             medical_score = None
             candidate_role = medical_role(candidate_metadata)
-            current_role = classify_document_role(current_metadata)
+            current_role = "receipt" if for_invoice else classify_document_role(current_metadata)
             candidate_document_role = classify_document_role(candidate_metadata)
+            invoice_like = False
+            if for_invoice:
+                if candidate_document_role == "received_check":
+                    continue
+                invoice_like = candidate_id in pay_actions or (
+                    candidate_document_role != "receipt"
+                    and (
+                        candidate_document_role == "invoice"
+                        or bool(
+                            re.search(
+                                r"\b(invoice|bill|statement)s?\b",
+                                f"{candidate_metadata.get('title') or ''} "
+                                f"{candidate_metadata.get('document_type_name') or ''}",
+                                re.I,
+                            )
+                        )
+                    )
+                )
+                # A manual pick is the operator's call; suggestions need a sign it is a bill.
+                if not query and not search:
+                    suggested_invoice = invoice_like or (
+                        candidate_document_role != "receipt"
+                        and (
+                            bool(reference_matches.get(candidate_id))
+                            or (
+                                current.get("correspondent") is not None
+                                and current.get("correspondent") == document.get("correspondent")
+                                and _relationship_amount(
+                                    current_relationship_metadata.get("amount")
+                                )
+                                is not None
+                                and _relationship_amount(candidate_metadata.get("amount"))
+                                == _relationship_amount(current_relationship_metadata.get("amount"))
+                            )
+                        )
+                    )
+                    if not suggested_invoice:
+                        continue
+                candidate_document_role = "invoice"
             payment_pair = {current_role, candidate_document_role} == {"invoice", "receipt"}
             current_statement = bool(
                 re.search(
@@ -3256,10 +3330,13 @@ async def get_intake_relationship_candidates(
                 )
             else:
                 payment_eligible = False
-            if payment_eligible and (not payment_pair or candidate_document_role == "receipt"):
+            if payment_eligible and (
+                for_invoice or not payment_pair or candidate_document_role == "receipt"
+            ):
                 eligible_payment_ids.add(candidate_id)
             candidates.append(
                 {
+                    **({"pay_actions": pay_actions.get(candidate_id, [])} if for_invoice else {}),
                     "document": candidate_payload,
                     "suggested": not bool(query),
                     "recommendation": recommendation,
@@ -3377,7 +3454,7 @@ async def get_intake_relationship_candidates(
         related_candidates = sorted(
             candidates, key=lambda item: candidate_order(item, payment=False)
         )
-        payment_suggestions = purpose == "payment" and not query and not search
+        payment_suggestions = purpose != "related" and not query and not search
         if payment_suggestions:
             candidates = sorted(
                 (item for item in candidates if item["document"]["id"] in eligible_payment_ids),
@@ -3410,7 +3487,10 @@ async def get_intake_relationship_candidates(
             "ocr_account_hint": ocr_account_hint,
             "results_truncated": len(candidates) > bounded_limit,
         }
-        if not query and not search and stage in {"quick", "references"}:
+        if for_invoice:
+            response["pay_actions_unavailable"] = pay_actions_unavailable
+        # Invoice suggestions must not replace the prefetched related-document snapshot.
+        if not for_invoice and not query and not search and stage in {"quick", "references"}:
             snapshot_response = {
                 **response,
                 "candidates": related_candidates[:bounded_limit],

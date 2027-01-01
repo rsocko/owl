@@ -600,8 +600,11 @@ export const endpoints = {
       api.get(`/api/queue/actions/${id}/link-candidates${query ? `?q=${encodeURIComponent(query)}` : ''}`),
     linkAction: (id: string, relatedActionId: number) =>
       api.post(`/api/queue/actions/${id}/link`, { related_action_id: relatedActionId }),
-    linkDocument: (id: string, relatedDocumentId: number) =>
-      api.post(`/api/queue/actions/${id}/link`, { related_document_id: relatedDocumentId }),
+    linkDocument: (id: string, relatedDocumentId: number, confirmDistinctPayment = false) =>
+      api.post(`/api/queue/actions/${id}/link`, {
+        related_document_id: relatedDocumentId,
+        ...(confirmDistinctPayment ? { confirm_distinct_payment: true } : {}),
+      }),
     replaceSource: (id: string, documentId: number, version: number) =>
       api.post(`/api/queue/actions/${id}/replace-source`, { document_id: documentId, version }),
     unlinkDocument: (id: string, relatedDocumentId: number) =>
@@ -825,7 +828,7 @@ export const endpoints = {
       amount?: string;
       createdAfter?: string;
       createdBefore?: string;
-    }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment'; signal?: AbortSignal }) => {
+    }, options?: { stage?: 'quick' | 'references'; purpose?: 'payment' | 'invoice'; signal?: AbortSignal }) => {
       const params = new URLSearchParams();
       if (query?.trim()) params.set('q', query.trim());
       if (filters) {
@@ -1050,8 +1053,23 @@ export const endpoints = {
     graph: (actionId: number) => api.get(`/api/relationships/graph?action_id=${actionId}`),
     propose: (body: unknown) => api.post('/api/relationships/propose', body),
     create: (body: unknown) => api.post('/api/relationships', body),
-    createPaymentEvidence: (body: { left_document_id: number; right_document_id: number; existing_relationship_only?: boolean }) =>
+    createPaymentEvidence: (body: {
+      left_document_id: number; right_document_id: number; existing_relationship_only?: boolean;
+      payment_document_id?: number; evidence_status?: 'posted' | 'pending' | 'scheduled';
+      action_id?: number; confirm_distinct_payment?: boolean;
+    }) =>
       api.post('/api/relationships/payment-evidence', body),
+    paymentLinks: (documentId: number, signal?: AbortSignal) =>
+      api.get<{
+        document_id: number;
+        count: number;
+        links: Array<{
+          relationship_id: string; payment_document_id: number; invoice_document_id: number;
+          evidence_status: 'posted' | 'pending' | 'scheduled'; needs_review: boolean;
+          counted: boolean; counted_action_ids: number[];
+          pay_actions: Array<{ id: number; title: string; status: string; amount: number | null; currency: string | null; due_date: string | null }>;
+        }>;
+      }>(`/api/relationships/payment-links/${documentId}`, signal),
     confirmPaymentEvidence: (id: string) =>
       api.post(`/api/relationships/${id}/confirm-payment-evidence`),
     remove: (id: string) => api.delete(`/api/relationships/${id}`),

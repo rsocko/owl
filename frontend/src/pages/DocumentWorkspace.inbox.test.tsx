@@ -57,6 +57,7 @@ const {
   restoreRelationshipMock,
   createRelationshipMock,
   createPaymentEvidenceMock,
+  paymentLinksMock,
   removeRelationshipMock,
   saveDocumentMock,
   refreshMock,
@@ -94,6 +95,7 @@ const {
   restoreRelationshipMock: vi.fn(),
   createRelationshipMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
+  paymentLinksMock: vi.fn(),
   removeRelationshipMock: vi.fn(),
   saveDocumentMock: vi.fn(),
   refreshMock: vi.fn(),
@@ -163,6 +165,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     relationships: {
       create: createRelationshipMock,
       createPaymentEvidence: createPaymentEvidenceMock,
+      paymentLinks: paymentLinksMock,
       remove: removeRelationshipMock,
     },
     documents: {
@@ -236,6 +239,7 @@ describe('DocumentWorkspace inbox mode', () => {
     triageResolveMock.mockResolvedValue({});
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
+    paymentLinksMock.mockResolvedValue({ document_id: 1, count: 0, links: [] });
     window.sessionStorage.clear();
     const storage = new Map<string, string>();
     Object.defineProperty(window, 'localStorage', {
@@ -1110,6 +1114,27 @@ describe('DocumentWorkspace inbox mode', () => {
       answers: ['pay', 'statement'], touched_answers: ['pay', 'statement'], note: '', expected_revision: 1,
     }));
     expect(saveDocumentMock).not.toHaveBeenCalled();
+  });
+
+  it('reviews an invoice for a payment notice without creating a PAY action', async () => {
+    relationshipCandidatesMock.mockImplementation((_id, _query, _filters, options) => Promise.resolve({
+      candidates: options?.purpose === 'invoice' ? [{
+        document: { id: 8, title: 'Water bill' }, recommendation: { reason_codes: ['correspondent_match'] }, pay_actions: [],
+      }] : [],
+    }));
+    createPaymentEvidenceMock.mockResolvedValue({ relationship: { id: 'r1' }, counted: false, count_reason: 'expected_payment' });
+    renderPage('/inbox?document=1&tab=quick');
+    const notice = await screen.findByRole('button', { name: /^Payment notice/ });
+    await waitFor(() => expect(notice).toBeEnabled());
+    fireEvent.click(notice);
+    const card = (await screen.findByText('Water bill')).closest('article')!;
+    fireEvent.change(within(card).getByLabelText('Payment status for Water bill'), { target: { value: 'pending' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
+    await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith(expect.objectContaining({
+      payment_document_id: 1, right_document_id: 8, evidence_status: 'pending',
+    })));
+    expect(createActionMock).not.toHaveBeenCalled();
+    expect(updateActionMock).not.toHaveBeenCalled();
   });
 
   it('shows stale analysis without blocking metadata editing', async () => {

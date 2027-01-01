@@ -974,6 +974,8 @@ def suggest_related_actions(
 
 def manually_link_actions(db: Session, primary: Action, related: Action) -> Obligation:
     """Merge two action obligations, preserving the selected primary action."""
+    from .database import ObligationPaymentEdge
+
     if primary.id == related.id or primary.document_id == related.document_id:
         raise ValueError("Choose an action from a different document")
     if primary.action_type != "PAY" or related.action_type != "PAY":
@@ -986,6 +988,24 @@ def manually_link_actions(db: Session, primary: Action, related: Action) -> Obli
     _add_action_document(db, primary_obligation, primary, {}, source="action_queue")
 
     if related_obligation.id != primary_obligation.id:
+        related_edges = (
+            db.query(ObligationPaymentEdge).filter_by(obligation_id=related_obligation.id).all()
+        )
+        if related_edges:
+            duplicate = (
+                db.query(ObligationPaymentEdge.id)
+                .filter(
+                    ObligationPaymentEdge.obligation_id == primary_obligation.id,
+                    ObligationPaymentEdge.evidence_id.in_([edge.evidence_id for edge in related_edges]),
+                )
+                .first()
+            )
+            if duplicate:
+                raise ValueError(
+                    "These payment actions share evidence that must be resolved before merging."
+                )
+            for edge in related_edges:
+                edge.obligation_id = primary_obligation.id
         related_documents = (
             db.query(ObligationDocument).filter_by(obligation_id=related_obligation.id).all()
         )
@@ -1063,12 +1083,45 @@ def replace_action_source(
     obligation.revision = (obligation.revision or 1) + 1
 
 
+def lock_payment_coverage(db: Session) -> None:
+    """Serialize a proof check with its receipt write until the next commit or rollback.
+
+    Callers must not ``await`` while holding the lock.
+    """
+    db.commit()
+    if db.bind.dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        # Every payable, because one proof can be offered to two of them at once.
+        db.query(Action.id).filter(Action.action_type == "PAY").order_by(
+            Action.id
+        ).with_for_update().all()
+
+
+def linked_document_role(document: dict[str, Any]) -> str:
+    """Infer the role of a manually linked document from its title and type."""
+    title = str(document.get("title") or f"Document #{int(document['id'])}")
+    raw_type = document.get("document_type_name") or document.get("document_type")
+    document_type = raw_type if isinstance(raw_type, str) else None
+    role = _document_role(title, document_type)
+    if role == "invoice" and not re.search(
+        r"\b(invoice|bill)\b", f"{title} {document_type or ''}", re.I
+    ):
+        return "supporting"
+    return role
+
+
 def manually_link_document(
     db: Session,
     action: Action,
     document: dict[str, Any],
+    *,
+    role: str | None = None,
 ) -> ObligationDocument:
-    """Attach a Paperless document without requiring it to have an action."""
+    """Attach a Paperless document without requiring it to have an action.
+
+    ``role`` is the operator's explicit choice; otherwise it is inferred.
+    """
     document_id = int(document["id"])
     if document_id == action.document_id:
         raise ValueError("Choose a different document")
@@ -1079,11 +1132,7 @@ def manually_link_document(
     raw_correspondent = document.get("correspondent_name") or document.get("correspondent")
     correspondent = raw_correspondent if isinstance(raw_correspondent, str) else None
     content = str(document.get("content") or "")
-    role = _document_role(title, document_type)
-    if role == "invoice" and not re.search(
-        r"\b(invoice|bill)\b", f"{title} {document_type or ''}", re.I
-    ):
-        role = "supporting"
+    role = role or linked_document_role(document)
 
     obligation = ensure_obligation(db, action)
     _add_action_document(db, obligation, action, {}, source="action_queue")
@@ -1104,11 +1153,12 @@ def manually_link_document(
         source="user_link",
     )
     if role == "receipt":
-        obligation.status = "payment_detected"
-        obligation.completion_suggested = True
-        obligation.suggestion_reason = (
-            f"Payment receipt #{document_id} was manually linked to this obligation."
-        )
+        if obligation.status != "settled":
+            obligation.status = "payment_detected"
+            obligation.completion_suggested = True
+            obligation.suggestion_reason = (
+                f"Payment receipt #{document_id} was manually linked to this obligation."
+            )
         from .payment_reconciliation import PaymentReconciliationService
 
         PaymentReconciliationService(db).record_legacy_receipt(
@@ -1180,6 +1230,7 @@ def process_manual_relationship_intents(db: Session) -> int:
                         reason_codes=reason_codes,
                         priority_explanation="No relationship priority adjustment",
                         reconcile_action_queue=False,
+                        reclassify_same_sequence=False,
                     )
             elif intent.operation == "remove":
                 for item in existing:

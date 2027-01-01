@@ -390,18 +390,19 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   </section>;
 }
 
-export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence }: {
+export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, invoiceReview }: {
   documentId: number; sourceRevision: string; quick: QuickState;
   onRelated: () => void; onSeriesChanged: () => void;
   actionReview: ReactNode; actionReviewDirty: boolean; relatedReview: ReactNode;
   groupReview: ReactNode; groupPending: boolean;
-  paymentEvidence: ReactNode;
+  paymentEvidence: ReactNode; invoiceReview: ReactNode;
 }) {
   const answers = quick.draft.answers;
   const showSeries = answers.includes('series') || answers.includes('statement');
   const showActions = answers.some((answer) => ['pay', 'respond', 'sign', 'schedule', 'renew_cancel', 'review', 'bill_invoice', 'statement', 'money_owed'].includes(answer));
   const showRelated = answers.some((answer) => ['proof_of_payment', 'payment_notice', 'eob_claim', 'related_document'].includes(answer));
   const showPayment = answers.some((answer) => ['pay', 'bill_invoice', 'statement', 'proof_of_payment', 'payment_notice'].includes(answer));
+  const showInvoice = answers.some((answer) => ['proof_of_payment', 'payment_notice'].includes(answer));
   return <div className="quick-triage">
     <div className="quick-triage-heading"><div><h3>Quick triage</h3><p>Choose all that apply. Answers do not confirm a match or complete an action.</p>
       {quick.suggested.length ? <p><Sparkles size={14} aria-hidden="true" /> Suggested from existing actions. <button type="button" className="btn ghost" onClick={quick.acceptSuggested}>Accept suggested answers</button></p>
@@ -427,6 +428,7 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
     {(showSeries || showActions || showRelated || showPayment || actionReviewDirty || answers.includes('group') || groupPending) ? <section className="quick-triage-next">
       <h3><ListChecks size={16} aria-hidden="true" /> Next steps</h3>
       {showSeries ? <SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /> : null}
+      {showInvoice ? invoiceReview : null}
       {showPayment ? <section className="quick-triage-suggestion" aria-label="Tyrion transaction evidence"><h4>Tyrion transaction evidence</h4>{paymentEvidence}</section> : null}
       {showActions || actionReviewDirty ? <div className="quick-triage-suggestion"><details>
         <summary>Actions{actionReviewDirty ? ' · unsaved edits' : ''}</summary>

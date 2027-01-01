@@ -19,6 +19,12 @@ interface OperationContext {
   relationshipId?: string;
   relationshipType?: string;
   sourceDocumentId?: number;
+  paymentEvidence?: {
+    paymentDocumentId: number;
+    invoiceDocumentId: number;
+    status: 'posted' | 'pending' | 'scheduled';
+    actionId?: number;
+  };
 }
 
 export interface RelationshipOperation extends OperationContext {
@@ -111,6 +117,33 @@ export async function checkRelationshipOperation(id: number) {
   const check = {};
   statusChecks.set(id, check);
   try {
+    if (operation.paymentEvidence) {
+      const expected = operation.paymentEvidence;
+      const result = await endpoints.relationships.paymentLinks(operation.documentId);
+      if (statusChecks.get(id) !== check) return;
+      const link = result.links.find((item) =>
+        item.payment_document_id === expected.paymentDocumentId
+        && item.invoice_document_id === expected.invoiceDocumentId
+        && item.evidence_status === expected.status
+        && !item.needs_review
+        && (expected.actionId == null || item.counted_action_ids.includes(expected.actionId)),
+      );
+      if (link) {
+        const saved = await endpoints.relationships.list(operation.documentId) as {
+          relationships: Array<{ id: string; paperless_synced?: boolean; paperless_projection_enabled?: boolean; projection_error?: string | null }>;
+        };
+        if (statusChecks.get(id) !== check) return;
+        const relationship = saved.relationships.find((item) => item.id === link.relationship_id);
+        const pending = !relationship || (relationship.paperless_projection_enabled && !relationship.paperless_synced);
+        update(id, { relationshipId: link.relationship_id,
+          state: pending ? relationship?.projection_error ? 'sync_failed' : 'sync_pending' : 'saved',
+          message: pending ? `Payment link confirmed in OWL. ${relationship?.projection_error || 'Paperless sync is not yet confirmed.'}` : 'Payment link confirmed in OWL.' });
+      } else {
+        update(id, { message: 'The requested payment decision is still unconfirmed. Check the document before retrying; an earlier request may still finish.' });
+      }
+      announce(operation);
+      return;
+    }
     const response = await endpoints.relationships.list(operation.documentId) as {
       relationships: Array<{ id: string; source_document_id: number; target_document_id: number;
         relationship_type: string; paperless_synced?: boolean; paperless_projection_enabled?: boolean;

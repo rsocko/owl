@@ -83,6 +83,18 @@ If saving an evidence decision is unconfirmed, retry the same decision; OWL
 retains its request in browser session storage to avoid submitting a different
 decision while the first may still be running.
 
+For **Proof of payment** or **Payment notice**, review the suggested invoices
+under **Link payment to an invoice**, or search by title, document ID, or
+Paperless URL. Suggestions include invoices without a Pay action. Choose whether
+the evidence is posted, pending, or scheduled before linking; pending and
+scheduled notices are not counted as paid. A notice can be confirmed as posted
+later. When an invoice has several payment actions, choose the action for this
+payment or link the document without allocating it. Check whether a receipt and
+another receipt or transaction describe the same payment before confirming a
+separate payment; multiple partial payments may each be linked. Linking never
+completes a Pay action or changes its amount. If a link save is unconfirmed,
+use the document link notification to check its status before trying again.
+
 In the expanded Actions reviewer, use **Add action** to add a payment, or
 **Save and add another payment** for another item on the same document. Only
 the payee carries over; each amount, pay-by date, and optional loan/account ID

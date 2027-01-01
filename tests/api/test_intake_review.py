@@ -3531,3 +3531,24 @@ def test_action_suggestion_dismissal_is_versioned_and_new_evidence_remains_revie
     accepted = client.patch(url, json={"amount": 130, "version": newer["version"]})
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["field_suggestions"] == []
+
+
+def test_invoice_candidates_treat_unclassified_document_as_payment_proof(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    proof = _document(title="Bank screenshot")
+    bill = _document(id=77, title="Utility bill")
+    receipt = _document(id=78, title="Payment receipt")
+    mock_paperless.get_document.return_value = proof
+    mock_paperless.list_documents.return_value = [proof, bill, receipt]
+    url = "/api/intake/documents/42/relationship-candidates?purpose=invoice"
+
+    for suffix in ("&stage=quick", "&search=true&q=bill"):
+        candidates = {
+            item["document"]["id"]: item for item in client.get(url + suffix).json()["candidates"]
+        }
+        recommendation = candidates[77]["recommendation"]
+        assert recommendation["source_document_id"] == 42
+        assert recommendation["target_document_id"] == 77
+        assert recommendation["relationship_type"] == "supports"
+        assert candidates[77]["pay_actions"] == []
+        assert (78 in candidates) is ("search" in suffix)

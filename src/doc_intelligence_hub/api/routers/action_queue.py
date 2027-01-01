@@ -77,7 +77,9 @@ from doc_intelligence_hub.modules.action_queue.obligations import (
     associate_pay_action,
     backfill_obligations,
     completion_suggestion,
+    linked_document_role,
     linked_documents,
+    lock_payment_coverage,
     manually_link_actions,
     manually_link_document,
     process_manual_relationship_intents,
@@ -103,6 +105,11 @@ from doc_intelligence_hub.modules.action_queue.pipeline import (
 )
 from doc_intelligence_hub.modules.action_queue.risk_scoring import recalculate_risk_scores
 from doc_intelligence_hub.modules.statements.config import resolve_api_token
+from doc_intelligence_hub.modules.triage.payment_links import (
+    counted_obligations,
+    distinct_payment_detail,
+    other_payment_proofs,
+)
 from doc_intelligence_hub.modules.triage.relationships import (
     list_relationships_for_documents,
     requeue_active_relationship_projections,
@@ -368,6 +375,7 @@ class ActionUpdateRequest(BaseModel):
 class ActionLinkRequest(BaseModel):
     related_action_id: int | None = Field(default=None, gt=0)
     related_document_id: int | None = Field(default=None, gt=0)
+    confirm_distinct_payment: bool = False
 
     @model_validator(mode="after")
     def _require_one_target(self) -> ActionLinkRequest:
@@ -2465,6 +2473,53 @@ async def replace_source_document(
         db.close()
 
 
+def _require_distinct_merge(db: Any, primary: Action, related: Action) -> None:
+    """Refuse to merge two obligations that may each prove the same payment."""
+    if (
+        primary.action_type != "PAY"
+        or related.action_type != "PAY"
+        or related.superseded_by_action_id is not None
+        or primary.document_id == related.document_id
+        or not primary.obligation_id
+        or not related.obligation_id
+        or primary.obligation_id == related.obligation_id
+    ):
+        return
+    ours = other_payment_proofs(db, primary.obligation_id, 0)
+    theirs = other_payment_proofs(db, related.obligation_id, 0)
+    # The very same proof documents on both sides are only counted once.
+    if ours and theirs and (ours != theirs or None in ours):
+        proofs = list(dict.fromkeys(ours + theirs))
+        raise HTTPException(status_code=409, detail=distinct_payment_detail(primary.id, proofs))
+
+
+def _link_proof_role(db: Any, action: Action, document: dict[str, Any], *, confirmed: bool) -> str:
+    """Return the role to link with, refusing an unconfirmed second count of a payment."""
+    document_id = int(document["id"])
+    counted = counted_obligations(db, document_id)
+    if action.obligation_id in counted:
+        # A retry must not demote a proof the operator already chose.
+        return "receipt"
+    role = linked_document_role(document)
+    if counted and document_id != action.document_id:
+        raise HTTPException(
+            status_code=409,
+            detail="This payment proof is already counted on another payment action.",
+        )
+    if role == "receipt" and document_id != action.document_id and not confirmed:
+        proofs = (
+            other_payment_proofs(db, action.obligation_id, document_id)
+            if action.obligation_id
+            else []
+        )
+        if proofs:
+            raise HTTPException(
+                status_code=409,
+                detail=distinct_payment_detail(action.id, proofs),
+            )
+    return role
+
+
 @router.post("/actions/{action_id}/link")
 async def link_action_document(
     request: Request,
@@ -2485,6 +2540,9 @@ async def link_action_document(
             related = db.query(Action).filter_by(id=body.related_action_id).first()
             if not related:
                 raise HTTPException(status_code=404, detail="Related action was not found")
+            lock_payment_coverage(db)
+            if not body.confirm_distinct_payment:
+                _require_distinct_merge(db, primary, related)
             try:
                 manually_link_actions(db, primary, related)
             except ValueError as exc:
@@ -2536,7 +2594,6 @@ async def link_action_document(
                         metadata_schema,
                     ).value,
                 }
-                manually_link_document(db, primary, document)
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except Exception as exc:
@@ -2544,6 +2601,12 @@ async def link_action_document(
                     status_code=502,
                     detail=f"Could not load the Paperless document: {exc}",
                 ) from exc
+            lock_payment_coverage(db)
+            role = _link_proof_role(db, primary, document, confirmed=body.confirm_distinct_payment)
+            try:
+                manually_link_document(db, primary, document, role=role)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
             db.commit()
         primary.version = (primary.version or 1) + 1
         db.commit()

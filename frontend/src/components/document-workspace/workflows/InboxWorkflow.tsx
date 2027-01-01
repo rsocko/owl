@@ -26,6 +26,7 @@ import useQuickTriage from '../useQuickTriage';
 import useMetadataAutosave, { type MetadataAutosaveSnapshot } from '../useMetadataAutosave';
 import QuickTriagePanel from '../QuickTriagePanel';
 import QuickTriageGroups from '../QuickTriageGroups';
+import QuickTriageInvoiceLinks from '../QuickTriageInvoiceLinks';
 import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../../lib/quickTriage';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
@@ -1272,6 +1273,8 @@ export default function InboxWorkflow() {
                       actionReviewDirty={actionEditorDirty}
                       groupPending={groupPending}
                       paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} />}
+                      invoiceReview={<QuickTriageInvoiceLinks key={selectedId} documentId={selectedId} documentTitle={title}
+                        refreshKey={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`} />}
                       groupReview={<QuickTriageGroups
                         key={selectedId} documentId={selectedId} correspondentId={core?.document.correspondent} tagIds={core?.document.tags ?? []}
                         writesEnabled={Boolean(core?.write_enabled)} disabled={Boolean(busyKey)}

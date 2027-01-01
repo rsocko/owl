@@ -11,6 +11,7 @@ from doc_intelligence_hub.api.app import HubSettings, create_app
 from doc_intelligence_hub.modules.action_queue.config import settings as aq_settings
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    ObligationPaymentEdge,
     get_session,
     init_db,
 )
@@ -104,6 +105,24 @@ def seeded_client(client):
         db.close()
 
     return client
+
+
+def _add_second_payable() -> None:
+    db = get_session()
+    try:
+        db.add(
+            Action(
+                id=3,
+                document_id=43,
+                document_title="Water bill",
+                action_type="PAY",
+                title="Pay water bill",
+                status="pending",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
 
 
 def test_item_amount_edit_is_local_and_does_not_change_sibling_or_statement(client, monkeypatch):
@@ -630,6 +649,207 @@ class TestListActions:
         assert receipt["document_type"] == "Receipt"
         assert receipt["correspondent"] == "Power Co"
         assert receipt["amount"] == 125.5
+
+    def test_second_receipt_needs_distinct_payment_confirmation(self, seeded_client):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        titles = {77: "Payment receipt", 78: "Second payment receipt"}
+        paperless = MagicMock()
+        paperless.get_document = AsyncMock(
+            side_effect=lambda document_id: {"id": document_id, "title": titles[document_id]}
+        )
+        paperless.fetch_all_metadata = AsyncMock(return_value=({}, {}, {}))
+        paperless.list_custom_fields = AsyncMock(return_value=[])
+
+        def link(document_id, **extra):
+            return seeded_client.post(
+                "/api/queue/actions/1/link",
+                json={"related_document_id": document_id, **extra},
+            )
+
+        def roles(response):
+            return {
+                item["document_id"]: item["role"] for item in response.json()["linked_documents"]
+            }
+
+        with (
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
+                return_value=paperless,
+            ),
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue._project_obligation_documents",
+                new=AsyncMock(return_value={"synced": True}),
+            ),
+        ):
+            assert link(77).status_code == 200
+            titles[77] = "Bank screenshot"
+            retry = link(77)
+            assert retry.status_code == 200
+            assert roles(retry)[77] == "receipt"
+
+            rejected = link(78)
+            assert rejected.status_code == 409
+            detail = rejected.json()["error"]
+            assert detail["code"] == "distinct_payment_confirmation_required"
+            assert detail["existing_payment_document_ids"] == [77]
+            assert 78 not in roles(link(77))
+
+            confirmed = link(78, confirm_distinct_payment=True)
+            assert confirmed.status_code == 200
+            assert roles(confirmed)[78] == "receipt"
+            assert link(78).status_code == 200
+
+            _add_second_payable()
+            elsewhere = seeded_client.post(
+                "/api/queue/actions/3/link", json={"related_document_id": 78}
+            )
+            assert elsewhere.status_code == 409
+            confirmed_elsewhere = seeded_client.post(
+                "/api/queue/actions/3/link",
+                json={"related_document_id": 78, "confirm_distinct_payment": True},
+            )
+            assert confirmed_elsewhere.status_code == 409
+
+        db = get_session()
+        try:
+            assert db.query(ObligationPaymentEdge).filter_by(state="active").count() == 2
+        finally:
+            db.close()
+
+    def test_concurrent_first_receipts_cannot_both_pass_the_guard(self, seeded_client):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from doc_intelligence_hub.modules.triage.payment_links import other_payment_proofs
+
+        paperless = MagicMock()
+        paperless.get_document = AsyncMock(
+            side_effect=lambda document_id: {"id": document_id, "title": "Payment receipt"}
+        )
+        paperless.fetch_all_metadata = AsyncMock(return_value=({}, {}, {}))
+        paperless.list_custom_fields = AsyncMock(return_value=[])
+
+        def slow_check(*args):
+            proofs = other_payment_proofs(*args)
+            time.sleep(0.5)
+            return proofs
+
+        def link(document_id):
+            return TestClient(seeded_client.app).post(
+                "/api/queue/actions/1/link", json={"related_document_id": document_id}
+            )
+
+        # Seed first-run queue settings so only the link itself is concurrent.
+        assert seeded_client.get("/api/queue/actions").status_code == 200
+        router = "doc_intelligence_hub.api.routers.action_queue"
+        with (
+            patch(f"{router}.make_paperless_client", return_value=paperless),
+            patch(f"{router}.other_payment_proofs", side_effect=slow_check),
+            patch(
+                f"{router}._project_obligation_documents",
+                new=AsyncMock(return_value={"synced": True}),
+            ),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            statuses = sorted(response.status_code for response in pool.map(link, (77, 78)))
+
+        assert statuses == [200, 409]
+
+    def test_merging_two_proven_payments_needs_confirmation(self, seeded_client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.obligations import manually_link_document
+
+        _add_second_payable()
+        db = get_session()
+        try:
+            for action_id, document_id in ((1, 77), (3, 78)):
+                manually_link_document(
+                    db,
+                    db.get(Action, action_id),
+                    {"id": document_id, "title": "Payment receipt"},
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        with (
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.sync_action_status",
+                new=AsyncMock(),
+            ),
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue._project_obligation_documents",
+                new=AsyncMock(return_value={"synced": True}),
+            ),
+        ):
+            rejected = seeded_client.post(
+                "/api/queue/actions/1/link", json={"related_action_id": 3}
+            )
+            assert rejected.status_code == 409
+            assert rejected.json()["error"]["existing_payment_document_ids"] == [77, 78]
+            confirmed = seeded_client.post(
+                "/api/queue/actions/1/link",
+                json={"related_action_id": 3, "confirm_distinct_payment": True},
+            )
+            assert confirmed.status_code == 200
+
+        db = get_session()
+        try:
+            obligation_id = db.get(Action, 1).obligation_id
+            assert db.get(Action, 3).obligation_id == obligation_id
+            assert db.query(ObligationPaymentEdge).filter_by(
+                obligation_id=obligation_id, state="active"
+            ).count() == 2
+        finally:
+            db.close()
+
+    def test_merge_rejects_duplicate_evidence_without_losing_either_edge(self, seeded_client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.obligations import (
+            ensure_obligation,
+            manually_link_document,
+        )
+
+        _add_second_payable()
+        db = get_session()
+        try:
+            primary = db.get(Action, 1)
+            related = db.get(Action, 3)
+            manually_link_document(db, primary, {"id": 77, "title": "Payment receipt"})
+            ensure_obligation(db, related)
+            db.flush()
+            edge = db.query(ObligationPaymentEdge).filter_by(obligation_id=primary.obligation_id).one()
+            db.add(
+                ObligationPaymentEdge(
+                    obligation_id=related.obligation_id,
+                    evidence_id=edge.evidence_id,
+                    state="active",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        with patch(
+            "doc_intelligence_hub.api.routers.action_queue.sync_action_status",
+            new=AsyncMock(),
+        ):
+            response = seeded_client.post(
+                "/api/queue/actions/1/link",
+                json={"related_action_id": 3, "confirm_distinct_payment": True},
+            )
+        assert response.status_code == 409
+        assert "share evidence" in response.json()["error"]["message"]
+        db = get_session()
+        try:
+            assert db.get(Action, 1).obligation_id != db.get(Action, 3).obligation_id
+            assert db.query(ObligationPaymentEdge).filter_by(state="active").count() == 2
+        finally:
+            db.close()
 
     def test_returns_paperless_advanced_query_diagnostics(self, seeded_client):
         from unittest.mock import AsyncMock, MagicMock, patch

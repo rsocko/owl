@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi.testclient import TestClient
 
 from doc_intelligence_hub.core.paperless import MetadataFieldKey
 from doc_intelligence_hub.modules.action_queue.database import (
@@ -18,6 +21,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
 from doc_intelligence_hub.modules.action_queue.database import (
     get_session as get_action_queue_session,
 )
+from doc_intelligence_hub.modules.action_queue.obligations import ensure_obligation
 from doc_intelligence_hub.modules.triage.database import (
     DocumentDuplicate,
     DocumentRelationship,
@@ -28,6 +32,7 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
+from doc_intelligence_hub.modules.triage.payment_links import other_payment_proofs
 from doc_intelligence_hub.modules.triage.relationship_projection import (
     _projection_values,
     project_relationships_to_paperless,
@@ -1347,3 +1352,256 @@ def test_graph_returns_404_for_unknown_action(client):
     response = client.get("/api/relationships/graph?action_id=999999")
 
     assert response.status_code == 404
+
+
+def _pay_action(**overrides):
+    values = {
+        "document_id": 10,
+        "document_title": "Utility bill",
+        "action_type": "PAY",
+        "title": "Pay utility",
+        "status": "pending",
+        "amount": 80.0,
+        "version": 1,
+        "action_ready": True,
+        "review_state": "ready",
+        "is_primary": True,
+    }
+    return Action(**{**values, **overrides})
+
+
+@pytest.fixture
+def unclassified_proof(mock_paperless):
+    documents = {
+        10: {"id": 10, "title": "Utility bill", "document_type": 1},
+        20: {"id": 20, "title": "Bank screenshot", "document_type": None},
+        21: {"id": 21, "title": "Second screenshot", "document_type": None},
+    }
+    mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
+    mock_paperless.get_document_content.return_value = ""
+    mock_paperless.fetch_all_metadata.return_value = ({}, {}, {1: "Bill"})
+    projection = {"synced": True, "status": "synced", "error": None, "error_code": None}
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.make_paperless_client",
+            return_value=mock_paperless,
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.project_relationships_to_paperless",
+            new=AsyncMock(return_value=projection),
+        ),
+    ):
+        yield documents
+
+
+def _link(client, proof_id=20, **extra):
+    return client.post(
+        "/api/relationships/payment-evidence",
+        json={
+            "left_document_id": 10,
+            "right_document_id": proof_id,
+            "payment_document_id": proof_id,
+            **extra,
+        },
+    )
+
+
+def test_payment_notice_is_not_counted_until_confirmed_posted(client, unclassified_proof):
+    with get_action_queue_session() as db:
+        db.add(_pay_action())
+        db.commit()
+
+    notice = _link(client, evidence_status="scheduled").json()
+    assert (notice["counted"], notice["count_reason"]) == (False, "expected_payment")
+    auto = _link(client, existing_relationship_only=True).json()
+    assert auto["skipped"] is True
+    assert _link(client).status_code == 409
+    with get_action_queue_session() as db:
+        assert db.query(PaymentEvidence).count() == 0
+        assert db.query(ObligationDocument).count() == 0
+    links = client.get("/api/relationships/payment-links/10").json()["links"]
+    assert [(link["evidence_status"], link["counted"]) for link in links] == [("scheduled", False)]
+
+    posted = _link(client, evidence_status="posted").json()
+    assert posted["counted"] is True
+    assert posted["relationship"]["id"] == notice["relationship"]["id"]
+    assert "payment_notice" not in posted["relationship"]["reason_codes"]
+    assert _link(client, evidence_status="pending").status_code == 409
+
+    assert _link(client, 21, confirm_distinct_payment=True).json()["counted"] is True
+    links = client.get("/api/relationships/payment-links/10").json()["links"]
+    assert sorted((link["payment_document_id"], link["counted"]) for link in links) == [
+        (20, True),
+        (21, True),
+    ]
+    with get_action_queue_session() as db:
+        action = db.query(Action).one()
+        assert (action.status, action.amount) == ("pending", 80.0)
+        assert db.query(ObligationPaymentEdge).count() == 2
+
+
+def test_payment_proof_never_picks_among_actions_or_counts_twice(client, unclassified_proof):
+    with get_action_queue_session() as db:
+        first = _pay_action()
+        second = _pay_action(title="Pay second balance", is_primary=False)
+        db.add_all([first, second])
+        db.commit()
+        first_id, second_id = first.id, second.id
+
+    ambiguous = _link(client).json()
+    assert (ambiguous["counted"], ambiguous["count_reason"]) == (False, "multiple_payment_actions")
+    assert [item["id"] for item in ambiguous["pay_actions"]] == [first_id, second_id]
+    assert ambiguous["completion_offer"] is None
+    with get_action_queue_session() as db:
+        assert db.query(PaymentEvidence).count() == 0
+    assert _link(client, action_id=9999).status_code == 409
+
+    chosen = _link(client, action_id=second_id).json()
+    assert chosen["counted"] is True
+    assert chosen["completion_offer"]["action_id"] == second_id
+    again = _link(client, action_id=first_id).json()
+    assert (again["counted"], again["count_reason"]) == (False, "already_counted_elsewhere")
+    with get_action_queue_session() as db:
+        assert db.query(ObligationPaymentEdge).filter_by(state="active").count() == 1
+
+
+def _edge_amounts():
+    with get_action_queue_session() as db:
+        return sorted(
+            edge.allocated_amount_minor
+            for edge in db.query(ObligationPaymentEdge).filter_by(state="active")
+        )
+
+
+def test_second_proof_needs_distinct_payment_confirmation(
+    client, mock_paperless, unclassified_proof
+):
+    mock_paperless.get_document_content.side_effect = lambda document_id: {
+        20: "Total $30.00",
+        21: "Total $50.00",
+    }.get(document_id, "")
+    with get_action_queue_session() as db:
+        db.add(_pay_action())
+        db.commit()
+
+    assert _link(client).json()["counted"] is True
+    assert _link(client, 21, evidence_status="pending").status_code == 200
+
+    rejected = _link(client, 21, evidence_status="posted")
+    assert rejected.status_code == 409
+    assert "distinct_payment_confirmation_required" in rejected.text
+    assert _edge_amounts() == [3000]
+    links = client.get("/api/relationships/payment-links/10").json()["links"]
+    assert {link["payment_document_id"]: link["evidence_status"] for link in links} == {
+        20: "posted",
+        21: "pending",
+    }
+
+    confirmed = _link(client, 21, evidence_status="posted", confirm_distinct_payment=True)
+    assert confirmed.json()["counted"] is True
+    assert _edge_amounts() == [3000, 5000]
+    for proof_id in (20, 21):
+        retry = _link(client, proof_id).json()
+        assert (retry["counted"], retry["created"]) == (True, False)
+    assert _edge_amounts() == [3000, 5000]
+
+
+def test_payment_link_preserves_other_links_between_the_pair(client, unclassified_proof):
+    with get_action_queue_session() as db:
+        db.add(_pay_action())
+        db.commit()
+    originals = [
+        create_document_relationship(
+            source_document_id=10,
+            target_document_id=20,
+            relationship_type=relationship_type,
+            provenance="user",
+            reason_codes=["mine"],
+            project_to_paperless=False,
+        )[0]
+        for relationship_type in ("supports", "same_sequence")
+    ]
+
+    linked = _link(client).json()
+
+    assert linked["counted"] is True
+    assert linked["relationship"]["source_document_id"] == 20
+    for original in originals:
+        assert get_document_relationship(original["id"]) == {
+            **original,
+            "paperless_synced": get_document_relationship(original["id"])["paperless_synced"],
+        }
+
+
+def test_receipt_after_counted_transaction_needs_confirmation(client, unclassified_proof):
+    with get_action_queue_session() as db:
+        action = _pay_action()
+        db.add(action)
+        db.flush()
+        obligation = ensure_obligation(db, action)
+        transaction = PaymentEvidence(
+            source_system="tyrion_bill_match",
+            connector_ref="tyrion",
+            evidence_ref="match-1",
+            transaction_ref="transaction-1",
+            kind="transaction",
+            amount_minor=8000,
+            source_state="current",
+            match_state="matched",
+            payment_status="paid",
+            source_generation="1",
+            source_as_of=datetime.now(UTC),
+            payload_digest="digest",
+        )
+        db.add(transaction)
+        db.flush()
+        db.add(
+            ObligationPaymentEdge(
+                obligation_id=obligation.id,
+                evidence_id=transaction.id,
+                state="active",
+                provenance="user",
+                manual_precedence=True,
+            )
+        )
+        db.commit()
+
+    rejected = _link(client)
+    assert rejected.status_code == 409
+    assert "distinct_payment_confirmation_required" in rejected.text
+    assert client.get("/api/relationships/payment-links/10").json()["links"] == []
+    with get_action_queue_session() as db:
+        assert db.query(ObligationPaymentEdge).count() == 1
+
+    for extra in ({"confirm_distinct_payment": True}, {}):
+        response = _link(client, **extra)
+        assert response.json()["counted"] is True
+    with get_action_queue_session() as db:
+        assert db.query(ObligationPaymentEdge).filter_by(state="active").count() == 2
+
+
+def test_concurrent_first_proofs_cannot_both_pass_the_guard(client, unclassified_proof):
+    with get_action_queue_session() as db:
+        db.add(_pay_action())
+        db.commit()
+
+    def slow_check(*args):
+        proofs = other_payment_proofs(*args)
+        time.sleep(0.5)
+        return proofs
+
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.other_payment_proofs",
+            side_effect=slow_check,
+        ),
+        ThreadPoolExecutor(2) as pool,
+    ):
+        statuses = sorted(
+            response.status_code
+            for response in pool.map(
+                lambda proof_id: _link(TestClient(client.app), proof_id), (20, 21)
+            )
+        )
+
+    assert statuses == [200, 409]
