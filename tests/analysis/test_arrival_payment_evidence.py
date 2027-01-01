@@ -38,6 +38,108 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
 DOCUMENT_ID = 42
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("analysis_committed", [False, True])
+async def test_arrival_crash_before_search_enqueue_recovers_analysis_and_proposal_evidence(
+    tyrion, monkeypatch, analysis_committed
+):
+    from doc_intelligence_hub.api.routers import analysis
+    from doc_intelligence_hub.modules.analysis import rule_executor
+    from doc_intelligence_hub.modules.analysis.models import ExecuteRequest, TriggerType
+
+    tyrion.request.app.state.hub_settings.analyze_on_arrival = True
+
+    async def interrupted_analysis(**kwargs):
+        if analysis_committed:
+            _add_actions({"ready": False})
+            return {"errors": [], "results": [{"success": True}]}
+        raise asyncio.CancelledError
+
+    def interrupted_enqueue(_):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(analysis, "execute_trigger", interrupted_analysis)
+    monkeypatch.setattr(analysis, "queue_arrival_payment_work", interrupted_enqueue)
+    with pytest.raises(asyncio.CancelledError):
+        await analysis.trigger_execution(
+            ExecuteRequest(
+                trigger_type=TriggerType.DOCUMENT_ADDED, document_id=DOCUMENT_ID, dry_run=False
+            ),
+            tyrion.request,
+            BackgroundTasks(),
+        )
+    db = get_session()
+    recovery = db.get(AutomaticPaymentWork, f"arrival-analysis:{DOCUMENT_ID}")
+    assert recovery.status == "running"
+    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}") is None
+    recovery.lease_until = _utcnow() - timedelta(seconds=1)
+    db.commit()
+    db.close()
+
+    async def recover_analysis(**kwargs):
+        if not analysis_committed:
+            _add_actions({"ready": False})
+        return {
+            "errors": [],
+            "results": [
+                {"success": True, "skipped": analysis_committed, "reason": "already_processed"}
+            ],
+        }
+
+    recovered = AsyncMock(side_effect=recover_analysis)
+    monkeypatch.setattr(rule_executor, "execute_trigger", recovered)
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    await work.drain_payment_work(tyrion.request, [f"arrival-analysis:{DOCUMENT_ID}"])
+    recovered.assert_awaited_once_with(
+        trigger_type=TriggerType.DOCUMENT_ADDED,
+        document_id=DOCUMENT_ID,
+        rule_ids=["action-queue-trigger"],
+        dry_run=False,
+    )
+    await work.drain_payment_work(tyrion.request, [f"arrival:{DOCUMENT_ID}"])
+    db = get_session()
+    assert db.get(AutomaticPaymentWork, f"arrival-analysis:{DOCUMENT_ID}").status == "completed"
+    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}").status == "completed"
+    assert db.get(ProposalPaymentCheck, 1).status == "completed"
+    assert db.query(Obligation).count() == 0
+    assert db.get(Action, 1).action_ready is False
+    assert db.get(Action, 1).status == "pending"
+    db.close()
+    tyrion.check.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"errors": [{"error": "source unavailable"}], "results": []},
+        {"errors": [], "results": [{"success": False}]},
+        {
+            "errors": [],
+            "results": [{"success": True, "skipped": True, "reason": "already_pending"}],
+        },
+    ],
+)
+async def test_recovered_analysis_failure_keeps_intent_without_searching(
+    tyrion, monkeypatch, result
+):
+    from doc_intelligence_hub.modules.analysis import rule_executor
+
+    job = work.begin_arrival_analysis(DOCUMENT_ID)
+    work.finish_arrival_analysis(job, False)
+    db = get_session()
+    db.get(AutomaticPaymentWork, job["id"]).available_at = _utcnow()
+    db.commit()
+    db.close()
+    monkeypatch.setattr(rule_executor, "execute_trigger", AsyncMock(return_value=result))
+    await work.drain_payment_work(tyrion.request, [job["id"]])
+    db = get_session()
+    assert db.get(AutomaticPaymentWork, job["id"]).status == "pending"
+    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}") is None
+    db.close()
+    tyrion.check.assert_not_awaited()
+
+
 def _no_match(request):
     return TyrionBillMatchResponseV2.model_validate(
         {

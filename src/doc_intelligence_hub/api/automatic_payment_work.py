@@ -47,7 +47,11 @@ def _enqueue(
 
 def enqueue_arrival_payment_work(db: Session, document_id: int) -> str:
     """Queue an arrival in the caller's transaction."""
-    work_id = f"arrival:{document_id}"
+    return _enqueue_arrival_work(db, document_id, "arrival")
+
+
+def _enqueue_arrival_work(db: Session, document_id: int, prefix: str) -> str:
+    work_id = f"{prefix}:{document_id}"
     statement = insert(AutomaticPaymentWork).values(
         id=work_id,
         document_id=document_id,
@@ -68,6 +72,53 @@ def enqueue_arrival_payment_work(db: Session, document_id: int) -> str:
         )
     )
     return work_id
+
+
+def begin_arrival_analysis(document_id: int) -> dict | None:
+    """Persist recovery intent and lease it before starting foreground analysis."""
+    init_db()
+    db = get_session()
+    try:
+        work_id = _enqueue_arrival_work(db, document_id, "arrival-analysis")
+        db.commit()
+    finally:
+        db.close()
+    jobs = _claim([work_id], limit=1)
+    return jobs[0] if jobs else None
+
+
+def finish_arrival_analysis(job: dict, complete: bool) -> None:
+    _release(job, complete, None if complete else "arrival_analysis_incomplete")
+
+
+def arrival_needs_payment_search(result: dict) -> bool:
+    return any(
+        not item.get("skipped") or item.get("reason") == "already_processed"
+        for item in result["results"]
+    )
+
+
+async def _recover_arrival_analysis(document_id: int) -> bool:
+    from doc_intelligence_hub.modules.analysis.models import TriggerType
+    from doc_intelligence_hub.modules.analysis.rule_executor import execute_trigger
+
+    result = await execute_trigger(
+        trigger_type=TriggerType.DOCUMENT_ADDED,
+        document_id=document_id,
+        rule_ids=["action-queue-trigger"],
+        dry_run=False,
+    )
+    if result.get("errors") or any(
+        not item.get("success", True) or item.get("reason") == "already_pending"
+        for item in result["results"]
+    ):
+        logger.warning(
+            "Arrival analysis recovery incomplete for document %s: %s", document_id, result
+        )
+        return False
+    if arrival_needs_payment_search(result):
+        queue_arrival_payment_work(document_id)
+    return True
 
 
 def queue_arrival_payment_work(document_id: int) -> str:
@@ -159,11 +210,12 @@ async def drain_payment_work(request: Request, work_ids: list[str] | None = None
     for job in _claim(work_ids, limit=1):
         try:
             async with asyncio.timeout(10 * 60):
-                complete = (
-                    await _run_arrival(request, job["document_id"])
-                    if job["document_id"] is not None
-                    else await _run_after_review(request, job["action_ids"])
-                )
+                if job["id"].startswith("arrival-analysis:"):
+                    complete = await _recover_arrival_analysis(job["document_id"])
+                elif job["document_id"] is not None:
+                    complete = await _run_arrival(request, job["document_id"])
+                else:
+                    complete = await _run_after_review(request, job["action_ids"])
         except Exception:
             logger.exception("Automatic payment work failed for %s", job["id"])
             _release(job, False, "automatic_payment_work_failed")

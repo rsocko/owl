@@ -109,8 +109,11 @@ Limitations:
 
 ### Restart recovery
 
-Search intent is persisted in OWL's Action Queue SQLite database before the
-arrival response, and in the same transaction as accepted-action preparation.
+Authenticated, enabled, non-dry-run arrivals persist and lease analysis-recovery
+intent in OWL's Action Queue SQLite database **before analysis starts**. After
+successful analysis, payment-search intent is persisted before completing that
+recovery item or returning the arrival response. Accepted-action search intent
+is saved in the same transaction as accepted-action preparation.
 An always-on worker drains pending work every 30 seconds, independently of the
 optional scheduled payment evidence refresh. Keep this database on persistent
 storage.
@@ -126,9 +129,14 @@ This is restart-recoverable **at-least-once search**, not exactly-once execution
 a crash after Tyrion answers but before the snapshot commits may repeat the
 read-only query. Completed snapshots prevent ordinary replay. Recovery still
 requires a running OWL process, its persisted database, and eventual source
-availability. It does not make arrival AI analysis itself durable: a crash before
-search intent is saved still requires webhook redelivery or another analysis
-event. Turning off arrival stops new arrival work, not previously persisted work.
+availability. Interrupted arrival analysis is rerun through the existing
+Action Queue rule after lease expiry, including a crash after analysis commits
+but before payment-search enqueue. Fresh processing history normally skips
+repeat AI analysis while still queuing payment searches. Analysis failures and
+already-pending fast-path runs remain retryable, never successful no-match results.
+Recovery uses the current rule configuration and Inbox filter: disabling the
+rule or removing a document from its filter can skip resumed analysis.
+Turning off arrival stops new arrival work, not previously persisted work.
 
 ## Paperless Workflow setup
 
@@ -229,19 +237,21 @@ within one hub process. Existing fast-path limits bound pending work and space
 out starts; the pipeline serializes fast-path and scheduled runs within that
 process. This is **not** cross-process deduplication or exactly-once delivery.
 
-The webhook waits for analysis to finish; it is not a durable enqueue/202
+The webhook waits for analysis to finish; it is not an asynchronous enqueue/202
 acknowledgement. Large imports or slow AI may exceed Paperless/proxy timeouts.
 A timeout can occur even if OWL completes the work; check results before
 redelivering. Paperless retry behavior depends on its version: inspect failed
 tasks/logs rather than assuming delivery is retried. Do not increase import
 throughput expecting an unbounded queue.
 
-An OWL restart loses pending in-memory work. Retry a missed document's event,
-or use the existing manual/scheduled Action Queue run. For scheduled catch-up,
+An OWL restart reclaims persisted arrival recovery after its lease expires.
+Requests interrupted before the initial recovery commit still require delivery
+retry; no HTTP success is returned in that gap. Events never delivered to OWL
+still need redelivery or the existing manual/scheduled Action Queue run. For scheduled catch-up,
 its configured saved view/tags must include the missed Inbox documents; a
 different Action Queue source will not recover them automatically. Successful
 processing history prevents ordinary repeat analysis; failed work remains
-eligible for retry. #81 remains the follow-up for durable acceptance, restart
-replay, cross-process event identity, and guaranteed recovery. This does not
+eligible for retry. #81 remains the follow-up for broader durable acceptance,
+cross-process event identity, and guaranteed recovery. This does not
 implement #574's broader event processing for relationship changes or newly
 arriving transactions.

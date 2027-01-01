@@ -18,7 +18,12 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 
 from doc_intelligence_hub.api.arrival_payment_evidence import check_payment_evidence_on_arrival
-from doc_intelligence_hub.api.automatic_payment_work import queue_arrival_payment_work
+from doc_intelligence_hub.api.automatic_payment_work import (
+    arrival_needs_payment_search,
+    begin_arrival_analysis,
+    finish_arrival_analysis,
+    queue_arrival_payment_work,
+)
 from doc_intelligence_hub.api.routers import (
     raise_api_error,
     require_paperless_webhook_auth,
@@ -80,34 +85,48 @@ async def trigger_execution(
                 ],
             }
         rule_ids = ["action-queue-trigger"]
-    result = await execute_trigger(
-        trigger_type=request.trigger_type,
-        document_id=request.document_id,
-        rule_ids=rule_ids,
-        dry_run=request.dry_run,
-    )
-    if arrival and (
-        result.get("errors") or any(not item.get("success", True) for item in result["results"])
-    ):
-        raise_api_error(
-            503,
-            "arrival_analysis_failed",
-            "Arrival analysis failed; retry delivery or use the scheduled Action Queue run.",
-            result,
+    recovery = None
+    if arrival and not request.dry_run:
+        recovery = begin_arrival_analysis(request.document_id)
+        if recovery is None:
+            raise_api_error(
+                503,
+                "arrival_analysis_pending",
+                "Arrival analysis is already running; retry delivery.",
+            )
+    try:
+        result = await execute_trigger(
+            trigger_type=request.trigger_type,
+            document_id=request.document_id,
+            rule_ids=rule_ids,
+            dry_run=request.dry_run,
         )
-    # Redelivery of an analyzed document still fills in checks that never ran.
-    if (
-        arrival
-        and not request.dry_run
-        and any(
-            not item.get("skipped") or item.get("reason") == "already_processed"
-            for item in result["results"]
-        )
-    ):
-        work_id = queue_arrival_payment_work(request.document_id)
-        background_tasks.add_task(
-            check_payment_evidence_on_arrival, http_request, request.document_id, work_id
-        )
+        if arrival and (
+            result.get("errors")
+            or any(
+                not item.get("success", True) or item.get("reason") == "already_pending"
+                for item in result["results"]
+            )
+        ):
+            raise_api_error(
+                503,
+                "arrival_analysis_failed",
+                "Arrival analysis failed; retry delivery or use the scheduled Action Queue run.",
+                result,
+            )
+        # Complete recovery only after the payment intent is independently durable.
+        if arrival and not request.dry_run and arrival_needs_payment_search(result):
+            work_id = queue_arrival_payment_work(request.document_id)
+            background_tasks.add_task(
+                check_payment_evidence_on_arrival, http_request, request.document_id, work_id
+            )
+    except Exception:
+        if recovery is not None:
+            finish_arrival_analysis(recovery, False)
+        raise
+    else:
+        if recovery is not None:
+            finish_arrival_analysis(recovery, True)
     return result
 
 
