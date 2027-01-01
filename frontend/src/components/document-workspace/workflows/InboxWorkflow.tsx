@@ -13,6 +13,7 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Modal, SkeletonLoader, Toast } from '../../ui';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
+import DocumentPreviewPane from '../DocumentPreviewPane';
 import DocumentActionsTab from '../tabs/DocumentActionsTab';
 import DocumentNotesHistory from '../../DocumentNotesHistory';
 import DocumentMetadataTab from '../tabs/DocumentMetadataTab';
@@ -1185,7 +1186,9 @@ export default function InboxWorkflow() {
               <button type="button" autoFocus onClick={() => setPreviewExpanded(false)}><Minimize2 size={16} /> Close</button>
             </div>
           </div>
-          <iframe title={`Expanded preview of ${title}`} src={previewUrl} />
+          <div className="intake-preview-overlay-body">
+            <DocumentPreviewPane title={title} iframeTitle={`Expanded preview of ${title}`} previewUrl={previewUrl} />
+          </div>
         </div>
       ) : null}
       {writeConflict ? (

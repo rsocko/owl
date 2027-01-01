@@ -4,7 +4,9 @@ title: "PDF Viewer"
 
 # PDF Viewer
 
-*Status: Proposed. Nothing here is implemented.*
+*Status: Partly implemented. Preview caching and the opt-in OWL viewer
+([#927](https://github.com/rsocko/owl/issues/927)) are built; streaming,
+synchronized scrolling and highlights are not.*
 
 Relates to [#714](https://github.com/rsocko/owl/issues/714) (synchronized
 scrolling), [#637](https://github.com/rsocko/owl/issues/637) (richer preview),
@@ -132,16 +134,14 @@ keep dependency alerts on.
 
 ## OWL today
 
-- `DocumentPreviewPane.tsx` downloads the whole PDF into a `Blob`, then shows it
-  in an iframe. Nothing appears until the download finishes.
-- `SideBySideViewerModal.tsx` and the expanded preview in `InboxWorkflow.tsx`
-  use their own iframes.
-- So does the side-by-side preview panel in `SourceDocumentEvidence.tsx`. It has
-  no loading or unavailable state and does not default to fit width.
+- `DocumentPreviewPane.tsx` is the shared preview. It downloads the whole PDF
+  into a `Blob`, so nothing appears until the download finishes, then shows it
+  in either viewer. The side-by-side modal, source document evidence and the
+  expanded inbox preview use it too.
 - `GET /api/statements/documents/{id}/preview` buffers the whole file in OWL
   before responding. It and the thumbnail endpoint send
   `Cache-Control: private, no-cache` and pass Paperless revalidation through.
-- There is no PDF library in the frontend.
+- `pdfjs-dist` is loaded only when the OWL viewer is shown.
 - OCR Quality already renders page images with word boxes
   (`RegionOverlayViewer.tsx`), from a server-side download and parse.
 
@@ -149,28 +149,31 @@ keep dependency alerts on.
 
 ### Component
 
-Introduce a `DocumentViewer` that owns loading, availability, source recovery
-and the toolbar actions, with two renderers:
+`DocumentPreviewPane` owns loading, availability and source recovery, with two
+renderers:
 
-- `BrowserPdfRenderer`: the current iframe.
+- Browser viewer: an iframe.
 - `PdfJsRenderer`: `pdfjs-dist` with its viewer components (`PDFViewer`,
   `EventBus`, `PDFLinkService`, `PDFFindController`), loaded with a dynamic
-  import so browser-viewer users do not download it.
+  import so browser-viewer users do not download it. It has its own toolbar.
 
 Use `pdfjs-dist` directly, as Paperless now does, rather than a React wrapper.
 
-The renderer contract is small: go to page, set zoom, set search terms, set
-highlights, and report page and scroll position. The browser renderer supports
-only the initial page and zoom, and says so through a capability flag.
+Still to add, for synchronized scrolling and highlights: a renderer contract to
+go to a page, set zoom, set search terms and highlights, and report page and
+scroll position, with a capability flag for what the browser viewer cannot do.
 
-Move the three direct iframes to the shared component.
+The PDF.js CMaps, fonts, ICC profiles and WASM decoders are copied to
+`/assets/pdfjs/` by the Vite build. The API registers MIME types for `.mjs` and
+`.wasm`.
 
 ### Preference
 
 - **PDF viewer: Browser (default) | OWL viewer.**
 - Store it per browser (as the theme is), because the right choice depends on
   the device.
-- A per-view toggle allows a temporary switch.
+- A per-view toggle allows a temporary switch, and **Make default** saves it.
+  There is no separate settings page.
 - If PDF.js fails to load or render, fall back to the browser viewer and say so.
 - Consider suggesting the OWL viewer on mobile after testing.
 
@@ -211,6 +214,14 @@ Implementation notes:
   OWL forwards `If-None-Match` and `If-Modified-Since` to Paperless and relays
   `ETag`, `Last-Modified` and `304`, so an unchanged file is not sent to the
   browser again and an edited one is picked up.
+
+### Reverse proxy compression
+
+Traefik compresses previews (br or gzip) and drops `Content-Length`, so a viewer
+cannot show a loading percentage. In a sample of 26 previews this saved 1.9% of
+bytes overall, and 30-57% on several small text PDFs. It is left on. Revisit if
+a loading percentage or Range support is wanted:
+[#932](https://github.com/rsocko/owl/issues/932).
 
 ## Synchronized scrolling (#714)
 

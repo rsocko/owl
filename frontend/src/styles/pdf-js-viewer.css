@@ -1,0 +1,146 @@
+.owl-pdf-viewer {
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #273443;
+  color: #fff;
+}
+
+.owl-pdf-viewer {
+  container-type: inline-size;
+}
+
+.owl-pdf-toolbar,
+.owl-pdf-find {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: .2rem .35rem;
+  background: #111b29;
+  font-size: .75rem;
+}
+
+.owl-pdf-toolbar {
+  gap: .35rem;
+}
+
+.owl-pdf-find {
+  gap: .15rem;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.owl-pdf-group {
+  display: flex;
+  align-items: center;
+  gap: .1rem;
+}
+
+.owl-pdf-group + .owl-pdf-group {
+  padding-left: .35rem;
+  border-left: 1px solid rgb(255 255 255 / 18%);
+}
+
+.owl-pdf-group span {
+  white-space: nowrap;
+}
+
+.owl-pdf-toolbar button,
+.owl-pdf-toolbar a,
+.owl-pdf-toolbar input,
+.owl-pdf-toolbar select,
+.owl-pdf-find button,
+.owl-pdf-find input,
+.owl-pdf-password input,
+.owl-pdf-password button {
+  min-height: 1.75rem;
+  padding: .15rem .3rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: var(--radius-sm);
+  background: #1d2a3b;
+  color: #fff;
+  font: inherit;
+  text-decoration: none;
+}
+
+.owl-pdf-toolbar button,
+.owl-pdf-toolbar a,
+.owl-pdf-find button,
+.owl-pdf-password button {
+  min-width: 1.75rem;
+  cursor: pointer;
+}
+
+/* Icon buttons stay borderless so the bar reads as one strip. */
+.owl-pdf-toolbar button,
+.owl-pdf-toolbar a,
+.owl-pdf-find button {
+  border-color: transparent;
+  background: transparent;
+}
+
+.owl-pdf-toolbar button:not(:disabled):hover,
+.owl-pdf-toolbar a:hover,
+.owl-pdf-find button:not(:disabled):hover,
+.owl-pdf-toolbar button[aria-expanded='true'] {
+  background: rgb(255 255 255 / 12%);
+}
+
+.owl-pdf-toolbar button:disabled,
+.owl-pdf-find button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.owl-pdf-toolbar input[aria-label='Page number'] {
+  width: 2.6rem;
+  text-align: center;
+}
+
+.owl-pdf-find input {
+  flex: 0 1 16rem;
+  min-width: 0;
+  justify-content: flex-start;
+}
+
+.owl-pdf-find span {
+  min-width: 3.5rem;
+  text-align: center;
+}
+
+/* In narrow panes, scrolling, pinching and the zoom list cover these buttons. */
+@container (max-width: 27rem) {
+  .owl-pdf-toolbar .owl-pdf-optional {
+    display: none;
+  }
+}
+
+.owl-pdf-password {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  padding: .75rem;
+  font-size: .8rem;
+}
+
+.owl-pdf-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* PDF.js requires an absolutely positioned scroll container. */
+.owl-pdf-container {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding-bottom: 3rem;
+  /* One finger scrolls; pinch and double tap zoom the document instead of the whole page. */
+  touch-action: pan-x pan-y;
+}
