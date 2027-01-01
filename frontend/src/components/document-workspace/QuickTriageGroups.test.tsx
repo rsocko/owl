@@ -36,6 +36,32 @@ it('adds an open group explicitly without assigning closed groups', async () => 
   expect(sessionStorage.getItem('owl:quick-triage-group:42')).toBeNull();
 });
 
+it('suggests open groups supported by other documents without adding them automatically', async () => {
+  mocks.list.mockImplementation((correspondentId?: number) => Promise.resolve({
+    groups: correspondentId ? [{ ...open, local_count: 2 }, { ...closed, local_count: 1 }] : [open, closed],
+    tags: [], root_tag_id: 1,
+  }));
+  mocks.bulkEdit.mockResolvedValue({ status: 'completed' });
+  const onAdded = vi.fn();
+  render(<QuickTriageGroups documentId={42} correspondentId={7} tagIds={[]} writesEnabled disabled={false}
+    onAdded={onAdded} onPendingChange={vi.fn()} />);
+  expect(await screen.findByText(/2 related documents/)).toBeInTheDocument();
+  expect(mocks.list).toHaveBeenCalledWith(7, 42);
+  expect(mocks.bulkEdit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Add suggested group' }));
+  await waitFor(() => expect(onAdded).toHaveBeenCalledWith(42, 8, 'Renovation'));
+});
+
+it('shows unavailable suggestions without blocking the group picker', async () => {
+  mocks.list.mockImplementation((correspondentId?: number) => correspondentId
+    ? Promise.reject(new Error('offline'))
+    : Promise.resolve({ groups: [open], tags: [], root_tag_id: 1 }));
+  render(<QuickTriageGroups documentId={42} correspondentId={7} tagIds={[]} writesEnabled disabled={false}
+    onAdded={vi.fn()} onPendingChange={vi.fn()} />);
+  expect(await screen.findByText(/Related group suggestions are unavailable/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+});
+
 it('keeps an uncertain addition across remounts until the document is checked', async () => {
   mocks.bulkEdit.mockRejectedValue(new Error('Connection lost'));
   const first = renderGroups();

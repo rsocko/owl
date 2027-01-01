@@ -73,8 +73,10 @@ the payee carries over; each amount, pay-by date, and optional loan/account ID
 belongs to its own payment. Later conflicting values are suggestions until
 reviewed and saved. See [Document actions](action-queue-guide.md) for details.
 
-For **Group or project**, search open registered groups and add the document
-explicitly. A new group can be created before adding the document. Paperless
+For **Group or project**, OWL suggests open groups containing other documents
+from the same saved correspondent. This is a hint, not proof of membership;
+review and add a suggested group explicitly, or search open registered groups.
+A new group can be created before adding the document. Paperless
 changes may take time; if a result is uncertain, check the task or document
 before retrying. Other metadata edits remain separate from group membership.
 

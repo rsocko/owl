@@ -23,7 +23,7 @@ async def test_group_catalog_database_reads_do_not_block_event_loop(monkeypatch)
     client = SimpleNamespace(list_tags=AsyncMock(return_value=[]), aclose=AsyncMock())
     monkeypatch.setattr(document_sources, "_database", lambda request: database)
     monkeypatch.setattr(document_sources, "make_paperless_client", lambda *args, **kwargs: client)
-    assert await document_groups.list_groups(None, correspondent_id=None) == {
+    assert await document_groups.list_groups(None, correspondent_id=None, exclude_document_id=None) == {
         "groups": [],
         "tags": [],
         "root_tag_id": None,
@@ -69,6 +69,16 @@ def test_registration_and_membership_rollup(client, group_catalog):
     assert {doc["id"] for doc in detail["documents"]} == {10, 11}
     assert detail["subgroups"] == []
     group_catalog.list_documents_by_tag_ids.assert_awaited_with([3, 4])
+
+
+def test_correspondent_group_evidence_excludes_current_document(client, group_catalog):
+    client.post("/api/document-groups", json={"tag_id": 3})
+    result = client.get("/api/document-groups?correspondent_id=7&exclude_document_id=10").json()
+    assert result["groups"][0]["local_count"] == 1
+    assert result["groups"][0]["preview_document_id"] == 11
+    group_catalog.list_documents.return_value = [group_catalog.list_documents.return_value[0]]
+    result = client.get("/api/document-groups?correspondent_id=7&exclude_document_id=10").json()
+    assert result["groups"] == []
 
 
 def test_close_selected_subgroups_atomically_and_reopen_parent_only(client, group_catalog):

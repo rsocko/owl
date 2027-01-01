@@ -6,14 +6,17 @@ import type { IntakeCore } from './documentDetailsModel';
 type PendingGroup = { tagId: number; name: string; taskId?: string };
 const errorText = (reason: unknown) => reason instanceof Error ? reason.message : 'The request failed.';
 
-export default function QuickTriageGroups({ documentId, tagIds, writesEnabled, disabled, onAdded, onPendingChange }: {
+export default function QuickTriageGroups({ documentId, correspondentId, tagIds, writesEnabled, disabled, onAdded, onPendingChange }: {
   documentId: number; tagIds: number[]; writesEnabled: boolean; disabled: boolean;
+  correspondentId?: number | null;
   onAdded: (documentId: number, tagId: number, name: string) => void;
   onPendingChange: (pending: boolean) => void;
 }) {
   const storageKey = `owl:quick-triage-group:${documentId}`;
   const [catalog, setCatalog] = useState<GroupCatalog | null>(null);
   const [loadVersion, setLoadVersion] = useState(0);
+  const [suggestions, setSuggestions] = useState<DocumentGroup[]>([]);
+  const [suggestionState, setSuggestionState] = useState<'loading' | 'ready' | 'unavailable'>('ready');
   const [search, setSearch] = useState('');
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,6 +55,25 @@ export default function QuickTriageGroups({ documentId, tagIds, writesEnabled, d
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [loadVersion]);
+
+  useEffect(() => {
+    let active = true;
+    setSuggestions([]);
+    if (!correspondentId) {
+      setSuggestionState('ready');
+      return () => { active = false; };
+    }
+    setSuggestionState('loading');
+    void endpoints.documentGroups.list(correspondentId, documentId).then((result) => {
+      if (active) {
+        setSuggestions(result.groups);
+        setSuggestionState('ready');
+      }
+    }).catch(() => {
+      if (active) setSuggestionState('unavailable');
+    });
+    return () => { active = false; };
+  }, [correspondentId, documentId, loadVersion]);
 
   const finish = useCallback((entry: PendingGroup) => {
     try { sessionStorage.removeItem(storageKey); }
@@ -155,6 +177,9 @@ export default function QuickTriageGroups({ documentId, tagIds, writesEnabled, d
     .filter((group) => group.status === 'open' && group.tag_available
       && group.path.join(' ').toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
     .sort((a, b) => (b.updated_at ?? '').localeCompare(a.updated_at ?? '') || (a.name ?? '').localeCompare(b.name ?? ''));
+  const suggestedGroups = suggestions.filter((group) => group.status === 'open' && group.tag_available
+    && !tagIds.includes(group.tag_id) && catalog?.groups.some((item) =>
+      item.tag_id === group.tag_id && item.status === 'open' && item.tag_available));
   return <section className="quick-triage-suggestion" aria-label="Groups and projects">
     <h4>Group or project</h4>
     <p>Groups use Paperless tags. Adding a group does not file the document.</p>
@@ -174,6 +199,16 @@ export default function QuickTriageGroups({ documentId, tagIds, writesEnabled, d
           }}>Clear after checking Paperless</button></>}
     </div> : null}
     {catalog ? <>
+      {suggestionState === 'loading' ? <p role="status">Looking for related groups…</p> : null}
+      {suggestionState === 'unavailable' ? <p role="status">Related group suggestions are unavailable. You can still choose a group below. <button type="button" className="btn ghost" onClick={() => setLoadVersion((value) => value + 1)}>Retry suggestions</button></p> : null}
+      {suggestedGroups.length ? <div>
+        <strong>Possible groups</strong>
+        <p>Other documents from this correspondent are in these groups. Review before adding.</p>
+        <ul className="quick-triage-groups">{suggestedGroups.map((group) => <li key={group.tag_id}>
+          <span>{group.path.join(' › ')} · {group.local_count} related {group.local_count === 1 ? 'document' : 'documents'}</span>
+          <button type="button" className="btn" disabled={!writesEnabled || disabled || busy || Boolean(pending)} onClick={() => void add(group)}>Add suggested group</button>
+        </li>)}</ul>
+      </div> : null}
       <label>Find an open group <input value={search} onChange={(event) => setSearch(event.target.value)} /></label>
       {groups.length ? <ul className="quick-triage-groups">{groups.map((group) => <li key={group.tag_id}>
         <span>{group.path.join(' › ')}</span>

@@ -216,8 +216,8 @@ export const endpoints = {
   status: () => api.get('/api/status'),
   stats: () => api.get('/api/stats'),
   documentGroups: {
-    list: (correspondentId?: number) => api.get<import('./documentGroups').GroupCatalog>(
-      `/api/document-groups${correspondentId == null ? '' : `?correspondent_id=${correspondentId}`}`,
+    list: (correspondentId?: number, excludeDocumentId?: number) => api.get<import('./documentGroups').GroupCatalog>(
+      `/api/document-groups${correspondentId == null ? '' : `?correspondent_id=${correspondentId}${excludeDocumentId == null ? '' : `&exclude_document_id=${excludeDocumentId}`}`}`,
     ),
     settings: (rootTagId: number | null) => api.put<{ root_tag_id: number | null }>(
       '/api/document-groups/settings', { root_tag_id: rootTagId },

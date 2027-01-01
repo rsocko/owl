@@ -1161,7 +1161,7 @@ export default function InboxWorkflow() {
                       groupPending={groupPending}
                       paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} />}
                       groupReview={<QuickTriageGroups
-                        key={selectedId} documentId={selectedId} tagIds={core?.document.tags ?? []}
+                        key={selectedId} documentId={selectedId} correspondentId={core?.document.correspondent} tagIds={core?.document.tags ?? []}
                         writesEnabled={Boolean(core?.write_enabled)} disabled={Boolean(busyKey)}
                         onAdded={groupAdded} onPendingChange={setGroupPending}
                       />}
