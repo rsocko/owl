@@ -92,6 +92,10 @@ class Action(Base):
     summary = Column(Text)
     due_date = Column(Date, nullable=True)
     amount = Column(Float, nullable=True)
+    item_type = Column(String, nullable=True)
+    item_identifier = Column(String, nullable=True)
+    currency = Column(String, nullable=True)
+    paid_date = Column(Date, nullable=True)
     document_amount = Column(Float, nullable=True)
     document_due_date = Column(Date, nullable=True)
     document_amount_overridden = Column(Boolean, nullable=False, default=False)
@@ -847,6 +851,10 @@ def _migrate_missing_columns(engine):
             ("relationship_base_snapshot", "TEXT"),
             ("payee_or_owner", "TEXT"),
             ("reference", "TEXT"),
+            ("item_type", "TEXT"),
+            ("item_identifier", "TEXT"),
+            ("currency", "TEXT"),
+            ("paid_date", "DATE"),
             ("origin", "TEXT DEFAULT 'inferred' NOT NULL"),
         ],
         "action_feedback": [

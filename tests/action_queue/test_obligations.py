@@ -80,6 +80,37 @@ def _pay_action(document_id: int, title: str, amount: float = 100.0) -> Action:
     )
 
 
+def test_statement_loans_stay_separate_through_relationship_reconciliation_and_completion(db):
+    loans = [
+        Action(
+            document_id=42,
+            document_title="Synthetic loan statement",
+            action_type="PAY",
+            title=f"Pay {identifier}",
+            item_type="loan",
+            item_identifier=identifier,
+            amount=amount,
+            currency="USD",
+            document_amount=300,
+            status="pending",
+        )
+        for identifier, amount in (("TEST-A", 120), ("TEST-B", 180))
+    ]
+    db.add_all(loans)
+    db.flush()
+    obligations = [associate_pay_action(db, loan, {"id": 42}) for loan in loans]
+    reconcile_relationship_obligations(db, {42})
+    db.flush()
+    assert loans[0].obligation_id != loans[1].obligation_id
+    assert [o.expected_amount_minor for o in obligations] == [12000, 18000]
+    assert [linked_documents(db, loan)[0]["amount"] for loan in loans] == [120, 180]
+    loans[0].status = "completed"
+    sync_obligation_status(db, loans[0])
+    assert obligations[0].status == "settled"
+    assert loans[1].status == "pending"
+    assert obligations[1].status == "open"
+
+
 def _relationship(
     source_document_id: int,
     target_document_id: int,

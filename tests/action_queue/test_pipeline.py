@@ -6,6 +6,7 @@ import asyncio
 import copy
 import logging
 import time
+from datetime import date
 from unittest.mock import AsyncMock
 
 import httpx
@@ -50,6 +51,91 @@ VALID_EXTRACTION = {
         "extracted_data": {},
     },
 }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [1, 2, 4])
+async def test_multi_loan_statement_keeps_item_details_and_reviewed_actions(db, monkeypatch, count):
+    pipeline = Pipeline()
+    items = [
+        {
+            **VALID_EXTRACTION["actions"][0],
+            "item_type": "loan",
+            "item_identifier": f"TEST-{index}",
+            "title": f"Pay loan {index}",
+            "amount": 120 + index * 60,
+            "currency": "USD",
+            "due_date": f"2026-12-{10 + index:02}",
+            "paid_date": None,
+            "item_review_reasons": [],
+        }
+        for index in range(count)
+    ]
+    extraction = {
+        "actions": items,
+        "document_assessment": {
+            **VALID_EXTRACTION["document_assessment"],
+            "extracted_data": {"account_identifier": "WRONG-DOCUMENT-ACCOUNT"},
+        },
+    }
+    monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+    )
+    monkeypatch.setattr(pipeline.paperless, "list_documents", AsyncMock(return_value=_make_docs(1)))
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document_content",
+        AsyncMock(return_value="Synthetic loans with amounts due."),
+    )
+    monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        pipeline.analyzer,
+        "analyze_document",
+        AsyncMock(side_effect=lambda doc: copy.deepcopy(extraction)),
+    )
+    await pipeline.run(force=True, dry_run=False)
+    session = get_session()
+    try:
+        actions = session.query(Action).order_by(Action.item_identifier).all()
+        assert len(actions) == count
+        assert len({a.obligation_id for a in actions}) == count
+        for index, action in enumerate(actions):
+            assert action.amount == items[index]["amount"]
+            assert action.due_date == date.fromisoformat(items[index]["due_date"])
+            assert action.paid_date is None
+            assert action.document_amount is None
+            assert action.extracted_data["account_identifier"] == f"TEST-{index}"
+        protected = actions[0]
+        protected_id = protected.id
+        protected.title = "Operator reviewed payment"
+        protected.amount = 111
+        protected.human_reviewed = True
+        protected.status = "completed"
+        protected.document_amount = 999
+        protected.document_amount_overridden = True
+        session.commit()
+    finally:
+        session.close()
+    extraction["actions"] = [
+        {**item, "title": f"Changed title {index}", "amount": 500, "due_date": "2027-01-01"}
+        for index, item in enumerate(reversed(items))
+    ]
+    await pipeline.run(force=True, dry_run=False)
+    session = get_session()
+    try:
+        actions = session.query(Action).all()
+        assert len(actions) == count
+        protected = session.get(Action, protected_id)
+        assert protected.title == "Operator reviewed payment"
+        assert protected.amount == 111
+        assert protected.due_date == date(2026, 12, 10)
+        assert protected.status == "completed"
+        assert all(a.amount == 500 for a in actions if a.id != protected_id)
+    finally:
+        session.close()
 
 
 def _make_docs(n: int) -> list[dict]:

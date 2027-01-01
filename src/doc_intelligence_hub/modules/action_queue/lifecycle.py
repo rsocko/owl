@@ -42,6 +42,9 @@ CLASSIFICATION_FIELDS = {
     "due_date",
     "amount",
     "urgency",
+    "item_identifier",
+    "currency",
+    "paid_date",
 }
 
 
@@ -406,8 +409,9 @@ def record_action_feedback(
         recalculate_action_risk(action)
     elif feedback_type == "wrong_amount" and corrected_amount_supplied:
         action.amount = corrected_amount
-        action.document_amount = corrected_amount
-        action.document_amount_overridden = True
+        if not action.item_type:
+            action.document_amount = corrected_amount
+            action.document_amount_overridden = True
         mark_human_corrections(action, {"amount"})
         action_changed = True
         recalculate_action_risk(action)

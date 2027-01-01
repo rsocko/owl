@@ -6,6 +6,8 @@ import asyncio
 import logging
 import re
 import time
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from urllib.parse import urlsplit
 
 from doc_intelligence_hub.core.extractors.statement_amounts import credit_card_statement_amount
@@ -48,6 +50,17 @@ Return a JSON object with these fields:
       "summary": "One sentence describing what needs to be done",
       "due_date": "YYYY-MM-DD or null if no deadline",
       "amount": 123.45 or null if no monetary amount,
+      "item_type": "loan|account or null for a document-wide action",
+      "item_identifier": "Exact loan or account identifier for THIS item, or null",
+      "currency": "Three-letter currency code or null",
+      "paid_date": "YYYY-MM-DD or null; only an actual completed payment date",
+      "payment_schedule": "Explicit schedule for THIS item or null",
+      "item_evidence": {{
+        "item_identifier": "Exact supporting quotation",
+        "amount": "Exact supporting quotation",
+        "due_date": "Exact supporting quotation",
+        "paid_date": "Exact supporting quotation or null"
+      }},
       "urgency": "CRITICAL|HIGH|MEDIUM|LOW",
       "confidence": 0-100 (how confident you are in this specific action),
       "recommended_cta": {{
@@ -86,7 +99,15 @@ Return a JSON object with these fields:
 
 IMPORTANT:
 {covered_period_instruction}\
-- Most documents will have exactly ONE action. Only include multiple if the document genuinely requires separate actions.
+- Extract one PAY action per account or loan with an unresolved payment on multi-item statements.
+  Statements can contain any number of loans, each with its own loan number, required payment
+  amount, payment schedule, and due date. Keep these details on the individual action.
+  Never use the total statement amount, total loan balance, or another item's details as the
+  required installment amount. Do not create an additional action for the statement total.
+  A payment due date is not a paid date. Scheduled payments do not count as completed payments.
+  An earlier paid installment does not resolve a newly due installment.
+  Return exact supporting item_evidence quotations; missing or ambiguous item details are null.
+- Other documents usually have one action; include multiple when they require separate tasks.
 - If the document requires NO action (informational receipt, old statement, etc.), set "requires_action": false and return an empty actions array.
 - Filing, retaining, or archiving a document is metadata/intake work, not an action. Statements, receipts, tax records, confirmations, reference documents, and "for your records" notices return no action unless the text explicitly requires a separate real-world task.
 - PAY requires clear evidence of an unresolved obligation: an amount currently due, a payment request, or an unpaid balance.
@@ -501,7 +522,7 @@ class OllamaAnalyzer:
             document_type=document.get(
                 "document_type_name", document.get("document_type", "Unknown")
             ),
-            content=self._truncate_content(document.get("content", "")),
+            content=self._truncate_content(document.get("content", ""), max_chars=20000),
         )
 
         est_prompt_tokens = (len(prompt) + len(SYSTEM_PROMPT)) // 4
@@ -532,13 +553,29 @@ class OllamaAnalyzer:
             return None
 
         result = self._validate_response(data)
+        if result:
+            for action in result["actions"]:
+                if not action.get("item_type"):
+                    continue
+                reasons = action.setdefault("item_review_reasons", [])
+                evidence = action.get("item_evidence") or {}
+                for field in ("item_identifier", "amount", "due_date", "paid_date"):
+                    if action.get(field) is None:
+                        continue
+                    quote = evidence.get(field)
+                    if (
+                        not isinstance(quote, str)
+                        or not quote.strip()
+                        or quote not in document.get("content", "")
+                    ):
+                        reasons.append(f"Item {field} lacks a supporting document quotation")
         is_card, amount = credit_card_statement_amount(document)
         if result and is_card:
             actions = result["actions"]
             primary_index = result["document_assessment"].get("primary_action_index", 0)
             if actions and 0 <= primary_index < len(actions):
                 action = actions[primary_index]
-                if action["action_type"] == "PAY":
+                if action["action_type"] == "PAY" and not action.get("item_type"):
                     if action.get("amount") != amount:
                         action["title"] = "Pay credit card statement"
                         action["summary"] = "Review and pay the credit card statement."
@@ -550,7 +587,7 @@ class OllamaAnalyzer:
         start = time.monotonic()
         try:
             data = await asyncio.wait_for(
-                chat_json(prompt, system=SYSTEM_PROMPT, model=self.model, max_tokens=1024),
+                chat_json(prompt, system=SYSTEM_PROMPT, model=self.model, max_tokens=8192),
                 timeout=timeout,
             )
             elapsed = time.monotonic() - start
@@ -612,6 +649,10 @@ class OllamaAnalyzer:
 
         validated_actions = []
         informational_actions = 0
+        multi_payment = (
+            sum(str(a.get("action_type") or "").upper() == "PAY" for a in data.get("actions", []))
+            > 1
+        )
         for action in data.get("actions", []):
             if not action.get("action_type") or not action.get("title"):
                 continue
@@ -624,11 +665,65 @@ class OllamaAnalyzer:
             action["urgency"] = action.get("urgency", "MEDIUM").upper()
             if action["urgency"] not in valid_urgency:
                 action["urgency"] = "MEDIUM"
+            if (
+                action.get("item_type")
+                or action.get("item_identifier")
+                or (multi_payment and action["action_type"] == "PAY")
+            ):
+                reasons = []
+                if action.get("item_type") not in {"loan", "account"}:
+                    action["item_type"] = "account"
+                    reasons.append("Item type is missing or invalid")
+                identifier = action.get("item_identifier")
+                if not isinstance(identifier, str) or not re.sub(
+                    r"[^a-z0-9]", "", identifier.lower()
+                ):
+                    action["item_identifier"] = None
+                    reasons.append("Item identifier is missing or ambiguous")
+                else:
+                    action["item_identifier"] = identifier.strip()
+                currency = action.get("currency")
+                if not isinstance(currency, str) or not re.fullmatch(r"[A-Z]{3}", currency):
+                    action["currency"] = None
+                    reasons.append("Item currency is missing or invalid")
+                for field in ("due_date", "paid_date"):
+                    value = action.get(field)
+                    if value is not None:
+                        try:
+                            date.fromisoformat(value)
+                        except (ValueError, TypeError):
+                            action[field] = None
+                            reasons.append(f"Item {field} is invalid")
+                try:
+                    amount = Decimal(str(action.get("amount")))
+                    if not amount.is_finite() or amount <= 0:
+                        raise ValueError
+                    action["amount"] = float(amount)
+                except (InvalidOperation, ValueError, TypeError):
+                    action["amount"] = None
+                    reasons.append("Item payment amount is missing or invalid")
+                if action.get("due_date") is None:
+                    reasons.append("Item payment due date is missing")
+                if not isinstance(action.get("item_evidence"), dict):
+                    action["item_evidence"] = {}
+                action["item_review_reasons"] = reasons
+                if reasons:
+                    logger.warning("Extracted payment item requires review: %s", "; ".join(reasons))
             # Normalize CTA if present
             action["recommended_cta"] = _normalize_cta(
                 action.get("recommended_cta"), action, assessment
             )
             validated_actions.append(action)
+
+        item_groups: dict[str, list[dict]] = {}
+        for action in validated_actions:
+            if action.get("item_identifier"):
+                key = re.sub(r"[^a-z0-9]", "", action["item_identifier"].lower())
+                item_groups.setdefault(key, []).append(action)
+        for group in item_groups.values():
+            if len(group) > 1:
+                for action in group:
+                    action["item_review_reasons"].append("Duplicate or ambiguous item identifier")
 
         data["actions"] = validated_actions
         if informational_actions and not validated_actions:

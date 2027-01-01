@@ -106,6 +106,99 @@ def seeded_client(client):
     return client
 
 
+def test_item_amount_edit_is_local_and_does_not_change_sibling_or_statement(client, monkeypatch):
+    monkeypatch.setattr(client.app.state.hub_settings, "write_to_paperless", False)
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    id=index,
+                    document_id=42,
+                    document_title="Synthetic loans",
+                    action_type="PAY",
+                    title=f"Pay TEST-{index}",
+                    item_type="loan",
+                    item_identifier=f"TEST-{index}",
+                    currency="USD",
+                    amount=amount,
+                    document_amount=300,
+                    status="pending",
+                )
+                for index, amount in ((1, 120), (2, 180))
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    response = client.patch("/api/queue/actions/1", json={"amount": 125, "paid_date": "2026-12-09"})
+    assert response.status_code == 200, response.text
+    assert response.json()["amount"] == 125
+    assert response.json()["item_identifier"] == "TEST-1"
+    assert response.json()["paid_date"] == "2026-12-09"
+    feedback = client.post(
+        "/api/queue/actions/1/feedback",
+        json={"feedback_type": "wrong_amount", "corrected_amount": 126},
+    )
+    assert feedback.status_code == 200, feedback.text
+    merge = client.post(
+        "/api/queue/actions/1/merge",
+        json={"absorbed_action_ids": [2]},
+    )
+    assert merge.status_code == 409, merge.text
+    db = get_session()
+    try:
+        assert db.get(Action, 1).document_amount == 300
+        assert db.get(Action, 1).amount == 126
+        assert db.get(Action, 2).amount == 180
+        assert db.get(Action, 2).paid_date is None
+        assert db.get(Action, 1).status == "pending"
+    finally:
+        db.close()
+
+
+def test_paperless_amount_refresh_does_not_replace_item_amount():
+    from doc_intelligence_hub.api.routers.action_queue import _replace_action_metadata
+    from doc_intelligence_hub.core.paperless import resolve_metadata_schema
+
+    schema = resolve_metadata_schema(
+        [
+            {"id": 20, "name": "Document Amount", "data_type": "float"},
+            {"id": 21, "name": "Document Due Date", "data_type": "date"},
+        ]
+    )
+    action = Action(
+        document_id=42,
+        document_title="Synthetic statement",
+        action_type="PAY",
+        title="Pay TEST-A",
+        item_type="loan",
+        item_identifier="TEST-A",
+        amount=120,
+        due_date=date(2026, 12, 10),
+        paid_date=date(2026, 12, 9),
+        document_amount=300,
+    )
+    _replace_action_metadata(
+        action,
+        {
+            "id": 42,
+            "custom_fields": [
+                {"field": 20, "value": 350},
+                {"field": 21, "value": "2026-12-31"},
+            ],
+        },
+        {},
+        {},
+        {},
+        schema,
+    )
+    assert action.amount == 120
+    assert action.document_amount == 350
+    assert action.due_date == date(2026, 12, 10)
+    assert action.paid_date == date(2026, 12, 9)
+
+
 class TestListActions:
     def test_metadata_schema_checks_and_creates_service_date_end(self, client):
         from unittest.mock import AsyncMock, MagicMock, patch
@@ -608,6 +701,10 @@ class TestListActions:
         resp = seeded_client.get("/api/queue/actions?status=pending")
         action = resp.json()["actions"][0]
         expected_fields = {
+            "item_type",
+            "item_identifier",
+            "currency",
+            "paid_date",
             "id",
             "document_id",
             "document_title",

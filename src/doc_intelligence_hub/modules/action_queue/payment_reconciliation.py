@@ -4358,6 +4358,44 @@ class PaymentReconciliationService:
         expected_revision: int | None = None,
         previous_state: dict | None = None,
     ) -> None:
+        if state == "active":
+            evidence = self.db.query(PaymentEvidence).filter_by(id=edge.evidence_id).one()
+            allocation = (
+                edge.allocated_amount_minor
+                if edge.allocated_amount_minor is not None
+                else evidence.amount_minor
+            )
+            if allocation is not None and evidence.amount_minor is not None:
+                same_payment = PaymentEvidence.id == evidence.id
+                if evidence.transaction_ref:
+                    same_payment = or_(
+                        same_payment,
+                        (PaymentEvidence.transaction_ref == evidence.transaction_ref)
+                        & (PaymentEvidence.connector_ref == evidence.connector_ref)
+                        & (PaymentEvidence.source_system == evidence.source_system),
+                    )
+                others = (
+                    self.db.query(ObligationPaymentEdge, PaymentEvidence)
+                    .join(PaymentEvidence, PaymentEvidence.id == ObligationPaymentEdge.evidence_id)
+                    .filter(
+                        ObligationPaymentEdge.id != edge.id,
+                        ObligationPaymentEdge.state == "active",
+                        PaymentEvidence.active.is_(True),
+                        same_payment,
+                    )
+                    .all()
+                )
+                allocated = 0
+                for other, other_evidence in others:
+                    if other_evidence.currency != evidence.currency:
+                        raise ValueError("payment_allocation_currency_conflict")
+                    allocated += (
+                        other.allocated_amount_minor
+                        if other.allocated_amount_minor is not None
+                        else other_evidence.amount_minor or 0
+                    )
+                if allocation < 0 or allocated + allocation > evidence.amount_minor:
+                    raise ValueError("payment_allocation_exceeds_payment_amount")
         previous = previous_state if previous_state is not None else self._edge_state(edge)
         edge.state = state
         edge.revision += 1

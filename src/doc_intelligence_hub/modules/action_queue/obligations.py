@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from datetime import date, datetime
+from decimal import Decimal
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -393,7 +394,11 @@ def reconcile_relationship_obligations(
 
     existing_actions = (
         db.query(Action)
-        .filter(Action.action_type == "PAY", Action.document_id.in_(expanded))
+        .filter(
+            Action.action_type == "PAY",
+            Action.document_id.in_(expanded),
+            Action.item_type.is_(None),
+        )
         .order_by(Action.created_at.asc(), Action.id.asc())
         .all()
     )
@@ -401,7 +406,11 @@ def reconcile_relationship_obligations(
     if obligation_ids:
         prior_actions = (
             db.query(Action)
-            .filter(Action.action_type == "PAY", Action.obligation_id.in_(obligation_ids))
+            .filter(
+                Action.action_type == "PAY",
+                Action.obligation_id.in_(obligation_ids),
+                Action.item_type.is_(None),
+            )
             .all()
         )
         existing_actions = list(
@@ -789,7 +798,13 @@ def _add_action_document(
         document_type=action.document_type,
         correspondent=action.correspondent,
         document_date=action.document_date or _document_date(document),
-        amount=action.document_amount if action.document_amount is not None else action.amount,
+        amount=(
+            action.amount
+            if action.item_type
+            else action.document_amount
+            if action.document_amount is not None
+            else action.amount
+        ),
         reference_number=_action_reference(action) or None,
         confidence=confidence,
         source=source,
@@ -1164,6 +1179,17 @@ def associate_pay_action(db: Session, action: Action, document: dict[str, Any]) 
     if action.action_type != "PAY":
         return ensure_obligation(db, action)
     obligation = ensure_obligation(db, action)
+    if action.item_type:
+        # Document relationships do not identify a particular loan on a statement.
+        obligation.authoritative_document_id = action.document_id
+        obligation.expected_amount_minor = (
+            int((Decimal(str(action.amount)) * 100).quantize(Decimal("1")))
+            if action.amount is not None
+            else None
+        )
+        obligation.currency = action.currency
+        _add_action_document(db, obligation, action, document)
+        return obligation
     _add_action_document(db, obligation, action, document)
     reconcile_relationship_obligations(db, {action.document_id})
     return db.query(Obligation).filter_by(id=action.obligation_id).one()

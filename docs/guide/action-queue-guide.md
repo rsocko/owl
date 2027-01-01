@@ -163,6 +163,29 @@ instructions. Deposit status is
 unknown, so OWL does not assume a deposit is still needed. If the same document
 also contains outstanding-payment language, OWL routes it for review. Re-analysis
 updates unreviewed inferred actions; human-corrected classifications are preserved.
+
+### Multi-loan and multi-account statements
+
+OWL extracts a separate payment action for each loan or account that has a
+payment due. Each action keeps its own identifier, required installment amount,
+currency, payment schedule (when stated), due date, and supporting quotations.
+Payment due dates are not paid dates; a paid date requires completed-payment
+evidence, and scheduled payments do not count as paid.
+
+The statement total is informational, not another payment action. Editing an
+item's amount changes only that action in OWL; Paperless document amounts and
+metadata refreshes do not replace item amounts. Missing or ambiguous item
+details go to Needs Review.
+When AI analysis is unavailable, a recognized multi-loan statement is sent for
+review instead of treating a statement total as a single payment.
+
+Re-analysis matches items by identifier rather than title or order and preserves
+reviewed actions and their payment links. Payment coverage is tracked separately
+for each action; a shared payment must be allocated without exceeding its amount.
+Coverage never automatically completes an action: the operator completes each
+loan action separately. Internal obligation records remain backend bookkeeping,
+not an additional user-facing workflow. Document-level relationships do not
+automatically consolidate separate loans.
 The optional **Extract check details** feature can suggest an existing directional
 check type when it identifies the direction; suggestions require user review.
 

@@ -69,6 +69,7 @@ from doc_intelligence_hub.modules.action_queue.obligation_projection import (
     project_obligations_to_paperless,
 )
 from doc_intelligence_hub.modules.action_queue.obligations import (
+    associate_pay_action,
     backfill_obligations,
     completion_suggestion,
     linked_documents,
@@ -280,6 +281,9 @@ class ActionUpdateRequest(BaseModel):
     correspondent: str | None = Field(default=None, description="Editable correspondent")
     payee_or_owner: str | None = Field(default=None, description="Editable payee or owner")
     reference: str | None = Field(default=None, description="Editable action reference")
+    item_identifier: str | None = Field(default=None, min_length=1, max_length=120)
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    paid_date: date | None = None
 
     @field_validator("action_type")
     @classmethod
@@ -613,6 +617,10 @@ def _serialize_action(a: Action, corrections: list[dict[str, Any]] | None = None
         "title": a.title,
         "summary": a.summary,
         "due_date": a.due_date.isoformat() if a.due_date else None,
+        "item_type": a.item_type,
+        "item_identifier": a.item_identifier,
+        "currency": a.currency,
+        "paid_date": a.paid_date.isoformat() if a.paid_date else None,
         "amount": a.amount,
         "document_amount": document_amount,
         "document_due_date": document_due_date,
@@ -1691,7 +1699,10 @@ async def update_action(
         paperless_correspondent_id: int | None = None
         paperless_client = None
 
-        if supplied_fields.intersection({"amount", "document_due_date"}):
+        document_fact_fields = supplied_fields.intersection({"amount", "document_due_date"})
+        if action.item_type:
+            document_fact_fields.discard("amount")
+        if document_fact_fields:
             if not action_queue_settings.write_to_paperless:
                 from fastapi import HTTPException
 
@@ -1765,8 +1776,16 @@ async def update_action(
             action.due_date = body.due_date
             risk_inputs_changed = True
         if "amount" in supplied_fields:
-            siblings = db.query(Action).filter_by(document_id=action.document_id).all()
+            siblings = (
+                [action]
+                if action.item_type
+                else db.query(Action).filter_by(document_id=action.document_id).all()
+            )
             for sibling in siblings:
+                if sibling.item_type:
+                    if sibling.id == action.id:
+                        sibling.amount = body.amount
+                    continue
                 changed = (
                     sibling.document_amount != body.amount
                     or sibling.amount != body.amount
@@ -1798,6 +1817,15 @@ async def update_action(
             action.payee_or_owner = body.payee_or_owner
         if "reference" in supplied_fields:
             action.reference = body.reference
+        for field in ("item_identifier", "currency", "paid_date"):
+            if field in supplied_fields:
+                if not action.item_type:
+                    from fastapi import HTTPException
+
+                    raise HTTPException(
+                        status_code=422, detail="Item details require an item action"
+                    )
+                setattr(action, field, getattr(body, field))
 
         corrected_fields = supplied_fields.intersection(
             {
@@ -1810,6 +1838,9 @@ async def update_action(
                 "correspondent",
                 "payee_or_owner",
                 "reference",
+                "item_identifier",
+                "currency",
+                "paid_date",
             }
         )
         if corrected_fields:
@@ -1893,12 +1924,12 @@ async def update_action(
                     status_code=502,
                     detail=f"Paperless rejected the correspondent change: {exc}",
                 ) from exc
-        if supplied_fields.intersection({"amount", "document_due_date"}):
+        if document_fact_fields:
             try:
                 from doc_intelligence_hub.modules.action_queue.enricher import PaperlessEnricher
 
                 enricher = PaperlessEnricher()
-                if "amount" in supplied_fields:
+                if "amount" in document_fact_fields:
                     await enricher.sync_document_amount(
                         action.document_id, body.amount, source="action_queue"
                     )
@@ -1937,6 +1968,8 @@ async def update_action(
             )
         if status_changed:
             sync_obligation_status(db, action)
+        if action.item_type and supplied_fields.intersection({"amount", "currency"}):
+            associate_pay_action(db, action, {"id": action.document_id})
         db.commit()
         if routed_to_review:
             try:
@@ -2720,6 +2753,11 @@ async def merge_actions(
             raise HTTPException(status_code=422, detail="Only sibling actions can be merged")
         if any(action.superseded_by_action_id is not None for action in absorbed):
             raise HTTPException(status_code=409, detail="An absorbed action was already merged")
+        if any(action.item_type for action in [survivor, *absorbed]):
+            raise HTTPException(
+                status_code=409,
+                detail="Loan and account items must remain separate; correct each item individually.",
+            )
 
         selected = [survivor, *absorbed]
         merge_fields = ("action_type", "title", "summary", "due_date", "amount", "urgency")
@@ -3048,7 +3086,9 @@ def _replace_action_metadata(
             ).value
             current_amount = float(amount) if amount is not None else None
             values["document_amount"] = current_amount
-            if current_amount is not None or action.document_amount is not None:
+            if not action.item_type and (
+                current_amount is not None or action.document_amount is not None
+            ):
                 values["amount"] = current_amount
             values["document_amount_overridden"] = (
                 action.document_amount_overridden or current_amount != action.document_amount
@@ -3528,24 +3568,25 @@ async def submit_feedback(
                         status_code=422,
                         detail="corrected_amount is required for wrong_amount feedback",
                     )
-                if not action_queue_settings.write_to_paperless:
+                if not action.item_type and not action_queue_settings.write_to_paperless:
                     raise HTTPException(
                         status_code=409,
                         detail="Paperless writes are disabled; the document amount was not changed.",
                     )
                 from doc_intelligence_hub.modules.action_queue.enricher import PaperlessEnricher
 
-                try:
-                    await PaperlessEnricher().sync_document_amount(
-                        action.document_id,
-                        body.corrected_amount,
-                        source="action_queue",
-                    )
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=f"Paperless rejected the document amount change: {exc}",
-                    ) from exc
+                if not action.item_type:
+                    try:
+                        await PaperlessEnricher().sync_document_amount(
+                            action.document_id,
+                            body.corrected_amount,
+                            source="action_queue",
+                        )
+                    except Exception as exc:
+                        raise HTTPException(
+                            status_code=502,
+                            detail=f"Paperless rejected the document amount change: {exc}",
+                        ) from exc
             feedback, _ = record_action_feedback(
                 db,
                 action,
@@ -3557,10 +3598,14 @@ async def submit_feedback(
                 reason=body.reason,
             )
             if body.feedback_type == "wrong_amount":
-                for sibling in db.query(Action).filter_by(document_id=action.document_id).all():
-                    sibling.amount = body.corrected_amount
-                    sibling.document_amount = body.corrected_amount
-                    sibling.document_amount_overridden = True
+                if action.item_type:
+                    associate_pay_action(db, action, {"id": action.document_id})
+                else:
+                    for sibling in db.query(Action).filter_by(document_id=action.document_id).all():
+                        if not sibling.item_type:
+                            sibling.amount = body.corrected_amount
+                            sibling.document_amount = body.corrected_amount
+                            sibling.document_amount_overridden = True
         except ValueError as exc:
             from fastapi import HTTPException
 
