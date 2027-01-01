@@ -139,7 +139,11 @@ def _document(document: dict, group_tag: int, included: set[int]) -> dict:
 
 
 @router.get("")
-async def list_groups(request: Request, correspondent_id: int | None = Query(default=None, gt=0)):
+async def list_groups(
+    request: Request,
+    correspondent_id: int | None = Query(default=None, gt=0),
+    exclude_document_id: int | None = Query(default=None, gt=0),
+):
     db = document_sources._database(request)
     client = document_sources.make_paperless_client(request, timeout=60.0)
     try:
@@ -166,7 +170,12 @@ async def list_groups(request: Request, correspondent_id: int | None = Query(def
         documents = await client.list_documents(
             correspondent_id=correspondent_id, include_content=False
         )
-        documents = [item for item in documents if item.get("correspondent") == correspondent_id]
+        documents = [
+            item
+            for item in documents
+            if item.get("correspondent") == correspondent_id
+            and item.get("id") != exclude_document_id
+        ]
         for group in groups:
             members = _descendants(group["tag_id"], tags)
             local = [

@@ -245,11 +245,13 @@ export default function CorrespondentWorkspace() {
     void change(run, { text: 'Undone.' }, 'Could not undo.');
   }
 
-  function linkReceipt(bill: ActivityBill, receipt: SourceDocument) {
-    void change(() => endpoints.actionQueue.linkDocument(String(bill.action_id), receipt.id), {
+  function linkReceipt(bill: ActivityBill, receipt: SourceDocument, distinct = false) {
+    void change(() => distinct
+      ? endpoints.actionQueue.linkDocument(String(bill.action_id), receipt.id, true)
+      : endpoints.actionQueue.linkDocument(String(bill.action_id), receipt.id), {
       text: `Linked ${receipt.title} to ${bill.title}. The bill's status did not change.`,
       undo: () => endpoints.actionQueue.unlinkDocument(String(bill.action_id), receipt.id),
-    }, 'Could not link the receipt.');
+    }, 'Could not link the receipt. If this is a separate payment, confirm it in Loose documents.');
   }
 
   function setStandalone(document: SourceDocument, value: boolean) {

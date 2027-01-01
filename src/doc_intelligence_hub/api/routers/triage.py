@@ -21,10 +21,14 @@ import logging
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
+from doc_intelligence_hub.api.arrival_payment_evidence import (
+    check_payment_evidence_after_review,
+    prepare_review_payment_checks,
+)
 from doc_intelligence_hub.modules.triage.database import (
     CorrectionEvent,
     bulk_confirm_by_threshold,
@@ -46,6 +50,10 @@ from doc_intelligence_hub.modules.triage.database import (
 from doc_intelligence_hub.modules.triage.paperless_sync import (
     sync_all_pending,
     sync_correction_to_paperless,
+)
+from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
+    group_quick_triage_by_document,
+    list_quick_triage_reviews,
 )
 from doc_intelligence_hub.modules.triage.review_queue import build_context_reviews, query_reviews
 
@@ -154,6 +162,7 @@ async def review_queue(
     page: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     item: str | None = Query(default=None, max_length=300),
+    quick_view: Literal["decision", "document"] = "decision",
 ) -> dict[str, Any]:
     """Query stored and contextual reviews together before pagination."""
     from doc_intelligence_hub.api.routers import document_sources
@@ -164,8 +173,10 @@ async def review_queue(
     due = due or []
     age = age or []
     correspondent = correspondent or []
-    if set(type) - (_VALID_ITEM_TYPES | {"source_coverage"}):
+    if set(type) - (_VALID_ITEM_TYPES | {"source_coverage", "quick_triage"}):
         raise HTTPException(status_code=400, detail="Invalid review type.")
+    if quick_view == "document" and type != ["quick_triage"]:
+        raise HTTPException(status_code=400, detail="Document view requires quick-triage reviews.")
     if action_type and action_type not in _VALID_ACTION_TYPES:
         raise HTTPException(status_code=400, detail="Invalid action type.")
     if ocr_review_status and ocr_review_status not in _VALID_OCR_REVIEW_STATUSES:
@@ -245,15 +256,21 @@ async def review_queue(
             for entry in histories
         ]
 
+    async def quick_triage_items() -> list[dict[str, Any]]:
+        return await run_in_threadpool(list_quick_triage_reviews, status)
+
     tasks = await asyncio.gather(
         asyncio.wait_for(stored(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(inventory(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(coverage_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         asyncio.wait_for(assignment_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
+        asyncio.wait_for(quick_triage_items(), timeout=_REVIEW_SOURCE_TIMEOUT_SECONDS),
         return_exceptions=True,
     )
     errors: dict[str, str] = {}
-    for name, result in zip(("triage", "inventory", "coverage", "assignments"), tasks, strict=True):
+    for name, result in zip(
+        ("triage", "inventory", "coverage", "assignments", "quick_triage"), tasks, strict=True
+    ):
         if isinstance(result, BaseException) and not isinstance(result, Exception):
             raise result
         if isinstance(result, Exception):
@@ -263,6 +280,7 @@ async def review_queue(
                 "inventory": "Correspondent and series reviews could not be loaded.",
                 "coverage": "Coverage reviews could not be loaded.",
                 "assignments": "Member assignment history could not be loaded.",
+                "quick_triage": "Quick-triage follow-ups could not be loaded.",
             }[name]
     triage, malformed = ([], 0) if isinstance(tasks[0], BaseException) else tasks[0]
     if malformed:
@@ -273,6 +291,7 @@ async def review_queue(
     inventory_result = None if isinstance(tasks[1], BaseException) else tasks[1]
     coverage = [] if isinstance(tasks[2], BaseException) else tasks[2]
     histories = [] if isinstance(tasks[3], BaseException) else tasks[3]
+    quick_triage = [] if isinstance(tasks[4], BaseException) else tasks[4]
     contextual: list[dict[str, Any]] = []
     if inventory_result is not None:
         sources, series = inventory_result
@@ -286,7 +305,7 @@ async def review_queue(
         if incomplete and "assignments" not in errors:
             errors["assignments"] = "Some series or members were missing from assignment history."
 
-    combined = [*triage, *(contextual if status == "pending" else [])]
+    combined = [*triage, *quick_triage, *(contextual if status == "pending" else [])]
     rows, correspondents = await run_in_threadpool(
         query_reviews,
         combined,
@@ -303,6 +322,8 @@ async def review_queue(
         ocr_status=ocr_review_status,
         sort=sort,
     )
+    if quick_view == "document":
+        rows = group_quick_triage_by_document(rows)
     if item:
         index = next((index for index, row in enumerate(rows) if row["id"] == item), None)
         if index is not None:
@@ -522,7 +543,9 @@ async def get_item(item_id: str, request: Request) -> dict[str, Any]:
 
 
 @router.post("/queue/{item_id}/resolve")
-async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> dict[str, Any]:
+async def resolve_item(
+    item_id: str, body: ResolveRequest, request: Request, background_tasks: BackgroundTasks
+) -> dict[str, Any]:
     """Resolve a triage queue item with the given action."""
     current = get_queue_item(item_id)
     if not current:
@@ -537,7 +560,7 @@ async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> 
                 status_code=409,
                 detail="This action-classification review is already resolved",
             )
-        return await _resolve_action_classification(current, body, request)
+        return await _resolve_action_classification(current, body, request, background_tasks)
     if current["item_type"] == "ocr_quality_review":
         if current["status"] not in {"pending", "deferred"}:
             raise HTTPException(status_code=409, detail="This OCR review is already resolved")
@@ -553,7 +576,7 @@ async def resolve_item(item_id: str, body: ResolveRequest, request: Request) -> 
 
 
 async def _resolve_action_classification(
-    item: dict[str, Any], body: ResolveRequest, request: Request
+    item: dict[str, Any], body: ResolveRequest, request: Request, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
     """Apply action review outcomes through Action Queue lifecycle helpers."""
     from doc_intelligence_hub.modules.action_queue.database import (
@@ -663,6 +686,14 @@ async def _resolve_action_classification(
                     "review_state": "needs_review",
                     "reason": "Critical details are still missing.",
                 }
+            if action.origin == "analysis_proposal":
+                action.origin = "inferred"
+                if action.action_type == "PAY":
+                    from doc_intelligence_hub.modules.action_queue.obligations import (
+                        refresh_payment_obligation,
+                    )
+
+                    refresh_payment_obligation(db, action)
             mark_human_corrections(
                 action,
                 CLASSIFICATION_FIELDS,
@@ -670,6 +701,7 @@ async def _resolve_action_classification(
             )
             mark_action_ready(action)
         elif body.action == "correct":
+            held_proposal = action.origin == "analysis_proposal"
             if normalized_proposals is not None:
                 payload = normalized_proposals[0]
             corrected_type = payload.get("action_type")
@@ -690,11 +722,6 @@ async def _resolve_action_classification(
 
                     value = date.fromisoformat(value)
                 setattr(action, field, value)
-                if field == "amount":
-                    siblings = db.query(Action).filter_by(document_id=action.document_id).all()
-                    for sibling in siblings:
-                        sibling.document_amount = value
-                        sibling.document_amount_overridden = True
             mark_human_corrections(
                 action,
                 CLASSIFICATION_FIELDS.intersection(payload),
@@ -702,6 +729,12 @@ async def _resolve_action_classification(
             )
             recalculate_action_risk(action)
             refresh_recommended_cta(action)
+            from doc_intelligence_hub.modules.action_queue.obligations import (
+                refresh_payment_obligation,
+            )
+
+            if not held_proposal:
+                refresh_payment_obligation(db, action)
             if not action_has_critical_details(action):
                 reason = "Correction saved, but critical details are still missing."
                 action.version = original_version + 1
@@ -725,6 +758,9 @@ async def _resolve_action_classification(
                     "review_state": "needs_review",
                     "reason": reason,
                 }
+            if held_proposal:
+                action.origin = "inferred"
+                refresh_payment_obligation(db, action)
             mark_action_ready(action)
             if normalized_proposals is not None:
                 max_index = max(
@@ -809,6 +845,7 @@ async def _resolve_action_classification(
                 await project_action_metadata(
                     action,
                     action_status=action.status or "pending",
+                    include_action_amount=(action.action_type or "").upper() != "PAY",
                 )
             except Exception as exc:
                 db.rollback()
@@ -818,6 +855,7 @@ async def _resolve_action_classification(
                 ) from exc
 
         action.version = original_version + 1
+        payment_action_ids = prepare_review_payment_checks(db, [action, *created_actions])
         db.commit()
         if body.action == "no_action":
             import logging
@@ -826,6 +864,10 @@ async def _resolve_action_classification(
                 db, action, "not_an_action", logger=logging.getLogger(__name__)
             )
         resolved = resolve_queue_item(item["id"], body.action, resolution_payload)
+        if payment_action_ids and resolved:
+            background_tasks.add_task(
+                check_payment_evidence_after_review, request, payment_action_ids
+            )
         return {
             **(resolved or item),
             "action_id": action.id,
@@ -927,7 +969,18 @@ async def undo_item(item_id: str, request: Request) -> dict[str, Any]:
 @router.get("/stats")
 async def stats(request: Request) -> dict[str, Any]:
     """Get queue statistics — counts by type and status."""
-    return get_queue_stats(naming_deployment=_naming_deployment(request))
+    result = get_queue_stats(naming_deployment=_naming_deployment(request))
+    quick_triage = await run_in_threadpool(list_quick_triage_reviews)
+    if quick_triage:
+        counts = result["by_type_status"].setdefault("quick_triage", {})
+        for item in quick_triage:
+            status = item["status"]
+            counts[status] = counts.get(status, 0) + 1
+            result["by_status"][status] = result["by_status"].get(status, 0) + 1
+        result["by_type"]["quick_triage"] = len(quick_triage)
+        result["total"] += len(quick_triage)
+        result["pending"] = result["by_status"].get("pending", 0)
+    return result
 
 
 # ------------------------------------------------------------------

@@ -740,6 +740,16 @@ async def document_payment_review_summary(request: Request, document_id: int) ->
     init_db()
     db = get_session()
     try:
+        from doc_intelligence_hub.api.proposal_payment_evidence import (
+            held_payment,
+            proposal_projection,
+        )
+
+        proposals = [
+            proposal_projection(db, action)
+            for action in db.query(Action).filter_by(document_id=document_id).order_by(Action.id)
+            if held_payment(action)
+        ]
         document = DocumentPaymentReconciliationService(db).projection(document_id)
         document_state = document["state"]
         document_review = document_state in {
@@ -783,9 +793,35 @@ async def document_payment_review_summary(request: Request, document_id: int) ->
         return {
             "document": {"state": document_state, "needs_review": document_review},
             "actions": results,
+            **({"proposals": proposals} if proposals else {}),
         }
     finally:
         db.close()
+
+
+@router.post(
+    "/api/payment-reconciliation/v2/documents/{document_id}/proposals/{action_id}/search",
+    status_code=202,
+)
+async def search_proposal_payment(
+    request: Request,
+    document_id: int,
+    action_id: int,
+    background_tasks: BackgroundTasks,
+) -> dict:
+    """Search again for one held proposal. Never records, confirms or completes anything."""
+    from doc_intelligence_hub.api.automatic_payment_work import drain_payment_work
+    from doc_intelligence_hub.api.proposal_payment_evidence import request_proposal_search
+
+    try:
+        work_id = request_proposal_search(document_id, action_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=exc.args[0]) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if work_id:
+        background_tasks.add_task(drain_payment_work, request, [work_id])
+    return {"status": "queued" if work_id else "checking", "action_id": action_id}
 
 
 @router.post("/api/payment-reconciliation/v2/documents/{document_id}/check-payment")

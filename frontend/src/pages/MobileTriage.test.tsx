@@ -128,6 +128,15 @@ describe('mobile triage', () => {
     await waitFor(() => expect(mocks.reviewQueue).toHaveBeenCalledWith('status=pending&limit=200&offset=0&type=action_classification'));
   });
 
+  it('links quick-triage follow-ups without counting them in the mobile cards', async () => {
+    mocks.reviewStats.mockResolvedValue({
+      pending: 3, by_type_status: { quick_triage: { pending: 2 }, naming_review: { pending: 1 } },
+    });
+    render(<MemoryRouter><MobileTriage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole('button', { name: /Needs Review/ })).toHaveTextContent('1 in queue'));
+    expect(screen.getByRole('link', { name: 'Needs Review' })).toHaveAttribute('href', '/needs-review?type=quick_triage');
+  });
+
   it('offers Paperless imports as a review subtype', async () => {
     mocks.reviewStats.mockResolvedValue({ pending: 1, by_type_status: { paperless_import: { pending: 1 } } });
     mocks.reviewQueue.mockResolvedValue({

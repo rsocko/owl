@@ -416,7 +416,10 @@ Unpaid bills from the Action Queue appear in **To do**, on the series and above
 the matching month. **Mark paid** completes the action (with **Undo**) and only
 then stamps the document **Paid**. **Link to a bill** attaches a receipt as
 evidence; it does not mark anything paid. A matching amount is shown only as a
-hint. When a statement is expected and the series records how you get it, a
+hint. If another receipt or transaction is already counted, first check whether
+it describes the same payment. In **Loose documents**, confirm a separate
+payment only when the receipts really represent different payments. When a
+statement is expected and the series records how you get it, a
 prompt such as **Ready to download** shows the saved instructions. OWL does not
 download statements for you.
 

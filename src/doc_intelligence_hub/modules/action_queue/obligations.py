@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from datetime import date, datetime
+from decimal import Decimal
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -134,6 +135,8 @@ def _document_role(title: str, document_type: str | None = None) -> str:
 
 def ensure_obligation(db: Session, action: Action) -> Obligation:
     """Return the action's obligation, creating one when needed."""
+    if action.origin == "analysis_proposal":
+        raise ValueError("Review and accept the suggested action before creating an obligation.")
     obligation = (
         db.query(Obligation).filter_by(id=action.obligation_id).first()
         if action.obligation_id
@@ -168,12 +171,21 @@ def _base_snapshot(action: Action) -> dict[str, Any]:
 
 def _restore_base(action: Action) -> None:
     snapshot = _base_snapshot(action)
-    action.title = snapshot.get("title") or action.title
-    action.summary = snapshot.get("summary")
+    from .action_values import apply_inferred_values
+
     raw_due_date = snapshot.get("due_date")
-    action.due_date = date.fromisoformat(raw_due_date) if raw_due_date else None
-    action.amount = snapshot.get("amount")
-    action.urgency = snapshot.get("urgency") or "LOW"
+    apply_inferred_values(
+        action,
+        {
+            "title": snapshot.get("title") or action.title,
+            "summary": snapshot.get("summary"),
+            "due_date": date.fromisoformat(raw_due_date) if raw_due_date else None,
+            "amount": snapshot.get("amount"),
+            "urgency": snapshot.get("urgency") or "LOW",
+        },
+        source="relationship",
+        reason="Previously recorded source values differ from this action.",
+    )
     action.severity = snapshot.get("severity") or "safe"
     action.risk_score = int(snapshot.get("risk_score") or 0)
     action.ai_reasoning = snapshot.get("ai_reasoning")
@@ -367,6 +379,7 @@ def reconcile_relationship_obligations(
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.origin != "analysis_proposal",
         )
         .all()
     )
@@ -393,7 +406,13 @@ def reconcile_relationship_obligations(
 
     existing_actions = (
         db.query(Action)
-        .filter(Action.action_type == "PAY", Action.document_id.in_(expanded))
+        .filter(
+            Action.action_type == "PAY",
+            Action.document_id.in_(expanded),
+            Action.item_type.is_(None),
+            Action.origin != "user",
+            Action.origin != "analysis_proposal",
+        )
         .order_by(Action.created_at.asc(), Action.id.asc())
         .all()
     )
@@ -401,7 +420,13 @@ def reconcile_relationship_obligations(
     if obligation_ids:
         prior_actions = (
             db.query(Action)
-            .filter(Action.action_type == "PAY", Action.obligation_id.in_(obligation_ids))
+            .filter(
+                Action.action_type == "PAY",
+                Action.obligation_id.in_(obligation_ids),
+                Action.item_type.is_(None),
+                Action.origin != "user",
+                Action.origin != "analysis_proposal",
+            )
             .all()
         )
         existing_actions = list(
@@ -596,12 +621,21 @@ def reconcile_relationship_obligations(
         }
 
         source = _base_snapshot(authoritative)
-        canonical.title = source.get("title") or canonical.title
-        canonical.summary = source.get("summary")
+        from .action_values import apply_inferred_values
+
         raw_due_date = source.get("due_date")
-        canonical.due_date = date.fromisoformat(raw_due_date) if raw_due_date else None
-        canonical.amount = source.get("amount")
-        canonical.urgency = _urgency_for_adjustment(source.get("urgency") or "LOW", adjustment)
+        apply_inferred_values(
+            canonical,
+            {
+                "title": source.get("title") or canonical.title,
+                "summary": source.get("summary"),
+                "due_date": date.fromisoformat(raw_due_date) if raw_due_date else None,
+                "amount": source.get("amount"),
+                "urgency": _urgency_for_adjustment(source.get("urgency") or "LOW", adjustment),
+            },
+            source="relationship",
+            reason=f"Related source document #{authoritative_document_id}: {explanation}",
+        )
         canonical.severity = (
             "critical"
             if canonical.urgency == "CRITICAL"
@@ -657,6 +691,7 @@ def reconcile_relationship_obligations(
         obligation.authoritative_document_id = authoritative_document_id
         obligation.relationship_rules = rules
         obligation.relationship_explanation = explanation
+        refresh_payment_obligation(db, canonical)
         after = {
             "identity_key": obligation.identity_key,
             "primary_action_id": obligation.primary_action_id,
@@ -789,7 +824,13 @@ def _add_action_document(
         document_type=action.document_type,
         correspondent=action.correspondent,
         document_date=action.document_date or _document_date(document),
-        amount=action.document_amount if action.document_amount is not None else action.amount,
+        amount=(
+            action.amount
+            if action.item_type
+            else action.document_amount
+            if action.document_amount is not None
+            else action.amount
+        ),
         reference_number=_action_reference(action) or None,
         confidence=confidence,
         source=source,
@@ -867,6 +908,7 @@ def suggest_related_actions(
             Action.document_id != action.document_id,
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.origin != "analysis_proposal",
             Action.superseded_by_action_id.is_(None),
         )
         .all()
@@ -938,6 +980,8 @@ def suggest_related_actions(
 
 def manually_link_actions(db: Session, primary: Action, related: Action) -> Obligation:
     """Merge two action obligations, preserving the selected primary action."""
+    from .database import ObligationPaymentEdge
+
     if primary.id == related.id or primary.document_id == related.document_id:
         raise ValueError("Choose an action from a different document")
     if primary.action_type != "PAY" or related.action_type != "PAY":
@@ -950,6 +994,26 @@ def manually_link_actions(db: Session, primary: Action, related: Action) -> Obli
     _add_action_document(db, primary_obligation, primary, {}, source="action_queue")
 
     if related_obligation.id != primary_obligation.id:
+        related_edges = (
+            db.query(ObligationPaymentEdge).filter_by(obligation_id=related_obligation.id).all()
+        )
+        if related_edges:
+            duplicate = (
+                db.query(ObligationPaymentEdge.id)
+                .filter(
+                    ObligationPaymentEdge.obligation_id == primary_obligation.id,
+                    ObligationPaymentEdge.evidence_id.in_(
+                        [edge.evidence_id for edge in related_edges]
+                    ),
+                )
+                .first()
+            )
+            if duplicate:
+                raise ValueError(
+                    "These payment actions share evidence that must be resolved before merging."
+                )
+            for edge in related_edges:
+                edge.obligation_id = primary_obligation.id
         related_documents = (
             db.query(ObligationDocument).filter_by(obligation_id=related_obligation.id).all()
         )
@@ -1027,12 +1091,45 @@ def replace_action_source(
     obligation.revision = (obligation.revision or 1) + 1
 
 
+def lock_payment_coverage(db: Session) -> None:
+    """Serialize a proof check with its receipt write until the next commit or rollback.
+
+    Callers must not ``await`` while holding the lock.
+    """
+    db.commit()
+    if db.bind.dialect.name == "sqlite":
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        # Every payable, because one proof can be offered to two of them at once.
+        db.query(Action.id).filter(Action.action_type == "PAY").order_by(
+            Action.id
+        ).with_for_update().all()
+
+
+def linked_document_role(document: dict[str, Any]) -> str:
+    """Infer the role of a manually linked document from its title and type."""
+    title = str(document.get("title") or f"Document #{int(document['id'])}")
+    raw_type = document.get("document_type_name") or document.get("document_type")
+    document_type = raw_type if isinstance(raw_type, str) else None
+    role = _document_role(title, document_type)
+    if role == "invoice" and not re.search(
+        r"\b(invoice|bill)\b", f"{title} {document_type or ''}", re.I
+    ):
+        return "supporting"
+    return role
+
+
 def manually_link_document(
     db: Session,
     action: Action,
     document: dict[str, Any],
+    *,
+    role: str | None = None,
 ) -> ObligationDocument:
-    """Attach a Paperless document without requiring it to have an action."""
+    """Attach a Paperless document without requiring it to have an action.
+
+    ``role`` is the operator's explicit choice; otherwise it is inferred.
+    """
     document_id = int(document["id"])
     if document_id == action.document_id:
         raise ValueError("Choose a different document")
@@ -1043,11 +1140,7 @@ def manually_link_document(
     raw_correspondent = document.get("correspondent_name") or document.get("correspondent")
     correspondent = raw_correspondent if isinstance(raw_correspondent, str) else None
     content = str(document.get("content") or "")
-    role = _document_role(title, document_type)
-    if role == "invoice" and not re.search(
-        r"\b(invoice|bill)\b", f"{title} {document_type or ''}", re.I
-    ):
-        role = "supporting"
+    role = role or linked_document_role(document)
 
     obligation = ensure_obligation(db, action)
     _add_action_document(db, obligation, action, {}, source="action_queue")
@@ -1068,11 +1161,12 @@ def manually_link_document(
         source="user_link",
     )
     if role == "receipt":
-        obligation.status = "payment_detected"
-        obligation.completion_suggested = True
-        obligation.suggestion_reason = (
-            f"Payment receipt #{document_id} was manually linked to this obligation."
-        )
+        if obligation.status != "settled":
+            obligation.status = "payment_detected"
+            obligation.completion_suggested = True
+            obligation.suggestion_reason = (
+                f"Payment receipt #{document_id} was manually linked to this obligation."
+            )
         from .payment_reconciliation import PaymentReconciliationService
 
         PaymentReconciliationService(db).record_legacy_receipt(
@@ -1144,6 +1238,7 @@ def process_manual_relationship_intents(db: Session) -> int:
                         reason_codes=reason_codes,
                         priority_explanation="No relationship priority adjustment",
                         reconcile_action_queue=False,
+                        reclassify_same_sequence=False,
                     )
             elif intent.operation == "remove":
                 for item in existing:
@@ -1164,9 +1259,44 @@ def associate_pay_action(db: Session, action: Action, document: dict[str, Any]) 
     if action.action_type != "PAY":
         return ensure_obligation(db, action)
     obligation = ensure_obligation(db, action)
+    if action.item_type or action.origin == "user":
+        # Document relationships do not identify a particular loan on a statement.
+        obligation.authoritative_document_id = action.document_id
+        obligation.expected_amount_minor = (
+            int((Decimal(str(action.amount)) * 100).quantize(Decimal("1")))
+            if action.amount is not None
+            else None
+        )
+        obligation.currency = action.currency
+        _add_action_document(db, obligation, action, document)
+        return obligation
     _add_action_document(db, obligation, action, document)
     reconcile_relationship_obligations(db, {action.document_id})
     return db.query(Obligation).filter_by(id=action.obligation_id).one()
+
+
+def refresh_payment_obligation(db: Session, action: Action) -> None:
+    """Synchronize accepted payment facts without rebuilding document relationships."""
+    if action.action_type != "PAY" or action.origin == "analysis_proposal":
+        return
+    obligation = ensure_obligation(db, action)
+    _add_action_document(db, obligation, action, {})
+    expected_amount = (
+        int((Decimal(str(action.amount)) * 100).quantize(Decimal("1")))
+        if action.amount is not None
+        else None
+    )
+    changed = obligation.expected_amount_minor != expected_amount
+    obligation.expected_amount_minor = expected_amount
+    if (
+        action.currency is not None or "currency" in (action.human_corrected_fields or [])
+    ) and obligation.currency != action.currency:
+        obligation.currency = action.currency
+        changed = True
+    if changed:
+        from .payment_reconciliation import PaymentReconciliationService
+
+        PaymentReconciliationService(db).recompute_obligation(obligation)
 
 
 def backfill_obligations(db: Session) -> int:
@@ -1176,6 +1306,8 @@ def backfill_obligations(db: Session) -> int:
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.action_ready.is_(True),
+            Action.origin != "analysis_proposal",
             Action.superseded_by_action_id.is_(None),
             Action.obligation_id.is_(None),
         )
@@ -1198,6 +1330,8 @@ def backfill_obligations(db: Session) -> int:
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.action_ready.is_(True),
+            Action.origin != "analysis_proposal",
             Action.superseded_by_action_id.is_(None),
         )
         .all()
@@ -1372,6 +1506,7 @@ def suggest_receipt_match(
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
+            Action.origin != "analysis_proposal",
             Action.superseded_by_action_id.is_(None),
         )
         .all()

@@ -5,11 +5,12 @@ import {
   ExternalLink,
   FileCheck2,
   FileClock,
+  ListChecks,
   Minimize2,
   RefreshCw,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Modal, SkeletonLoader, Toast } from '../../ui';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
@@ -21,10 +22,16 @@ import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFie
 import NamingRuleSuggestion from '../NamingRuleSuggestion';
 import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
+import useQuickTriage from '../useQuickTriage';
+import useMetadataAutosave, { MANUAL_RECOVERY_CONFIRMATION, MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot } from '../useMetadataAutosave';
+import QuickTriagePanel from '../QuickTriagePanel';
+import QuickTriageGroups from '../QuickTriageGroups';
+import QuickTriageInvoiceLinks from '../QuickTriageInvoiceLinks';
+import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../../lib/quickTriage';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
-  type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
+  type ConflictChoice, type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from '../documentDetailsModel';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
@@ -36,6 +43,8 @@ import {
   type DocumentActionStatus,
 } from '../../../lib/documentActions';
 import DocumentRelationshipsPanel from '../../DocumentRelationshipsPanel';
+import DocumentPaymentEvidencePanel from '../../DocumentPaymentEvidencePanel';
+import ProposalPaymentEvidence from '../ProposalPaymentEvidence';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import WorkspaceQueueControls from '../WorkspaceQueueControls';
 import { useOcrSummary } from '../../../hooks/useOcrSummary';
@@ -49,7 +58,7 @@ import { getToastDuration } from '../../../lib/toast';
 import '../../../styles/document-workspace-inbox.css';
 import '../../../styles/document-workspace.css';
 
-type ReviewTab = 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
+type ReviewTab = 'quick' | 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type QueueFilter = 'all' | 'actions' | 'missing_type';
 type QueueSort = 'newest' | 'oldest' | 'document_date' | 'title';
 
@@ -72,6 +81,37 @@ interface IntakeQueueResponse {
 }
 
 const QUEUE_PAGE_SIZE = 100;
+const METADATA_DRAFT_PREFIX = 'owl:inbox-metadata-draft:';
+const METADATA_LOCK_PREFIX = 'owl:inbox-metadata-lock:';
+const METADATA_ARCHIVE_PREFIX = 'owl:inbox-metadata-manual-recovery:';
+const metadataDraftKey = (documentId: number) => `${METADATA_DRAFT_PREFIX}${documentId}`;
+const metadataLockKey = (documentId: number) => `${METADATA_LOCK_PREFIX}${documentId}`;
+const METADATA_RECOVERY_EVENT = 'owl-inbox-metadata-recovery';
+
+function updateMetadataRecovery(update: MetadataAutosaveRecoveryUpdate) {
+  let stored: string | null | undefined;
+  try {
+    const key = metadataDraftKey(update.documentId);
+    stored = sessionStorage.getItem(key);
+    const alreadyRemoved = stored === null && update.canRemoveSnapshot
+      && !update.previousSnapshot.uncertain && !update.previousSnapshot.pendingUndo
+      && JSON.stringify(update.previousSnapshot.draft) === JSON.stringify(update.previousSnapshot.displayedBaseline);
+    if (!alreadyRemoved && stored !== JSON.stringify(update.previousSnapshot)) {
+      throw new MetadataAutosaveRecoveryError('The saved draft changed while the earlier request was finishing.', stored);
+    }
+    if (update.canRemoveSnapshot) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, JSON.stringify(update.snapshot));
+    const expected = update.canRemoveSnapshot ? null : JSON.stringify(update.snapshot);
+    if (sessionStorage.getItem(key) !== expected) throw new MetadataAutosaveRecoveryError('Recovery storage verification failed.', stored);
+    window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, { detail: { documentId: update.documentId, updated: true } }));
+  } catch (error) {
+    window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, {
+      detail: { documentId: update.documentId, error: 'Could not update the recovery draft. Keep this tab open and investigate before making further changes.' },
+    }));
+    throw error instanceof MetadataAutosaveRecoveryError
+      ? error : new MetadataAutosaveRecoveryError('Recovery storage failed.', stored);
+  }
+}
 
 interface IntakeAction extends DocumentAction {
   id: number;
@@ -85,7 +125,7 @@ interface IntakeAction extends DocumentAction {
   reference?: string | null;
   status: string;
   version: number;
-  origin: 'inferred' | 'user';
+  origin: 'inferred' | 'user' | 'analysis_proposal';
 }
 
 function matchesQueueFilter(item: IntakeListItem, query: string, filter: QueueFilter): boolean {
@@ -101,9 +141,10 @@ export default function InboxWorkflow() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedDocument = searchParams.get('document') || documentId;
   const requestedTab = searchParams.get('tab');
+  const fromNeedsReview = searchParams.get('from') === 'needs-review';
   const ocrFocus = searchParams.get('inspect') === 'ocr';
   const [tab, setTab] = useState<ReviewTab>(
-    requestedTab === 'actions' || requestedTab === 'related' || requestedTab === 'ocr'
+    requestedTab === 'quick' || requestedTab === 'actions' || requestedTab === 'related' || requestedTab === 'ocr'
       ? requestedTab
       : 'metadata',
   );
@@ -116,14 +157,17 @@ export default function InboxWorkflow() {
   });
   const [nextQueueCursor, setNextQueueCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(requestedDocument ? Number(requestedDocument) : null);
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const [groupPending, setGroupPending] = useState(false);
+  const [quickEnabled, setQuickEnabled] = useState(requestedTab === 'quick');
+  const previousTab = useRef<ReviewTab>('metadata');
   const [focusedId, setFocusedId] = useState<number | null>(selectedId);
   const [queueQuery, setQueueQuery] = useState('');
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
   const [queueSort, setQueueSort] = useState<QueueSort>('newest');
   const [pinnedFilteredId, setPinnedFilteredId] = useState<number | null>(null);
   const [core, setCore] = useState<IntakeCore | null>(null);
-  const [metadata, setMetadata] = useState<MetadataDraft | null>(null);
-  const [baseline, setBaseline] = useState<MetadataDraft | null>(null);
   const [accountIdentifierClass, setAccountIdentifierClass] =
     useState<AccountIdentifierClass>('service_account');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -133,6 +177,118 @@ export default function InboxWorkflow() {
   const [checkingMl, setCheckingMl] = useState(false);
   const suggestionGeneration = useRef(0);
   const selectedSuggestions = useRef<NonNullable<IntakeSavePayload['suggestion_selections']>>([]);
+  const refreshQueueAfterAutosave = useRef<() => void>(() => {});
+  const [autosaveWarning, setAutosaveWarning] = useState('');
+  const [draftStorageError, setDraftStorageError] = useState('');
+  const [recoveryError, setRecoveryError] = useState('');
+  const [lockedSnapshot, setLockedSnapshot] = useState<MetadataAutosaveSnapshot | null>(null);
+  const [lockedDocumentId, setLockedDocumentId] = useState<number | null>(null);
+  const [metadataDraftIds, setMetadataDraftIds] = useState<Set<number>>(() => new Set());
+  const [metadataArchiveIds, setMetadataArchiveIds] = useState<Set<number>>(() => new Set());
+  const autosaveRef = useRef<ReturnType<typeof useMetadataAutosave> | null>(null);
+  const unpreservedLocks = useRef(new Set<number>());
+  const expectedDrafts = useRef(new Map<number, string | null>());
+  const [autosaveConflictOpen, setAutosaveConflictOpen] = useState(false);
+  const [autosaveConflictChoices, setAutosaveConflictChoices] = useState<Record<string, ConflictChoice>>({});
+  const [manualRecoveryOpen, setManualRecoveryOpen] = useState(false);
+  const [manualRecoveryConfirmation, setManualRecoveryConfirmation] = useState('');
+  const [manualRecoveryError, setManualRecoveryError] = useState('');
+  const persistMetadataSnapshot = useCallback((documentId: number, value: string | null) => {
+    const key = metadataDraftKey(documentId);
+    if (!expectedDrafts.current.has(documentId)
+      || sessionStorage.getItem(key) !== expectedDrafts.current.get(documentId)) {
+      throw new Error('The saved metadata draft changed. Keep this tab open and investigate before continuing.');
+    }
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
+    if (sessionStorage.getItem(key) !== value) throw new Error('Draft recovery storage could not be verified.');
+    expectedDrafts.current.set(documentId, value);
+  }, []);
+  const preserveRecoveryLock = useCallback((documentId: number) => {
+    const entry = autosaveRef.current?.getRecoveryLocks().find((item) => item.documentId === documentId);
+    if (!entry) {
+      unpreservedLocks.current.add(documentId);
+      const error = 'Recovery evidence could not be preserved. Keep this tab open.';
+      setRecoveryError(error);
+      window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, { detail: { documentId, error, unpreserved: true } }));
+      return;
+    }
+    try {
+      const key = metadataLockKey(documentId);
+      const raw = sessionStorage.getItem(key);
+      const previous: unknown = raw === null ? [] : JSON.parse(raw);
+      if (!Array.isArray(previous)) throw new Error('Invalid recovery evidence');
+      const alreadyStored = previous.some((item) => JSON.stringify(item) === JSON.stringify(entry));
+      const serialized = JSON.stringify(alreadyStored ? previous : [...previous, entry]);
+      sessionStorage.setItem(key, serialized);
+      if (sessionStorage.getItem(key) !== serialized) throw new Error('Recovery evidence verification failed');
+      unpreservedLocks.current.delete(documentId);
+      window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, { detail: { documentId, saved: true } }));
+    } catch {
+      unpreservedLocks.current.add(documentId);
+      const error = 'Recovery evidence could not be preserved. Keep this tab open and restore browser storage before navigating.';
+      setRecoveryError(error);
+      window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, { detail: { documentId, error, unpreserved: true } }));
+    }
+  }, []);
+  const autosave = useMetadataAutosave({
+    onRecoveryUpdate: updateMetadataRecovery,
+    onRecoveryBlocked: preserveRecoveryLock,
+    beforeManualRecovery: (original, recovered) => {
+      const key = metadataDraftKey(original.documentId);
+      if (sessionStorage.getItem(metadataLockKey(original.documentId)) !== null
+        || sessionStorage.getItem(key) !== JSON.stringify(original)) {
+        throw new Error('Recovery data changed. Neither version will be overwritten.');
+      }
+      const evidenceKey = `${METADATA_ARCHIVE_PREFIX}${original.documentId}:${crypto.randomUUID()}`;
+      const evidence = JSON.stringify({ recordedAt: new Date().toISOString(), confirmation: MANUAL_RECOVERY_CONFIRMATION, original });
+      sessionStorage.setItem(evidenceKey, evidence);
+      if (sessionStorage.getItem(evidenceKey) !== evidence) throw new Error('Recovery evidence could not be retained.');
+      window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, { detail: { documentId: original.documentId } }));
+      persistMetadataSnapshot(original.documentId, JSON.stringify(recovered));
+    },
+    getSuggestionSelections: () => selectedSuggestions.current,
+    beforeDispatch: (snapshot) => {
+      try {
+        if (sessionStorage.getItem(metadataLockKey(snapshot.documentId)) !== null
+          || autosaveRef.current?.getRecoveryLocks().some((item) => item.documentId === snapshot.documentId)) {
+          throw new Error('Recovery is locked.');
+        }
+        persistMetadataSnapshot(snapshot.documentId, JSON.stringify(snapshot));
+        setMetadataDraftIds((current) => new Set(current).add(snapshot.documentId));
+        setDraftStorageError('');
+      } catch (error) {
+        const message = error instanceof Error && error.message.startsWith('The saved metadata draft changed')
+          ? error.message : 'Draft recovery is unavailable. Restore browser session storage to save; your edits remain here.';
+        setDraftStorageError(message);
+        throw new Error(message);
+      }
+    },
+    onSaved: (result, payload) => {
+      const saved = new Set(payload.suggestion_selections?.map((item) => `${item.source}:${item.key}`));
+      selectedSuggestions.current = selectedSuggestions.current.filter((item) => !saved.has(`${item.source}:${item.key}`));
+      if (result?.warnings?.length) setAutosaveWarning(result.warnings.map((item) => item.message).join(' '));
+      refreshQueueAfterAutosave.current();
+    },
+  });
+  autosaveRef.current = autosave;
+  const metadata = lockedSnapshot?.draft ?? autosave.draft;
+  const baseline = lockedSnapshot?.storedBaseline ?? autosave.storedBaseline;
+  const {
+    change: changeMetadata, clear: clearMetadata, initialize: initializeMetadata,
+    restore: restoreMetadata, snapshot: metadataSnapshot, setIdentifierClass: setAutosaveIdentifierClass,
+    addSavedTag, conflict: metadataConflict, status: metadataStatus, unsaved: metadataUnsaved,
+  } = autosave;
+  const setMetadata = useCallback<Dispatch<SetStateAction<MetadataDraft | null>>>((update) => {
+    if (update === null) {
+      clearMetadata();
+      return;
+    }
+    changeMetadata((current) => {
+      const next = typeof update === 'function' ? update(current) : update;
+      return next ?? current;
+    });
+  }, [changeMetadata, clearMetadata]);
   const [suggestionSources, setSuggestionSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [suggestionsCached, setSuggestionsCached] = useState(false);
   const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
@@ -148,6 +304,12 @@ export default function InboxWorkflow() {
   const [loadingCore, setLoadingCore] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [loadingActions, setLoadingActions] = useState(false);
+  const [analysisPollError, setAnalysisPollError] = useState('');
+  const [analysisPollRetry, setAnalysisPollRetry] = useState(0);
+  const quick = useQuickTriage(
+    quickEnabled ? selectedId : null,
+    core?.analysis.status === 'fresh' && !loadingActions ? suggestedAnswersFromActions(actions) : [],
+  );
   const [queueError, setQueueError] = useState('');
   const [queueMoreError, setQueueMoreError] = useState('');
   const [coreError, setCoreError] = useState('');
@@ -173,9 +335,13 @@ export default function InboxWorkflow() {
   queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
-  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey);
-  useUnsavedWorkspaceWarning(dirty || actionPanelDirty);
+  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey) || quick.unsaved || groupPending;
+  const metadataWriteLocked = Boolean(lockedDocumentId === selectedId && selectedId !== null
+    || lockedSnapshot || autosave.recoveryLock || autosave.snapshot()?.uncertain);
+  useUnsavedWorkspaceWarning(dirty || autosave.unsaved || metadataDraftIds.size > 0 || actionPanelDirty || quick.unsaved || groupPending);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
+  const inboxTag = core?.taxonomies.tags.find((item) => item.name.toLowerCase() === 'inbox');
+  const isInboxDocument = Boolean(inboxTag && core?.document.tags?.includes(inboxTag.id));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
   const filteredQueue = useMemo(() => {
     return queue.filter(
@@ -188,6 +354,80 @@ export default function InboxWorkflow() {
     const duration = getToastDuration(tone);
     if (duration) window.setTimeout(() => setToast(null), duration);
   }, []);
+
+  useEffect(() => {
+    const refresh = (event?: Event) => {
+      const detail = (event as CustomEvent<{ documentId?: number; error?: string; unpreserved?: boolean; saved?: boolean; updated?: boolean }> | undefined)?.detail;
+      if (detail?.error) setRecoveryError(detail.error);
+      if (detail?.documentId && detail.unpreserved) unpreservedLocks.current.add(detail.documentId);
+      if (detail?.documentId && detail.saved) unpreservedLocks.current.delete(detail.documentId);
+      try {
+        if (detail?.documentId && detail.updated) {
+          expectedDrafts.current.set(detail.documentId, sessionStorage.getItem(metadataDraftKey(detail.documentId)));
+        }
+        const ids = new Set<number>();
+        const archives = new Set<number>();
+        for (let index = 0; index < sessionStorage.length; index += 1) {
+          const key = sessionStorage.key(index);
+          if (key?.startsWith(METADATA_ARCHIVE_PREFIX)) {
+            const id = key.slice(METADATA_ARCHIVE_PREFIX.length).split(':')[0];
+            if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) archives.add(Number(id));
+          }
+          const prefix = key?.startsWith(METADATA_DRAFT_PREFIX) ? METADATA_DRAFT_PREFIX
+            : key?.startsWith(METADATA_LOCK_PREFIX) ? METADATA_LOCK_PREFIX : null;
+          if (!key || !prefix) continue;
+          const id = key.slice(prefix.length);
+          if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) ids.add(Number(id));
+        }
+        autosaveRef.current?.getRecoveryLocks().forEach((item) => ids.add(item.documentId));
+        setMetadataDraftIds(ids);
+        setMetadataArchiveIds(archives);
+      } catch {
+        setDraftStorageError('Draft recovery is unavailable. Restore browser session storage to save; your edits remain here.');
+      }
+    };
+    window.addEventListener(METADATA_RECOVERY_EVENT, refresh);
+    autosaveRef.current?.getRecoveryLocks().forEach((item) => preserveRecoveryLock(item.documentId));
+    refresh();
+    return () => window.removeEventListener(METADATA_RECOVERY_EVENT, refresh);
+  }, [preserveRecoveryLock]);
+
+  useEffect(() => {
+    if (!metadataConflict) return;
+    setAutosaveConflictChoices(Object.fromEntries(metadataConflict.conflicts.map((item) => [item.field, 'paperless'])));
+    setAutosaveConflictOpen(true);
+  }, [metadataConflict]);
+
+  useEffect(() => {
+    setAutosaveIdentifierClass(accountIdentifierClass);
+  }, [accountIdentifierClass, setAutosaveIdentifierClass]);
+
+  useEffect(() => {
+    if (selectedId == null) return undefined;
+    const persist = () => {
+      const snapshot = metadataSnapshot();
+      if (!snapshot || snapshot.documentId !== selectedId) return;
+      if (autosaveRef.current?.getRecoveryLocks().some((item) => item.documentId === selectedId)) return;
+      try {
+        const pending = snapshot.uncertain || snapshot.pendingUndo
+          || JSON.stringify(snapshot.draft) !== JSON.stringify(snapshot.displayedBaseline);
+        persistMetadataSnapshot(selectedId, metadataUnsaved || pending ? JSON.stringify(snapshot) : null);
+        setMetadataDraftIds((current) => {
+          const next = new Set(current);
+          if (metadataUnsaved || pending) next.add(selectedId);
+          else next.delete(selectedId);
+          return next;
+        });
+        setDraftStorageError('');
+      } catch (error) {
+        setDraftStorageError(error instanceof Error && error.message.startsWith('The saved metadata draft changed')
+          ? error.message : 'Draft recovery is unavailable. Restore browser session storage to save; your edits remain here.');
+      }
+    };
+    persist();
+    window.addEventListener('beforeunload', persist);
+    return () => window.removeEventListener('beforeunload', persist);
+  }, [metadata, metadataSnapshot, metadataStatus, metadataUnsaved, persistMetadataSnapshot, selectedId]);
 
   const loadQueue = useCallback(async (
     pageCount = 1,
@@ -264,13 +504,33 @@ export default function InboxWorkflow() {
     }
   }, [loadingMoreQueue, nextQueueCursor, queueFilter, queueQuery, queueSort]);
 
+  refreshQueueAfterAutosave.current = () => {
+    const id = selectedIdRef.current;
+    const previous = queue.find((item) => item.id === id);
+    if (id == null) return;
+    void loadQueue(Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)), queueQuery, queueFilter, queueSort)
+      .then((refreshed) => {
+        const view = queueViewRef.current;
+        if (selectedIdRef.current !== id || view.queueQuery !== queueQuery
+          || view.queueFilter !== queueFilter || view.queueSort !== queueSort) return;
+        const current = refreshed.find((item) => item.id === id);
+        const pin = !current || !matchesQueueFilter(current, '', queueFilter);
+        if (!current && previous) setQueue([previous, ...refreshed]);
+        setPinnedFilteredId(pin ? id : null);
+      });
+  };
+
   const loadDocument = useCallback(async (id: number) => {
     const currentRequest = ++requestId.current;
     const currentSuggestion = ++suggestionGeneration.current;
     selectedSuggestions.current = [];
     setCore(null);
+    setLockedSnapshot(null);
+    setLockedDocumentId(null);
+    setManualRecoveryOpen(false);
     setMetadata(null);
-    setBaseline(null);
+    setAutosaveWarning('');
+    setDraftStorageError('');
     setAccountIdentifierClass('service_account');
     setSuggestions([]);
     setDismissedSuggestions([]);
@@ -285,6 +545,7 @@ export default function InboxWorkflow() {
     setCoreError('');
     setSuggestionError('');
     setActionError('');
+    setAnalysisPollError('');
     setLoadingCore(true);
     setLoadingSuggestions(true);
     setLoadingActions(true);
@@ -298,9 +559,37 @@ export default function InboxWorkflow() {
           (field) => field.field_key === 'account_identifier',
         );
         setCore(nextCore);
-        setMetadata(nextMetadata);
-        setBaseline(initialMetadata(nextCore, true));
-        setAccountIdentifierClass(accountIdentifierField?.identifier_class || 'service_account');
+        const identifierClass = accountIdentifierField?.identifier_class || 'service_account';
+        setAccountIdentifierClass(identifierClass);
+        const memoryLock = autosaveRef.current?.getRecoveryLocks().find((item) => item.documentId === id);
+        if (memoryLock) {
+          setLockedDocumentId(id);
+          preserveRecoveryLock(id);
+          setLockedSnapshot(memoryLock.snapshot);
+          setAccountIdentifierClass(memoryLock.snapshot.identifierClass);
+          return;
+        }
+        const locked = sessionStorage.getItem(metadataLockKey(id));
+        if (locked !== null) {
+          setLockedDocumentId(id);
+          const entries: unknown = JSON.parse(locked);
+          if (!Array.isArray(entries) || !entries.length || entries[0]?.documentId !== id || !entries[0]?.snapshot) {
+            throw new Error('Saved recovery evidence is invalid. No changes were made.');
+          }
+          const snapshot = entries[0].snapshot as MetadataAutosaveSnapshot;
+          setLockedSnapshot(snapshot);
+          setAccountIdentifierClass(snapshot.identifierClass);
+          return;
+        }
+        const stored = sessionStorage.getItem(metadataDraftKey(id));
+        expectedDrafts.current.set(id, stored);
+        if (stored) {
+          const snapshot = JSON.parse(stored) as MetadataAutosaveSnapshot;
+          restoreMetadata(nextCore, snapshot);
+          setAccountIdentifierClass(snapshot.identifierClass);
+        } else {
+          initializeMetadata(nextCore, nextMetadata, initialMetadata(nextCore, true), identifierClass);
+        }
       })
       .catch((error) => {
         if (requestId.current === currentRequest) setCoreError(errorMessage(error));
@@ -369,7 +658,7 @@ export default function InboxWorkflow() {
         if (requestId.current === currentRequest) setLoadingActions(false);
       });
     await Promise.all([coreRequest, suggestionsRequest, actionsRequest]);
-  }, []);
+  }, [initializeMetadata, preserveRecoveryLock, restoreMetadata, setMetadata]);
 
   useEffect(() => {
     const timeout = window.setTimeout(
@@ -382,20 +671,27 @@ export default function InboxWorkflow() {
     if (selectedId != null) void loadDocument(selectedId);
   }, [loadDocument, selectedId]);
   useEffect(() => {
-    if (!core || core.analysis.status !== 'reanalyzing') return undefined;
+    if (!core || core.analysis.status !== 'reanalyzing' || analysisPollError) return undefined;
     const documentId = core.document.id;
+    let active = true;
     const timeout = window.setTimeout(() => {
       void Promise.all([
         endpoints.intake.documentCore(documentId),
         endpoints.intake.documentActions(documentId),
       ]).then(([coreResponse, actionsResponse]) => {
-        if (selectedId !== documentId) return;
-        setCore(coreResponse as IntakeCore);
+        if (!active || selectedIdRef.current !== documentId) return;
+        const analysis = (coreResponse as IntakeCore).analysis;
+        // The metadata draft still belongs to the revision loaded by the editor.
+        setCore((current) => current && current.document.id === documentId
+          ? { ...current, analysis }
+          : current);
         setActions((actionsResponse as { actions: IntakeAction[] }).actions);
-      }).catch(() => undefined);
+      }).catch((error: unknown) => {
+        if (active && selectedIdRef.current === documentId) setAnalysisPollError(errorMessage(error));
+      });
     }, 1500);
-    return () => window.clearTimeout(timeout);
-  }, [core, selectedId]);
+    return () => { active = false; window.clearTimeout(timeout); };
+  }, [analysisPollError, analysisPollRetry, core, selectedId]);
   useEffect(() => {
     if (!previewExpanded) return undefined;
     const previousOverflow = document.body.style.overflow;
@@ -412,6 +708,7 @@ export default function InboxWorkflow() {
 
   const updateUrl = (document: number | null, nextTab = tab) => {
     const nextParams = new URLSearchParams(searchParams);
+    if (document !== selectedId) nextParams.delete('from');
     if (document == null) nextParams.delete('document');
     else nextParams.set('document', String(document));
     if (nextTab === 'metadata') nextParams.delete('tab');
@@ -419,14 +716,60 @@ export default function InboxWorkflow() {
     setSearchParams(nextParams, { replace: true });
   };
 
+  useEffect(() => {
+    try { setGroupPending(selectedId != null && Boolean(sessionStorage.getItem(`owl:quick-triage-group:${selectedId}`))); }
+    catch { setGroupPending(false); }
+  }, [selectedId]);
+
+  const groupAdded = useCallback((documentId: number, tagId: number, name: string) => {
+    if (selectedIdRef.current !== documentId) return;
+    addSavedTag(documentId, tagId);
+    setCore((current) => current && current.document.id === documentId ? {
+      ...current,
+      document: { ...current.document, tags: [...new Set([...(current.document.tags ?? []), tagId])] },
+      taxonomies: { ...current.taxonomies, tags: current.taxonomies.tags.some((tag) => tag.id === tagId)
+        ? current.taxonomies.tags : [...current.taxonomies.tags, { id: tagId, name }] },
+    } : current);
+  }, [addSavedTag]);
+
   const chooseTab = (next: ReviewTab) => {
+    if (groupPending && next !== 'quick' && next !== tab) {
+      showToast('Check the pending group change before switching tabs.', 'error');
+      return;
+    }
     if (actionPanelDirty && next !== tab) {
       showToast('Save or discard action edits before switching tabs.', 'error');
       return;
     }
+    if ((autosave.unsaved || metadataWriteLocked) && next !== tab && ['quick', 'actions', 'related', 'notes'].includes(next)) {
+      showToast('Resolve the metadata save before making other changes to this document.', 'error');
+      return;
+    }
+    if (next === 'quick') setQuickEnabled(true);
+    if (next !== 'quick') previousTab.current = next;
     setTab(next);
     updateUrl(selectedId, next);
   };
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey
+        || !(target instanceof HTMLElement) || target.isContentEditable
+        || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key.toLowerCase() === 'q' && selectedId != null) {
+        event.preventDefault();
+        chooseTab(tab === 'quick' ? previousTab.current : 'quick');
+      } else if (tab === 'quick' && quick.loaded && /^[1-6]$/.test(event.key)) {
+        event.preventDefault();
+        const answer = quickMoneyAnswers[Number(event.key) - 1];
+        quick.changeAnswers((values) => toggleQuickAnswer(values, answer));
+      }
+    };
+    document.addEventListener('keydown', handleShortcut);
+    return () => document.removeEventListener('keydown', handleShortcut);
+  });
 
   const openOcrFocus = () => {
     const nextParams = new URLSearchParams(searchParams);
@@ -458,12 +801,69 @@ export default function InboxWorkflow() {
       showToast('Save or discard action edits before opening another document.', 'error');
       return;
     }
-    if (dirty && !window.confirm('Discard unsaved metadata changes and open another document?')) return;
+    if (selectedId !== null && unpreservedLocks.current.has(selectedId)) {
+      preserveRecoveryLock(selectedId);
+      if (unpreservedLocks.current.has(selectedId)) {
+        showToast('Recovery evidence could not be preserved. Restore browser storage before moving to another document.', 'error');
+        return;
+      }
+    }
+    if (!autosave.recoveryLock && !lockedSnapshot && autosave.unsaved) {
+      const snapshot = metadataSnapshot();
+      if (!snapshot || snapshot.documentId !== selectedId) {
+        showToast('The metadata draft could not be preserved. Stay on this document and retry.', 'error');
+        return;
+      }
+      try {
+        const serialized = JSON.stringify(snapshot);
+        persistMetadataSnapshot(snapshot.documentId, serialized);
+        setMetadataDraftIds((current) => new Set(current).add(snapshot.documentId));
+      } catch {
+        showToast('The metadata draft could not be preserved. Restore browser session storage before moving to another document.', 'error');
+        return;
+      }
+    } else if (!autosave.recoveryLock && !lockedSnapshot && dirty && !window.confirm('Discard unsaved metadata changes and open another document?')) return;
     activateDocument(id);
+  };
+
+  const downloadMetadataRecovery = () => {
+    if (selectedId === null) return;
+    let url: string | undefined;
+    try {
+      const evidence: Record<string, string | null> = {};
+      for (let index = 0; index < sessionStorage.length; index += 1) {
+        const key = sessionStorage.key(index);
+        if (key === metadataDraftKey(selectedId) || key === metadataLockKey(selectedId)
+          || key?.startsWith(`${METADATA_ARCHIVE_PREFIX}${selectedId}:`)) {
+          evidence[key] = sessionStorage.getItem(key);
+        }
+      }
+      const snapshot = metadataSnapshot() ?? lockedSnapshot;
+      const blob = new Blob([JSON.stringify({
+        documentId: selectedId, exportedAt: new Date().toISOString(), snapshot, evidence,
+        warning: 'Sensitive metadata. An unknown save is not successful; a Paperless read does not prove prior writes have finished.',
+      }, null, 2)], { type: 'application/json' });
+      url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `owl-metadata-recovery-${selectedId}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      const downloadUrl = url;
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
+    } catch {
+      if (url) URL.revokeObjectURL(url);
+      setRecoveryError('Recovery evidence could not be exported. Keep this tab open and preserve its drafts before continuing.');
+    }
   };
 
   const reloadCurrentDocument = async () => {
     if (!core) return;
+    if (autosave.unsaved || metadataWriteLocked) {
+      showToast('Resolve the pending metadata save before reloading.', 'error');
+      return;
+    }
     if (actionPanelDirty) {
       showToast('Save or discard action edits before reloading.', 'error');
       return;
@@ -493,7 +893,7 @@ export default function InboxWorkflow() {
         setBusyKey('');
       }
     }
-    showToast('Changes discarded; document kept in Inbox.');
+    showToast('Document kept in Inbox.');
   };
 
   const moveQueueFocus = (direction: -1 | 1) => {
@@ -633,13 +1033,24 @@ export default function InboxWorkflow() {
   };
 
   const save = async (disposition: Disposition, advance = false) => {
-    if (!core || !metadata || !baseline) return;
+    if (!core || !metadata || !baseline || autosave.unsaved || metadataWriteLocked) return;
     saveAndNext.current = advance;
     setBusyKey(disposition);
     try {
-      const patches = sparseMetadataPatch(metadata, baseline, core, accountIdentifierClass);
+      const displayed = autosave.snapshot()?.displayedBaseline;
+      const metadataToSave = disposition === 'save' || !displayed ? metadata : {
+        ...metadata,
+        customFields: Object.fromEntries(Object.entries(metadata.customFields).map(([id, value]) => {
+          const field = core.document.review_fields?.find((item) => String(item.field) === id);
+          return [id, field?.recovered_from_document && value === displayed.customFields[id]
+            ? baseline.customFields[id] ?? '' : value];
+        })),
+      };
+      const patches = sparseMetadataPatch(metadataToSave, baseline, core, accountIdentifierClass);
       await performSave({
-        expected_modified: core.document.modified,
+        expected_modified: Object.keys(patches.metadata).length === 0
+          ? autosave.lastSavedModified ?? core.document.modified
+          : autosave.expectedModified ?? core.document.modified,
         ...patches,
         disposition,
         action_versions: disposition === 'confirm_and_file'
@@ -688,9 +1099,28 @@ export default function InboxWorkflow() {
       showToast('Action saved.');
     } catch (error) {
       showToast(errorMessage(error), 'error');
+      throw error;
     } finally {
       setBusyKey('');
     }
+  };
+
+  const actionUpdated = (updated: DocumentAction) => {
+    if (typeof updated.document_id !== 'number' || typeof updated.action_type !== 'string'
+      || typeof updated.title !== 'string' || typeof updated.status !== 'string'
+      || typeof updated.version !== 'number' || !updated.origin) {
+      throw new Error('Updated action response is incomplete. Reload actions before continuing.');
+    }
+    const action: IntakeAction = {
+      ...updated,
+      document_id: updated.document_id,
+      action_type: updated.action_type,
+      title: updated.title,
+      status: updated.status,
+      version: updated.version,
+      origin: updated.origin,
+    };
+    setActions((current) => current.map((item) => item.id === action.id ? action : item));
   };
 
   const updateActionStatus = async (
@@ -764,7 +1194,7 @@ export default function InboxWorkflow() {
       showToast('Save or discard action edits before refreshing analysis.', 'error');
       return;
     }
-    if (dirty) {
+    if (dirty || autosave.unsaved || metadataWriteLocked) {
       showToast('Save or discard metadata changes before refreshing analysis.', 'error');
       return;
     }
@@ -787,8 +1217,7 @@ export default function InboxWorkflow() {
       if (requestId.current !== currentRequest) return;
       setCore(response.core);
       const refreshedMetadata = initialMetadata(response.core);
-      setMetadata(refreshedMetadata);
-      setBaseline(refreshedMetadata);
+      autosave.initialize(response.core, refreshedMetadata, initialMetadata(response.core, true), accountIdentifierClass);
       setActions(response.actions.actions);
       setSelectedActionId((current) => (
         current && response.actions.actions.some((action) => action.id === current)
@@ -890,6 +1319,9 @@ export default function InboxWorkflow() {
             )}
           ><RefreshCw size={15} /></Button>
         </div>
+        {metadataDraftIds.size ? (
+          <p role="status">{metadataDraftIds.size} {metadataDraftIds.size === 1 ? 'document has' : 'documents have'} a metadata draft needing attention in this tab.</p>
+        ) : null}
         <div className="intake-queue-tools">
           <WorkspaceQueueControls
             search={{
@@ -967,6 +1399,7 @@ export default function InboxWorkflow() {
                   <span>{formatDate(item.created)} · {item.document_type_name || 'Document type not set'}</span>
                   {item.pending_action_count ? <em><CircleAlert size={13} /> Action needed · {item.pending_action_count}</em> : null}
                   {ocrIndicators.attention.has(item.id) ? <em><CircleAlert size={13} aria-hidden="true" /> OCR needs review</em> : null}
+                  {metadataDraftIds.has(item.id) ? <em><CircleAlert size={13} aria-hidden="true" /> Metadata draft needs attention</em> : null}
                 </span>
                 <ChevronRight size={17} aria-hidden="true" />
               </button>
@@ -1008,7 +1441,7 @@ export default function InboxWorkflow() {
               activeTab={tab}
               showCounts
               onDeleted={() => leaveDeletedDocument(selectedId)}
-              deleteBlocked={dirty || actionPanelDirty}
+              deleteBlocked={!core || loadingCore || Boolean(coreError) || dirty || autosave.unsaved || metadataWriteLocked || actionPanelDirty || quick.unsaved || groupPending}
               seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onReviewPayment={(actionId) => {
@@ -1042,6 +1475,10 @@ export default function InboxWorkflow() {
                     <span><strong>{analysisLabel}</strong><small>{analysisDetail}</small><small>{analysisProvenance}</small></span>
                   </div>
                 ) : null}
+                {analysisPollError ? <div role="alert">Could not check analysis: {analysisPollError}. <button type="button" className="btn ghost" onClick={() => { setAnalysisPollError(''); setAnalysisPollRetry((value) => value + 1); }}>Retry analysis status</button></div> : null}
+                <Button disabled={!core} onClick={() => chooseTab(tab === 'quick' ? previousTab.current : 'quick')}>
+                  <ListChecks size={16} /> Quick triage <kbd>Q</kbd>
+                </Button>
                 {core?.paperless_url ? (
                   <a className="btn ghost" href={core.paperless_url} target="_blank" rel="noopener noreferrer">
                     <ExternalLink size={16} /> Open in Paperless
@@ -1051,6 +1488,7 @@ export default function InboxWorkflow() {
                 </>
               )}
               tabs={[
+                { key: 'quick', label: 'Quick triage' },
                 { key: 'metadata', label: 'Details' },
                 { key: 'actions', label: 'Actions' },
                 { key: 'related', label: 'Related' },
@@ -1060,6 +1498,58 @@ export default function InboxWorkflow() {
               ]}
             >
                   {coreError ? <ErrorState message={`Document metadata unavailable: ${coreError}`} onRetry={() => void loadDocument(selectedId)} /> : null}
+                  {metadataWriteLocked && ['quick', 'actions', 'related', 'notes'].includes(tab) ? (
+                    <p role="status">Changes in this section are unavailable while this document's metadata save is unresolved. Open Details for the draft and save status.</p>
+                  ) : null}
+                  {tab === 'quick' && !coreError && !metadataWriteLocked && !loadingCore && core?.document.id === selectedId ? (
+                    <QuickTriagePanel documentId={selectedId} sourceRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
+                      quick={quick} onRelated={() => chooseTab('related')}
+                      onSeriesChanged={() => setRelationshipRefreshKey((value) => value + 1)}
+                      actionReviewDirty={actionEditorDirty}
+                      groupPending={groupPending}
+                      paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} />}
+                      proposalEvidence={<ProposalPaymentEvidence key={selectedId} documentId={selectedId} actions={actions} />}
+                      invoiceReview={<QuickTriageInvoiceLinks key={selectedId} documentId={selectedId} documentTitle={title}
+                        refreshKey={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`} />}
+                      groupReview={<QuickTriageGroups
+                        key={selectedId} documentId={selectedId} correspondentId={core?.document.correspondent} tagIds={core?.document.tags ?? []}
+                        writesEnabled={Boolean(core?.write_enabled)} disabled={Boolean(busyKey)}
+                        onAdded={groupAdded} onPendingChange={setGroupPending}
+                      />}
+                      actionReview={<DocumentActionsTab
+                        documentId={selectedId}
+                        actions={actions}
+                        selectedActionId={selectedActionId}
+                        onSelectAction={(id) => { setPaymentFocus(null); setSelectedActionId(id); }}
+                        paymentFocus={paymentFocus}
+                        hideDocumentPayment
+                        busy={Boolean(busyKey)}
+                        error={actionError}
+                        loading={loadingActions}
+                        onDirtyChange={setActionPanelDirty}
+                        onOpenNotes={() => chooseTab('notes')}
+                        onRefresh={reloadCurrentDocument}
+                        onActionUpdate={actionUpdated}
+                        onSave={updateAction}
+                        onCreate={addAction}
+                        onStatus={updateActionStatus}
+                      />}
+                      relatedReview={<DocumentRelatedTab><DocumentRelationshipsPanel
+                        key={selectedId}
+                        document={{
+                          id: selectedId,
+                          title,
+                          created: metadata?.created || core?.document.created,
+                          document_type_name: core && metadata
+                            ? optionName(core.taxonomies.document_types, metadata.document_type)
+                            : selectedQueueItem?.document_type_name,
+                        }}
+                        onToast={showToast}
+                        refreshKey={relationshipRefreshKey}
+                        allowAutomaticReceiptLinking={false}
+                      /></DocumentRelatedTab>}
+                    />
+                  ) : null}
                   {tab === 'metadata' && !coreError ? (
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
@@ -1073,7 +1563,7 @@ export default function InboxWorkflow() {
                           custom_fields: namingCustomFields(core, metadata),
                         }}
                         title={metadata.title}
-                        disabled={!core.write_enabled || saving || busyKey === 'refresh'}
+                        disabled={!core.write_enabled || saving || Boolean(lockedSnapshot || autosave.recoveryLock) || busyKey === 'refresh'}
                         onApply={(title, draft) => setMetadata(current => {
                           if (!current || core.document.id !== draft.document_id
                             || (current.correspondent ? Number(current.correspondent) : null) !== draft.correspondent_id
@@ -1085,7 +1575,7 @@ export default function InboxWorkflow() {
                         })}
                       />
                       <DocumentDetailsFields
-                        core={{ ...core, write_enabled: core.write_enabled && !saving && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
+                        core={{ ...core, write_enabled: core.write_enabled && !saving && !lockedSnapshot && !autosave.recoveryLock && busyKey !== 'refresh' }} metadata={metadata} setMetadata={setMetadata}
                         accountIdentifierClass={accountIdentifierClass} setAccountIdentifierClass={setAccountIdentifierClass}
                         suggestions={suggestions} suggestionSources={suggestionSources}
                         suggestionsCached={suggestionsCached} suggestionsAvailable={suggestionsAvailable}
@@ -1103,7 +1593,7 @@ export default function InboxWorkflow() {
                     )
                   ) : null}
 
-                  {tab === 'actions' ? (
+                  {tab === 'actions' && !metadataWriteLocked && !loadingCore && core?.document.id === selectedId ? (
                     <DocumentActionsTab
                       documentId={selectedId}
                       actions={actions}
@@ -1116,13 +1606,14 @@ export default function InboxWorkflow() {
                       onDirtyChange={setActionPanelDirty}
                       onOpenNotes={() => chooseTab('notes')}
                       onRefresh={reloadCurrentDocument}
+                      onActionUpdate={actionUpdated}
                       onSave={updateAction}
                       onCreate={addAction}
                       onStatus={updateActionStatus}
                     />
                   ) : null}
 
-                  {tab === 'related' ? (
+                  {tab === 'related' && !metadataWriteLocked && !loadingCore && core?.document.id === selectedId ? (
                     <DocumentRelatedTab>
                     <DocumentRelationshipsPanel
                       key={selectedId}
@@ -1140,7 +1631,7 @@ export default function InboxWorkflow() {
                     </DocumentRelatedTab>
                   ) : null}
 
-                  {tab === 'notes' ? <DocumentNotesHistory documentId={selectedId} mode="notes" onDirtyChange={setNoteDirty} /> : null}
+                  {tab === 'notes' && !metadataWriteLocked && !loadingCore && core?.document.id === selectedId ? <DocumentNotesHistory documentId={selectedId} mode="notes" onDirtyChange={setNoteDirty} /> : null}
                   {tab === 'history' ? <DocumentNotesHistory documentId={selectedId} mode="history" /> : null}
 
                   {tab === 'ocr' ? (
@@ -1150,26 +1641,61 @@ export default function InboxWorkflow() {
 
             <footer className="intake-footer">
               <div className="intake-footer-left">
-                <Button disabled={!core || Boolean(busyKey) || actionPanelDirty} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>
-                <span className={dirty || actionPanelDirty ? 'intake-dirty' : ''}>{dirty || actionPanelDirty ? 'Unsaved changes' : 'All changes saved'}</span>
+                {fromNeedsReview
+                  ? <Link to="/needs-review?type=quick_triage">Back to Needs Review</Link>
+                  : isInboxDocument ? <Button disabled={!core || Boolean(busyKey) || autosave.unsaved || metadataWriteLocked || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button> : null}
+                {!fromNeedsReview ? <Button
+                  disabled={!core || saving || actionPanelDirty
+                    || filteredQueue.findIndex((item) => item.id === selectedId) < 0
+                    || filteredQueue.findIndex((item) => item.id === selectedId) >= filteredQueue.length - 1}
+                  onClick={() => {
+                    const index = filteredQueue.findIndex((item) => item.id === selectedId);
+                    if (index >= 0 && filteredQueue[index + 1]) selectDocument(filteredQueue[index + 1].id);
+                  }}
+                >Next document</Button> : null}
+                <span role="status" aria-live="polite" className={dirty || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending ? 'intake-dirty' : ''}>
+                  {lockedDocumentId === selectedId || lockedSnapshot || autosave.recoveryLock ? 'Metadata recovery locked'
+                    : groupPending ? 'Group change pending · open Quick triage'
+                    : autosave.status === 'saving' ? 'Saving metadata…'
+                      : autosave.status === 'error' || autosave.status === 'conflict' ? 'Metadata not saved'
+                        : autosave.unsaved ? 'Metadata changes pending'
+                          : dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}
+                </span>
+                {autosave.canUndo ? <Button disabled={autosave.status === 'error' || autosave.status === 'conflict'} onClick={autosave.undo}>Undo metadata save</Button> : null}
+                {autosave.status === 'error' && !metadataWriteLocked ? <Button onClick={() => void autosave.retry()}>Retry metadata save</Button> : null}
+                {!lockedSnapshot && !autosave.recoveryLock && autosave.snapshot()?.uncertain && autosave.status === 'error' ? <span role="alert">This save's outcome is unknown. Further writes to this document are paused; a Paperless refresh cannot prove the earlier save has finished. You can continue with another document while this draft remains in this tab.</span> : null}
+                {!lockedSnapshot && !autosave.recoveryLock && autosave.snapshot()?.uncertain && autosave.status === 'error' ? <Button onClick={() => {
+                  setManualRecoveryConfirmation('');
+                  setManualRecoveryError('');
+                  setManualRecoveryOpen(true);
+                }}>Administrator-assisted recovery</Button> : null}
+                {lockedDocumentId === selectedId || lockedSnapshot || autosave.recoveryLock ? <span role="alert">Recovery versions differ or could not be saved. All writes to this document are paused. Keep this tab open and contact an administrator; do not clear its recovery data.</span> : null}
+                {autosave.conflict ? <Button onClick={() => setAutosaveConflictOpen(true)}>Review metadata conflict</Button> : null}
+                {autosave.error ? <span role="alert">{autosave.error}</span> : null}
+                {autosave.postSaveWarning ? <span role="alert">{autosave.postSaveWarning}{' '}
+                  <button type="button" className="btn ghost" onClick={autosave.dismissPostSaveWarning}>Dismiss</button></span> : null}
+                {draftStorageError && draftStorageError !== autosave.error ? <span role="alert">{draftStorageError}</span> : null}
+                {recoveryError ? <span role="alert">{recoveryError}</span> : null}
+                {metadataWriteLocked || autosave.postSaveWarning || selectedId !== null && metadataArchiveIds.has(selectedId) ? <Button onClick={downloadMetadataRecovery}>Download sensitive recovery evidence</Button> : null}
+                {autosaveWarning ? <span role="alert">{autosaveWarning}</span> : null}
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
               <div className="intake-footer-actions">
                 <SaveSplitButton
-                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty}
+                  disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || metadataWriteLocked || actionPanelDirty || quick.unsaved || groupPending}
                   saving={busyKey === 'save'}
                   canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
                   onSave={(choice) => void save('save', choice === 'next')}
                 />
-                {pendingActions.length ? (
+                {!fromNeedsReview && (isInboxDocument || (loadingCore && selectedQueueItem)) && (pendingActions.length ? (
                   <>
-                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
-                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
+                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || metadataWriteLocked || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
+                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || metadataWriteLocked || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
                   </>
                 ) : (
-                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
-                )}
+                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || metadataWriteLocked || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
+                ))}
               </div>
             </footer>
           </>
@@ -1190,6 +1716,63 @@ export default function InboxWorkflow() {
             <DocumentPreviewPane title={title} iframeTitle={`Expanded preview of ${title}`} previewUrl={previewUrl} />
           </div>
         </div>
+      ) : null}
+      {autosaveConflictOpen && autosave.conflict ? (
+        <Modal
+          title="Paperless changed while you were reviewing"
+          onClose={() => setAutosaveConflictOpen(false)}
+          footer={(
+            <>
+              <Button variant="ghost" onClick={() => setAutosaveConflictOpen(false)}>Continue editing</Button>
+              <Button variant="primary" disabled={autosave.status === 'saving'} onClick={() => {
+                void autosave.resolveConflict(autosaveConflictChoices).then(() => setAutosaveConflictOpen(false));
+              }}>Resolve &amp; save</Button>
+            </>
+          )}
+        >
+          <div className="intake-conflict-dialog">
+            <p>Choose the value to keep for each field. Later edits remain in your draft.</p>
+            {autosave.conflict.conflicts.map((conflict) => (
+              <fieldset className="intake-conflict-field" key={conflict.field}>
+                <legend>{conflict.label}</legend>
+                <div className="intake-conflict-history">
+                  <span>When opened</span>
+                  <strong>{formatConflictValue(conflict.field, conflict.loaded_value, core)}</strong>
+                </div>
+                {(['paperless', 'owl'] as const).map((choice) => (
+                  <label className={`intake-conflict-choice${autosaveConflictChoices[conflict.field] === choice ? ' selected' : ''}`} key={choice}>
+                    <input type="radio" name={`autosave-conflict-${conflict.field}`} value={choice}
+                      checked={autosaveConflictChoices[conflict.field] === choice}
+                      onChange={() => setAutosaveConflictChoices((current) => ({ ...current, [conflict.field]: choice }))} />
+                    <span><strong>{choice === 'paperless' ? 'Keep Paperless' : 'Apply OWL'}</strong></span>
+                    <b>{formatConflictValue(conflict.field, choice === 'paperless' ? conflict.paperless_value : conflict.owl_value, core)}</b>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        </Modal>
+      ) : null}
+      {manualRecoveryOpen ? (
+        <Modal title="Recover an unknown save after stopping prior writes"
+          onClose={() => setManualRecoveryOpen(false)}
+          footer={<>
+            <Button variant="ghost" onClick={() => setManualRecoveryOpen(false)}>Keep locked</Button>
+            <Button disabled={manualRecoveryConfirmation !== MANUAL_RECOVERY_CONFIRMATION} onClick={() => {
+              if (autosave.recoverAfterAdministratorDrain(manualRecoveryConfirmation)) setManualRecoveryOpen(false);
+              else setManualRecoveryError('Recovery was not applied. Keep the document locked and check the save error.');
+            }}>Retain draft for a new review</Button>
+          </>}>
+          <p>This does not prove or mark the previous save successful. Do not proceed based on a Paperless refresh, elapsed time, or a browser reload.</p>
+          <p>An administrator must first stop and drain every prior OWL and Paperless write to this document, including queued tasks and other clients. If they cannot establish that the earlier request can no longer run, keep the document locked.</p>
+          <p>The original request and draft will remain in this tab's recovery evidence. They are sensitive metadata and are not a durable backup. Keep the tab open. The draft must be reviewed against current Paperless values before it can be saved again.</p>
+          <Button onClick={downloadMetadataRecovery}>Download sensitive recovery evidence</Button>
+          <label>After the administrator has completed these steps, type exactly: <strong>{MANUAL_RECOVERY_CONFIRMATION}</strong>
+            <input aria-label="Administrator recovery confirmation" value={manualRecoveryConfirmation}
+              onChange={(event) => setManualRecoveryConfirmation(event.target.value)} />
+          </label>
+          {manualRecoveryError ? <p role="alert">{manualRecoveryError}</p> : null}
+        </Modal>
       ) : null}
       {writeConflict ? (
         <Modal

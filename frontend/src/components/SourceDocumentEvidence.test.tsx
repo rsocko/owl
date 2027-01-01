@@ -21,6 +21,10 @@ vi.mock('../lib/api', () => ({
 vi.mock('./document-workspace/DocumentPreviewPane', () => ({
   default: ({ previewUrl }: { previewUrl: string }) => <div data-testid="pdf-preview">{previewUrl}</div>,
 }));
+vi.mock('./document-workspace/QuickTriageDialog', () => ({
+  default: ({ documentId, onClose }: { documentId: number; onClose: () => void }) =>
+    <button onClick={onClose}>Return from triage {documentId}</button>,
+}));
 
 const documents: SourceDocument[] = [
   { id: 1, title: 'First', created: '2026-01-01', document_type: 'Statement', tags: [] },
@@ -92,6 +96,10 @@ describe('Source document preview', () => {
     expect(screen.getByTestId('pdf-preview')).toHaveTextContent('/preview/2');
     fireEvent.click(screen.getByRole('button', { name: 'View side by side' }));
     expect(screen.getByRole('complementary', { name: 'Document preview' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Quick triage' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Return from triage 2' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Return from triage 2' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select First' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open centered preview' }));
     expect(screen.getByRole('dialog', { name: 'Second' })).toBeInTheDocument();

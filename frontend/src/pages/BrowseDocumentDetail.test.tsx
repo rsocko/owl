@@ -36,6 +36,13 @@ vi.mock('../components/document-workspace/tabs/DocumentActionsTab', () => ({
   default: ({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) =>
     <button onClick={() => onDirtyChange(true)}>Edit action</button>,
 }));
+vi.mock('../components/document-workspace/SharedQuickTriage', () => ({
+  default: ({ core, onDirtyChange }: { core: { document: { id: number } }; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Quick triage document {core.document.id}
+      <button onClick={() => onDirtyChange(true)}>Pending quick save</button>
+      <button onClick={() => onDirtyChange(false)}>Finish quick save</button>
+    </div>,
+}));
 vi.mock('../components/document-workspace/tabs/DocumentOcrTab', () => ({ default: () => <p>OCR content</p> }));
 vi.mock('../components/DocumentRelationshipsPanel', () => ({ default: () => <p>Related content</p> }));
 vi.mock('../components/DocumentNotesHistory', () => ({
@@ -63,10 +70,26 @@ describe('BrowseDocumentDetail', () => {
       document: { id: 42, title: 'Bill', created: '2025-01-02', correspondent: 3, document_type: 4 },
       taxonomies: { correspondents: [{ id: 3, name: 'Energy' }], document_types: [{ id: 4, name: 'Invoice' }] },
     });
+
     vi.mocked(endpoints.intake.documentActions).mockResolvedValue({ actions: [] });
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({
       results: [{ id: 42 }], count: 1, next_page: null,
     });
+  });
+
+  it('opens quick triage in place and preserves the previous tab and browse context', async () => {
+    const router = openDocument();
+    await screen.findByText('Bill');
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    fireEvent.click(screen.getByRole('button', { name: /Quick triage/ }));
+    expect(screen.getByText('Quick triage document 42')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Pending quick save'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
+    expect(screen.getByText('Quick triage document 42')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Finish quick save'));
+    fireEvent.keyDown(document.body, { key: 'q' });
+    expect(screen.getByText('Related content')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?saved_view=7&page=2');
   });
 
   it('preserves browser state and exposes correspondent and workflow tabs', async () => {
