@@ -354,15 +354,15 @@ def _load_builtin_defaults() -> None:
         },
         "action-queue-trigger": {
             "name": "Immediate Action Queue Analysis",
-            "description": "Analyze documents matching the configured Action Queue source",
+            "description": "Automatically analyze new Inbox documents; disable to turn off arrival analysis",
             "tier": "basic",
-            "trigger": {"type": "document_added"},
+            "trigger": {"type": "document_added", "filter": {"tags": ["Inbox"]}},
             "context": ["current_document"],
             "analyzer": "builtin:action_queue_trigger",
             "params": {"force": False, "dry_run": False},
             "routing": {"default": "informational"},
             "display": {"card_type": "summary"},
-            "enabled": False,
+            "enabled": True,
         },
     }
 

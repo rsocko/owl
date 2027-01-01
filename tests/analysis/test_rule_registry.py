@@ -41,7 +41,7 @@ class TestRuleRegistry:
 
         fast_path_rule = get_rule("action-queue-trigger")
         assert fast_path_rule.enabled is True
-        assert fast_path_rule.trigger.filter is None
+        assert fast_path_rule.trigger.filter.tags == ["Inbox"]
         assert fast_path_rule.analyzer == "builtin:action_queue_trigger"
 
     def test_get_rule_by_id(self):
@@ -81,6 +81,20 @@ class TestRuleRegistry:
         state = db.get_rule_state("monthly-spend-comparison")
         assert state is not None
         assert state["enabled"] is False
+
+    def test_arrival_off_switch_survives_reload(self):
+        update_rule_config("action-queue-trigger", {"enabled": False})
+        load_rules()
+        assert get_rule("action-queue-trigger").enabled is False
+        assert "action-queue-trigger" not in {
+            rule.id for rule in get_rules_for_trigger(TriggerType.DOCUMENT_ADDED)
+        }
+
+    def test_arrival_enabled_without_yaml(self, tmp_path):
+        load_rules(tmp_path / "missing.yaml")
+        rule = get_rule("action-queue-trigger")
+        assert rule.enabled is True
+        assert rule.trigger.filter.tags == ["Inbox"]
 
     def test_update_rule_params(self):
         rule = update_rule_config("monthly-spend-comparison", {"params": {"comparison_window": 6}})
