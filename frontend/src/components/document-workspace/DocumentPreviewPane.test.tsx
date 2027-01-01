@@ -129,6 +129,21 @@ describe('DocumentPreviewPane', () => {
     expect(await screen.findByTestId('owl-viewer')).toBeInTheDocument();
   });
 
+  it('retries the OWL viewer when sync is re-enabled after a failure', async () => {
+    fetchMock.mockImplementation(async () => pdf());
+    const unavailable = vi.fn();
+    const { rerender } = render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1"
+      requireOwlViewer onSyncUnavailable={unavailable} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Fail viewer' }));
+    expect(unavailable).toHaveBeenCalledOnce();
+    expect(screen.getByTitle('Preview of Bill')).toBeInTheDocument();
+    rerender(<DocumentPreviewPane title="Bill" previewUrl="/preview/1"
+      requireOwlViewer={false} onSyncUnavailable={unavailable} />);
+    rerender(<DocumentPreviewPane title="Bill" previewUrl="/preview/1"
+      requireOwlViewer onSyncUnavailable={unavailable} />);
+    expect(await screen.findByTestId('owl-viewer')).toBeInTheDocument();
+  });
+
   it('shows a preview skeleton while the PDF is loading', () => {
     fetchMock.mockImplementation(() => new Promise(() => {}));
     render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1" />);

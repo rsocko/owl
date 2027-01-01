@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import PdfJsRenderer from './PdfJsRenderer';
+import type { PdfScrollHandle } from './pdfScrollSync';
 
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   GlobalWorkerOptions: {},
@@ -72,6 +73,28 @@ describe('PDF viewer fit controls', () => {
     expect(width).toHaveAttribute('aria-pressed', 'false');
     expect(page).toHaveAttribute('aria-pressed', 'false');
   });
+});
+
+it('does not echo programmatic scrolls back to the other pane', async () => {
+  const handles: PdfScrollHandle[] = [];
+  const onScroll = vi.fn();
+  const register = (value: PdfScrollHandle | null) => { if (value) handles.push(value); };
+  const { container } = render(<PdfJsRenderer url="/test.pdf" fragment="" label="Document" printUrl="/print" onError={vi.fn()}
+    scrollSync={{ register, onScroll }} />);
+  const stage = container.querySelector<HTMLDivElement>('.owl-pdf-container')!;
+  Object.defineProperties(stage, { clientHeight: { value: 100 }, scrollHeight: { value: 500 } });
+  const page = document.createElement('div');
+  page.className = 'page';
+  page.getBoundingClientRect = () => ({ top: -stage.scrollTop, bottom: 500 - stage.scrollTop, height: 500 } as DOMRect);
+  stage.querySelector('.pdfViewer')!.append(page);
+  await waitFor(() => expect(handles).toHaveLength(1));
+  handles[0].move({ page: 1, fraction: 0.4 });
+  expect(stage.scrollTop).toBe(200);
+  fireEvent.scroll(stage);
+  expect(onScroll).not.toHaveBeenCalled();
+  stage.scrollTop = 250;
+  fireEvent.scroll(stage);
+  expect(onScroll).toHaveBeenCalledWith({ page: 1, fraction: 0.5 });
 });
 
 describe('PDF viewer hand tool', () => {
