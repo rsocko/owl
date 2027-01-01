@@ -50,6 +50,7 @@ from doc_intelligence_hub.modules.action_queue.lifecycle import (
     sync_action_status,
     transition_action_status,
 )
+from doc_intelligence_hub.modules.action_queue.obligations import refresh_payment_obligation
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     PaymentReconciliationService,
 )
@@ -607,24 +608,6 @@ async def mc_submit_feedback(
                         status_code=422,
                         detail="corrected_amount is required for wrong_amount feedback",
                     )
-                if not action_queue_settings.write_to_paperless:
-                    raise HTTPException(
-                        status_code=409,
-                        detail="Paperless writes are disabled; the document amount was not changed.",
-                    )
-                from doc_intelligence_hub.modules.action_queue.enricher import PaperlessEnricher
-
-                try:
-                    await PaperlessEnricher().sync_document_amount(
-                        action.document_id,
-                        body.corrected_amount,
-                        source="action_queue",
-                    )
-                except Exception as exc:
-                    raise HTTPException(
-                        status_code=502,
-                        detail=f"Paperless rejected the document amount change: {exc}",
-                    ) from exc
             feedback, _ = record_action_feedback(
                 db,
                 action,
@@ -636,10 +619,7 @@ async def mc_submit_feedback(
                 reason=body.reason,
             )
             if body.feedback_type == "wrong_amount":
-                for sibling in db.query(Action).filter_by(document_id=action.document_id).all():
-                    sibling.amount = body.corrected_amount
-                    sibling.document_amount = body.corrected_amount
-                    sibling.document_amount_overridden = True
+                refresh_payment_obligation(db, action)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         routed_to_review = body.feedback_type in {

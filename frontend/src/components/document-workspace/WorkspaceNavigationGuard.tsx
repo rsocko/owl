@@ -2,12 +2,18 @@ import { createContext, useCallback, useEffect, useMemo, useRef, useState, type 
 import { useBlocker, useNavigate } from 'react-router-dom';
 
 export const WorkspaceNavigationContext = createContext<{
-  setDirty: (dirty: boolean) => void;
+  setDirty: (dirty: boolean, source: symbol) => void;
   approveNavigation: (url: string) => void;
 } | null>(null);
 
 export function WorkspaceNavigationProvider({ children }: { children: ReactNode }) {
   const [dirty, setDirty] = useState(false);
+  const dirtySources = useRef(new Set<symbol>());
+  const setSourceDirty = useCallback((value: boolean, source: symbol) => {
+    if (value) dirtySources.current.add(source);
+    else dirtySources.current.delete(source);
+    setDirty(dirtySources.current.size > 0);
+  }, []);
   const approvedLink = useRef('');
   const navigate = useNavigate();
   const approveNavigation = useCallback((url: string) => {
@@ -52,6 +58,6 @@ export function WorkspaceNavigationProvider({ children }: { children: ReactNode 
     document.addEventListener('click', navigateHashLink);
     return () => document.removeEventListener('click', navigateHashLink);
   }, [navigate]);
-  const value = useMemo(() => ({ setDirty, approveNavigation }), [approveNavigation]);
+  const value = useMemo(() => ({ setDirty: setSourceDirty, approveNavigation }), [approveNavigation, setSourceDirty]);
   return <WorkspaceNavigationContext.Provider value={value}>{children}</WorkspaceNavigationContext.Provider>;
 }

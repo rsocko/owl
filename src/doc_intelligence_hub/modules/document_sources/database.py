@@ -427,6 +427,14 @@ CREATE TABLE IF NOT EXISTS document_series_suggestion_dismissals (
     PRIMARY KEY (deployment_id, document_id, series_id)
 );
 
+CREATE TABLE IF NOT EXISTS document_series_relevance_decisions (
+    deployment_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, document_id)
+);
+
 CREATE TABLE IF NOT EXISTS source_series_analysis (
     deployment_id TEXT NOT NULL,
     correspondent_id INTEGER NOT NULL,
@@ -2285,6 +2293,37 @@ class SourceDatabase:
                    ON CONFLICT (deployment_id, document_id, series_id) DO UPDATE SET
                        fingerprint = excluded.fingerprint, created_at = excluded.created_at""",
                 (self.deployment_id, document_id, series_id, fingerprint, _now()),
+            )
+
+    def series_relevance_fingerprint(self, document_id: int) -> str | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT fingerprint FROM document_series_relevance_decisions
+               WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
+            )
+            .fetchone()
+        )
+        return row["fingerprint"] if row else None
+
+    def set_series_relevance_fingerprint(self, document_id: int, fingerprint: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO document_series_relevance_decisions
+                       (deployment_id, document_id, fingerprint, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, document_id) DO UPDATE SET
+                       fingerprint = excluded.fingerprint, updated_at = excluded.updated_at""",
+                (self.deployment_id, document_id, fingerprint, _now()),
+            )
+
+    def clear_series_relevance_fingerprint(self, document_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """DELETE FROM document_series_relevance_decisions
+                   WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
             )
 
     @staticmethod

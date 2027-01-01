@@ -80,6 +80,80 @@ def _pay_action(document_id: int, title: str, amount: float = 100.0) -> Action:
     )
 
 
+def test_manual_payment_actions_remain_independent_on_one_document(db):
+    actions = [_pay_action(1, "Statement", amount) for amount in (100, 25)]
+    for action in actions:
+        action.origin = "user"
+        db.add(action)
+        db.flush()
+        associate_pay_action(db, action, {"id": 1})
+    reconcile_relationship_obligations(db, {1})
+    assert actions[0].obligation_id != actions[1].obligation_id
+    assert [action.amount for action in actions] == [100, 25]
+    assert all(action.superseded_by_action_id is None for action in actions)
+
+
+def test_relationship_refresh_preserves_user_changes_and_suggests_conflicting_evidence(db):
+    from doc_intelligence_hub.modules.action_queue.action_values import visible_action_suggestions
+    from doc_intelligence_hub.modules.action_queue.lifecycle import mark_human_corrections
+
+    first = _pay_action(1, "Invoice", 100)
+    second = _pay_action(2, "Reminder", 145)
+    db.add_all([first, second])
+    db.flush()
+    associate_pay_action(db, first, {"id": 1})
+    first.amount = 110
+    first.due_date = date(2026, 9, 1)
+    mark_human_corrections(first, {"amount", "due_date"})
+    create_document_relationship(
+        relationship_type="follows",
+        source_document_id=2,
+        target_document_id=1,
+        confidence=1,
+        provenance="automatic",
+        reason_codes=["second_notice"],
+        reconcile_action_queue=False,
+    )
+    reconcile_relationship_obligations(db, {1, 2})
+    assert first.amount == 110
+    assert first.due_date == date(2026, 9, 1)
+    assert any(
+        item["field"] == "amount" and item["value"] == 145
+        for item in visible_action_suggestions(first)
+    )
+
+
+def test_statement_loans_stay_separate_through_relationship_reconciliation_and_completion(db):
+    loans = [
+        Action(
+            document_id=42,
+            document_title="Synthetic loan statement",
+            action_type="PAY",
+            title=f"Pay {identifier}",
+            item_type="loan",
+            item_identifier=identifier,
+            amount=amount,
+            currency="USD",
+            document_amount=300,
+            status="pending",
+        )
+        for identifier, amount in (("TEST-A", 120), ("TEST-B", 180))
+    ]
+    db.add_all(loans)
+    db.flush()
+    obligations = [associate_pay_action(db, loan, {"id": 42}) for loan in loans]
+    reconcile_relationship_obligations(db, {42})
+    db.flush()
+    assert loans[0].obligation_id != loans[1].obligation_id
+    assert [o.expected_amount_minor for o in obligations] == [12000, 18000]
+    assert [linked_documents(db, loan)[0]["amount"] for loan in loans] == [120, 180]
+    loans[0].status = "completed"
+    sync_obligation_status(db, loans[0])
+    assert obligations[0].status == "settled"
+    assert loans[1].status == "pending"
+    assert obligations[1].status == "open"
+
+
 def _relationship(
     source_document_id: int,
     target_document_id: int,
@@ -233,6 +307,20 @@ def test_reused_reference_with_different_due_date_stays_separate(db):
     assert second_obligation.id != first_obligation.id
     assert first.superseded_by_action_id is None
     assert second.superseded_by_action_id is None
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_backfill_does_not_accept_review_held_payments(db, ready):
+    held = _pay_action(1, "Unreviewed loan statement")
+    held.action_ready = ready
+    held.origin = "analysis_proposal"
+    held.review_state = "needs_review"
+    db.add(held)
+    db.commit()
+
+    assert backfill_obligations(db) == 0
+    assert held.obligation_id is None
+    assert db.query(Obligation).count() == 0
 
 
 def test_backfill_groups_legacy_invoice_actions(db):

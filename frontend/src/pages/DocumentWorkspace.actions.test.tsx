@@ -4,6 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 import { ApiError } from '../lib/api';
 
+vi.mock('./BrowseDocumentDetail', () => ({
+  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Quick document {documentId}
+      <button onClick={() => onDirtyChange(true)}>Start quick save</button>
+      <button onClick={() => onDirtyChange(false)}>Finish quick save</button>
+    </div>,
+}));
+
 vi.mock('../lib/relationshipOperations', () => {
   const empty: unknown[] = [];
   return {
@@ -276,6 +284,18 @@ function renderWorkspace(path = '/actions') {
 }
 
 describe('DocumentWorkspace actions mode', () => {
+  it('returns to the selected action after quick triage and blocks return while saving', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'Quick triage' }));
+    expect(screen.getByText('Quick document 101')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Start quick save'));
+    expect(screen.getByRole('button', { name: 'Back to action review' })).toBeDisabled();
+    fireEvent.click(screen.getByText('Finish quick save'));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to action review' }));
+    expect(await screen.findByRole('heading', { name: 'Utility bill' })).toBeInTheDocument();
+  });
+
   it('shows actions while TODO documents are still loading', async () => {
     let finishTodo!: (value: { documents: Array<{ id: number; title: string; created: null }> }) => void;
     todoDocumentsMock.mockImplementationOnce(() => new Promise((resolve) => { finishTodo = resolve; }));
@@ -539,8 +559,10 @@ describe('DocumentWorkspace actions mode', () => {
       transaction_ref: 'transaction-document-only',
       revision: 2,
     })));
-    expect(await screen.findByText('Confirmed evidence links')).toBeInTheDocument();
-    expect(screen.getByText(/City Utilities · \$82.45 · 10\/18\/2026 · posted/)).toBeInTheDocument();
+    expect(await screen.findByText('Confirmed evidence')).toBeInTheDocument();
+    expect(screen.getByText('$82.45 · 10/18/2026')).toBeInTheDocument();
+    expect(screen.getByText('City Utilities')).toBeInTheDocument();
+    expect(screen.getByText('Posted transaction')).toBeInTheDocument();
     expect(createActionMock).not.toHaveBeenCalled();
   });
 

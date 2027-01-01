@@ -47,6 +47,101 @@ not itself authentication. Prefer a private shared Docker network; use HTTPS if
 the token crosses an untrusted network. If a proxy exception is needed, allow only
 the exact **POST `/api/analysis/execute`** path, not `/api/*`.
 
+## Tyrion payment evidence
+
+When Tyrion bill matching is configured, arrival analysis is followed by a
+background search for transaction evidence. The webhook response does not wait
+for it. This applies to non-dry-run documents that were analyzed or had already
+been processed.
+
+| Document | What is checked |
+| --- | --- |
+| Has ready, open PAY actions | Each one separately, including several loans on one statement |
+| Has one or several PAY proposals held for review | Each proposal first, using its own amount, payee, dates, and reference; then separate document evidence where the document has bill/receipt/statement criteria |
+| Has no PAY action (or only ones marked *Not an Action*), and is a bill, receipt, proof of payment, or non-bank/investment statement | The document, using Paperless correspondent, **Document Amount**, and document or due date |
+
+Results are candidates only. OWL never records or confirms a payment, creates an
+action, or completes one from this search. Proposal searches do not create
+obligations. Dismissed transactions stay dismissed, and unchanged completed
+checks are not repeated.
+
+Accepting or correcting action classification in Needs Review, or using Inbox's
+**Confirm and file**, schedules checks for the ready, open PAY actions that were
+accepted. Each receives its own obligation and is searched with its own amount,
+payee, and date, never the statement total. A near or overdue due date is not
+required to start the check. Restoring a false-positive action through Action
+Queue also schedules a check when it becomes ready.
+
+Use `GET /api/payment-reconciliation/v2/documents/{id}/review-summary` to refresh
+the document, accepted-action, and proposal evidence. When there are held
+proposals, the response adds a `proposals` list keyed by `action_id`, with
+`scope: "proposal"`, criteria, state, reason, candidates, and search context.
+`search_scheduled` indicates pending or running work, not payment coverage.
+Proposal candidates are read-only (`recorded: false`, `can_confirm: false`):
+accept the action before using the existing action payment-review commands.
+Scheduling alone is not payment
+coverage; the result may still be unchecked, checking, unavailable, or no match.
+Quick Triage answers alone do not accept action classification.
+
+A payment that is **unchecked** was never successfully searched; it does not mean
+that no payment exists. That is the state when Tyrion is not configured, criteria
+are incomplete, or the search did not start. An unreachable Tyrion is reported as
+source unavailable. None of these fail arrival analysis.
+
+Limitations:
+
+- A document without a PAY action needs a **Document Amount** already in
+  Paperless; arrival does not extract one just for this search.
+- A proposal missing its own amount stays **unchecked** with reason
+  `missing_amount`; the document total is never substituted. A document search
+  may still find aggregate evidence, but it is not allocated to any proposal.
+- Missing payee/date criteria also stay unchecked. Changed proposal inputs hide
+  the old snapshot, and OWL's worker queues one new read-only search once the
+  suggestion has its amount, payee and date, whichever screen made the correction.
+  Suggestions that were never searched are not picked up by an edit.
+  **Search again** (`POST /api/payment-reconciliation/v2/documents/{document_id}/proposals/{action_id}/search`)
+  discards one held suggestion's cached result and queues a fresh search,
+  including for a completed no match.
+- An action missing its own amount, payee, or date stays unchecked after approval.
+- Automatic checks do not repeat a completed check for unchanged inputs. For
+  accepted actions, use the existing manual check or scheduled refresh to search
+  again later.
+
+### Restart recovery
+
+Authenticated, enabled, non-dry-run arrivals persist and lease analysis-recovery
+intent in OWL's Action Queue SQLite database **before analysis starts**. After
+successful analysis, payment-search intent is persisted before completing that
+recovery item or returning the arrival response. Accepted-action search intent
+is saved in the same transaction as accepted-action preparation.
+An always-on worker drains pending work every 30 seconds, independently of the
+optional scheduled payment evidence refresh. Keep this database on persistent
+storage.
+
+Each work item uses a conditional database claim with a 15-minute lease.
+Interrupted work can be reclaimed after that lease expires, including interrupted
+proposal or document searches. Failed/unconfigured work is retried after
+30 minutes; accepted-action searches still respect their existing six-hour
+source-failure backoff. One source failure does not prevent the other proposals
+or document from being searched.
+
+This is restart-recoverable **at-least-once search**, not exactly-once execution:
+a crash after Tyrion answers but before the snapshot commits may repeat the
+read-only query. Completed snapshots prevent ordinary replay. Recovery still
+requires a running OWL process, its persisted database, and eventual source
+availability. Interrupted arrival analysis is rerun through the existing
+Action Queue rule after lease expiry, including a crash after analysis commits
+but before payment-search enqueue. Fresh processing history normally skips
+repeat AI analysis while still queuing payment searches. Analysis failures and
+already-pending fast-path runs remain retryable, never successful no-match results.
+Recovery respects the current rule configuration and Inbox filter: disabling the
+rule or removing a document from its filter blocks resumed analysis without
+discarding accepted intent. The recovery item remains pending with
+`arrival_analysis_incomplete`, logs the rule/filter blockage, and retries every
+30 minutes. Restore rule/filter eligibility to resume it; OWL does not override
+operator changes. There is no dedicated recovery-job management UI.
+Turning off arrival stops new arrival work, not previously persisted work.
+
 ## Paperless Workflow setup
 
 In **Settings -> Workflows**, create and enable a Workflow:
@@ -149,18 +244,21 @@ bound pending work and space out starts; the pipeline serializes fast-path and
 scheduled runs within that process. This is **not** cross-process deduplication
 or exactly-once delivery.
 
-The webhook waits for analysis to finish; it is not a durable enqueue/202
+The webhook waits for analysis to finish; it is not an asynchronous enqueue/202
 acknowledgement. Large imports or slow AI may exceed Paperless/proxy timeouts.
 A timeout can occur even if OWL completes the work; check results before
 redelivering. Paperless retry behavior depends on its version: inspect failed
 tasks/logs rather than assuming delivery is retried. Do not increase import
 throughput expecting an unbounded queue.
 
-An OWL restart loses pending in-memory work. Retry a missed document's event,
-or use the existing manual/scheduled Action Queue run. For scheduled catch-up,
+An OWL restart reclaims persisted arrival recovery after its lease expires.
+Requests interrupted before the initial recovery commit still require delivery
+retry; no HTTP success is returned in that gap. Events never delivered to OWL
+still need redelivery or the existing manual/scheduled Action Queue run. For scheduled catch-up,
 its configured saved view/tags must include the missed Inbox documents; a
 different Action Queue source will not recover them automatically. Successful
 processing history prevents ordinary repeat analysis; failed work remains
-eligible for retry. #81 remains the follow-up for durable acceptance, restart
-replay, cross-process event identity, and guaranteed recovery. This does not
-implement #574's broader relationship-change/payment-evidence event processing.
+eligible for retry. #81 remains the follow-up for broader durable acceptance,
+cross-process event identity, and guaranteed recovery. This does not
+implement #574's broader event processing for relationship changes or newly
+arriving transactions.
