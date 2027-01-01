@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FileCheck2,
   FileClock,
+  ListChecks,
   Minimize2,
   RefreshCw,
 } from 'lucide-react';
@@ -21,6 +22,9 @@ import DocumentDetailsFields, { type MetadataCheck } from '../DocumentDetailsFie
 import NamingRuleSuggestion from '../NamingRuleSuggestion';
 import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
+import useQuickTriage from '../useQuickTriage';
+import QuickTriagePanel from '../QuickTriagePanel';
+import { quickMoneyAnswers, toggleQuickAnswer } from '../../../lib/quickTriage';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
@@ -49,7 +53,7 @@ import { getToastDuration } from '../../../lib/toast';
 import '../../../styles/document-workspace-inbox.css';
 import '../../../styles/document-workspace.css';
 
-type ReviewTab = 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
+type ReviewTab = 'quick' | 'metadata' | 'actions' | 'related' | 'notes' | 'history' | 'ocr';
 type QueueFilter = 'all' | 'actions' | 'missing_type';
 type QueueSort = 'newest' | 'oldest' | 'document_date' | 'title';
 
@@ -103,7 +107,7 @@ export default function InboxWorkflow() {
   const requestedTab = searchParams.get('tab');
   const ocrFocus = searchParams.get('inspect') === 'ocr';
   const [tab, setTab] = useState<ReviewTab>(
-    requestedTab === 'actions' || requestedTab === 'related' || requestedTab === 'ocr'
+    requestedTab === 'quick' || requestedTab === 'actions' || requestedTab === 'related' || requestedTab === 'ocr'
       ? requestedTab
       : 'metadata',
   );
@@ -116,6 +120,9 @@ export default function InboxWorkflow() {
   });
   const [nextQueueCursor, setNextQueueCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(requestedDocument ? Number(requestedDocument) : null);
+  const [quickEnabled, setQuickEnabled] = useState(requestedTab === 'quick');
+  const quick = useQuickTriage(quickEnabled ? selectedId : null);
+  const previousTab = useRef<ReviewTab>('metadata');
   const [focusedId, setFocusedId] = useState<number | null>(selectedId);
   const [queueQuery, setQueueQuery] = useState('');
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
@@ -173,8 +180,8 @@ export default function InboxWorkflow() {
   queueViewRef.current = { queueLength: queue.length, queueQuery, queueFilter, queueSort };
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
-  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey);
-  useUnsavedWorkspaceWarning(dirty || actionPanelDirty);
+  const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey) || quick.unsaved;
+  useUnsavedWorkspaceWarning(dirty || actionPanelDirty || quick.unsaved);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
   const filteredQueue = useMemo(() => {
@@ -424,9 +431,31 @@ export default function InboxWorkflow() {
       showToast('Save or discard action edits before switching tabs.', 'error');
       return;
     }
+    if (next === 'quick') setQuickEnabled(true);
+    if (next !== 'quick') previousTab.current = next;
     setTab(next);
     updateUrl(selectedId, next);
   };
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey
+        || !(target instanceof HTMLElement) || target.isContentEditable
+        || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+        || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      if (event.key.toLowerCase() === 'q' && selectedId != null) {
+        event.preventDefault();
+        chooseTab(tab === 'quick' ? previousTab.current : 'quick');
+      } else if (tab === 'quick' && quick.loaded && /^[1-6]$/.test(event.key)) {
+        event.preventDefault();
+        const answer = quickMoneyAnswers[Number(event.key) - 1];
+        quick.changeAnswers((values) => toggleQuickAnswer(values, answer));
+      }
+    };
+    document.addEventListener('keydown', handleShortcut);
+    return () => document.removeEventListener('keydown', handleShortcut);
+  });
 
   const openOcrFocus = () => {
     const nextParams = new URLSearchParams(searchParams);
@@ -1008,7 +1037,7 @@ export default function InboxWorkflow() {
               activeTab={tab}
               showCounts
               onDeleted={() => leaveDeletedDocument(selectedId)}
-              deleteBlocked={dirty || actionPanelDirty}
+              deleteBlocked={dirty || actionPanelDirty || quick.unsaved}
               seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onReviewPayment={(actionId) => {
@@ -1042,6 +1071,9 @@ export default function InboxWorkflow() {
                     <span><strong>{analysisLabel}</strong><small>{analysisDetail}</small><small>{analysisProvenance}</small></span>
                   </div>
                 ) : null}
+                <Button disabled={!core} onClick={() => chooseTab(tab === 'quick' ? previousTab.current : 'quick')}>
+                  <ListChecks size={16} /> Quick triage <kbd>Q</kbd>
+                </Button>
                 {core?.paperless_url ? (
                   <a className="btn ghost" href={core.paperless_url} target="_blank" rel="noopener noreferrer">
                     <ExternalLink size={16} /> Open in Paperless
@@ -1051,6 +1083,7 @@ export default function InboxWorkflow() {
                 </>
               )}
               tabs={[
+                { key: 'quick', label: 'Quick triage' },
                 { key: 'metadata', label: 'Details' },
                 { key: 'actions', label: 'Actions' },
                 { key: 'related', label: 'Related' },
@@ -1060,6 +1093,11 @@ export default function InboxWorkflow() {
               ]}
             >
                   {coreError ? <ErrorState message={`Document metadata unavailable: ${coreError}`} onRetry={() => void loadDocument(selectedId)} /> : null}
+                  {tab === 'quick' && !coreError ? (
+                    <QuickTriagePanel documentId={selectedId} sourceRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
+                      quick={quick} onActions={() => chooseTab('actions')} onRelated={() => chooseTab('related')}
+                      onSeriesChanged={() => setRelationshipRefreshKey((value) => value + 1)} />
+                  ) : null}
                   {tab === 'metadata' && !coreError ? (
                     loadingCore || !core || !metadata ? <SkeletonLoader variant="detail-panel" /> : (
                       <DocumentMetadataTab>
@@ -1150,13 +1188,13 @@ export default function InboxWorkflow() {
 
             <footer className="intake-footer">
               <div className="intake-footer-left">
-                <Button disabled={!core || Boolean(busyKey) || actionPanelDirty} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>
-                <span className={dirty || actionPanelDirty ? 'intake-dirty' : ''}>{dirty || actionPanelDirty ? 'Unsaved changes' : 'All changes saved'}</span>
+                <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>
+                <span className={dirty || actionPanelDirty || quick.unsaved ? 'intake-dirty' : ''}>{dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}</span>
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
               <div className="intake-footer-actions">
                 <SaveSplitButton
-                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty}
+                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved}
                   saving={busyKey === 'save'}
                   canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
@@ -1164,11 +1202,11 @@ export default function InboxWorkflow() {
                 />
                 {pendingActions.length ? (
                   <>
-                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
-                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
+                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
+                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
                   </>
                 ) : (
-                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
+                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
                 )}
               </div>
             </footer>

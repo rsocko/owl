@@ -1,7 +1,7 @@
 """Database models and connection management."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
@@ -211,6 +211,23 @@ class IntakeSuggestionDismissal(Base):
 
     document_id = Column(Integer, primary_key=True)
     suggestion_key = Column(Text, primary_key=True)
+
+
+class IntakeQuickTriage(Base):
+    """Operator-selected triage answers, independent of Paperless metadata."""
+
+    __tablename__ = "intake_quick_triage"
+
+    document_id = Column(Integer, primary_key=True)
+    answers = Column(JSON, nullable=False, default=list)
+    note = Column(Text, nullable=False, default="")
+    revision = Column(Integer, nullable=False, default=1)
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
 
 
 class CheckExtractionSnapshot(Base):

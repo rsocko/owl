@@ -23,6 +23,27 @@ more** at the end of the list to retrieve the next page.
 Paperless must contain a tag named `Inbox`. If that tag is missing, OWL reports
 the configuration problem instead of showing an empty or broader queue.
 
+## Quick triage
+
+Open **Quick triage** or press `Q` to record what a document is. Select multiple
+answers; **Nothing** excludes the other action choices. The six money choices
+also have shortcuts `1`–`6` while quick triage is open. **Other** has an optional
+note. Choices and the note save to OWL as you change them; they do not update
+Paperless metadata, file a document, complete an action, or confirm a link.
+
+Quick triage reports save failures and offers retry. If another client changed
+the answers, reload the saved version before continuing; reloading discards
+unsaved local edits. Navigation and filing are blocked while a save is pending.
+OWL checks Paperless access using its configured account before reading or
+writing these answers.
+
+For **Series** or **Statement**, quick triage shows existing series candidates
+with their evidence. Choosing or dismissing a candidate is explicit. Choosing
+a series may apply its automatic title rule; use **Review series period** to
+continue in Related. Action and related-document review currently
+open their existing tabs; automatic answer suggestions and group membership
+are not yet available in quick triage.
+
 ## Read-only document investigation pilot
 
 The investigation API answers a question using Paperless OCR for one primary
@@ -422,6 +443,8 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents` | List documents tagged `Inbox` |
 | `GET /api/intake/documents/{id}` | Load the review contract |
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
+| `GET /api/intake/documents/{id}/quick-triage` | Load saved quick-triage answers, note, and revision |
+| `PUT /api/intake/documents/{id}/quick-triage` | Save answers and note with an expected revision |
 | `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true&source=ml` or `source=ai` refreshes one source, and `if_stale=true` avoids rechecking fresh results |
 | `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |

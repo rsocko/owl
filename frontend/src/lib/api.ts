@@ -722,6 +722,10 @@ export const endpoints = {
     metadataDocumentTypes: () => api.get('/api/queue/metadata/document-types'),
   },
   intake: {
+    quickTriage: (id: number, signal?: AbortSignal) =>
+      api.get<import('./quickTriage').QuickTriage>(`/api/intake/documents/${id}/quick-triage`, signal),
+    saveQuickTriage: (id: number, data: { answers: import('./quickTriage').QuickTriageAnswer[]; note: string; expected_revision: number }) =>
+      api.put<import('./quickTriage').QuickTriage>(`/api/intake/documents/${id}/quick-triage`, data),
     relationshipMetadata: (documentId: number) => api.get<{
       id: number;
       title: string;

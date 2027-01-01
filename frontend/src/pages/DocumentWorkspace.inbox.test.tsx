@@ -66,6 +66,8 @@ const {
   updateActionMock,
   paymentReviewSummaryMock,
   paymentCheckMock,
+  quickTriageMock,
+  saveQuickTriageMock,
 } = vi.hoisted(() => ({
   documentsMock: vi.fn(),
   documentCoreMock: vi.fn(),
@@ -101,6 +103,8 @@ const {
   updateActionMock: vi.fn(),
   paymentReviewSummaryMock: vi.fn(),
   paymentCheckMock: vi.fn(),
+  quickTriageMock: vi.fn(),
+  saveQuickTriageMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -112,6 +116,8 @@ vi.mock('../lib/api', () => ({
     documentSources: { seriesContext: seriesContextMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, previewTitleReview: previewTitleReviewMock, dismissSeriesSuggestion: vi.fn(), seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 1, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
     coverage: { seriesPeriods: seriesPeriodsMock, recognitionWithDocumentDate: periodRecognitionMock, confirmPeriod: confirmPeriodMock },
     intake: {
+      quickTriage: quickTriageMock,
+      saveQuickTriage: saveQuickTriageMock,
       documents: documentsMock,
       documentCore: documentCoreMock,
       documentSuggestions: documentSuggestionsMock,
@@ -218,6 +224,10 @@ function renderPage(entry = '/inbox') {
 describe('DocumentWorkspace inbox mode', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    quickTriageMock.mockResolvedValue({ answers: [], note: '', revision: 0 });
+    saveQuickTriageMock.mockImplementation((_id, input) => Promise.resolve({
+      answers: input.answers, note: input.note, revision: input.expected_revision + 1,
+    }));
     namingPreviewMock.mockResolvedValue({ status: 'none' });
     ocrIndicatorsMock.mockResolvedValue({ assessments: [] });
     triageResolveMock.mockResolvedValue({});
@@ -1006,6 +1016,23 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('heading', { name: 'Document 2' })).toBeInTheDocument();
   });
 
+  it('opens quick triage with Q and saves multiple answers without filing', async () => {
+    renderPage();
+    await screen.findByLabelText('Title');
+    fireEvent.keyDown(document.body, { key: 'q' });
+    const pay = await screen.findByRole('button', { name: 'Pay' });
+    await waitFor(() => expect(pay).toBeEnabled());
+    fireEvent.click(pay);
+    await waitFor(() => expect(saveQuickTriageMock).toHaveBeenCalledWith(1, {
+      answers: ['pay'], note: '', expected_revision: 0,
+    }));
+    fireEvent.keyDown(document.body, { key: '2' });
+    await waitFor(() => expect(saveQuickTriageMock).toHaveBeenLastCalledWith(1, {
+      answers: ['pay', 'statement'], note: '', expected_revision: 1,
+    }));
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+  });
+
   it('shows stale analysis without blocking metadata editing', async () => {
     documentCoreMock.mockResolvedValue({
       ...core(1),
@@ -1018,7 +1045,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
     renderPage();
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Stale');
+    expect(await screen.findByText('Stale')).toBeInTheDocument();
     expect(screen.getByLabelText('Title')).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Re-evaluate' })).toBeEnabled();
   });
@@ -1040,7 +1067,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Analyze' })).toBeEnabled();
     });
-    expect(screen.getByRole('status')).toHaveTextContent('Not analyzed');
+    expect(screen.getByText('Not analyzed')).toBeInTheDocument();
   });
 
   it('finds an existing series member explicitly and adds both documents without a pairwise link', async () => {

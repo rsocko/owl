@@ -20,7 +20,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -64,6 +64,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     VALID_ACTION_TYPES,
     Action,
     ActionLifecycleEvent,
+    IntakeQuickTriage,
     IntakeSuggestionDismissal,
     IntakeSuggestionSnapshot,
     Obligation,
@@ -138,6 +139,29 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
+QuickTriageAnswer = Literal[
+    "pay", "respond", "sign", "schedule", "renew_cancel", "review", "nothing",
+    "bill_invoice", "statement", "eob_claim", "proof_of_payment", "payment_notice",
+    "money_owed", "series", "group", "related_document", "reference", "tax_record",
+    "warranty", "legal_identity", "duplicate", "junk", "other",
+]
+_QUICK_TRIAGE_ACTIONS = {"pay", "respond", "sign", "schedule", "renew_cancel", "review"}
+
+
+class QuickTriageSave(BaseModel):
+    answers: list[QuickTriageAnswer] = Field(max_length=23)
+    note: str = Field(default="", max_length=500)
+    expected_revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_answers(self) -> "QuickTriageSave":
+        if len(set(self.answers)) != len(self.answers):
+            raise ValueError("Triage answers must be unique.")
+        if "nothing" in self.answers and _QUICK_TRIAGE_ACTIONS.intersection(self.answers):
+            raise ValueError("Nothing cannot be selected with another action.")
+        return self
+
+
 class SuggestionDismissalChange(BaseModel):
     add: list[str] = Field(default_factory=list, max_length=1000)
     remove: list[str] = Field(default_factory=list, max_length=1000)
@@ -149,6 +173,67 @@ class SuggestionDismissalChange(BaseModel):
         if any(not key or len(key) > 4096 for key in keys):
             raise ValueError("Suggestion keys must be between 1 and 4096 characters.")
         return list(dict.fromkeys(keys))
+
+
+async def _check_quick_triage_document(request: Request, document_id: int) -> None:
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            await client.get_document(document_id)
+        except Exception as exc:
+            _raise_paperless_error(exc, "loading document for quick triage")
+    finally:
+        await client.aclose()
+
+
+@router.get("/documents/{document_id}/quick-triage")
+async def get_quick_triage(request: Request, document_id: int) -> dict[str, Any]:
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        row = db.get(IntakeQuickTriage, document_id)
+        return {
+            "answers": row.answers if row else [],
+            "note": row.note if row else "",
+            "revision": row.revision if row else 0,
+        }
+
+
+@router.put("/documents/{document_id}/quick-triage")
+async def save_quick_triage(
+    request: Request, document_id: int, body: QuickTriageSave
+) -> dict[str, Any]:
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        values = {"answers": body.answers, "note": body.note}
+        if body.expected_revision == 0:
+            result = db.execute(
+                sqlite_insert(IntakeQuickTriage)
+                .values(document_id=document_id, revision=1, **values)
+                .on_conflict_do_nothing(index_elements=["document_id"])
+            )
+        else:
+            result = db.execute(
+                update(IntakeQuickTriage)
+                .where(
+                    IntakeQuickTriage.document_id == document_id,
+                    IntakeQuickTriage.revision == body.expected_revision,
+                )
+                .values(
+                    **values,
+                    revision=body.expected_revision + 1,
+                    updated_at=datetime.now(UTC).replace(tzinfo=None),
+                )
+            )
+        if not result.rowcount:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="Quick triage changed elsewhere. Reload before saving your changes.",
+            )
+        db.commit()
+        return {**values, "revision": body.expected_revision + 1}
 
 
 def _dismissed_suggestion_keys(document_id: int) -> list[str]:

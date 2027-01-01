@@ -54,6 +54,44 @@ def _document(**overrides):
     }
 
 
+def test_quick_triage_saves_answers_with_revision_and_no_paperless_writes(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    url = "/api/intake/documents/42/quick-triage"
+    assert client.get(url).json() == {"answers": [], "note": "", "revision": 0}
+    payload = {"answers": ["pay", "statement", "series", "other"], "note": "Check account", "expected_revision": 0}
+    saved = client.put(url, json=payload)
+    assert saved.status_code == 200
+    assert saved.json() == {"answers": payload["answers"], "note": payload["note"], "revision": 1}
+    assert client.get(url).json() == saved.json()
+    assert client.put(url, json=payload).status_code == 409
+    updated = client.put(url, json={**payload, "answers": ["statement"], "expected_revision": 1})
+    assert updated.json() == {"answers": ["statement"], "note": payload["note"], "revision": 2}
+    assert client.get("/api/intake/documents/43/quick-triage").json()["answers"] == []
+    mock_paperless.update_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize("answers", [["nothing", "pay"], ["pay", "pay"], ["unrecognized"]])
+def test_quick_triage_rejects_invalid_answers(client, mock_paperless, answers):
+    mock_paperless.get_document.return_value = _document()
+    response = client.put(
+        "/api/intake/documents/42/quick-triage",
+        json={"answers": answers, "note": "", "expected_revision": 0},
+    )
+    assert response.status_code == 422
+
+
+def test_quick_triage_requires_document_access(client, mock_paperless):
+    request = httpx.Request("GET", "http://paperless/api/documents/42/")
+    mock_paperless.get_document.side_effect = httpx.HTTPStatusError(
+        "Forbidden", request=request, response=httpx.Response(403, request=request)
+    )
+    assert client.get("/api/intake/documents/42/quick-triage").status_code == 403
+    assert client.put(
+        "/api/intake/documents/42/quick-triage",
+        json={"answers": ["pay"], "note": "", "expected_revision": 0},
+    ).status_code == 403
+
+
 def test_suggestion_dismissals_persist_per_document_and_do_not_change_metadata(
     client, mock_paperless
 ):
