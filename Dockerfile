@@ -8,7 +8,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: frontend-build — build the React/Vite UI
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS frontend-build
+FROM node:24-slim AS frontend-build
 
 WORKDIR /frontend
 
