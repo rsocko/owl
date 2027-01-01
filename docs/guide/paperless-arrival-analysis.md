@@ -134,8 +134,12 @@ Action Queue rule after lease expiry, including a crash after analysis commits
 but before payment-search enqueue. Fresh processing history normally skips
 repeat AI analysis while still queuing payment searches. Analysis failures and
 already-pending fast-path runs remain retryable, never successful no-match results.
-Recovery uses the current rule configuration and Inbox filter: disabling the
-rule or removing a document from its filter can skip resumed analysis.
+Recovery respects the current rule configuration and Inbox filter: disabling the
+rule or removing a document from its filter blocks resumed analysis without
+discarding accepted intent. The recovery item remains pending with
+`arrival_analysis_incomplete`, logs the rule/filter blockage, and retries every
+30 minutes. Restore rule/filter eligibility to resume it; OWL does not override
+operator changes. There is no dedicated recovery-job management UI.
 Turning off arrival stops new arrival work, not previously persisted work.
 
 ## Paperless Workflow setup

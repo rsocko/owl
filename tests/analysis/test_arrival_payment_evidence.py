@@ -140,6 +140,59 @@ async def test_recovered_analysis_failure_keeps_intent_without_searching(
     tyrion.check.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "blocked_result",
+    [
+        {"errors": [], "results": [], "message": "No matching rules found"},
+        {
+            "errors": [],
+            "results": [{"success": True, "skipped": True, "reason": "trigger_filter_not_matched"}],
+        },
+    ],
+)
+async def test_recovery_retains_blocked_rule_intent_until_analysis_can_resume(
+    tyrion, monkeypatch, caplog, blocked_result
+):
+    from doc_intelligence_hub.modules.analysis import rule_executor
+
+    job = work.begin_arrival_analysis(DOCUMENT_ID)
+    db = get_session()
+    db.get(AutomaticPaymentWork, job["id"]).lease_until = _utcnow() - timedelta(seconds=1)
+    db.commit()
+    db.close()
+    execute = AsyncMock(
+        side_effect=[
+            blocked_result,
+            {
+                "errors": [],
+                "results": [{"success": True, "skipped": True, "reason": "already_processed"}],
+            },
+        ]
+    )
+    monkeypatch.setattr(rule_executor, "execute_trigger", execute)
+    await work.drain_payment_work(tyrion.request, [job["id"]])
+    db = get_session()
+    recovery = db.get(AutomaticPaymentWork, job["id"])
+    assert recovery.status == "pending"
+    assert recovery.error_code == "arrival_analysis_incomplete"
+    assert recovery.available_at > _utcnow()
+    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}") is None
+    assert db.query(Action).count() == 0
+    assert db.query(Obligation).count() == 0
+    assert "blocked by current rule/filter" in caplog.text
+    tyrion.check.assert_not_awaited()
+    recovery.available_at = _utcnow()
+    db.commit()
+    db.close()
+    await work.drain_payment_work(tyrion.request, [job["id"]])
+    db = get_session()
+    assert db.get(AutomaticPaymentWork, job["id"]).status == "completed"
+    assert db.get(AutomaticPaymentWork, job["id"]).error_code is None
+    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}").status == "pending"
+    db.close()
+
+
 def _no_match(request):
     return TyrionBillMatchResponseV2.model_validate(
         {

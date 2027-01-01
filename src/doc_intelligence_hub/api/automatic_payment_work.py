@@ -116,8 +116,14 @@ async def _recover_arrival_analysis(document_id: int) -> bool:
             "Arrival analysis recovery incomplete for document %s: %s", document_id, result
         )
         return False
-    if arrival_needs_payment_search(result):
-        queue_arrival_payment_work(document_id)
+    if not arrival_needs_payment_search(result):
+        logger.warning(
+            "Persisted arrival recovery blocked by current rule/filter for document %s: %s",
+            document_id,
+            result,
+        )
+        return False
+    queue_arrival_payment_work(document_id)
     return True
 
 
@@ -220,7 +226,12 @@ async def drain_payment_work(request: Request, work_ids: list[str] | None = None
             logger.exception("Automatic payment work failed for %s", job["id"])
             _release(job, False, "automatic_payment_work_failed")
         else:
-            _release(job, complete, None if complete else "payment_search_incomplete")
+            incomplete = (
+                "arrival_analysis_incomplete"
+                if job["id"].startswith("arrival-analysis:")
+                else "payment_search_incomplete"
+            )
+            _release(job, complete, None if complete else incomplete)
 
 
 async def payment_work_worker(app) -> None:
