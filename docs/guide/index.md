@@ -23,7 +23,9 @@ a preview for OWL's own viewer, with page navigation, zoom, rotation, find,
 download and print (opens in a new tab). Zoom by pinching on a trackpad or
 touch screen, holding Ctrl (or ⌘) while scrolling, or double-tapping a touch
 screen. Ctrl/⌘ with F, +, − or 0 works while the viewer has focus, which you can
-give it by clicking the page. Set the default for all devices under
+give it by clicking the page. Use the **Hand tool** button or press **H** while
+the viewer has focus to toggle between dragging the document and selecting text.
+Set the default for all devices under
 **Admin → PDF viewer**; switching on a preview affects only that view. If the OWL
 viewer cannot open a file, OWL says so and shows the browser viewer.
 

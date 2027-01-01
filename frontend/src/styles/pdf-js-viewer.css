@@ -92,7 +92,8 @@
 .owl-pdf-toolbar button:not(:disabled):hover,
 .owl-pdf-toolbar a:hover,
 .owl-pdf-find button:not(:disabled):hover,
-.owl-pdf-toolbar button[aria-expanded='true'] {
+.owl-pdf-toolbar button[aria-expanded='true'],
+.owl-pdf-toolbar button[aria-pressed='true'] {
   background: var(--surface-hover);
 }
 
@@ -149,4 +150,19 @@
   padding-bottom: 3rem;
   /* One finger scrolls; pinch and double tap zoom the document instead of the whole page. */
   touch-action: pan-x pan-y;
+}
+
+.owl-pdf-hand-tool,
+.owl-pdf-hand-tool .pdfViewer,
+.owl-pdf-hand-tool .textLayer,
+.owl-pdf-hand-tool .textLayer :is(span, br) {
+  cursor: grab;
+  user-select: none;
+}
+
+.owl-pdf-dragging,
+.owl-pdf-dragging .pdfViewer,
+.owl-pdf-dragging .textLayer,
+.owl-pdf-dragging .textLayer :is(span, br) {
+  cursor: grabbing;
 }
