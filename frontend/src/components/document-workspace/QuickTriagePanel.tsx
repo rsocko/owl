@@ -68,7 +68,9 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
         if (!Array.isArray(result) || !result.every((review) => review
           && ['pending', 'resolved'].includes(review.status)
           && typeof review.reason === 'string' && typeof review.metadata?.decision === 'string'
-          && Number.isSafeInteger(review.metadata?.triage_revision))) {
+          && Number.isSafeInteger(review.metadata?.triage_revision)
+          && (review.metadata.decision !== 'suggestions'
+            || typeof review.metadata.suggestion_signature === 'string'))) {
           throw new Error('Review status was returned in an unexpected format.');
         }
         setReviews(result);
@@ -83,11 +85,24 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
     return () => controller.abort();
   }, [documentId, quick.loaded, quick.unsaved, answerKey, refresh]);
 
-  const markReviewed = async (decision: string, revision: number) => {
+  const markReviewed = async (review: (typeof reviews)[number]) => {
     setBusy(true);
     setError('');
     try {
-      await endpoints.intake.reviewQuickTriageDecision(documentId, decision, revision);
+      if (review.metadata.decision === 'suggestions') {
+        const signature = review.metadata.suggestion_signature;
+        if (!signature) throw new Error('AI suggestions are unavailable. Refresh review status.');
+        await endpoints.intake.reviewQuickTriageSuggestions(
+          documentId,
+          signature,
+        );
+      } else {
+        await endpoints.intake.reviewQuickTriageDecision(
+          documentId,
+          review.metadata.decision,
+          review.metadata.triage_revision,
+        );
+      }
       if (active.current === documentId) setRefresh((value) => value + 1);
     } catch (reason) {
       if (active.current === documentId) {
@@ -104,11 +119,12 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
     <p>Mark each area reviewed when you are ready. This does not confirm a match or complete a payment.</p>
     {error ? <div role="alert">{error} <button type="button" className="btn" onClick={() => setRefresh((value) => value + 1)}>Check review status</button></div> : null}
     {loading || quick.unsaved ? <p role="status">Checking saved review status…</p>
-      : !error && !pending.length ? <p>No saved decisions need review.</p> : null}
+      : !error && !pending.length ? <p>No quick-triage follow-ups need review.</p> : null}
     {!loading && pending.map((review) => <div className="quick-triage-row" key={review.metadata.decision}>
-      <span>{review.reason}</span>
+      <span>{review.reason}{review.metadata.suggested_labels?.length
+        ? ` · ${review.metadata.suggested_labels.join(', ')}` : ''}</span>
       <button type="button" className="btn" disabled={busy || blocked || quick.unsaved || Boolean(error)}
-        onClick={() => void markReviewed(review.metadata.decision, review.metadata.triage_revision)}>Mark reviewed</button>
+        onClick={() => void markReviewed(review)}>Mark reviewed</button>
     </div>)}
   </section>;
 }

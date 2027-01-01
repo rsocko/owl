@@ -740,12 +740,22 @@ export const endpoints = {
       api.get<Array<{
         status: 'pending' | 'resolved';
         reason: string;
-        metadata: { decision: string; triage_revision: number };
+        metadata: {
+          decision: string;
+          triage_revision: number;
+          suggestion_signature?: string;
+          suggested_labels?: string[];
+        };
       }>>(`/api/intake/documents/${id}/quick-triage/reviews`, signal),
     reviewQuickTriageDecision: (id: number, decision: string, expected_revision: number) =>
       api.put<{ decision: string; revision: number }>(
         `/api/intake/documents/${id}/quick-triage/reviews/${encodeURIComponent(decision)}`,
         { expected_revision },
+      ),
+    reviewQuickTriageSuggestions: (id: number, expected_signature: string) =>
+      api.put<{ decision: string; signature: string }>(
+        `/api/intake/documents/${id}/quick-triage/suggestions/review`,
+        { expected_signature },
       ),
     relationshipMetadata: (documentId: number) => api.get<{
       id: number;

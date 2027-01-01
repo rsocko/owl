@@ -247,6 +247,16 @@ class IntakeQuickTriageReview(Base):
     reviewed_at = Column(DateTime, nullable=False)
 
 
+class IntakeQuickTriageSuggestionReview(Base):
+    """A reviewed AI quick-triage suggestion set for one document."""
+
+    __tablename__ = "intake_quick_triage_suggestion_reviews"
+
+    document_id = Column(Integer, primary_key=True)
+    suggestion_signature = Column(Text, nullable=False)
+    reviewed_at = Column(DateTime, nullable=False)
+
+
 class CheckExtractionSnapshot(Base):
     """Review-only check suggestions for one source document revision."""
 

@@ -8,7 +8,7 @@ import { buildContextReviews, incompleteAssignmentHistory } from '../lib/context
 import type { CorrespondentData } from '../lib/correspondentWorkspace';
 import type { SeriesAssignmentHistory } from '../lib/documentSources';
 
-const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock, reviewQuickMock } = vi.hoisted(() => ({
+const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock, reviewQuickMock, reviewQuickSuggestionsMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   reviewQueueMock: vi.fn(),
   statsMock: vi.fn(),
@@ -32,6 +32,7 @@ const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMo
   importDismissMock: vi.fn(),
   importSyncMock: vi.fn(),
   reviewQuickMock: vi.fn(),
+  reviewQuickSuggestionsMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -58,6 +59,7 @@ vi.mock('../lib/api', () => ({
     },
     intake: {
       reviewQuickTriageDecision: reviewQuickMock,
+      reviewQuickTriageSuggestions: reviewQuickSuggestionsMock,
       documentCore: coreMock,
       documentOcr: vi.fn().mockResolvedValue({ text: '' }),
       documentSuggestions: suggestionsMock,
@@ -123,6 +125,7 @@ beforeEach(() => {
   importDismissMock.mockReset().mockResolvedValue({});
   importSyncMock.mockReset().mockResolvedValue({});
   reviewQuickMock.mockReset();
+  reviewQuickSuggestionsMock.mockReset().mockResolvedValue({});
   seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
   relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
@@ -230,6 +233,45 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('reviews late AI suggestions without accepting them', async () => {
+    reviewQueueMock.mockResolvedValue({
+      items: [{
+        id: 'quick:42:suggestions',
+        item_type: 'quick_triage',
+        priority: 0,
+        status: 'pending',
+        source: 'quick_triage',
+        target_type: 'document',
+        target_id: '42',
+        reason: 'Review AI suggestions',
+        metadata: {
+          document_id: 42,
+          decision: 'suggestions',
+          triage_revision: 0,
+          suggestion_signature: 'a'.repeat(64),
+          suggested_answers: ['pay'],
+          suggested_labels: ['Pay'],
+        },
+        created_at: null,
+      }],
+      total: 1,
+      page: 0,
+      limit: 50,
+      context_count: 0,
+      correspondents: [],
+      errors: {},
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?type=quick_triage&item=quick:42:suggestions']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/AI suggestions: Pay/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+    await waitFor(() => expect(reviewQuickSuggestionsMock).toHaveBeenCalledWith(42, 'a'.repeat(64)));
+    expect(reviewQuickMock).not.toHaveBeenCalled();
+  });
+
   it('keeps grouped quick-triage decisions independent and out of generic shortcuts', async () => {
     const item = {
       id: 'quick:42', item_type: 'quick_triage', priority: 0, status: 'pending', source: 'quick_triage',

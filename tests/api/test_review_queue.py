@@ -6,6 +6,8 @@ import asyncio
 import json
 from datetime import UTC, date, datetime
 
+from doc_intelligence_hub.modules.action_queue.database import Action, IntakeQuickTriage
+from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
 from doc_intelligence_hub.modules.triage.database import TriageQueueItem, get_session
 from doc_intelligence_hub.modules.triage.review_queue import build_context_reviews, query_reviews
 
@@ -155,9 +157,6 @@ def test_context_reviews_preserve_old_member_review_and_migration_rules(monkeypa
 def test_quick_triage_followups_are_independent_revision_checked_and_revisitable(
     client, monkeypatch, mock_paperless
 ):
-    from doc_intelligence_hub.modules.action_queue.database import Action
-    from doc_intelligence_hub.modules.action_queue.database import get_session as get_action_session
-
     install_context(monkeypatch)
     mock_paperless.get_document.side_effect = lambda document_id: {
         "id": document_id,
@@ -237,6 +236,157 @@ def test_quick_triage_followups_are_independent_revision_checked_and_revisitable
     finally:
         session.close()
     mock_paperless.update_document.assert_not_awaited()
+
+
+def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_answers(
+    client, monkeypatch, mock_paperless
+):
+    install_context(monkeypatch)
+    mock_paperless.get_document.side_effect = lambda document_id: {
+        "id": document_id,
+        "title": f"Document {document_id}",
+        "tags": [] if document_id == 42 else [1],
+    }
+    session = get_action_session()
+    try:
+        session.add_all(
+            [
+                Action(
+                    document_id=42,
+                    document_title="Unfiled bill",
+                    action_type="PAY",
+                    title="Pay electric bill",
+                    confidence=91,
+                    status="pending",
+                    origin="inferred",
+                    analysis_identity="electric-bill",
+                    updated_at=datetime(2026, 1, 2),
+                ),
+                Action(
+                    document_id=42,
+                    document_title="Unfiled bill",
+                    action_type="PAY",
+                    title="Pay second bill",
+                    confidence=82,
+                    status="pending",
+                    origin="inferred",
+                    analysis_identity="second-bill",
+                    updated_at=datetime(2026, 1, 3),
+                ),
+                Action(
+                    document_id=43,
+                    document_title="Filed bill",
+                    action_type="PAY",
+                    title="Pay filed bill",
+                    confidence=88,
+                    status="pending",
+                    origin="inferred",
+                    analysis_identity="filed-bill",
+                ),
+                Action(
+                    document_id=44,
+                    document_title="Low confidence",
+                    action_type="PAY",
+                    title="Possible payment",
+                    confidence=69,
+                    status="pending",
+                    origin="inferred",
+                ),
+                Action(
+                    document_id=45,
+                    document_title="User action",
+                    action_type="PAY",
+                    title="Operator-added payment",
+                    confidence=99,
+                    status="pending",
+                    origin="user",
+                ),
+                Action(
+                    document_id=46,
+                    document_title="Nothing selected",
+                    action_type="PAY",
+                    title="Conflicting inferred payment",
+                    confidence=95,
+                    status="pending",
+                    origin="inferred",
+                ),
+                IntakeQuickTriage(
+                    document_id=46,
+                    answers=["nothing"],
+                    touched_answers=["nothing"],
+                    note="",
+                    revision=1,
+                ),
+            ]
+        )
+        session.commit()
+        first_action = (
+            session.query(Action)
+            .filter(Action.document_id == 42, Action.title == "Pay electric bill")
+            .one()
+        )
+        first_action_id = first_action.id
+    finally:
+        session.close()
+
+    queue_url = "/api/triage/review-queue?type=quick_triage"
+    items = client.get(queue_url).json()["items"]
+    suggestions = [item for item in items if item["metadata"]["decision"] == "suggestions"]
+    assert {item["target_id"] for item in suggestions} == {"42", "43"}
+    assert len([item for item in suggestions if item["target_id"] == "42"]) == 1
+    suggestion = next(item for item in suggestions if item["target_id"] == "42")
+    assert suggestion["metadata"]["suggested_labels"] == ["Pay"]
+    signature = suggestion["metadata"]["suggestion_signature"]
+    grouped = client.get(f"{queue_url}&quick_view=document").json()["items"]
+    grouped_suggestion = next(
+        decision
+        for decision in next(item for item in grouped if item["target_id"] == "42")["metadata"][
+            "decisions"
+        ]
+        if decision["decision"] == "suggestions"
+    )
+    assert grouped_suggestion["suggestion_signature"] == signature
+
+    reviewed = client.put(
+        "/api/intake/documents/42/quick-triage/suggestions/review",
+        json={"expected_signature": signature},
+    )
+    assert reviewed.status_code == 200
+    assert next(
+        item
+        for item in client.get(f"{queue_url}&status=resolved").json()["items"]
+        if item["target_id"] == "42"
+    )["metadata"]["decision"] == "suggestions"
+
+    session = get_action_session()
+    try:
+        session.add(
+            IntakeQuickTriage(
+                document_id=43,
+                answers=["pay"],
+                touched_answers=["pay"],
+                note="",
+                revision=1,
+            )
+        )
+        session.get(Action, first_action_id).title = "Updated electric bill"
+        session.commit()
+    finally:
+        session.close()
+
+    pending = client.get(queue_url).json()["items"]
+    doc_43_items = [item for item in pending if item["target_id"] == "43"]
+    assert {item["metadata"]["decision"] for item in doc_43_items} == {"actions", "payment"}
+    changed_suggestion = next(
+        item
+        for item in pending
+        if item["target_id"] == "42" and item["metadata"]["decision"] == "suggestions"
+    )
+    assert changed_suggestion["metadata"]["suggestion_signature"] != signature
+    assert client.put(
+        "/api/intake/documents/42/quick-triage/suggestions/review",
+        json={"expected_signature": signature},
+    ).status_code == 409
 
 
 def test_global_filter_sort_and_paging_includes_context_and_items_past_200(client, monkeypatch):

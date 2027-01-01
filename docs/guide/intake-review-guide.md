@@ -50,7 +50,11 @@ by document. Review each area and choose **Mark reviewed** either there or in
 quick triage's **Review progress**. This records the review only: it does not
 confirm a match or complete a payment. Changing the answers relevant to an area
 reopens its follow-up; an unrelated note edit does not. Unaccepted suggested
-answers do not create saved-answer follow-ups.
+answers have their own Needs Review follow-up and do not create saved-answer
+follow-ups. Reviewing a suggestion records that it was seen; it does not accept
+the answer. A changed AI suggestion set reopens its follow-up, while choosing
+or dismissing a suggested answer prevents it from resurfacing as an unaccepted
+suggestion.
 
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search
@@ -486,6 +490,7 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
 | `GET /api/intake/documents/{id}/quick-triage` | Load saved quick-triage answers, note, and revision |
 | `PUT /api/intake/documents/{id}/quick-triage` | Save answers and note with an expected revision |
+| `PUT /api/intake/documents/{id}/quick-triage/suggestions/review` | Mark the current AI suggestion set reviewed with its expected signature |
 | `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true&source=ml` or `source=ai` refreshes one source, and `if_stale=true` avoids rechecking fresh results |
 | `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |

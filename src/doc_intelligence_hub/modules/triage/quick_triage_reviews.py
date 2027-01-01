@@ -1,20 +1,43 @@
-"""Derive independent Needs Review decisions from saved quick-triage answers."""
+"""Derive independent Needs Review decisions from saved answers and AI suggestions."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from doc_intelligence_hub.modules.action_queue.database import (
+    Action,
     IntakeQuickTriage,
     IntakeQuickTriageReview,
+    IntakeQuickTriageSuggestionReview,
     get_session,
     init_db,
 )
+
+AI_SUGGESTIONS_DECISION = "suggestions"
+AI_ACTION_ANSWERS: dict[str, str] = {
+    "PAY": "pay",
+    "RESPOND": "respond",
+    "SIGN": "sign",
+    "SCHEDULE": "schedule",
+    "CANCEL": "renew_cancel",
+    "RENEW": "renew_cancel",
+    "REVIEW": "review",
+}
+AI_ANSWER_LABELS = {
+    "pay": "Pay",
+    "respond": "Respond",
+    "sign": "Sign",
+    "schedule": "Schedule",
+    "renew_cancel": "Renew or cancel",
+    "review": "Review",
+}
 
 DECISIONS: dict[str, tuple[str, set[str]]] = {
     "actions": (
@@ -34,6 +57,47 @@ DECISIONS: dict[str, tuple[str, set[str]]] = {
     "tax": ("Review tax details", {"tax_record"}),
     "other": ("Review note", {"other"}),
 }
+
+
+def _action_suggestion_signature(actions: list[Action]) -> str:
+    source = [
+        {
+            "id": action.id,
+            "identity": action.analysis_identity,
+            "action_type": action.action_type,
+            "title": action.title,
+            "confidence": action.confidence,
+            "amount": action.amount,
+            "due_date": action.due_date.isoformat() if action.due_date else None,
+        }
+        for action in sorted(actions, key=lambda row: row.id)
+    ]
+    encoded = json.dumps(source, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _ai_suggestion(
+    actions: list[Action], triage: IntakeQuickTriage | None
+) -> tuple[list[str], list[Action], str] | None:
+    if triage and "nothing" in (triage.answers or []):
+        return None
+    grouped: dict[str, list[Action]] = {}
+    for action in actions:
+        answer = AI_ACTION_ANSWERS.get((action.action_type or "").upper())
+        if answer:
+            grouped.setdefault(answer, []).append(action)
+
+    operator_answers = set(triage.answers or []) if triage else set()
+    if triage:
+        operator_answers.update(triage.touched_answers or [])
+    remaining = {
+        answer: rows for answer, rows in grouped.items() if answer not in operator_answers
+    }
+    if not remaining:
+        return None
+    suggested = sorted(remaining)
+    sources = [action for rows in remaining.values() for action in rows]
+    return suggested, sources, _action_suggestion_signature(sources)
 
 
 def decision_signatures(answers: list[str]) -> dict[str, str]:
@@ -75,6 +139,11 @@ def list_quick_triage_reviews(
             (row.document_id, row.decision): row
             for row in review_query.all()
         }
+        suggestion_reviews = {
+            row.document_id: row
+            for row in db.query(IntakeQuickTriageSuggestionReview).all()
+            if document_id is None or row.document_id == document_id
+        }
         items = []
         for triage in triage_query.all():
             for decision, signature in decision_signatures(triage.answers).items():
@@ -105,7 +174,95 @@ def list_quick_triage_reviews(
                         "created_at": triage.updated_at.isoformat() if triage.updated_at else None,
                     }
                 )
+        action_rows = db.query(Action).filter(
+            Action.origin == "inferred",
+            Action.status == "pending",
+            Action.confidence >= 70,
+            Action.superseded_by_action_id.is_(None),
+            Action.action_type.in_(AI_ACTION_ANSWERS),
+        )
+        if document_id is not None:
+            action_rows = action_rows.filter(Action.document_id == document_id)
+        actions_by_document: dict[int, list[Action]] = {}
+        for action in action_rows.all():
+            actions_by_document.setdefault(action.document_id, []).append(action)
+        triage_rows = db.query(IntakeQuickTriage).filter(
+            IntakeQuickTriage.document_id.in_(actions_by_document)
+        ).all() if actions_by_document else []
+        triage_by_document = {row.document_id: row for row in triage_rows}
+        for current_document_id, actions in sorted(actions_by_document.items()):
+            suggestion = _ai_suggestion(actions, triage_by_document.get(current_document_id))
+            if suggestion is None:
+                continue
+            answers, _actions, signature = suggestion
+            review = suggestion_reviews.get(current_document_id)
+            reviewed = review is not None and review.suggestion_signature == signature
+            item_status = "resolved" if reviewed else "pending"
+            if status is not None and status != item_status:
+                continue
+            triage = triage_by_document.get(current_document_id)
+            updated_at = max(
+                (action.updated_at for action in _actions if action.updated_at is not None),
+                default=None,
+            )
+            items.append(
+                {
+                    "id": f"quick:{current_document_id}:suggestions",
+                    "item_type": "quick_triage",
+                    "priority": 0,
+                    "status": item_status,
+                    "source": "quick_triage",
+                    "target_type": "document",
+                    "target_id": str(current_document_id),
+                    "reason": "Review AI suggestions",
+                    "metadata": {
+                        "document_id": current_document_id,
+                        "decision": AI_SUGGESTIONS_DECISION,
+                        "triage_revision": triage.revision if triage else 0,
+                        "suggestion_signature": signature,
+                        "suggested_answers": answers,
+                        "suggested_labels": [AI_ANSWER_LABELS[answer] for answer in answers],
+                    },
+                    "deferred_until": None,
+                    "resolved_at": review.reviewed_at.isoformat() if reviewed else None,
+                    "resolved_action": "reviewed" if reviewed else None,
+                    "created_at": updated_at.isoformat() if updated_at else None,
+                }
+            )
         return items
+
+
+def mark_ai_suggestions_reviewed(
+    db: Session, document_id: int, expected_signature: str
+) -> None:
+    actions = (
+        db.query(Action)
+        .filter(
+            Action.document_id == document_id,
+            Action.origin == "inferred",
+            Action.status == "pending",
+            Action.confidence >= 70,
+            Action.superseded_by_action_id.is_(None),
+            Action.action_type.in_(AI_ACTION_ANSWERS),
+        )
+        .all()
+    )
+    suggestion = _ai_suggestion(actions, db.get(IntakeQuickTriage, document_id))
+    if suggestion is None or suggestion[2] != expected_signature:
+        raise ValueError("AI suggestions changed. Reload this review before continuing.")
+    reviewed_at = datetime.now(UTC).replace(tzinfo=None)
+    db.execute(
+        sqlite_insert(IntakeQuickTriageSuggestionReview)
+        .values(
+            document_id=document_id,
+            suggestion_signature=expected_signature,
+            reviewed_at=reviewed_at,
+        )
+        .on_conflict_do_update(
+            index_elements=["document_id"],
+            set_={"suggestion_signature": expected_signature, "reviewed_at": reviewed_at},
+        )
+    )
 
 
 def mark_quick_triage_reviewed(
@@ -143,4 +300,7 @@ def group_quick_triage_by_document(items: list[dict[str, Any]]) -> list[dict[str
                 "triage_revision": item["metadata"]["triage_revision"],
             }
         )
+        for field in ("suggestion_signature", "suggested_answers", "suggested_labels"):
+            if field in item["metadata"]:
+                grouped[document_id]["metadata"]["decisions"][-1][field] = item["metadata"][field]
     return list(grouped.values())

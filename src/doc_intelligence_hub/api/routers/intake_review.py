@@ -136,6 +136,7 @@ from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
     DECISIONS,
     invalidate_changed_reviews,
     list_quick_triage_reviews,
+    mark_ai_suggestions_reviewed,
     mark_quick_triage_reviewed,
 )
 from doc_intelligence_hub.modules.triage.reference_discovery import (
@@ -205,6 +206,10 @@ class QuickTriageSave(BaseModel):
 
 class QuickTriageReviewSave(BaseModel):
     expected_revision: int = Field(ge=1)
+
+
+class QuickTriageSuggestionReviewSave(BaseModel):
+    expected_signature: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class SuggestionDismissalChange(BaseModel):
@@ -334,6 +339,22 @@ async def review_quick_triage_decision(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         db.commit()
         return {"decision": decision, "revision": triage.revision}
+
+
+@router.put("/documents/{document_id}/quick-triage/suggestions/review")
+async def review_quick_triage_suggestions(
+    request: Request, document_id: int, body: QuickTriageSuggestionReviewSave
+) -> dict[str, str]:
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        try:
+            mark_ai_suggestions_reviewed(db, document_id, body.expected_signature)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        db.commit()
+        return {"decision": "suggestions", "signature": body.expected_signature}
 
 
 def _dismissed_suggestion_keys(document_id: int) -> list[str]:

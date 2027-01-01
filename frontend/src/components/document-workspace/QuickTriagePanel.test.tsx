@@ -10,7 +10,10 @@ vi.mock('../../lib/api', async (importOriginal) => {
   return {
     ...actual,
     endpoints: {
-      intake: { quickTriage: vi.fn(), saveQuickTriage: vi.fn(), quickTriageReviews: vi.fn(), reviewQuickTriageDecision: vi.fn() },
+      intake: {
+        quickTriage: vi.fn(), saveQuickTriage: vi.fn(), quickTriageReviews: vi.fn(),
+        reviewQuickTriageDecision: vi.fn(), reviewQuickTriageSuggestions: vi.fn(),
+      },
       documentSources: {
         seriesContext: vi.fn(), seriesSuggestions: vi.fn(), confirmSeriesSuggestion: vi.fn(),
         previewSeriesCorrection: vi.fn(), applySeriesCorrection: vi.fn(), dismissSeriesSuggestion: vi.fn(),
@@ -34,6 +37,7 @@ function Panel({ review, onRelated = vi.fn() }: { review?: SeriesReview; onRelat
 beforeEach(() => {
   vi.mocked(endpoints.intake.quickTriageReviews).mockReset().mockResolvedValue([]);
   vi.mocked(endpoints.intake.reviewQuickTriageDecision).mockReset();
+  vi.mocked(endpoints.intake.reviewQuickTriageSuggestions).mockReset();
   vi.mocked(endpoints.intake.quickTriage).mockReset()
     .mockResolvedValue({ answers: ['series'], note: '', revision: 1 });
   vi.mocked(endpoints.documentSources.seriesContext).mockReset();
@@ -44,6 +48,33 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.addSeriesMembers).mockReset();
   vi.mocked(endpoints.documentSources.markNotSeries).mockReset();
   vi.mocked(endpoints.documentSources.clearNotSeries).mockReset();
+});
+
+it('shows late AI suggestions as unaccepted follow-ups and marks only their review state', async () => {
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
+  vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: [], note: '', revision: 0 });
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue([{
+    status: 'pending',
+    reason: 'Review AI suggestions',
+    metadata: {
+      decision: 'suggestions',
+      triage_revision: 0,
+      suggestion_signature: 'a'.repeat(64),
+      suggested_labels: ['Pay'],
+    },
+  }]);
+  vi.mocked(endpoints.intake.reviewQuickTriageSuggestions).mockResolvedValue({
+    decision: 'suggestions',
+    signature: 'a'.repeat(64),
+  });
+  render(<Panel />);
+  expect(await screen.findByText('Review AI suggestions · Pay')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+  await waitFor(() => expect(endpoints.intake.reviewQuickTriageSuggestions).toHaveBeenCalledWith(
+    42,
+    'a'.repeat(64),
+  ));
+  expect(endpoints.intake.saveQuickTriage).not.toHaveBeenCalled();
 });
 
 it('marks a saved decision reviewed and checks status after an uncertain write', async () => {
@@ -60,7 +91,7 @@ it('marks a saved decision reviewed and checks status after an uncertain write',
     status: 'resolved', reason: 'Review series', metadata: { decision: 'series', triage_revision: 1 },
   }]);
   fireEvent.click(screen.getByRole('button', { name: 'Check review status' }));
-  expect(await screen.findByText('No saved decisions need review.')).toBeInTheDocument();
+  expect(await screen.findByText('No quick-triage follow-ups need review.')).toBeInTheDocument();
   expect(endpoints.intake.reviewQuickTriageDecision).toHaveBeenCalledOnce();
   expect(endpoints.intake.reviewQuickTriageDecision).toHaveBeenCalledWith(42, 'series', 1);
 });
