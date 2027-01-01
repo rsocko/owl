@@ -1,11 +1,12 @@
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Printer, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Printer, RotateCw, Search, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 // The legacy build supports older browsers. The viewer module reads the core from a global, so import the core first.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { EventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import 'pdfjs-dist/legacy/web/pdf_viewer.css';
 import '../../styles/pdf-js-viewer.css';
+import { attachZoomGestures } from './pdfZoomGestures';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -57,6 +58,8 @@ export default function PdfJsRenderer({
   const [pageCount, setPageCount] = useState(0);
   const [scale, setScale] = useState({ value: 'page-width', percent: 100 });
   const [query, setQuery] = useState('');
+  const [findOpen, setFindOpen] = useState(false);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const [matches, setMatches] = useState<{ current: number; total: number } | null>(null);
   const [password, setPassword] = useState<PasswordRequest | null>(null);
 
@@ -77,6 +80,7 @@ export default function PdfJsRenderer({
     setPageInput('1');
     setPageCount(0);
     setQuery('');
+    setFindOpen(false);
     setMatches(null);
     setPassword(null);
 
@@ -104,6 +108,7 @@ export default function PdfJsRenderer({
       linkService.setViewer(viewer);
       viewerRef.current = viewer;
       eventBusRef.current = eventBus;
+      attachZoomGestures(container, viewer, listeners.signal);
 
       const params = new URLSearchParams(fragment.replace(/^#/, ''));
       eventBus.on('pagesinit', () => {
@@ -192,45 +197,79 @@ export default function PdfJsRenderer({
     setPassword(null);
   };
   const ready = pageCount > 0;
+  const openFind = () => {
+    setFindOpen(true);
+    // Already open: focus now. Otherwise the input focuses itself when it appears.
+    findInputRef.current?.select();
+  };
+  const closeFind = () => {
+    setFindOpen(false);
+    setQuery('');
+    setMatches(null);
+    eventBusRef.current?.dispatch('findbarclose', { source: null });
+  };
+  // The browser viewer's shortcuts, while focus is inside this viewer.
+  const handleShortcut = (event: KeyboardEvent) => {
+    const viewer = viewerRef.current;
+    if (!viewer || !ready || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 'f') openFind();
+    else if (key === '+' || key === '=') viewer.increaseScale();
+    else if (key === '-') viewer.decreaseScale();
+    else if (key === '0') viewer.currentScaleValue = 'page-width';
+    else return;
+    event.preventDefault();
+  };
 
   return (
-    <div className="owl-pdf-viewer" role="region" aria-label={label}>
+    <div className="owl-pdf-viewer" role="region" aria-label={label} onKeyDown={handleShortcut}>
       <div className="owl-pdf-toolbar" role="toolbar" aria-label="PDF controls">
         <div className="owl-pdf-group">
-          <button type="button" aria-label="Previous page" title="Previous page" disabled={!ready || page <= 1} onClick={() => goToPage(page - 1)}><ChevronLeft size={16} /></button>
+          <button type="button" className="owl-pdf-optional" aria-label="Previous page" title="Previous page" disabled={!ready || page <= 1} onClick={() => goToPage(page - 1)}><ChevronLeft size={16} /></button>
           <input aria-label="Page number" inputMode="numeric" value={pageInput} disabled={!ready}
             onChange={(event) => setPageInput(event.target.value)}
             onBlur={() => goToPage(Number(pageInput))}
             onKeyDown={(event) => { if (event.key === 'Enter') goToPage(Number(pageInput)); }} />
           <span>/ {pageCount || '–'}</span>
-          <button type="button" aria-label="Next page" title="Next page" disabled={!ready || page >= pageCount} onClick={() => goToPage(page + 1)}><ChevronRight size={16} /></button>
+          <button type="button" className="owl-pdf-optional" aria-label="Next page" title="Next page" disabled={!ready || page >= pageCount} onClick={() => goToPage(page + 1)}><ChevronRight size={16} /></button>
         </div>
         <div className="owl-pdf-group">
-          <button type="button" aria-label="Zoom out" title="Zoom out" disabled={!ready} onClick={() => viewerRef.current?.decreaseScale()}><ZoomOut size={16} /></button>
+          <button type="button" className="owl-pdf-optional" aria-label="Zoom out" title="Zoom out" disabled={!ready} onClick={() => viewerRef.current?.decreaseScale()}><ZoomOut size={16} /></button>
           <select aria-label="Zoom" value={scale.value} disabled={!ready}
             onChange={(event) => { if (viewerRef.current) viewerRef.current.currentScaleValue = event.target.value; }}>
             {ZOOM_PRESETS.map((preset) => <option key={preset.value} value={preset.value}>{preset.label}</option>)}
             {ZOOM_PRESETS.some((preset) => preset.value === scale.value) ? null : <option value={scale.value}>{scale.percent}%</option>}
           </select>
-          <button type="button" aria-label="Zoom in" title="Zoom in" disabled={!ready} onClick={() => viewerRef.current?.increaseScale()}><ZoomIn size={16} /></button>
+          <button type="button" className="owl-pdf-optional" aria-label="Zoom in" title="Zoom in" disabled={!ready} onClick={() => viewerRef.current?.increaseScale()}><ZoomIn size={16} /></button>
           <button type="button" aria-label="Rotate" title="Rotate" disabled={!ready}
             onClick={() => { const viewer = viewerRef.current; if (viewer) viewer.pagesRotation = (viewer.pagesRotation + 90) % 360; }}>
             <RotateCw size={16} />
           </button>
         </div>
-        <div className="owl-pdf-group owl-pdf-find">
-          <input type="search" aria-label="Find in document" placeholder="Find in document" value={query} disabled={!ready}
-            onChange={(event) => { setQuery(event.target.value); setMatches(null); find(event.target.value); }}
-            onKeyDown={(event) => { if (event.key === 'Enter' && query) find(query, true, event.shiftKey); }} />
-          <span aria-live="polite">{query && matches ? `${matches.current} of ${matches.total}` : ''}</span>
-          <button type="button" aria-label="Previous match" title="Previous match" disabled={!query} onClick={() => find(query, true, true)}><ChevronUp size={16} /></button>
-          <button type="button" aria-label="Next match" title="Next match" disabled={!query} onClick={() => find(query, true)}><ChevronDown size={16} /></button>
-        </div>
         <div className="owl-pdf-group">
+          <button type="button" aria-label="Find in document" title="Find in document" aria-expanded={findOpen} disabled={!ready}
+            onClick={() => (findOpen ? closeFind() : openFind())}><Search size={16} /></button>
           {downloadUrl ? <a href={downloadUrl} download aria-label="Download" title="Download"><Download size={16} /></a> : null}
           <a href={printUrl} target="_blank" rel="noopener noreferrer" aria-label="Print in a new tab" title="Print in a new tab"><Printer size={16} /></a>
         </div>
       </div>
+      {findOpen ? (
+        <div className="owl-pdf-find" role="search">
+          <input ref={findInputRef} type="search" aria-label="Search text" placeholder="Find in document" value={query} autoFocus
+            onChange={(event) => { setQuery(event.target.value); setMatches(null); find(event.target.value); }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && query) find(query, true, event.shiftKey);
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                closeFind();
+              }
+            }} />
+          <span aria-live="polite">{query && matches ? `${matches.current} of ${matches.total}` : ''}</span>
+          <button type="button" aria-label="Previous match" title="Previous match" disabled={!query} onClick={() => find(query, true, true)}><ChevronUp size={16} /></button>
+          <button type="button" aria-label="Next match" title="Next match" disabled={!query} onClick={() => find(query, true)}><ChevronDown size={16} /></button>
+          <button type="button" aria-label="Close find" title="Close find" onClick={closeFind}><X size={16} /></button>
+        </div>
+      ) : null}
       {password ? (
         <form className="owl-pdf-password" onSubmit={submitPassword}>
           <label htmlFor="owl-pdf-password">{password.incorrect ? 'Incorrect password. Try again.' : 'This PDF is password protected.'}</label>

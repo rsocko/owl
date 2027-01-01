@@ -20,7 +20,10 @@ Use **Browse → Documents** to open all documents. Hover over Documents or use 
 
 Previews use your browser's PDF viewer by default. Choose **Use OWL viewer** on
 a preview for OWL's own viewer, with page navigation, zoom, rotation, find,
-download and print (opens in a new tab). **Make default** saves the current
+download and print (opens in a new tab). Zoom by pinching on a trackpad or
+touch screen, holding Ctrl (or ⌘) while scrolling, or double-tapping a touch
+screen. Ctrl/⌘ with F, +, − or 0 works while the viewer has focus, which you can
+give it by clicking the page. **Make default** saves the current
 choice in this browser. If the OWL viewer cannot open a file, OWL says so and
 shows the browser viewer.
 
