@@ -14,6 +14,7 @@ import NamingRulesSettings from '../components/NamingRulesSettings';
 import CorrespondentCategoryTagSettings from '../components/CorrespondentCategoryTagSettings';
 import DocumentComparisonSettings from '../components/DocumentComparisonSettings';
 import PaperlessMetadataSchema from '../components/PaperlessMetadataSchema';
+import TyrionCategoryMappings from '../components/TyrionCategoryMappings';
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './Settings.css';
@@ -1109,6 +1110,7 @@ export default function Settings() {
                 ) : null}
               </div>
             </Card>
+            <TyrionCategoryMappings active={activeSection === 'tyrion'} />
           </div>
 
           <div className="section" id="llm" hidden={activeSection !== 'llm'}>

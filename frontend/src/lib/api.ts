@@ -448,6 +448,9 @@ export const endpoints = {
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    matchOptions: () => api.get<import('./documentSources').MatchOptions>('/api/payment-reconciliation/v2/match-options'),
+    replaceCategoryMappings: (mappings: import('./documentSources').CategoryMapping[]) =>
+      api.put<{ mappings: import('./documentSources').CategoryMapping[] }>('/api/payment-reconciliation/v2/category-mappings', { mappings }),
     paidFromSuggestion: (seriesId: string) =>
       api.get<import('./documentSources').PaidFromSuggestion>(`/api/series/${encodeURIComponent(seriesId)}/paid-from-suggestion`),
     uploadSeriesIcon: (seriesId: string, expectedUpdatedAt: string, file: File) =>
