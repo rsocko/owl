@@ -193,6 +193,18 @@ series re-runs the dependent steps.
 | Payment to invoice | A receipt is matched to an open payment action; documents can be linked by hand | A visible intake step that proposes invoices, including ones with no open action, with search as fallback |
 | Actions | Scheduled analysis; the prompt favors one action per document | Extract on arrival or on demand, infer from the series, and create one action per item on multi-item statements |
 
+### Tyrion transaction evidence
+
+Transactions are evidence alongside invoices and receipts. Analysis on arrival
+should search Tyrion for each Pay action, and for a bill, statement, or proof of
+payment with no Pay action when payee, amount, and date are known. Triage shows
+candidates with the other suggestions; late results surface in Needs Review.
+
+A candidate never records or confirms a payment, creates an action, or completes
+one. "Not checked" (Tyrion unconfigured or unavailable) looks different from "no
+match found". Today arrival analysis does not search Tyrion, and the optional
+scheduled refresh covers only existing Pay actions.
+
 ### Analyze on arrival
 
 A Paperless webhook now runs action analysis on new Inbox documents, on by
@@ -213,6 +225,7 @@ Sizes are relative: S, M, L.
 | 1 | Series match at triage and fill from series | M | High | #945, #818, #795 |
 | 1 | Extract actions and details, including one per item | L | High | #943 |
 | 1 | Find the invoice for a payment | M | High | #944, #271, #923 |
+| 1 | Tyrion transaction evidence on arrival and in triage | M | High | #956 |
 | 1 | Add to a group or project, with suggestions | M | Medium | #947 |
 | 2 Faster triage | Value provenance ledger | M | High | #933 |
 | 2 | Auto-apply and correct values, AI markers, review filter | M | High | #938 |
