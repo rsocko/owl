@@ -202,11 +202,19 @@ def test_quick_triage_followups_are_independent_revision_checked_and_revisitable
     document_reviews = client.get("/api/intake/documents/42/quick-triage/reviews")
     assert document_reviews.status_code == 200
     assert {item["metadata"]["decision"] for item in document_reviews.json()} == {
-        "actions", "series", "payment"
+        "actions",
+        "series",
+        "payment",
     }
     assert client.put(review_url, json={"expected_revision": 1}).status_code == 200
-    assert next(item for item in client.get("/api/intake/documents/42/quick-triage/reviews").json()
-                if item["metadata"]["decision"] == "series")["status"] == "resolved"
+    assert (
+        next(
+            item
+            for item in client.get("/api/intake/documents/42/quick-triage/reviews").json()
+            if item["metadata"]["decision"] == "series"
+        )["status"]
+        == "resolved"
+    )
     assert {item["metadata"]["decision"] for item in client.get(queue_url).json()["items"]} == {
         "actions",
         "payment",
@@ -216,21 +224,32 @@ def test_quick_triage_followups_are_independent_revision_checked_and_revisitable
     assert [(item["target_id"], item["metadata"]["decision"]) for item in resolved] == [
         ("42", "series")
     ]
-    assert client.put(
-        "/api/intake/documents/42/quick-triage",
-        json={"answers": ["pay", "statement"], "note": "Note", "expected_revision": 1},
-    ).status_code == 200
+    assert (
+        client.put(
+            "/api/intake/documents/42/quick-triage",
+            json={"answers": ["pay", "statement"], "note": "Note", "expected_revision": 1},
+        ).status_code
+        == 200
+    )
     assert client.put(review_url, json={"expected_revision": 1}).status_code == 409
     assert len(client.get(f"{queue_url}&status=resolved").json()["items"]) == 1
-    assert client.put(
-        "/api/intake/documents/42/quick-triage",
-        json={"answers": ["pay"], "note": "Note", "expected_revision": 2},
-    ).status_code == 200
-    assert client.put(
-        "/api/intake/documents/42/quick-triage",
-        json={"answers": ["pay", "statement"], "note": "Note", "expected_revision": 3},
-    ).status_code == 200
-    assert any(item["metadata"]["decision"] == "series" for item in client.get(queue_url).json()["items"])
+    assert (
+        client.put(
+            "/api/intake/documents/42/quick-triage",
+            json={"answers": ["pay"], "note": "Note", "expected_revision": 2},
+        ).status_code
+        == 200
+    )
+    assert (
+        client.put(
+            "/api/intake/documents/42/quick-triage",
+            json={"answers": ["pay", "statement"], "note": "Note", "expected_revision": 3},
+        ).status_code
+        == 200
+    )
+    assert any(
+        item["metadata"]["decision"] == "series" for item in client.get(queue_url).json()["items"]
+    )
     session = get_action_session()
     try:
         assert session.get(Action, action_id).status == "pending"
@@ -255,9 +274,7 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
     monkeypatch.setattr(
         intake_review,
         "_analysis_freshness_payload",
-        lambda document, _taxonomies: {
-            "status": freshness.get(document["id"], "fresh")
-        },
+        lambda document, _taxonomies: {"status": freshness.get(document["id"], "fresh")},
     )
 
     def get_document(document_id):
@@ -272,9 +289,7 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
     def list_page(*, page_size, scope_params, **_kwargs):
         ids = [int(value) for value in scope_params["id__in"].split(",")]
         # Document 50 is missing from Paperless, so it can never be verified.
-        return SimpleNamespace(
-            results=tuple(get_document(value) for value in ids if value != 50)
-        )
+        return SimpleNamespace(results=tuple(get_document(value) for value in ids if value != 50))
 
     mock_paperless.get_document.side_effect = get_document
     mock_paperless.list_document_page.side_effect = list_page
@@ -429,11 +444,14 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
         json={"expected_signature": signature},
     )
     assert reviewed.status_code == 200
-    assert next(
-        item
-        for item in client.get(f"{queue_url}&status=resolved").json()["items"]
-        if item["target_id"] == "42"
-    )["metadata"]["decision"] == "suggestions"
+    assert (
+        next(
+            item
+            for item in client.get(f"{queue_url}&status=resolved").json()["items"]
+            if item["target_id"] == "42"
+        )["metadata"]["decision"]
+        == "suggestions"
+    )
 
     session = get_action_session()
     try:
@@ -460,32 +478,39 @@ def test_late_ai_suggestions_are_durable_revisable_and_do_not_duplicate_saved_an
         if item["target_id"] == "42" and item["metadata"]["decision"] == "suggestions"
     )
     assert changed_suggestion["metadata"]["suggestion_signature"] != signature
-    assert client.put(
-        "/api/intake/documents/42/quick-triage/suggestions/review",
-        json={"expected_signature": signature},
-    ).status_code == 409
+    assert (
+        client.put(
+            "/api/intake/documents/42/quick-triage/suggestions/review",
+            json={"expected_signature": signature},
+        ).status_code
+        == 409
+    )
     # Opening a document verifies it, without dropping the listed follow-up.
     for document_id, expected in ((43, None), (47, "stale"), (48, "stale"), (49, "stale")):
         opened = client.get(f"/api/intake/documents/{document_id}/quick-triage/reviews").json()
         found = [item for item in opened if item["metadata"]["decision"] == "suggestions"]
-        assert [item["metadata"]["freshness"] for item in found] == (
-            [expected] if expected else []
-        )
+        assert [item["metadata"]["freshness"] for item in found] == ([expected] if expected else [])
     opened = client.get("/api/intake/documents/42/quick-triage/reviews").json()
     assert [item["metadata"]["freshness"] for item in opened] == ["fresh"]
-    stale_signature = next(
-        item for item in pending if item["target_id"] == "47"
-    )["metadata"]["suggestion_signature"]
-    assert client.put(
-        "/api/intake/documents/47/quick-triage/suggestions/review",
-        json={"expected_signature": stale_signature},
-    ).status_code == 409
+    stale_signature = next(item for item in pending if item["target_id"] == "47")["metadata"][
+        "suggestion_signature"
+    ]
+    assert (
+        client.put(
+            "/api/intake/documents/47/quick-triage/suggestions/review",
+            json={"expected_signature": stale_signature},
+        ).status_code
+        == 409
+    )
     assert client.get("/api/intake/documents/50/quick-triage/reviews").status_code == 502
     # Mutations keep the document existence check even with nothing to review.
-    assert client.put(
-        "/api/intake/documents/50/quick-triage/suggestions/review",
-        json={"expected_signature": stale_signature},
-    ).status_code == 502
+    assert (
+        client.put(
+            "/api/intake/documents/50/quick-triage/suggestions/review",
+            json={"expected_signature": stale_signature},
+        ).status_code
+        == 502
+    )
 
 
 def test_unverifiable_suggestions_stay_listed_but_cannot_be_reviewed(
@@ -528,14 +553,20 @@ def test_unverifiable_suggestions_stay_listed_but_cannot_be_reviewed(
     assert set(reviews) == {"tax", "suggestions"}
     suggestion = reviews["suggestions"]["metadata"]
     assert suggestion["freshness"] == "unverified"
-    assert client.put(
-        "/api/intake/documents/61/quick-triage/suggestions/review",
-        json={"expected_signature": suggestion["suggestion_signature"]},
-    ).status_code == 503
-    assert client.put(
-        "/api/intake/documents/61/quick-triage/reviews/tax",
-        json={"expected_revision": reviews["tax"]["metadata"]["triage_revision"]},
-    ).status_code == 200
+    assert (
+        client.put(
+            "/api/intake/documents/61/quick-triage/suggestions/review",
+            json={"expected_signature": suggestion["suggestion_signature"]},
+        ).status_code
+        == 503
+    )
+    assert (
+        client.put(
+            "/api/intake/documents/61/quick-triage/reviews/tax",
+            json={"expected_revision": reviews["tax"]["metadata"]["triage_revision"]},
+        ).status_code
+        == 200
+    )
 
 
 def test_set_aside_suggestions_stay_unaccepted_and_resurface_on_new_evidence(

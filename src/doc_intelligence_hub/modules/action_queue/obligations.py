@@ -1002,7 +1002,9 @@ def manually_link_actions(db: Session, primary: Action, related: Action) -> Obli
                 db.query(ObligationPaymentEdge.id)
                 .filter(
                     ObligationPaymentEdge.obligation_id == primary_obligation.id,
-                    ObligationPaymentEdge.evidence_id.in_([edge.evidence_id for edge in related_edges]),
+                    ObligationPaymentEdge.evidence_id.in_(
+                        [edge.evidence_id for edge in related_edges]
+                    ),
                 )
                 .first()
             )

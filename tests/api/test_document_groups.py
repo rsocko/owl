@@ -23,7 +23,9 @@ async def test_group_catalog_database_reads_do_not_block_event_loop(monkeypatch)
     client = SimpleNamespace(list_tags=AsyncMock(return_value=[]), aclose=AsyncMock())
     monkeypatch.setattr(document_sources, "_database", lambda request: database)
     monkeypatch.setattr(document_sources, "make_paperless_client", lambda *args, **kwargs: client)
-    assert await document_groups.list_groups(None, correspondent_id=None, exclude_document_id=None) == {
+    assert await document_groups.list_groups(
+        None, correspondent_id=None, exclude_document_id=None
+    ) == {
         "groups": [],
         "tags": [],
         "root_tag_id": None,

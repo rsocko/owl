@@ -800,9 +800,12 @@ class TestListActions:
         try:
             obligation_id = db.get(Action, 1).obligation_id
             assert db.get(Action, 3).obligation_id == obligation_id
-            assert db.query(ObligationPaymentEdge).filter_by(
-                obligation_id=obligation_id, state="active"
-            ).count() == 2
+            assert (
+                db.query(ObligationPaymentEdge)
+                .filter_by(obligation_id=obligation_id, state="active")
+                .count()
+                == 2
+            )
         finally:
             db.close()
 
@@ -822,7 +825,9 @@ class TestListActions:
             manually_link_document(db, primary, {"id": 77, "title": "Payment receipt"})
             ensure_obligation(db, related)
             db.flush()
-            edge = db.query(ObligationPaymentEdge).filter_by(obligation_id=primary.obligation_id).one()
+            edge = (
+                db.query(ObligationPaymentEdge).filter_by(obligation_id=primary.obligation_id).one()
+            )
             db.add(
                 ObligationPaymentEdge(
                     obligation_id=related.obligation_id,

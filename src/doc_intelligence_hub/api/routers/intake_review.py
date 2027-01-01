@@ -344,7 +344,8 @@ async def review_quick_triage_decision(
         if not locked.rowcount:
             db.rollback()
             raise HTTPException(
-                status_code=409, detail="Quick triage changed. Reload this review before continuing."
+                status_code=409,
+                detail="Quick triage changed. Reload this review before continuing.",
             )
         triage = db.get(IntakeQuickTriage, document_id)
         if triage is None:

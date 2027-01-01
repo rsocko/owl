@@ -47,7 +47,17 @@ AI_ANSWER_LABELS = {
 DECISIONS: dict[str, tuple[str, set[str]]] = {
     "actions": (
         "Review actions",
-        {"pay", "respond", "sign", "schedule", "renew_cancel", "review", "bill_invoice", "statement", "money_owed"},
+        {
+            "pay",
+            "respond",
+            "sign",
+            "schedule",
+            "renew_cancel",
+            "review",
+            "bill_invoice",
+            "statement",
+            "money_owed",
+        },
     ),
     "series": ("Review series", {"series", "statement"}),
     "payment": (
@@ -105,9 +115,7 @@ def _ai_suggestion(
     operator_answers = set(triage.answers or []) if triage else set()
     if triage:
         operator_answers.update(triage.touched_answers or [])
-    remaining = {
-        answer: rows for answer, rows in grouped.items() if answer not in operator_answers
-    }
+    remaining = {answer: rows for answer, rows in grouped.items() if answer not in operator_answers}
     if not remaining:
         return None
     suggested = sorted(remaining)
@@ -130,7 +138,9 @@ def invalidate_changed_reviews(
     db: Session, document_id: int, old_answers: list[str], new_answers: list[str]
 ) -> None:
     old, new = decision_signatures(old_answers), decision_signatures(new_answers)
-    changed = [decision for decision in old.keys() | new.keys() if old.get(decision) != new.get(decision)]
+    changed = [
+        decision for decision in old.keys() | new.keys() if old.get(decision) != new.get(decision)
+    ]
     if changed:
         db.execute(
             delete(IntakeQuickTriageReview).where(
@@ -155,10 +165,7 @@ def list_quick_triage_reviews(
         if document_id is not None:
             review_query = review_query.filter(IntakeQuickTriageReview.document_id == document_id)
             triage_query = triage_query.filter(IntakeQuickTriage.document_id == document_id)
-        reviews = {
-            (row.document_id, row.decision): row
-            for row in review_query.all()
-        }
+        reviews = {(row.document_id, row.decision): row for row in review_query.all()}
         suggestion_reviews = {
             row.document_id: row
             for row in db.query(IntakeQuickTriageSuggestionReview).all()
@@ -307,9 +314,7 @@ def reopen_ai_suggestions(db: Session, document_id: int, expected_signature: str
     )
 
 
-def mark_quick_triage_reviewed(
-    db: Session, triage: IntakeQuickTriage, decision: str
-) -> None:
+def mark_quick_triage_reviewed(db: Session, triage: IntakeQuickTriage, decision: str) -> None:
     signature = decision_signatures(triage.answers).get(decision)
     if signature is None:
         raise ValueError("This decision no longer applies to the saved answers.")
@@ -343,7 +348,11 @@ def group_quick_triage_by_document(items: list[dict[str, Any]]) -> list[dict[str
             }
         )
         for field in (
-            "freshness", "outcome", "suggestion_signature", "suggested_answers", "suggested_labels"
+            "freshness",
+            "outcome",
+            "suggestion_signature",
+            "suggested_answers",
+            "suggested_labels",
         ):
             if field in item["metadata"]:
                 grouped[document_id]["metadata"]["decisions"][-1][field] = item["metadata"][field]
