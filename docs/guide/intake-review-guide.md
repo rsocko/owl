@@ -28,8 +28,8 @@ the configuration problem instead of showing an empty or broader queue.
 Open **Quick triage** in Inbox, a Documents view, Action Queue, or a Needs Review
 item with a source document. The document remains in its originating view;
 returning preserves the selection and navigation context. Filing is not required.
-Filing controls remain in Inbox only. On filed or confirmed documents, AI
-suggestions remain proposals until explicitly accepted.
+Filing controls remain in Inbox only. Quick triage's suggested answers remain
+unaccepted until you choose them.
 
 Open **Quick triage** to record what a document is. In Inbox and the Documents
 workspace, `Q` also toggles it. Select multiple
