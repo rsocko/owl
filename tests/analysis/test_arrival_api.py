@@ -1,0 +1,233 @@
+"""Arrival contract tests without external services or application startup."""
+
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from doc_intelligence_hub.api.app import HubSettings
+from doc_intelligence_hub.api.routers import analysis
+from doc_intelligence_hub.modules.action_queue.fast_path import FastPathResult
+from doc_intelligence_hub.modules.analysis import rule_executor, rule_registry
+from doc_intelligence_hub.modules.analysis.models import (
+    ContextData,
+    RuleConfig,
+    RuleTrigger,
+    TriggerFilter,
+    TriggerType,
+)
+from doc_intelligence_hub.modules.analysis.rules import action_queue_rule
+
+HEADERS = {"Authorization": "Bearer test-arrival-secret"}
+PAYLOAD = {"trigger_type": "document_added", "document_id": "42", "dry_run": False}
+
+
+@pytest.fixture
+def arrival_client(monkeypatch):
+    app = FastAPI()
+    app.state.hub_settings = HubSettings(
+        _env_file=None,
+        paperless_webhook_token="test-arrival-secret",
+        analyze_on_arrival=True,
+    )
+    app.include_router(analysis.router)
+    execute = AsyncMock(
+        return_value={
+            "rules_executed": 1,
+            "insights_created": 0,
+            "errors": [],
+            "results": [{"success": True}],
+        }
+    )
+    monkeypatch.setattr(analysis, "execute_trigger", execute)
+    with TestClient(app) as client:
+        yield client, execute
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [{}, {"Authorization": "Bearer wrong"}, {"Authorization": "Basic test-arrival-secret"}],
+)
+@pytest.mark.parametrize("trigger_type", ["document_added", "manual"])
+def test_execute_requires_authentication(arrival_client, headers, trigger_type):
+    client, execute = arrival_client
+    response = client.post(
+        "/api/analysis/execute", json={**PAYLOAD, "trigger_type": trigger_type}, headers=headers
+    )
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize("token", [None, "", "   "])
+def test_unconfigured_token_fails_closed(arrival_client, token):
+    client, execute = arrival_client
+    client.app.state.hub_settings.paperless_webhook_token = (
+        SecretStr(token) if token is not None else None
+    )
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == 503
+    execute.assert_not_awaited()
+
+
+def test_workflow_payload_runs_only_action_queue(arrival_client):
+    client, execute = arrival_client
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == 200
+    execute.assert_awaited_once_with(
+        trigger_type=TriggerType.DOCUMENT_ADDED,
+        document_id=42,
+        rule_ids=["action-queue-trigger"],
+        dry_run=False,
+    )
+
+
+def test_off_switch_skips_arrival_but_not_manual_execution(arrival_client):
+    client, execute = arrival_client
+    client.app.state.hub_settings.analyze_on_arrival = False
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["rules_executed"] == 0
+    assert response.json()["results"][0]["reason"] == "arrival_analysis_disabled"
+    execute.assert_not_awaited()
+    response = client.post(
+        "/api/analysis/execute",
+        json={**PAYLOAD, "trigger_type": "manual"},
+        headers=HEADERS,
+    )
+    assert response.status_code == 200
+    execute.assert_awaited_once()
+
+
+@pytest.mark.parametrize("document_id", [None, 0, -1, True, "not-an-id"])
+def test_invalid_document_id_never_executes(arrival_client, document_id):
+    client, execute = arrival_client
+    response = client.post(
+        "/api/analysis/execute", json={**PAYLOAD, "document_id": document_id}, headers=HEADERS
+    )
+    assert response.status_code == 422
+    execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "rule_ids", [[], ["document-classification"], ["action-queue-trigger"] * 2]
+)
+def test_arrival_cannot_select_other_rules(arrival_client, rule_ids):
+    client, execute = arrival_client
+    response = client.post(
+        "/api/analysis/execute", json={**PAYLOAD, "rule_ids": rule_ids}, headers=HEADERS
+    )
+    assert response.status_code == 422
+    execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"errors": [{"rule_id": "action-queue-trigger", "error": "capacity"}], "results": []},
+        {"errors": [], "results": [{"success": False, "error": "pipeline failed"}]},
+    ],
+)
+def test_failed_delivery_is_not_acknowledged_as_success(arrival_client, result):
+    client, execute = arrival_client
+    execute.return_value = result
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("document", "expected_success"),
+    [
+        ({"id": 42, "tag_names": ["Filed"]}, True),
+        (None, False),
+        ({"id": 42, "tags": [1]}, False),
+    ],
+)
+def test_arrival_never_analyzes_non_inbox_or_missing_document(
+    monkeypatch, document, expected_success
+):
+    rule = RuleConfig(
+        id="action-queue-trigger",
+        name="Arrival",
+        trigger=RuleTrigger(type=TriggerType.DOCUMENT_ADDED, filter=TriggerFilter(tags=["Inbox"])),
+    )
+    monkeypatch.setattr(rule_registry, "_rules", {rule.id: rule})
+    monkeypatch.setattr(
+        rule_executor,
+        "build_context",
+        AsyncMock(return_value=ContextData(current_document=document)),
+    )
+    run = AsyncMock()
+    monkeypatch.setattr(rule_executor, "_execute_rule_with_context", run)
+    app = FastAPI()
+    app.state.hub_settings = HubSettings(
+        _env_file=None, paperless_webhook_token="test-arrival-secret"
+    )
+    app.include_router(analysis.router)
+    with TestClient(app) as client:
+        response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == (200 if expected_success else 503)
+    run.assert_not_awaited()
+
+
+def test_environment_off_switch(monkeypatch):
+    monkeypatch.setenv("OWL_ANALYZE_ON_ARRIVAL", "false")
+    assert HubSettings(_env_file=None).analyze_on_arrival is False
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_authenticated_arrival_reaches_existing_pipeline_only_when_rule_enabled(
+    monkeypatch, enabled
+):
+    rule = RuleConfig(
+        id="action-queue-trigger",
+        name="Arrival",
+        enabled=enabled,
+        analyzer="builtin:action_queue_trigger",
+        trigger=RuleTrigger(type=TriggerType.DOCUMENT_ADDED, filter=TriggerFilter(tags=["Inbox"])),
+    )
+    monkeypatch.setattr(rule_registry, "_rules", {rule.id: rule})
+    monkeypatch.setattr(
+        rule_executor,
+        "build_context",
+        AsyncMock(return_value=ContextData(current_document={"id": 42, "tag_names": ["Inbox"]})),
+    )
+    pipeline = AsyncMock(
+        side_effect=[
+            FastPathResult(status="completed", document_id=42, pipeline_result={"processed": 1}),
+            FastPathResult(
+                status="completed",
+                document_id=42,
+                pipeline_result={"processed": 0, "skipped": 1},
+            ),
+        ]
+    )
+    monkeypatch.setattr(action_queue_rule, "trigger_fast_path_analysis", pipeline)
+    routed = []
+
+    def route_result(*args):
+        routed.append(args)
+        return {"insight_id": "test-insight"}
+
+    monkeypatch.setattr(rule_executor, "route_result", route_result)
+    app = FastAPI()
+    app.state.hub_settings = HubSettings(
+        _env_file=None, paperless_webhook_token="test-arrival-secret", analyze_on_arrival=True
+    )
+    app.include_router(analysis.router)
+    with TestClient(app) as client:
+        first = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+        second = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert first.status_code == second.status_code == 200
+    if enabled:
+        assert first.json()["insights_created"] == 1
+        assert second.json()["results"][0]["reason"] == "already_processed"
+        assert len(routed) == 1
+        assert pipeline.await_count == 2
+        pipeline.assert_awaited_with(42, force=False, dry_run=False)
+    else:
+        assert first.json()["rules_executed"] == 0
+        pipeline.assert_not_awaited()
+        assert routed == []

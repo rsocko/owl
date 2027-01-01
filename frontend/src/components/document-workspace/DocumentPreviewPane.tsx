@@ -2,7 +2,7 @@ import { AlertTriangle, ExternalLink, Maximize2 } from 'lucide-react';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
 import LoadingSkeleton from '../LoadingSkeleton';
-import { setDefaultPdfViewer, useDefaultPdfViewer, type PdfViewer } from './pdfViewerPreference';
+import { useViewerSettings, type PdfViewer } from './ViewerSettings';
 
 // Loaded only when the OWL viewer is chosen, so browser-viewer users never download PDF.js.
 const PdfJsRenderer = lazy(() => import('./PdfJsRenderer').catch(() => ({
@@ -43,7 +43,7 @@ export default function DocumentPreviewPane({
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<PreviewState>({ url: previewUrl, availability: 'loading' });
   const current = state.url === previewUrl ? state : { url: previewUrl, availability: 'loading' as const };
-  const defaultViewer = useDefaultPdfViewer();
+  const { defaultViewer } = useViewerSettings();
   const [override, setOverride] = useState<PdfViewer | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const viewer = override ?? defaultViewer;
@@ -100,7 +100,7 @@ export default function DocumentPreviewPane({
     onAvailabilityChange?.(current.availability);
   }, [current.availability, onAvailabilityChange]);
 
-  if (current.availability === 'loading') {
+  if (current.availability === 'loading' || (current.availability === 'available' && viewer === null)) {
     return <div className="document-preview-recovery" aria-busy="true"><LoadingSkeleton label="Loading document preview..." variant="preview" /></div>;
   }
   if (current.availability !== 'available') {
@@ -153,11 +153,6 @@ export default function DocumentPreviewPane({
           title={useOwlViewer ? "Show this preview in your browser's PDF viewer" : "Show this preview in OWL's PDF viewer"}>
           {useOwlViewer ? 'Use browser viewer' : failed ? 'Retry OWL viewer' : 'Use OWL viewer'}
         </button>
-        {override && override !== defaultViewer && !failed ? (
-          <button type="button" title="Always use this viewer in this browser" onClick={() => { setDefaultPdfViewer(override); setOverride(null); }}>
-            Make default
-          </button>
-        ) : null}
         {onExpand ? (
           <button type="button" title="Expand the preview" onClick={onExpand}>
             <Maximize2 size={15} /> Expand

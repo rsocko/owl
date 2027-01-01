@@ -4,8 +4,13 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: #273443;
-  color: #fff;
+  background: var(--bg);
+  color: var(--text);
+  color-scheme: light;
+}
+
+[data-theme='dark'] .owl-pdf-viewer {
+  color-scheme: dark;
 }
 
 .owl-pdf-viewer {
@@ -18,17 +23,18 @@
   align-items: center;
   justify-content: center;
   padding: .2rem .35rem;
-  background: #111b29;
+  background: var(--card);
   font-size: .75rem;
 }
 
 .owl-pdf-toolbar {
   gap: .35rem;
+  border-bottom: 1px solid var(--border);
 }
 
 .owl-pdf-find {
   gap: .15rem;
-  border-top: 1px solid rgb(255 255 255 / 10%);
+  border-bottom: 1px solid var(--border);
 }
 
 .owl-pdf-group {
@@ -39,7 +45,7 @@
 
 .owl-pdf-group + .owl-pdf-group {
   padding-left: .35rem;
-  border-left: 1px solid rgb(255 255 255 / 18%);
+  border-left: 1px solid var(--border);
 }
 
 .owl-pdf-group span {
@@ -59,10 +65,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid rgb(255 255 255 / 20%);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: #1d2a3b;
-  color: #fff;
+  background: var(--card);
+  color: var(--text);
   font: inherit;
   text-decoration: none;
 }
@@ -87,7 +93,7 @@
 .owl-pdf-toolbar a:hover,
 .owl-pdf-find button:not(:disabled):hover,
 .owl-pdf-toolbar button[aria-expanded='true'] {
-  background: rgb(255 255 255 / 12%);
+  background: var(--surface-hover);
 }
 
 .owl-pdf-toolbar button:disabled,
