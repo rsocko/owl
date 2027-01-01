@@ -4,9 +4,9 @@ title: "PDF Viewer"
 
 # PDF Viewer
 
-*Status: Partly implemented. Preview caching and the opt-in OWL viewer
-([#927](https://github.com/rsocko/owl/issues/927)) are built; streaming,
-synchronized scrolling and highlights are not.*
+*Status: Partly implemented. Preview caching, the opt-in OWL viewer
+([#927](https://github.com/rsocko/owl/issues/927)), and synchronized comparison
+scrolling are built; streaming and search/evidence highlights are not.*
 
 Relates to [#714](https://github.com/rsocko/owl/issues/714) (synchronized
 scrolling), [#637](https://github.com/rsocko/owl/issues/637) (richer preview),
@@ -159,9 +159,9 @@ renderers:
 
 Use `pdfjs-dist` directly, as Paperless now does, rather than a React wrapper.
 
-Still to add, for synchronized scrolling and highlights: a renderer contract to
-go to a page, set zoom, set search terms and highlights, and report page and
-scroll position, with a capability flag for what the browser viewer cannot do.
+The comparison uses a renderer contract to read and set page-relative scroll
+positions. Search and evidence highlights still need a contract for passing
+terms and anchors to the renderer.
 
 The PDF.js CMaps, fonts, ICC profiles and WASM decoders are copied to
 `/assets/pdfjs/` by the Vite build. The API registers MIME types for `.mjs` and
@@ -227,11 +227,12 @@ a loading percentage or Range support is wanted:
 This open item is the clearest reason for the OWL viewer: the parent page cannot
 read or set scroll position inside the browser viewer.
 
-- Turning sync on uses the OWL viewer in both panes.
-- Sync by page number and position within the page, not raw pixels.
-- Handle different page counts and sizes: stop at the shorter document and let
-  the user unlink.
-- Remember the toggle.
+- Sync is on by default, uses the OWL viewer in both panes, and remembers the
+  toggle in the browser. Disabling sync leaves the OWL viewers in place so the
+  documents can be independently scrolled and then realigned.
+- Sync uses page number and position within the page, not raw pixels.
+- When one document has fewer pages, it stops at its end while the longer one
+  can continue. Re-enabling sync aligns to the last pane scrolled.
 - Difference highlighting can follow, using text-layer coordinates. It is weak
   for separate scans and pages without text, and no highlights must not be read
   as "identical".
@@ -293,7 +294,7 @@ replaced documents afterwards. See
 2. **Stream** the preview. Useful on its own (private caching is already done).
 3. **Shared component** with the preference and a basic OWL viewer. Browser
    remains the default.
-4. **Synchronized comparison** (#714).
+4. **Synchronized comparison** (#714), implemented.
 5. **Search and evidence highlights**, with stored anchors.
 
 ## Validation

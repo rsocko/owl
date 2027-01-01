@@ -136,6 +136,9 @@ jobs:
       - name: Lint
         if: needs.changes.outputs.frontend == 'true'
         run: npm run lint
+      - name: Test
+        if: needs.changes.outputs.frontend == 'true'
+        run: npm test
       - name: Build
         if: needs.changes.outputs.frontend == 'true'
         run: npm run build:ci

@@ -1018,7 +1018,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
     renderPage();
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Stale');
+    expect((await screen.findByText('Stale')).closest('[role="status"]')).toBeInTheDocument();
     expect(screen.getByLabelText('Title')).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Re-evaluate' })).toBeEnabled();
   });
@@ -1040,7 +1040,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Analyze' })).toBeEnabled();
     });
-    expect(screen.getByRole('status')).toHaveTextContent('Not analyzed');
+    expect((await screen.findByText('Not analyzed')).closest('[role="status"]')).toBeInTheDocument();
   });
 
   it('finds an existing series member explicitly and adds both documents without a pairwise link', async () => {
