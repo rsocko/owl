@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import mimetypes
 import os
 import signal
 from contextlib import asynccontextmanager, suppress
@@ -591,6 +592,10 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
     # HashRouter, so no server-side catch-all route is needed for deep links.
     _assets_dir = _HUB_STATIC_DIR / "assets"
     if _assets_dir.exists():
+        # Browsers refuse to start the PDF.js module worker unless .mjs is served as
+        # JavaScript, and the OS type table doesn't always know these extensions.
+        mimetypes.add_type("text/javascript", ".mjs")
+        mimetypes.add_type("application/wasm", ".wasm")
         app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="hub-assets")
 
     @app.get("/favicon.svg", include_in_schema=False, response_model=None)

@@ -67,7 +67,9 @@ OWL does not expose a scrape endpoint or export logs or traces. Configure
 collector access and retention in the monitoring deployment, not in OWL.
 Instrumentation runs in the hub API process, not separate CLI job containers.
 
-The `owl.performance` meter records HTTP duration by route template and status
+The `owl.performance` meter records HTTP duration, time to first body byte
+(`owl.http.server.time_to_first_byte`) and body bytes sent
+(`owl.http.server.response.body.size`) by route template and status
 (excluding `/health`), Paperless attempt duration/status and cache outcomes,
 event-loop lag, and selected SQLite operation and transaction durations. Metrics
 use bounded operation/resource labels and exclude document content, identifiers,
@@ -78,6 +80,16 @@ The Series page requests correspondent metadata first, then loads complete
 OCR-derived account evidence in the background. Both requests share the same
 route label, so that route's latency histogram combines the lightweight and
 full requests; it does not measure browser rendering or page-load time.
+
+To benchmark chosen documents before and after a change, run the script from a
+repository checkout. It reports sizes and timings, never document content:
+
+```bash
+python tools/measure_preview.py --owl-url https://owl.example.com 12 345 678
+```
+
+Set `PAPERLESS_API_TOKEN` and add `--paperless-url` to compare with Paperless
+directly and check Range support. Add `--json` to keep a baseline.
 
 SQLite coverage is **partial**: SQLAlchemy statement execution and transaction
 lifetimes are observed, as are direct connection operations in the document

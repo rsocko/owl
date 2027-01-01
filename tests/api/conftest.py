@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -119,7 +120,14 @@ def _make_mock_paperless() -> AsyncMock:
         "modified": "2026-01-02T00:00:00Z",
     }
     mock.get_document_content.return_value = "Sample document content for testing."
-    mock.get_document_thumbnail.return_value = (b"\x89PNG", "image/png")
+    mock.fetch_document_file.side_effect = lambda _document_id, kind, **_kwargs: httpx.Response(
+        200,
+        content=b"\x89PNG" if kind == "thumb" else b"%PDF-1.4",
+        headers={
+            "content-type": "image/png" if kind == "thumb" else "application/pdf",
+            "etag": '"checksum"',
+        },
+    )
     mock.get_document_preview.return_value = (b"%PDF-1.4", "application/pdf")
     mock.check_custom_fields.return_value = {"status": "ok", "fields": []}
     return mock

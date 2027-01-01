@@ -6,6 +6,7 @@ import { formatDate, type SourceDocument } from '../lib/documentSources';
 import { useCurrencySettings } from './CurrencySettings';
 import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import DocumentViewerModal from './DocumentViewerModal';
+import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
 import './source-document-evidence.css';
 import { TagList } from './tags/TagPill';
 
@@ -155,7 +156,9 @@ function SourceDocumentSideBySide({
         <button type="button" onClick={onPopup}>Open centered preview</button>
         <a href={preview} target="_blank" rel="noreferrer"><ExternalLink /> New tab</a>
       </nav>
-      <iframe key={document.id} title={`Preview of ${document.title}`} src={preview} />
+      <div className="source-document-preview">
+        <DocumentPreviewPane key={document.id} title={document.title} previewUrl={preview} />
+      </div>
     </aside>
   );
 }

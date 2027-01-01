@@ -27,7 +27,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -1733,11 +1733,20 @@ class PaperlessClient:
         resp.raise_for_status()
         return resp.json().get("content", "")
 
-    async def get_document_thumbnail(self, document_id: int) -> tuple[bytes, str]:
-        """Get document thumbnail bytes and content-type."""
-        resp = await self._request("GET", f"/api/documents/{document_id}/thumb/")
-        resp.raise_for_status()
-        return resp.content, resp.headers.get("content-type", "image/webp")
+    async def fetch_document_file(
+        self,
+        document_id: int,
+        kind: Literal["preview", "thumb"],
+        *,
+        validators: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        """Get a preview or thumbnail response, which may be ``304 Not Modified``."""
+        resp = await self._request(
+            "GET", f"/api/documents/{document_id}/{kind}/", headers=validators
+        )
+        if resp.status_code != 304:
+            resp.raise_for_status()
+        return resp
 
     async def get_document_preview(self, document_id: int) -> tuple[bytes, str]:
         """Get document PDF preview bytes and content-type."""

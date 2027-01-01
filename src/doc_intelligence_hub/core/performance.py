@@ -12,7 +12,6 @@ from collections.abc import Callable
 from typing import Any
 
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
-from opentelemetry.metrics import Histogram
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
@@ -21,6 +20,18 @@ from sqlalchemy import event
 from sqlalchemy.engine import Engine
 
 _BUCKETS = (0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30)
+_SIZE_BUCKETS = tuple(1024 * 4**power for power in range(9))  # 1 KiB to 64 MiB
+METRIC_VIEWS = (
+    View(
+        instrument_name="owl.*",
+        instrument_unit="s",
+        aggregation=ExplicitBucketHistogramAggregation(_BUCKETS),
+    ),
+    View(
+        instrument_name="owl.http.server.response.body.size",
+        aggregation=ExplicitBucketHistogramAggregation(_SIZE_BUCKETS),
+    ),
+)
 _METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
 _RESOURCES = frozenset(
     {
@@ -134,18 +145,14 @@ class PerformanceTelemetry:
             provider = MeterProvider(
                 resource=resource,
                 metric_readers=[reader],
-                views=[
-                    View(
-                        instrument_name="owl.*",
-                        instrument_type=Histogram,
-                        aggregation=ExplicitBucketHistogramAggregation(_BUCKETS),
-                    )
-                ],
+                views=METRIC_VIEWS,
                 shutdown_on_exit=False,
             )
         self.provider = provider
         meter = self.provider.get_meter("owl.performance")
         self.http = meter.create_histogram("owl.http.server.duration", unit="s")
+        self.first_byte = meter.create_histogram("owl.http.server.time_to_first_byte", unit="s")
+        self.response_size = meter.create_histogram("owl.http.server.response.body.size", unit="By")
         self.paperless = meter.create_histogram("owl.paperless.request.duration", unit="s")
         self.cache = meter.create_counter("owl.paperless.cache", unit="{event}")
         self.sqlite = meter.create_histogram("owl.sqlite.operation.duration", unit="s")
@@ -294,23 +301,25 @@ class PerformanceMiddleware:
             return
         started = time.monotonic()
         status = 500
+        first_byte: float | None = None
+        size = 0
 
         async def send_observed(message: dict[str, Any]) -> None:
-            nonlocal status
+            nonlocal status, first_byte, size
             if message["type"] == "http.response.start":
                 status = message["status"]
+            elif message["type"] == "http.response.body":
+                if first_byte is None:
+                    first_byte = time.monotonic() - started
+                size += len(message.get("body", b""))
             await send(message)
 
         try:
             await self.app(scope, receive, send_observed)
         finally:
             route = getattr(scope.get("route"), "path", "unmatched")
-            _record(
-                telemetry.http,
-                time.monotonic() - started,
-                {
-                    "method": _method(scope.get("method")),
-                    "route": route,
-                    "status": str(status),
-                },
-            )
+            attrs = {"method": _method(scope.get("method")), "route": route, "status": str(status)}
+            _record(telemetry.http, time.monotonic() - started, attrs)
+            if first_byte is not None:
+                _record(telemetry.first_byte, first_byte, attrs)
+                _record(telemetry.response_size, size, attrs)
