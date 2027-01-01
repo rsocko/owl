@@ -326,6 +326,7 @@ treated as an idempotent replay rather than written again.
 |---|---|
 | **Save changes** | Persist metadata without changing Inbox disposition |
 | **Save & next** | Persist metadata, keep the `Inbox` tag, and open the next document in the current queue |
+| **Next document** | Open the next loaded document without filing or confirming an action |
 | **Defer & next** | Discard unsaved metadata changes, keep the `Inbox` tag, and advance |
 | **Save & file** | Persist metadata, remove the `Inbox` tag, and advance |
 | **File only** | File the document while leaving proposed actions pending |

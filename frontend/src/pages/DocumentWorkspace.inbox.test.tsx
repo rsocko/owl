@@ -1128,6 +1128,17 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('button', { name: 'Re-evaluate' })).toBeEnabled();
   });
 
+  it('moves to the next Inbox document without filing while analysis runs', async () => {
+    documentCoreMock.mockImplementation((id: number) => Promise.resolve(id === 1
+      ? { ...core(id), analysis: { ...core(id).analysis, status: 'reanalyzing' } }
+      : core(id)));
+    renderPage('/inbox?document=1');
+    await screen.findByText('Reanalyzing');
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(await screen.findByLabelText('Title')).toHaveValue('Document 2');
+    expect(saveDocumentMock).not.toHaveBeenCalled();
+  });
+
   it('ignores a late analysis refresh after moving to another document', async () => {
       let finish!: (value: ReturnType<typeof core>) => void;
       let calls = 0;

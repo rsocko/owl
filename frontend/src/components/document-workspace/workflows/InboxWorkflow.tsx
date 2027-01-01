@@ -1297,6 +1297,15 @@ export default function InboxWorkflow() {
                 {fromNeedsReview
                   ? <Link to="/needs-review?type=quick_triage">Back to Needs Review</Link>
                   : <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>}
+                {!fromNeedsReview ? <Button
+                  disabled={!core || saving || actionPanelDirty
+                    || filteredQueue.findIndex((item) => item.id === selectedId) < 0
+                    || filteredQueue.findIndex((item) => item.id === selectedId) >= filteredQueue.length - 1}
+                  onClick={() => {
+                    const index = filteredQueue.findIndex((item) => item.id === selectedId);
+                    if (index >= 0 && filteredQueue[index + 1]) selectDocument(filteredQueue[index + 1].id);
+                  }}
+                >Next document</Button> : null}
                 <span className={dirty || actionPanelDirty || quick.unsaved || groupPending ? 'intake-dirty' : ''}>{groupPending ? 'Group change pending · open Quick triage' : dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}</span>
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
