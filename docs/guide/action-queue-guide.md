@@ -14,6 +14,9 @@ source is a dedicated saved view for action and payment candidates rather than
 the Inbox alone.
 
 For document-by-document filing, use [Inbox Review](./intake-review-guide.md).
+To run AI automatically when a new Inbox document arrives, configure the
+[authenticated Paperless Workflow](./paperless-arrival-analysis.md). Arrival
+analysis is on by default once configured, with settings to turn it off.
 Action Queue's **Review document** control opens that shared workspace on the
 Actions tab, keeping action lifecycle management and Paperless filing
 independent.

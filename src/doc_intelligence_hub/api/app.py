@@ -95,6 +95,14 @@ class HubSettings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "phi3:mini"
     cors_origins: str = "*"
+    analyze_on_arrival: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("analyze_on_arrival", "OWL_ANALYZE_ON_ARRIVAL"),
+    )
+    paperless_webhook_token: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("paperless_webhook_token", "OWL_PAPERLESS_WEBHOOK_TOKEN"),
+    )
     mission_control_api_token: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices(

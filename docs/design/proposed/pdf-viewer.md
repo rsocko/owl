@@ -170,12 +170,11 @@ The PDF.js CMaps, fonts, ICC profiles and WASM decoders are copied to
 ### Preference
 
 - **PDF viewer: Browser (default) | OWL viewer.**
-- Store it per browser (as the theme is), because the right choice depends on
-  the device.
-- A per-view toggle allows a temporary switch, and **Make default** saves it.
-  There is no separate settings page.
+- One server-wide setting under **Admin → PDF viewer**, so it applies to every
+  device.
+- A per-view toggle allows a temporary switch and is not saved.
 - If PDF.js fails to load or render, fall back to the browser viewer and say so.
-- Consider suggesting the OWL viewer on mobile after testing.
+- Consider a per-device choice if mobile and desktop need different viewers.
 
 ## Streaming and partial loading
 
@@ -311,5 +310,5 @@ replaced documents afterwards. See
 ## Open questions
 
 - Should mobile default to the OWL viewer?
-- Is a per-browser preference enough, or is a server setting wanted?
+- Is one server-wide viewer setting enough, or is a per-device choice needed?
 - Should OCR Quality later move from page images to the shared viewer?

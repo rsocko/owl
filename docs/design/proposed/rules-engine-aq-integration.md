@@ -71,6 +71,8 @@ rules:
 
 ## Status
 
-**Implemented** — the rule is available as `action-queue-trigger` and is disabled by default.
-Enable it after the `document_added` event producer is configured. Fast-path requests are bounded,
+**Implemented** — `action-queue-trigger` is enabled by default and checks the Inbox tag.
+The authenticated arrival contract and off switches are documented in
+[Paperless arrival analysis](../../guide/paperless-arrival-analysis.md).
+Fast-path requests are bounded,
 deduplicated while pending, rate-limited, and serialized with scheduled Action Queue runs.

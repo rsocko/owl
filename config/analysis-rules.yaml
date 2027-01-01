@@ -12,11 +12,13 @@
 rules:
   - id: action-queue-trigger
     name: "Immediate Action Queue Analysis"
-    description: "Analyze documents matching the configured Action Queue source without waiting for the next scheduled batch"
+    description: "Automatically analyze new Inbox documents; disable to turn off arrival analysis"
     tier: basic
     enabled: true
     trigger:
       type: document_added
+      filter:
+        tags: ["Inbox"]
     context:
       - current_document
     analyzer: "builtin:action_queue_trigger"

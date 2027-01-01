@@ -24,6 +24,13 @@ def test_default_currency_setting_is_persistent_and_validated(client):
     assert client.get("/api/currency-settings").json()["default_currency"] == "EUR"
 
 
+def test_default_pdf_viewer_setting_is_persistent_and_validated(client):
+    assert client.get("/api/viewer-settings").json() == {"default_pdf_viewer": "browser"}
+    assert client.put("/api/viewer-settings", json={"default_pdf_viewer": "owl"}).status_code == 200
+    assert client.put("/api/viewer-settings", json={"default_pdf_viewer": "x"}).status_code == 422
+    assert client.get("/api/viewer-settings").json() == {"default_pdf_viewer": "owl"}
+
+
 # ---------------------------------------------------------------------------
 # Seeding helper
 # ---------------------------------------------------------------------------
