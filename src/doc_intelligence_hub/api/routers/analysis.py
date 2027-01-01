@@ -15,8 +15,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 
+from doc_intelligence_hub.api.arrival_payment_evidence import check_payment_evidence_on_arrival
 from doc_intelligence_hub.api.routers import (
     raise_api_error,
     require_paperless_webhook_auth,
@@ -54,6 +55,7 @@ router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 async def trigger_execution(
     request: ExecuteRequest,
     http_request: Request,
+    background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
     """Execute rules by trigger type, with optional rule ID filter."""
     arrival = request.trigger_type == TriggerType.DOCUMENT_ADDED
@@ -91,6 +93,18 @@ async def trigger_execution(
             "arrival_analysis_failed",
             "Arrival analysis failed; retry delivery or use the scheduled Action Queue run.",
             result,
+        )
+    # Redelivery of an analyzed document still fills in checks that never ran.
+    if (
+        arrival
+        and not request.dry_run
+        and any(
+            not item.get("skipped") or item.get("reason") == "already_processed"
+            for item in result["results"]
+        )
+    ):
+        background_tasks.add_task(
+            check_payment_evidence_on_arrival, http_request, request.document_id
         )
     return result
 

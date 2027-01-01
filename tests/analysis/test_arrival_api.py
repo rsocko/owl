@@ -42,6 +42,7 @@ def arrival_client(monkeypatch):
         }
     )
     monkeypatch.setattr(analysis, "execute_trigger", execute)
+    monkeypatch.setattr(analysis, "check_payment_evidence_on_arrival", AsyncMock())
     with TestClient(app) as client:
         yield client, execute
 
@@ -212,6 +213,8 @@ def test_authenticated_arrival_reaches_existing_pipeline_only_when_rule_enabled(
         return {"insight_id": "test-insight"}
 
     monkeypatch.setattr(rule_executor, "route_result", route_result)
+    payment_evidence = AsyncMock()
+    monkeypatch.setattr(analysis, "check_payment_evidence_on_arrival", payment_evidence)
     app = FastAPI()
     app.state.hub_settings = HubSettings(
         _env_file=None, paperless_webhook_token="test-arrival-secret", analyze_on_arrival=True
@@ -221,6 +224,8 @@ def test_authenticated_arrival_reaches_existing_pipeline_only_when_rule_enabled(
         first = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
         second = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
     assert first.status_code == second.status_code == 200
+    # Analyzed and redelivered documents look for payment evidence; skipped rules do not.
+    assert payment_evidence.await_count == (2 if enabled else 0)
     if enabled:
         assert first.json()["insights_created"] == 1
         assert second.json()["results"][0]["reason"] == "already_processed"

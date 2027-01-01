@@ -47,6 +47,38 @@ not itself authentication. Prefer a private shared Docker network; use HTTPS if
 the token crosses an untrusted network. If a proxy exception is needed, allow only
 the exact **POST `/api/analysis/execute`** path, not `/api/*`.
 
+## Tyrion payment evidence
+
+When Tyrion bill matching is configured, arrival analysis is followed by a
+background search for transaction evidence. The webhook response does not wait
+for it. This applies to non-dry-run documents that were analyzed or had already
+been processed.
+
+| Document | What is checked |
+| --- | --- |
+| Has ready, open PAY actions | Each one separately, including several loans on one statement |
+| Has one PAY action held for review | The document, using the action's payee, amount, and dates |
+| Has no PAY action (or only ones marked *Not an Action*), and is a bill, receipt, proof of payment, or non-bank/investment statement | The document, using Paperless correspondent, **Document Amount**, and document or due date |
+
+Results are candidates only. OWL never records or confirms a payment, creates an
+action, or completes one from this search. Dismissed transactions stay dismissed,
+and completed checks are not repeated.
+
+A payment that is **unchecked** was never successfully searched; it does not mean
+that no payment exists. That is the state when Tyrion is not configured, criteria
+are incomplete, or the search did not start. An unreachable Tyrion is reported as
+source unavailable. None of these fail arrival analysis.
+
+Limitations:
+
+- A document without a PAY action needs a **Document Amount** already in
+  Paperless; arrival does not extract one just for this search.
+- A document with several PAY actions held for review is not searched, because a
+  document has only one check.
+- After a held action is approved, check it manually or enable the scheduled
+  payment evidence refresh, which is off by default.
+- The search runs in memory, so a restart can lose it.
+
 ## Paperless Workflow setup
 
 In **Settings -> Workflows**, create and enable a Workflow:
@@ -160,4 +192,5 @@ different Action Queue source will not recover them automatically. Successful
 processing history prevents ordinary repeat analysis; failed work remains
 eligible for retry. #81 remains the follow-up for durable acceptance, restart
 replay, cross-process event identity, and guaranteed recovery. This does not
-implement #574's broader relationship-change/payment-evidence event processing.
+implement #574's broader event processing for relationship changes or newly
+arriving transactions.
