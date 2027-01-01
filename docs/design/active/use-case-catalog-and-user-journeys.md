@@ -122,6 +122,7 @@ complete:
 | O-9 | Review values AI filled in | Tell AI-entered values from my own, and check, correct, or accept the unreviewed ones when I choose | OWL provenance; Paperless stores the values | Planned |
 | O-10 | Correct many documents at once | Set correspondent, document type, tags, custom fields, and variable-based titles across a selection, including when catching up on weeks or months of uncaptured documents | Paperless, invoked from OWL | Evolving (titles and Inbox selection planned) |
 | O-11 | Clean up a bounded scope | Choose a correspondent, series, review type, or document set and see what remains and what is done | OWL | Planned |
+| O-12 | Put documents in a group or project | From triage or a selection, add to an open group, create one, or accept a suggested one | Paperless tag, invoked from OWL | Evolving (groups current; triage and suggestions planned) |
 
 ### Watch: identify work, gaps, changes, and exceptions
 

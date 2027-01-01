@@ -43,7 +43,7 @@ the other actions.
 |---|---|---|
 | What I need to do | Pay, reply or submit, sign, schedule, renew or cancel, review, nothing | Due date; amount and payee for Pay |
 | Money (what part it plays in a payment; skip if not about money) | See the subtypes below | Depends on the subtype |
-| Belongs with | A series, another document (updates, replaces, supports) | Candidate series or documents |
+| Belongs with | A series, a group or project, another document (updates, replaces, supports) | Candidate series, groups, or documents |
 | Keep | Reference, tax record, warranty, legal or identity record, duplicate, junk | Tax year where relevant |
 
 These record OWL intent. They map to Paperless type or tags only where
@@ -67,6 +67,19 @@ shortcut and preselected by AI. Picking it starts the OWL step straight away.
 Several can apply. A bill stamped paid is **Bill** + **Proof of payment**, so
 OWL records the payment and proposes no Pay action. OWL only proposes: a tap
 never marks anything paid or complete, or confirms a link.
+
+### Group or project
+
+A series is something that recurs. A group is a finite set around one matter,
+such as a car purchase, a claim, or a renovation. This uses the existing
+tag-backed Document groups, not a new project concept.
+
+- One tap shows open groups, recently used first, with search and **New group**.
+- AI suggests a group from its existing documents (correspondent, dates,
+  reference numbers, content). The operator accepts before the tag is added.
+- A document can be in several groups. Closed groups are not suggested.
+- The same choice applies to a selected handful of documents.
+- A new group can prompt OWL to suggest other documents that belong in it.
 
 **Other** is always available, alone or with other answers, and takes a short
 free-text note. OWL saves the note with the document and the answers chosen.
@@ -169,6 +182,7 @@ Sizes are relative: S, M, L.
 | 1 | Series match at triage and fill from series | M | High | #945, #818, #795 |
 | 1 | Extract actions and details, including one per item | L | High | #943 |
 | 1 | Find the invoice for a payment | M | High | #944, #271, #923 |
+| 1 | Add to a group or project, with suggestions | M | Medium | #947 |
 | 2 Faster triage | Value provenance ledger | M | High | #933 |
 | 2 | Auto-apply and correct values, AI markers, review filter | M | High | #938 |
 | 2 | Auto-save, Ready to confirm queue, larger actions and keyboard flow | M | High | #936, #861, #863 |
