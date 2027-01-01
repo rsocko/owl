@@ -36,6 +36,10 @@ from doc_intelligence_hub.core.paperless import (
     PaperlessMetadataResolver,
     mask_account_identifier,
 )
+from doc_intelligence_hub.core.paperless.file_proxy import (
+    request_validators,
+    revalidated_file_response,
+)
 from doc_intelligence_hub.modules.statements.api import (
     _discovery_event_generator,
     _recommendations_event_generator,
@@ -291,21 +295,21 @@ async def get_paperless_url(request: Request) -> dict[str, Any]:
 async def document_thumbnail(request: Request, doc_id: int) -> Response:
     client = make_paperless_client(request, timeout=20.0)
     try:
-        content, media_type = await client.get_document_thumbnail(doc_id)
+        upstream = await client.fetch_document_file(
+            doc_id, "thumb", validators=request_validators(request.headers)
+        )
     except DOCUMENT_ACCESS_ERRORS as exc:
         raise_document_access_error(exc, doc_id)
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={"Cache-Control": "public, max-age=86400"},
-    )
+    return revalidated_file_response(upstream, "image/webp")
 
 
 @router.get("/documents/{doc_id}/preview")
 async def document_preview(request: Request, doc_id: int) -> Response:
     client = make_paperless_client(request, timeout=30.0)
     try:
-        content, media_type = await client.get_document_preview(doc_id)
+        upstream = await client.fetch_document_file(
+            doc_id, "preview", validators=request_validators(request.headers)
+        )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code not in {401, 403, 429}:
             try:
@@ -322,11 +326,7 @@ async def document_preview(request: Request, doc_id: int) -> Response:
         raise_document_access_error(exc, doc_id)
     except DOCUMENT_ACCESS_ERRORS as exc:
         raise_document_access_error(exc, doc_id)
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={"Cache-Control": "public, max-age=3600"},
-    )
+    return revalidated_file_response(upstream, "application/pdf")
 
 
 # ---------------------------------------------------------------------------

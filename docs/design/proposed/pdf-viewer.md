@@ -139,7 +139,8 @@ keep dependency alerts on.
 - So does the side-by-side preview panel in `SourceDocumentEvidence.tsx`. It has
   no loading or unavailable state and does not default to fit width.
 - `GET /api/statements/documents/{id}/preview` buffers the whole file in OWL
-  before responding, and marks private documents `Cache-Control: public`.
+  before responding. It and the thumbnail endpoint send
+  `Cache-Control: private, no-cache` and pass Paperless revalidation through.
 - There is no PDF library in the frontend.
 - OCR Quality already renders page images with word boxes
   (`RegionOverlayViewer.tsx`), from a server-side download and parse.
@@ -206,11 +207,10 @@ Implementation notes:
   `paperless_document_unavailable` still reaches the UI.
 - The browser iframe cannot report HTTP errors. Replace the `Blob` fetch with a
   lightweight availability check that does not download the file.
-- Use `Cache-Control: private, no-cache` and pass validators through: forward
-  `If-None-Match` to Paperless and relay its `ETag` and `304`. Paperless v3.6.3
-  sends `no-cache` with an `ETag` on previews and thumbnails, so an unchanged
-  file is not downloaded to the browser again and an edited one is picked up.
-  Apply the same to the thumbnail endpoint.
+- Implemented: previews and thumbnails use `Cache-Control: private, no-cache`.
+  OWL forwards `If-None-Match` and `If-Modified-Since` to Paperless and relays
+  `ETag`, `Last-Modified` and `304`, so an unchanged file is not sent to the
+  browser again and an edited one is picked up.
 
 ## Synchronized scrolling (#714)
 
@@ -279,7 +279,7 @@ replaced documents afterwards. See
 1. **Measure.** Check Range and linearization. Record time to first page and
    memory for small, large, scanned, CJK and password-protected documents, on
    desktop and mobile.
-2. **Stream** the preview and make caching private. Useful on its own.
+2. **Stream** the preview. Useful on its own (private caching is already done).
 3. **Shared component** with the preference and a basic OWL viewer. Browser
    remains the default.
 4. **Synchronized comparison** (#714).

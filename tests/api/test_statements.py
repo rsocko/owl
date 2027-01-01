@@ -35,7 +35,7 @@ class TestDocumentPreviewRecovery:
                 response=httpx.Response(upstream_status, request=request),
             )
 
-        mock_paperless.get_document_preview.side_effect = error(preview_status)
+        mock_paperless.fetch_document_file.side_effect = error(preview_status)
         if lookup_status:
             mock_paperless.get_document.side_effect = error(lookup_status)
         response = client.get("/api/statements/documents/99/preview")
@@ -46,7 +46,7 @@ class TestDocumentPreviewRecovery:
             mock_paperless.get_document.assert_not_awaited()
 
     def test_connection_failure_is_retryable(self, client, mock_paperless):
-        mock_paperless.get_document_preview.side_effect = httpx.ConnectError("connection failed")
+        mock_paperless.fetch_document_file.side_effect = httpx.ConnectError("connection failed")
         response = client.get("/api/statements/documents/99/preview")
         assert response.status_code == 503
         assert response.json()["error"]["code"] == "paperless_temporarily_unavailable"
@@ -263,6 +263,27 @@ class TestDocumentEndpoints:
         resp = client.get("/api/statements/documents/1/preview")
         assert resp.status_code == 200
         assert resp.headers["content-type"] == "application/pdf"
+
+    @pytest.mark.parametrize("kind", ["thumb", "preview"])
+    def test_browser_copy_is_private_and_revalidated(self, client, mock_paperless, kind):
+        url = f"/api/statements/documents/1/{kind}"
+        first = client.get(url)
+        assert first.headers["cache-control"] == "private, no-cache"
+        assert first.headers["etag"] == '"checksum"'
+
+        mock_paperless.fetch_document_file.side_effect = None
+        mock_paperless.fetch_document_file.return_value = httpx.Response(
+            304, headers={"etag": '"checksum"'}
+        )
+        again = client.get(url, headers={"If-None-Match": '"checksum"'})
+
+        assert again.status_code == 304
+        assert again.content == b""
+        assert again.headers["etag"] == '"checksum"'
+        assert again.headers["cache-control"] == "private, no-cache"
+        mock_paperless.fetch_document_file.assert_awaited_with(
+            1, kind, validators={"if-none-match": '"checksum"'}
+        )
 
 
 def test_retired_expectation_routes_are_absent(client):
