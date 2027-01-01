@@ -13,6 +13,34 @@ from doc_intelligence_hub.modules.statements.config import AppConfig, load_confi
 
 _mission_control_bearer = HTTPBearer(auto_error=False)
 _receipt_intake_bearer = HTTPBearer(auto_error=False)
+_paperless_webhook_bearer = HTTPBearer(auto_error=False)
+
+
+def require_paperless_webhook_auth(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(_paperless_webhook_bearer),  # noqa: B008
+) -> None:
+    configured = request.app.state.hub_settings.paperless_webhook_token
+    expected = configured.get_secret_value() if configured is not None else ""
+    if not expected.strip():
+        raise_api_error(
+            503,
+            "paperless_webhook_auth_not_configured",
+            "Configure OWL_PAPERLESS_WEBHOOK_TOKEN before using document-added webhooks.",
+        )
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not secrets.compare_digest(credentials.credentials.encode(), expected.encode())
+    ):
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "paperless_webhook_auth_required",
+                "message": "A valid Paperless webhook bearer token is required.",
+            },
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def require_mission_control_auth(
