@@ -11,7 +11,7 @@ export interface SeriesReview {
 
 export const SeriesReviewContext = createContext<SeriesReview | null>(null);
 
-export function useSeriesReview(documentId: number, enabled: boolean, sourceRevision?: string, includeAlternatives = false): SeriesReview {
+export function useSeriesReview(documentId: number, enabled: boolean, sourceRevision?: string, includeAlternatives = false, includeDecision = false): SeriesReview {
   const [revision, setRevision] = useState(0);
   const [state, setState] = useState<{
     documentId: number;
@@ -25,9 +25,11 @@ export function useSeriesReview(documentId: number, enabled: boolean, sourceRevi
     const controller = new AbortController();
     setState({ documentId, sourceRevision, status: 'loading', result: null, error: '' });
     void Promise.resolve()
-      .then(() => includeAlternatives
-        ? endpoints.documentSources.seriesSuggestions(documentId, controller.signal, true)
-        : endpoints.documentSources.seriesSuggestions(documentId, controller.signal))
+      .then(() => includeDecision
+        ? endpoints.documentSources.seriesSuggestions(documentId, controller.signal, includeAlternatives, true)
+        : includeAlternatives
+          ? endpoints.documentSources.seriesSuggestions(documentId, controller.signal, true)
+          : endpoints.documentSources.seriesSuggestions(documentId, controller.signal))
       .then((result) => {
         if (!controller.signal.aborted) setState({ documentId, sourceRevision, status: 'ready', result, error: '' });
       })
@@ -38,7 +40,7 @@ export function useSeriesReview(documentId: number, enabled: boolean, sourceRevi
         });
       });
     return () => controller.abort();
-  }, [documentId, enabled, revision, sourceRevision, includeAlternatives]);
+  }, [documentId, enabled, revision, sourceRevision, includeAlternatives, includeDecision]);
   return {
     ...(state.documentId === documentId && state.sourceRevision === sourceRevision ? state : { status: 'loading' as const, result: null, error: '' }),
     refresh: () => setRevision((value) => value + 1),

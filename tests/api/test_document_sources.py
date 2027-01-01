@@ -3255,6 +3255,57 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     account_match = next(item for item in candidates if item["series_id"] == series_ids[0])
     assert account_match["reasons"] == ["Matching masked account identifier"]
     assert account_match["possible_overlap"] is True
+    decision = client.get(
+        "/api/documents/1/series-suggestions", params={"include_decision": True}
+    ).json()
+    fingerprint = decision["decision_fingerprint"]
+    assert decision["not_series"] is False
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance", json={"fingerprint": fingerprint}
+        ).status_code
+        == 204
+    )
+    assert client.get("/api/documents/1/series-suggestions").json()["candidates"] == []
+    assert (
+        client.get("/api/documents/1/series-suggestions", params={"include_decision": True}).json()[
+            "not_series"
+        ]
+        is True
+    )
+    documents[2]["modified"] = "new evidence"
+    changed = client.get(
+        "/api/documents/1/series-suggestions", params={"include_decision": True}
+    ).json()
+    assert changed["not_series"] is False
+    assert len(changed["candidates"]) == 2
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance", json={"fingerprint": fingerprint}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance",
+            json={"fingerprint": changed["decision_fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert (
+        client.patch(
+            f"/api/series/{series_ids[1]}", json={"discriminator": "updated account rule"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get("/api/documents/1/series-suggestions", params={"include_decision": True}).json()[
+            "not_series"
+        ]
+        is False
+    )
+    assert client.delete("/api/documents/1/series-relevance").status_code == 204
+    documents[2].pop("modified")
     assert (
         client.post(
             f"/api/documents/1/series-suggestions/{series_ids[0]}/dismiss",
@@ -3282,6 +3333,18 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     )
     assert confirmed.status_code == 200
     assert confirmed.json()["document_ids"] == [1, 2]
+    member_decision = client.get(
+        "/api/documents/1/series-suggestions",
+        params={"include_alternatives": True, "include_decision": True},
+    ).json()
+    assert member_decision["current_member"] is True
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance",
+            json={"fingerprint": member_decision["decision_fingerprint"]},
+        ).status_code
+        == 409
+    )
     assert client.get("/api/documents/2/series-suggestions").json()["candidates"] == []
     alternatives = client.get(
         "/api/documents/1/series-suggestions", params={"include_alternatives": True}

@@ -46,6 +46,9 @@ match.
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search
 the correspondent's other series or open guided setup when no candidate fits.
+Choose **Not a series** to set aside the current evidence, or **Reconsider
+series** to undo that decision. New matching evidence or changed series details
+can bring suggestions back; the decision does not remove a confirmed membership.
 To change an existing membership, review and confirm the proposed switch. If it
 affects period assignments, use the membership editor to resolve them instead.
 If the switch result is uncertain, check membership before trying again.

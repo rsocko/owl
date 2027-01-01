@@ -14,7 +14,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
       documentSources: {
         seriesContext: vi.fn(), seriesSuggestions: vi.fn(), confirmSeriesSuggestion: vi.fn(),
         previewSeriesCorrection: vi.fn(), applySeriesCorrection: vi.fn(), dismissSeriesSuggestion: vi.fn(),
-        addSeriesMembers: vi.fn(),
+        addSeriesMembers: vi.fn(), markNotSeries: vi.fn(), clearNotSeries: vi.fn(),
       },
     },
   };
@@ -40,6 +40,45 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.previewSeriesCorrection).mockReset();
   vi.mocked(endpoints.documentSources.applySeriesCorrection).mockReset();
   vi.mocked(endpoints.documentSources.addSeriesMembers).mockReset();
+  vi.mocked(endpoints.documentSources.markNotSeries).mockReset();
+  vi.mocked(endpoints.documentSources.clearNotSeries).mockReset();
+});
+
+it('records and can reconsider an evidence-scoped not-a-series decision', async () => {
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
+  vi.mocked(endpoints.documentSources.markNotSeries).mockResolvedValue(undefined);
+  vi.mocked(endpoints.documentSources.clearNotSeries).mockResolvedValue(undefined);
+  vi.mocked(endpoints.documentSources.seriesSuggestions)
+    .mockResolvedValueOnce({ candidates: [], limited: false, decision_fingerprint: 'fp', not_series: true })
+    .mockResolvedValueOnce({ candidates: [], limited: false, decision_fingerprint: 'fp', not_series: false });
+  render(<Panel review={{
+    status: 'ready', result: { candidates: [], limited: false, decision_fingerprint: 'fp', not_series: false },
+    error: '', refresh: vi.fn(),
+  }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Not a series' }));
+  expect(await screen.findByText(/New evidence or series changes can reopen this/)).toBeInTheDocument();
+  expect(endpoints.documentSources.markNotSeries).toHaveBeenCalledWith(42, 'fp');
+  fireEvent.click(screen.getByRole('button', { name: 'Reconsider series' }));
+  expect(await screen.findByRole('button', { name: 'Not a series' })).toBeEnabled();
+  expect(endpoints.documentSources.clearNotSeries).toHaveBeenCalledWith(42);
+});
+
+it('checks the saved decision before another write after an uncertain result', async () => {
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
+  vi.mocked(endpoints.documentSources.markNotSeries).mockRejectedValue(new Error('Connection lost'));
+  vi.mocked(endpoints.documentSources.seriesSuggestions).mockResolvedValue({
+    candidates: [], limited: false, decision_fingerprint: 'fp', not_series: true,
+  });
+  render(<Panel review={{
+    status: 'ready', result: { candidates: [], limited: false, decision_fingerprint: 'fp', not_series: false },
+    error: '', refresh: vi.fn(),
+  }} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Not a series' }));
+  expect(await screen.findByText(/Check its saved status before trying again/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Not a series' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Check saved series decision' }));
+  expect(await screen.findByRole('button', { name: 'Reconsider series' })).toBeEnabled();
+  expect(endpoints.documentSources.markNotSeries).toHaveBeenCalledTimes(1);
 });
 
 it('can find and explicitly choose a series when there is no suggestion', async () => {

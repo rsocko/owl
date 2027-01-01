@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
-import type { DocumentSeries } from '../../lib/documentSources';
+import type { DocumentSeries, SeriesSuggestions } from '../../lib/documentSources';
 import { toggleQuickAnswer, type QuickTriageAnswer } from '../../lib/quickTriage';
 import { SeriesReviewContext, useSeriesReview } from './seriesReview';
 import type useQuickTriage from './useQuickTriage';
@@ -77,6 +77,8 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   const [movePreview, setMovePreview] = useState<MovePreview | null>(null);
   const [moveUncertain, setMoveUncertain] = useState(false);
   const [uncertainSeriesId, setUncertainSeriesId] = useState('');
+  const [decisionUncertain, setDecisionUncertain] = useState(false);
+  const [checkedDecision, setCheckedDecision] = useState<SeriesSuggestions | null>(null);
   const [seriesSearch, setSeriesSearch] = useState('');
   const activeDocument = useRef(documentId);
   useEffect(() => {
@@ -98,9 +100,46 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   const current = context?.documentId === documentId
     ? context.series.find((series) => series.document_ids.includes(documentId)) : undefined;
   const alternativeReview = useSeriesReview(documentId, Boolean(current), sourceRevision, true);
-  if (!review) return null;
   const activeReview = current ? alternativeReview : review;
-  const entries = activeReview.result?.candidates || [];
+  useEffect(() => { setCheckedDecision(null); }, [activeReview?.result]);
+  if (!review || !activeReview) return null;
+  const seriesResult = checkedDecision ?? activeReview?.result;
+  const entries = seriesResult?.candidates || [];
+  const saveSeriesDecision = async (clear: boolean) => {
+    const fingerprint = seriesResult?.decision_fingerprint;
+    if ((!clear && !fingerprint) || decisionUncertain) return;
+    setBusy('decision');
+    setError('');
+    try {
+      if (clear) await endpoints.documentSources.clearNotSeries(documentId);
+      else if (fingerprint) await endpoints.documentSources.markNotSeries(documentId, fingerprint);
+      const checked = await endpoints.documentSources.seriesSuggestions(documentId, undefined, false, true);
+      if (activeDocument.current !== documentId) return;
+      setCheckedDecision(checked);
+      activeReview.refresh();
+      review.refresh();
+      onChanged();
+    } catch (reason) {
+      if (activeDocument.current === documentId) {
+        setDecisionUncertain(true);
+        setError(`${reason instanceof Error ? reason.message : 'The series decision could not be saved.'} Check its saved status before trying again.`);
+      }
+    } finally { if (activeDocument.current === documentId) setBusy(''); }
+  };
+  const checkSeriesDecision = async () => {
+    setBusy('decision');
+    setError('');
+    try {
+      const checked = await endpoints.documentSources.seriesSuggestions(documentId, undefined, false, true);
+      if (activeDocument.current !== documentId) return;
+      setCheckedDecision(checked);
+      setDecisionUncertain(false);
+      review.refresh();
+      onChanged();
+    } catch (reason) {
+      if (activeDocument.current === documentId) setError(reason instanceof Error ? reason.message : 'The saved series decision could not be checked.');
+    } finally { if (activeDocument.current === documentId) setBusy(''); }
+  };
   const act = async (id: string, fingerprint: string, dismiss: boolean) => {
     setBusy(id);
     setError('');
@@ -194,9 +233,9 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
       {entry.possible_overlap ? <p>Possible overlap with an existing document; review before confirming.</p> : null}
       <p>Choosing a series may apply its automatic title rule.</p>
       <div className="quick-triage-row">
-        <button type="button" className="btn" disabled={Boolean(busy) || !series || moveUncertain}
+        <button type="button" className="btn" disabled={Boolean(busy) || !series || moveUncertain || decisionUncertain}
           onClick={() => { if (series && current) void previewMove(series); else void act(entry.series_id, entry.fingerprint, false); }}>{current ? 'Review switch' : 'Choose series'}</button>
-        <button type="button" className="btn ghost" disabled={Boolean(busy)}
+        <button type="button" className="btn ghost" disabled={Boolean(busy) || decisionUncertain}
           aria-label={`Dismiss ${series?.name || 'series suggestion'}`}
           onClick={() => void act(entry.series_id, entry.fingerprint, true)}>Dismiss</button>
       </div>
@@ -208,6 +247,7 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
     {activeReview.status === 'loading' || (!context && !contextError) ? <p role="status"><RefreshCw className="intake-spin" size={14} /> Checking for series matches…</p> : null}
     {activeReview.status === 'unavailable' ? <p role="alert">Series suggestions unavailable: {activeReview.error} <button type="button" className="btn ghost" onClick={activeReview.refresh}>Retry</button></p> : null}
     {error ? <p role="alert">{error}</p> : null}
+    {decisionUncertain ? <button type="button" className="btn ghost" disabled={Boolean(busy)} onClick={() => void checkSeriesDecision()}>Check saved series decision</button> : null}
     {confirmation ? <div role="status"><p>{confirmation}</p><button type="button" className="btn" onClick={onRelated}>Review series period</button></div> : null}
     {current ? <p>Current series: <strong>{current.name}</strong></p> : null}
     {moveUncertain && uncertainSeriesId ? <p><a href={`#/coverage/series/${encodeURIComponent(uncertainSeriesId)}`}>Inspect series membership</a></p> : null}
@@ -218,18 +258,23 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
         : <><p>No period assignments will be changed.</p><button type="button" className="btn" disabled={Boolean(busy)} onClick={() => void applyMove()}>Confirm switch</button></>}
       <button type="button" className="btn ghost" disabled={Boolean(busy)} onClick={() => setMovePreview(null)}>Cancel</button>
     </div> : null}
-    {activeReview.status === 'ready' && context?.documentId === documentId && !contextError && !entries.length && !current
+    {activeReview.status === 'ready' && context?.documentId === documentId && !contextError && !entries.length && !current && !seriesResult?.not_series
       ? <p>No series matches found.</p> : null}
-    {activeReview.result?.limited ? <p>Results are limited; other matches may exist.</p> : null}
+    {seriesResult?.limited ? <p>Results are limited; other matches may exist.</p> : null}
     {entries[0] ? card(entries[0]) : null}
     {entries.length > 1 ? <details><summary>See other matches ({entries.length - 1})</summary>{entries.slice(1).map(card)}</details> : null}
+    {!current && context?.documentId === documentId && !contextError && activeReview.status === 'ready' && seriesResult?.decision_fingerprint ? <div className="quick-triage-row">
+      {seriesResult.not_series ? <><span>Not a series for now. New evidence or series changes can reopen this.</span>
+        <button type="button" className="btn ghost" disabled={Boolean(busy) || decisionUncertain} onClick={() => void saveSeriesDecision(true)}>Reconsider series</button></>
+        : <button type="button" className="btn ghost" disabled={Boolean(busy) || decisionUncertain || moveUncertain} onClick={() => void saveSeriesDecision(false)}>Not a series</button>}
+    </div> : null}
     {context && !contextError ? <details>
       <summary>Find a series</summary>
       <label>Search this correspondent's series <input value={seriesSearch} onChange={(event) => setSeriesSearch(event.target.value)} /></label>
       <p>Choosing a series may apply its automatic title rule.</p>
       {context.series.filter((series) => series.id !== current?.id && series.name.toLocaleLowerCase().includes(seriesSearch.trim().toLocaleLowerCase())).map((series) =>
         <div className="quick-triage-row" key={series.id}><span>{series.name}</span>
-          <button type="button" className="btn" disabled={Boolean(busy) || moveUncertain} onClick={() => void chooseSeries(series)}>{current ? 'Review switch' : 'Choose series'}</button>
+          <button type="button" className="btn" disabled={Boolean(busy) || moveUncertain || decisionUncertain} onClick={() => void chooseSeries(series)}>{current ? 'Review switch' : 'Choose series'}</button>
         </div>)}
       {!context.series.some((series) => series.id !== current?.id && series.name.toLocaleLowerCase().includes(seriesSearch.trim().toLocaleLowerCase()))
         ? <p>No series match this search.</p> : null}

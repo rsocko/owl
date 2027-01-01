@@ -367,8 +367,17 @@ export const endpoints = {
   documentSources: {
     seriesContext: (documentId: number, signal?: AbortSignal) =>
       api.get(`/api/documents/${documentId}/series-context`, signal),
-    seriesSuggestions: (documentId: number, signal?: AbortSignal, includeAlternatives = false) =>
-      api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions${includeAlternatives ? '?include_alternatives=true' : ''}`, signal),
+    seriesSuggestions: (documentId: number, signal?: AbortSignal, includeAlternatives = false, includeDecision = false) => {
+      const params = new URLSearchParams();
+      if (includeAlternatives) params.set('include_alternatives', 'true');
+      if (includeDecision) params.set('include_decision', 'true');
+      const query = params.toString();
+      return api.get<import('./documentSources').SeriesSuggestions>(`/api/documents/${documentId}/series-suggestions${query ? `?${query}` : ''}`, signal);
+    },
+    markNotSeries: (documentId: number, fingerprint: string) =>
+      api.put(`/api/documents/${documentId}/series-relevance`, { fingerprint }),
+    clearNotSeries: (documentId: number) =>
+      api.delete(`/api/documents/${documentId}/series-relevance`),
     dismissSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
       api.post(`/api/documents/${documentId}/series-suggestions/${encodeURIComponent(seriesId)}/dismiss`, { fingerprint }),
     confirmSeriesSuggestion: (documentId: number, seriesId: string, fingerprint: string) =>
