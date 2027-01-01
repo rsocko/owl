@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 from fastapi.testclient import TestClient
@@ -109,6 +109,51 @@ def test_streamed_response_records_first_byte_before_total_and_full_size(
     assert 1024 in points["owl.http.server.response.body.size"].explicit_bounds
     first_byte = points["owl.http.server.time_to_first_byte"].sum
     assert points["owl.http.server.duration"].sum - first_byte >= 0.04
+
+
+def test_source_document_metrics_distinguish_validated_modes(app, mock_paperless, monkeypatch):
+    from doc_intelligence_hub.api import app as app_module
+    from doc_intelligence_hub.api.routers import document_sources
+
+    reader = InMemoryMetricReader()
+    provider = MeterProvider(metric_readers=[reader], shutdown_on_exit=False)
+    telemetry = PerformanceTelemetry(provider)
+    database = MagicMock()
+    database.get_source.return_value = object()
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+    monkeypatch.setattr(app_module, "PerformanceTelemetry", lambda: telemetry)
+    monkeypatch.setattr(document_sources, "_database", lambda request: database)
+    monkeypatch.setattr(document_sources, "_source_documents", AsyncMock(return_value=[]))
+
+    with TestClient(app) as client:
+        assert (
+            client.get("/api/sources/42/documents?include_ocr=false&private=secret").status_code
+            == 200
+        )
+        assert client.get("/api/sources/43/documents").status_code == 200
+        assert client.get("/api/sources/44/documents?include_ocr=invalid").status_code == 422
+        data = reader.get_metrics_data()
+        for name in (
+            "owl.http.server.duration",
+            "owl.http.server.time_to_first_byte",
+            "owl.http.server.response.body.size",
+        ):
+            points = [
+                point
+                for resource in data.resource_metrics
+                for scope in resource.scope_metrics
+                for metric in scope.metrics
+                if metric.name == name
+                for point in metric.data.data_points
+                if point.attributes.get("route") == "/api/sources/{correspondent_id}/documents"
+            ]
+            assert {(p.attributes.get("mode"), p.attributes["status"]) for p in points} == {
+                ("metadata", "200"),
+                ("full", "200"),
+                (None, "422"),
+            }
+            assert "secret" not in repr(points)
+    provider.shutdown()
 
 
 def test_lifespan_registers_metrics_and_removes_observer(app, mock_paperless, monkeypatch):

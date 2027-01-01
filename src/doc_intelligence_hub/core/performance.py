@@ -474,6 +474,12 @@ class PerformanceMiddleware:
         finally:
             route = getattr(scope.get("route"), "path", "unmatched")
             attrs = {"method": _method(scope.get("method")), "route": route, "status": str(status)}
+            mode = scope.get("state", {}).get("source_documents_mode")
+            if route == "/api/sources/{correspondent_id}/documents" and mode in {
+                "full",
+                "metadata",
+            }:
+                attrs["mode"] = mode
             _record(telemetry.http, time.monotonic() - started, attrs)
             if first_byte is not None:
                 _record(telemetry.first_byte, first_byte, attrs)
