@@ -1,0 +1,211 @@
+---
+title: Paperless Arrival Analysis
+sidebar_label: AI on Arrival
+---
+
+# Automatically analyze new Inbox documents
+
+This is the small arrival path for #67 and #574, not the durable event queue
+planned in #81. Paperless finishes OCR and sends a **Document Added** Workflow
+webhook. OWL fetches the document, checks its persisted **Inbox** tag, and runs
+the existing Action Queue AI pipeline for that document. It produces the same
+action proposals, review items, extraction, and configured Paperless writebacks
+as a normal Action Queue run. It does not add a separate metadata-suggestion
+pipeline or change action extraction behavior.
+
+**Privacy:** once configured, arrival sends document text to the configured
+`LLM_*` provider without a click and may incur provider charges. Human review and
+existing `WRITE_TO_PAPERLESS` controls still apply. This guide is setup you must
+perform; no live Paperless or deployed OWL settings are changed by this feature.
+
+## OWL setup
+
+Deploy a build containing this contract. In OWL's deployment environment set:
+
+```dotenv
+OWL_ANALYZE_ON_ARRIVAL=true
+OWL_PAPERLESS_WEBHOOK_TOKEN=<dedicated-random-secret>
+```
+
+Generate the secret locally, for example `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+Store it in your deployment secret store/environment and the Paperless Workflow
+header, never in source control. Do not reuse `PAPERLESS_API_TOKEN` or an AI
+provider credential. The supplied Compose templates forward both variables to
+the hub; custom deployments must do the same. Recreate/restart the hub after
+changing environment settings. Mount persistent OWL data so processing history
+and rule settings survive container replacement.
+
+`POST /api/analysis/execute` requires `Authorization: Bearer <secret>` for every
+trigger type. An unset, empty, or whitespace-only secret returns **503** without
+running analysis. A missing or wrong bearer token returns **401**. OWL fetches
+document text using its own Paperless credentials; the webhook sends only an ID.
+
+**Network boundary:** keep OWL on a trusted network behind your existing access
+controls. Other OWL APIs, including rule administration and manual single-rule
+execution, do not gain authentication from this token. An internal Docker URL is
+not itself authentication. Prefer a private shared Docker network; use HTTPS if
+the token crosses an untrusted network. If a proxy exception is needed, allow only
+the exact **POST `/api/analysis/execute`** path, not `/api/*`.
+
+## Tyrion payment evidence
+
+When Tyrion bill matching is configured, arrival analysis is followed by a
+background search for transaction evidence. The webhook response does not wait
+for it. This applies to non-dry-run documents that were analyzed or had already
+been processed.
+
+| Document | What is checked |
+| --- | --- |
+| Has ready, open PAY actions | Each one separately, including several loans on one statement |
+| Has one PAY action held for review | The document, using the action's payee, amount, and dates |
+| Has no PAY action (or only ones marked *Not an Action*), and is a bill, receipt, proof of payment, or non-bank/investment statement | The document, using Paperless correspondent, **Document Amount**, and document or due date |
+
+Results are candidates only. OWL never records or confirms a payment, creates an
+action, or completes one from this search. Dismissed transactions stay dismissed,
+and completed checks are not repeated.
+
+Accepting or correcting action classification in Needs Review, or using Inbox's
+**Confirm and file**, schedules checks for the ready, open PAY actions that were
+accepted. Each receives its own obligation and is searched with its own amount,
+payee, and date, never the statement total. A near or overdue due date is not
+required to start the check. Restoring a false-positive action through Action
+Queue also schedules a check when it becomes ready.
+
+Use `GET /api/payment-reconciliation/v2/documents/{id}/review-summary` to refresh
+the document and action evidence after approval. Scheduling alone is not payment
+coverage; the result may still be unchecked, checking, unavailable, or no match.
+Quick Triage answers alone do not accept action classification.
+
+A payment that is **unchecked** was never successfully searched; it does not mean
+that no payment exists. That is the state when Tyrion is not configured, criteria
+are incomplete, or the search did not start. An unreachable Tyrion is reported as
+source unavailable. None of these fail arrival analysis.
+
+Limitations:
+
+- A document without a PAY action needs a **Document Amount** already in
+  Paperless; arrival does not extract one just for this search.
+- Several PAY actions held for review cannot share a document check. They are
+  checked independently after acceptance. Before acceptance, separate proposal
+  evidence would require its own storage/projection contract; the existing
+  action check requires an accepted obligation.
+- An action missing its own amount, payee, or date stays unchecked after approval.
+- Automatic checks do not repeat a completed check. Use the existing manual
+  check or scheduled refresh to search again later.
+- The search runs in memory, so a restart can lose it.
+
+## Paperless Workflow setup
+
+In **Settings -> Workflows**, create and enable a Workflow:
+
+| Field | Value |
+| --- | --- |
+| Name | OWL Inbox arrival analysis |
+| Trigger | **Document Added** (not Consumption Started or Document Updated) |
+| Trigger tag filter | Has all: **Inbox** |
+| Action | **Webhook** |
+| URL | `http://doc-intelligence-hub:8001/api/analysis/execute` on the shared Docker network |
+| Encoding | **JSON** |
+| Body type | **Key-value pairs** |
+| Header key | `Authorization` |
+| Header value | `Bearer <the same OWL_PAPERLESS_WEBHOOK_TOKEN>` |
+
+Use these body pairs:
+
+| Key | Value |
+| --- | --- |
+| `trigger_type` | `document_added` |
+| `document_id` | `{{doc_id}}` |
+| `dry_run` | `false` |
+
+Paperless may encode the ID as a string; OWL accepts a positive numeric string.
+The equivalent JSON text body is:
+
+```json
+{
+  "trigger_type": "document_added",
+  "document_id": "{{doc_id}}",
+  "dry_run": false
+}
+```
+
+Do not send document content, `force`, or alternate rule IDs. Arrival selects
+only `action-queue-trigger`, so disabling it cannot accidentally run other AI
+rules. `rule_ids: ["action-queue-trigger"]` is also accepted. The document must
+already have the persisted Inbox tag; arrange tagging before this Workflow and
+place the webhook after other ingestion assignment Workflows. OWL independently
+checks the tag even if a webhook is sent for a filed document.
+
+Ensure Paperless can resolve the hub hostname and connect to port **8001**.
+If your Paperless webhook policy blocks internal addresses or that port, review
+`PAPERLESS_WEBHOOKS_ALLOW_INTERNAL_REQUESTS` and
+`PAPERLESS_WEBHOOKS_ALLOWED_PORTS` for your installed version. Allow only the
+necessary destination/port within your trusted network rather than broadly
+weakening the policy. See the upstream
+[Workflow documentation](https://docs.paperless-ngx.com/workflows/#workflow-action-webhook)
+and [webhook configuration](https://docs.paperless-ngx.com/configuration/#workflow-webhooks).
+
+Do not enable **Document Updated**: OWL's own writebacks could retrigger it.
+
+## Turn it off
+
+Set `OWL_ANALYZE_ON_ARRIVAL=false` and restart/recreate the hub. Authenticated
+arrival requests then return **200** with `rules_executed: 0` and a skipped result
+whose reason is `arrival_analysis_disabled`. No document fetch or AI run starts.
+Manual and scheduled analysis remain available. Already-running work is not
+cancelled.
+
+Alternatively, from the trusted OWL administration network, persist the existing
+rule switch without restarting:
+
+```http
+PUT /api/analysis/rules/action-queue-trigger
+Content-Type: application/json
+
+{"enabled": false}
+```
+
+Use `{"enabled": true}` to re-enable it. Read its state with
+`GET /api/analysis/rules/action-queue-trigger`; database overrides survive reload
+and take precedence over shipped defaults. Both the environment gate and rule
+must be enabled for automatic execution. The rule switch also disables manual
+execution of that rule, but not the normal Action Queue pipeline.
+
+## Verify delivery and recover failures
+
+After deployment, import one harmless test document with the Inbox tag. Check
+Paperless task/log output for webhook delivery, then OWL's Action Queue/Needs
+Review for the resulting proposals. A document with no required action may
+produce no proposal; inspect pipeline results or processing history instead.
+
+| Result | Meaning / action |
+| --- | --- |
+| 200, processed | Analysis completed; review its output |
+| 200, skipped | Off switch, non-Inbox document, disabled rule, already pending, or already processed; inspect the result |
+| 401 | Header is missing, malformed, or does not match OWL's dedicated token |
+| 422 | Invalid/missing document ID, or unsupported arrival rule selection |
+| 503 | Token not configured, document unavailable, capacity exceeded, or analysis failed; inspect OWL logs and retry after fixing the cause |
+| 404 | Wrong URL or deployed build does not contain this endpoint |
+
+Repeat the same event after successful processing: processing history normally
+skips it (`force` defaults to false). Concurrent duplicates are deduplicated
+within one hub process. Existing fast-path limits bound pending work and space
+out starts; the pipeline serializes fast-path and scheduled runs within that
+process. This is **not** cross-process deduplication or exactly-once delivery.
+
+The webhook waits for analysis to finish; it is not a durable enqueue/202
+acknowledgement. Large imports or slow AI may exceed Paperless/proxy timeouts.
+A timeout can occur even if OWL completes the work; check results before
+redelivering. Paperless retry behavior depends on its version: inspect failed
+tasks/logs rather than assuming delivery is retried. Do not increase import
+throughput expecting an unbounded queue.
+
+An OWL restart loses pending in-memory work. Retry a missed document's event,
+or use the existing manual/scheduled Action Queue run. For scheduled catch-up,
+its configured saved view/tags must include the missed Inbox documents; a
+different Action Queue source will not recover them automatically. Successful
+processing history prevents ordinary repeat analysis; failed work remains
+eligible for retry. #81 remains the follow-up for durable acceptance, restart
+replay, cross-process event identity, and guaranteed recovery. This does not
+implement #574's broader event processing for relationship changes or newly
+arriving transactions.

@@ -1,1 +1,1 @@
-"""Document Intelligence Hub — unified Paperless-ngx document analysis platform."""
+"""OWL Document IQ — unified Paperless-ngx document analysis platform."""

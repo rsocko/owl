@@ -8,11 +8,13 @@ import { CronScheduleEditor } from '../components/CronScheduleEditor';
 import ViewGroupSettings from '../components/ViewGroupSettings';
 import DocumentFieldSettings from '../components/DocumentFieldSettings';
 import { useCurrencySettings } from '../components/CurrencySettings';
+import { useViewerSettings, type PdfViewer } from '../components/document-workspace/ViewerSettings';
 import SeriesTagProjection from '../components/SeriesTagProjection';
 import NamingRulesSettings from '../components/NamingRulesSettings';
 import CorrespondentCategoryTagSettings from '../components/CorrespondentCategoryTagSettings';
 import DocumentComparisonSettings from '../components/DocumentComparisonSettings';
 import PaperlessMetadataSchema from '../components/PaperlessMetadataSchema';
+import TyrionCategoryMappings from '../components/TyrionCategoryMappings';
 import { Search } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import './Settings.css';
@@ -24,6 +26,7 @@ const SETTINGS_GROUPS = [
       { id: 'view-groups', label: 'View groups', terms: 'manage document browser views navigation' },
       { id: 'document-fields', label: 'Document display fields', terms: 'custom fields document types saved view cards queue details' },
       { id: 'currency', label: 'Currency', terms: 'default currency code money' },
+      { id: 'pdf-viewer', label: 'PDF viewer', terms: 'default document preview owl browser pdf.js' },
       { id: 'system-status', label: 'System status', terms: 'paperless writeback llm tyrion schedules health' },
     ],
   },
@@ -282,6 +285,7 @@ export default function Settings() {
   })).filter((group) => group.items.length > 0);
 
   const { defaultCurrency, saveCurrency } = useCurrencySettings();
+  const { defaultViewer, saveDefaultViewer } = useViewerSettings();
   const [currencyDraft, setCurrencyDraft] = useState('');
   const [currencySaving, setCurrencySaving] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -509,6 +513,15 @@ export default function Settings() {
       setToast({ message: getErrorMessage(err), tone: 'error' });
     } finally {
       setCurrencySaving(false);
+    }
+  };
+
+  const handleSaveViewer = async (viewer: PdfViewer) => {
+    try {
+      await saveDefaultViewer(viewer);
+      setToast({ message: 'Default PDF viewer saved.', tone: 'success' });
+    } catch (err) {
+      setToast({ message: getErrorMessage(err), tone: 'error' });
     }
   };
 
@@ -861,6 +874,20 @@ export default function Settings() {
             </Card>
           </div>
 
+          <div className="section" id="pdf-viewer" hidden={activeSection !== 'pdf-viewer'}>
+            <Card title="PDF viewer">
+              <div className="form-group">
+                <label htmlFor="default-pdf-viewer">Default PDF viewer</label>
+                <select id="default-pdf-viewer" value={defaultViewer ?? 'browser'} disabled={!defaultViewer}
+                  onChange={(event) => void handleSaveViewer(event.target.value as PdfViewer)}>
+                  <option value="browser">Browser viewer</option>
+                  <option value="owl">OWL viewer</option>
+                </select>
+                <div className="text-muted">Applies to document previews on every device. Each preview can still be switched for the current view.</div>
+              </div>
+            </Card>
+          </div>
+
           <div className="section" id="paperless" hidden={activeSection !== 'paperless'}>
             <Card title="Paperless connection" actions={<Badge tone={paperlessHealth?.status === 'ok' ? 'success' : 'warning'}>{paperlessHealth?.status ?? 'unknown'}</Badge>}>
               <div className="form-row">
@@ -1083,6 +1110,7 @@ export default function Settings() {
                 ) : null}
               </div>
             </Card>
+            <TyrionCategoryMappings active={activeSection === 'tyrion'} />
           </div>
 
           <div className="section" id="llm" hidden={activeSection !== 'llm'}>

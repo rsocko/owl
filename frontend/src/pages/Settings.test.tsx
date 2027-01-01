@@ -43,6 +43,13 @@ vi.mock('../lib/api', () => ({
       get: vi.fn().mockResolvedValue({ default_currency: 'USD' }),
       update: vi.fn(),
     },
+    documentSources: {
+      matchOptions: vi.fn().mockResolvedValue({
+        payees: [], categories: [{ id: 'cat-1', name: 'Gas & Electric', group: 'Bills' }], categories_error: null,
+        tags: [{ id: 4, name: 'Utilities' }], document_types: [], paperless_error: null, mappings: [],
+      }),
+      replaceCategoryMappings: vi.fn().mockImplementation(async (mappings) => ({ mappings })),
+    },
     sourceCategoryTags: {
       get: vi.fn().mockResolvedValue({ tag_ids: [], tags: [], available: true }),
       update: vi.fn(),
@@ -344,6 +351,22 @@ describe('Action Queue settings', () => {
   });
 
   describe('Tyrion settings', () => {
+    it('saves a tag to Monarch category mapping', async () => {
+      render(<Settings />, '/settings#tyrion');
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Add mapping' }));
+      const save = screen.getByRole('button', { name: 'Save category mappings' });
+      expect(save).toBeDisabled();
+      fireEvent.change(screen.getByLabelText('Mapping 1 tag or document type'), { target: { value: 'tag:4' } });
+      fireEvent.change(screen.getByLabelText('Mapping 1 Monarch category'), { target: { value: 'cat-1' } });
+      fireEvent.click(save);
+
+      expect(await screen.findByText('Category mappings saved.')).toBeInTheDocument();
+      expect(endpoints.documentSources.replaceCategoryMappings).toHaveBeenCalledWith([
+        { source_kind: 'tag', source_id: 4, category_id: 'cat-1', category_name: 'Gas & Electric' },
+      ]);
+    });
+
     it('links to the entered Tyrion URL only when it is a valid web URL', async () => {
       getTyrionMock.mockResolvedValueOnce({
         configured: true,

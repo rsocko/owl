@@ -1,5 +1,5 @@
 /**
- * Lightweight API client for the Document Intelligence Hub FastAPI backend.
+ * Lightweight API client for the OWL Document IQ FastAPI backend.
  * In dev, Vite proxies /api and /health to http://localhost:8001 (see vite.config.ts).
  * In production the built frontend is served by the same FastAPI app, so relative
  * paths just work.
@@ -299,6 +299,12 @@ export const endpoints = {
       '/api/currency-settings', { default_currency: defaultCurrency },
     ),
   },
+  viewerSettings: {
+    get: () => api.get<{ default_pdf_viewer: 'browser' | 'owl' }>('/api/viewer-settings'),
+    update: (defaultPdfViewer: 'browser' | 'owl') => api.put<{ default_pdf_viewer: 'browser' | 'owl' }>(
+      '/api/viewer-settings', { default_pdf_viewer: defaultPdfViewer },
+    ),
+  },
   sourceCategoryTags: {
     get: () => api.get<{
       tag_ids: number[];
@@ -452,6 +458,9 @@ export const endpoints = {
     getSeriesSetup: (requestId: string) => api.get(`/api/series/setup-requests/${encodeURIComponent(requestId)}`),
     createSeries: (body: unknown) => api.post('/api/series', body),
     updateSeries: (seriesId: string, body: unknown) => api.patch(`/api/series/${seriesId}`, body),
+    matchOptions: () => api.get<import('./documentSources').MatchOptions>('/api/payment-reconciliation/v2/match-options'),
+    replaceCategoryMappings: (mappings: import('./documentSources').CategoryMapping[]) =>
+      api.put<{ mappings: import('./documentSources').CategoryMapping[] }>('/api/payment-reconciliation/v2/category-mappings', { mappings }),
     paidFromSuggestion: (seriesId: string) =>
       api.get<import('./documentSources').PaidFromSuggestion>(`/api/series/${encodeURIComponent(seriesId)}/paid-from-suggestion`),
     uploadSeriesIcon: (seriesId: string, expectedUpdatedAt: string, file: File) =>

@@ -460,14 +460,19 @@ describe('Needs Review actions', () => {
     queueMock.mockResolvedValue({ items: rows, count: 206, total: 206, offset: 0, limit: 206 });
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByText('Page 1 of 5 · 206 matching')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.triage-queue-list .triage-item')).toHaveTextContent('Urgent notice'));
     const first = document.querySelector('.triage-queue-list .triage-item');
-    expect(first).toHaveTextContent('Urgent notice');
     expect(first).toHaveTextContent('Inferred overdue · unconfirmed');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Page 2 of 5 · 206 matching')).toBeInTheDocument();
+    await waitFor(() => {
+      const pageItem = document.querySelector('.triage-queue-list .triage-item');
+      expect(pageItem).toBeInTheDocument();
+      expect(pageItem).not.toHaveTextContent('Urgent notice');
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Inferred overdue' }));
-    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Review pages' })).not.toBeInTheDocument());
     expect((await screen.findAllByText('Urgent notice')).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Review pages' })).not.toBeInTheDocument());
   });
 
   it('combines review types and filters inferred urgency without treating missing dates as overdue', async () => {

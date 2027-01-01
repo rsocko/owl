@@ -1,4 +1,4 @@
-# Document Intelligence Hub — Crontab Entries
+# OWL Document IQ — Crontab Entries
 # =============================================
 # Fallback scheduling for environments without n8n.
 # Copy relevant entries to your crontab: crontab -e

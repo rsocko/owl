@@ -415,7 +415,8 @@ describe('Document Sources', () => {
         ...series[0], name: 'Card history', document_ids: [201, 202],
       });
       renderPage('/sources/41');
-      const groups = await screen.findAllByRole('checkbox', { name: 'Include in combined review' });
+      await waitFor(() => expect(screen.getAllByRole('checkbox', { name: 'Include in combined review' })).toHaveLength(2));
+      const groups = screen.getAllByRole('checkbox', { name: 'Include in combined review' });
       fireEvent.click(groups[0]);
       fireEvent.click(groups[1]);
       fireEvent.change(screen.getAllByLabelText('Series name')[0], { target: { value: 'Card history' } });

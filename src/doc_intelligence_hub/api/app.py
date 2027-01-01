@@ -95,6 +95,14 @@ class HubSettings(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "phi3:mini"
     cors_origins: str = "*"
+    analyze_on_arrival: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("analyze_on_arrival", "OWL_ANALYZE_ON_ARRIVAL"),
+    )
+    paperless_webhook_token: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("paperless_webhook_token", "OWL_PAPERLESS_WEBHOOK_TOKEN"),
+    )
     mission_control_api_token: SecretStr | None = Field(
         default=None,
         validation_alias=AliasChoices(
@@ -385,7 +393,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
         except Exception as exc:
             logger.warning("Could not start scheduler: %s", exc)
 
-        logger.info("Document Intelligence Hub started successfully.")
+        logger.info("OWL Document IQ started successfully.")
 
         projection_task = asyncio.create_task(series_tag_projection.projection_worker(app))
         imports_task = asyncio.create_task(imports.sync_worker(app))
@@ -393,7 +401,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
             yield
         finally:
             # --- Shutdown ---
-            logger.info("Shutting down Document Intelligence Hub gracefully...")
+            logger.info("Shutting down OWL Document IQ gracefully...")
             projection_task.cancel()
             with suppress(asyncio.CancelledError):
                 await projection_task
@@ -427,7 +435,7 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
                         logger.warning("Performance metrics shutdown failed")
 
     app = FastAPI(
-        title="Document Intelligence Hub",
+        title="OWL Document IQ",
         summary="Unified API for statements, EOB matching, and action queue workflows.",
         version="0.2.0",
         openapi_tags=[
@@ -662,7 +670,7 @@ def main() -> None:
 
     signal.signal(signal.SIGTERM, _handle_signal)
 
-    logger.info("Starting Document Intelligence Hub on %s:%d", settings.host, settings.port)
+    logger.info("Starting OWL Document IQ on %s:%d", settings.host, settings.port)
     uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
 
 

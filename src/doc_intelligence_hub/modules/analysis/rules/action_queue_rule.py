@@ -44,7 +44,9 @@ class ActionQueueTriggerRule(AnalysisRule):
             )
 
         pipeline_result = outcome.pipeline_result or {}
-        if outcome.status == "completed" and pipeline_result.get("failed", 0) > 0:
+        if outcome.status == "completed" and (
+            pipeline_result.get("failed", 0) > 0 or pipeline_result.get("fetch_timed_out")
+        ):
             return RuleExecutionResult(
                 rule_id=self.config.id,
                 success=False,

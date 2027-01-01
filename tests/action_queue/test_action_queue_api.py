@@ -2273,6 +2273,7 @@ class TestRefreshAction:
         assert action["version"] == 2
         assert latest_resp.status_code == 200
         assert latest_resp.json()["document_amount"] == 200.0
+        assert action["amount"] == 125.5
         assert latest_resp.json()["amount"] == 125.5
         assert any(
             item["field"] == "amount" and item["value"] == 200.0

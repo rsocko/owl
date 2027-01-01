@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { OcrAssessment } from '../../hooks/useOcrSummary';
 import { endpoints, type DocumentLink } from '../../lib/api';
@@ -9,9 +9,12 @@ import DeleteDocumentConfirmation from './DeleteDocumentConfirmation';
 import type { IntakeCore } from './documentDetailsModel';
 import DocumentPreviewPane from './DocumentPreviewPane';
 import QuickTriageDialog from './QuickTriageDialog';
+import type { PdfScrollHandle, PdfScrollPosition, PdfScrollSync } from './pdfScrollSync';
 import PrimaryRows, { usePrimaryChoice, type ComparisonPeriod } from './PrimaryChoice';
 import RelationshipRows from './RelationshipRows';
 import '../../styles/document-workspace-inbox.css';
+
+const SYNC_SCROLL_KEY = 'owl_comparison_sync_scroll';
 
 export default function DocumentComparisonDialog({ documentId, otherId, otherPeriod, currentLabel = 'Current', otherLabel = 'Other', periodKey, suggestionIds = [], reviewableIds = [], candidates = [], contextLabel, period, onDismissSuggestion, onReviewPeriod, onPrimarySaved, onDeleted, review, onLinkChanged, onClose }: {
   documentId: number;
@@ -57,6 +60,26 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
   const [autoAnalyze, setAutoAnalyze] = useState<boolean | null>(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [settingsError, setSettingsError] = useState('');
+  const [syncScroll, setSyncScroll] = useState(() => localStorage.getItem(SYNC_SCROLL_KEY) !== 'false');
+  const [syncMessage, setSyncMessage] = useState('');
+  const syncEnabled = useRef(syncScroll);
+  syncEnabled.current = syncScroll;
+  const scrollHandles = useRef<[PdfScrollHandle | null, PdfScrollHandle | null]>([null, null]);
+  const lastScrolled = useRef<0 | 1>(0);
+  const scrollBindings = useMemo(() => ([0, 1] as const).map((side): PdfScrollSync => ({
+    register: (handle) => {
+      scrollHandles.current[side] = handle;
+      if (!handle || !syncEnabled.current) return;
+      const source = scrollHandles.current[lastScrolled.current];
+      const target = scrollHandles.current[1 - lastScrolled.current];
+      const position = source?.read();
+      if (position) target?.move(position);
+    },
+    onScroll: (position: PdfScrollPosition) => {
+      lastScrolled.current = side;
+      if (syncEnabled.current) scrollHandles.current[1 - side]?.move(position);
+    },
+  })), []);
   const [leftId, rightId] = pair;
   const allIds = [...new Set([documentId, otherId, ...candidates])];
   const primaryChoice = usePrimaryChoice(period, allIds.filter((id) => !deleted.includes(id)), documentId, onPrimarySaved);
@@ -207,6 +230,20 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
     return id === otherId && otherPeriod ? { text: otherPeriod, comparable: otherPeriod } : null;
   };
   const retry = () => setRevision((value) => value + 1);
+  const changeSync = (enabled: boolean) => {
+    syncEnabled.current = enabled;
+    setSyncScroll(enabled);
+    localStorage.setItem(SYNC_SCROLL_KEY, String(enabled));
+    setSyncMessage('');
+    if (enabled) {
+      const position = scrollHandles.current[lastScrolled.current]?.read();
+      if (position) scrollHandles.current[1 - lastScrolled.current]?.move(position);
+    }
+  };
+  const disableSyncForBrowser = () => {
+    changeSync(false);
+    setSyncMessage('Scroll sync is off because it requires the OWL viewer in both panes.');
+  };
 
   // Portaled so the opening page's label, input and heading styles cannot reach the dialog.
   return createPortal(<dialog ref={dialog} className="document-comparison-dialog" aria-labelledby="document-comparison-title"
@@ -273,6 +310,14 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
           <button type="button" className="intake-series-link" onClick={retry}>Retry page count</button></p> : null}
       </div>;
     })}
+    <div className="document-comparison-sync">
+      <label title="Match page and position in both documents">
+        <input type="checkbox" checked={syncScroll} onChange={(event) => changeSync(event.target.checked)} />
+        Sync scrolling
+      </label>
+      <span className="text-muted">Uses the OWL viewer. The shorter document stops at its last page.</span>
+      {syncMessage ? <span role="status">{syncMessage}</span> : null}
+    </div>
     <div className="document-comparison-previews">
       {pair.map((id, side) => {
         const state = metadata[id];
@@ -285,6 +330,7 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
             {allIds.length > 2 ? <select aria-label={side === 0 ? 'Left document' : 'Right document'} value={id}
               onChange={(event) => {
                 const next = Number(event.target.value);
+                lastScrolled.current = side === 0 ? 1 : 0;
                 setPair(side === 0 ? [next, rightId] : [leftId, next]);
               }}>
               {allIds.map((option) => <option key={option} value={option} disabled={option === pair[1 - side]}>
@@ -308,7 +354,8 @@ export default function DocumentComparisonDialog({ documentId, otherId, otherPer
           </div>
           <div className="document-comparison-preview">
             {gone ? <p className="document-comparison-gone">Source document unavailable</p>
-              : <DocumentPreviewPane title={`document #${id}`} previewUrl={`${endpoints.documents.previewUrl(id)}#page=1&view=FitH`} />}
+              : <DocumentPreviewPane title={`document #${id}`} previewUrl={`${endpoints.documents.previewUrl(id)}#page=1&view=FitH`}
+                  requireOwlViewer={syncScroll} scrollSync={scrollBindings[side]} onSyncUnavailable={disableSyncForBrowser} />}
           </div>
         </section>;
       })}

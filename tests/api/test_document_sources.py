@@ -621,6 +621,12 @@ def test_series_payment_settings_validate_discovered_accounts(
         client.patch(url, json={"paid_from_account_id": None}).json()["paid_from_account_id"]
         is None
     )
+    assert client.patch(url, json={"tyrion_payee_ref": "unknown"}).status_code == 409
+    assert client.patch(url, json={"tyrion_payee_name": "Typed"}).status_code == 409
+    category = {"monarch_category_id": "c1", "monarch_category_name": "Power"}
+    assert client.patch(url, json=category).status_code == 200
+    saved = client.get("/api/series").json()[0]
+    assert (saved["monarch_category_id"], saved["monarch_category_name"]) == ("c1", "Power")
 
 
 def test_paid_from_suggestion_uses_only_recorded_posted_payments(

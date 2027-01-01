@@ -1,4 +1,4 @@
-"""Built-in job scheduler for the Document Intelligence Hub.
+"""Built-in job scheduler for OWL Document IQ.
 
 Uses APScheduler (v3) to run each module's pipeline on a cron schedule.
 Jobs call the hub's own API endpoints via httpx so that all request-level
@@ -245,7 +245,7 @@ def _build_request_body(config: dict[str, Any]) -> dict[str, Any] | None:
 
 
 class HubScheduler:
-    """Manages cron-based job scheduling for all DI Hub modules."""
+    """Manages cron-based job scheduling for all OWL modules."""
 
     def __init__(self, port: int = 8001) -> None:
         self._scheduler = AsyncIOScheduler()

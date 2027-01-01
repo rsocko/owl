@@ -16,6 +16,7 @@ interface DocumentPaymentCandidate {
   status: 'posted' | 'pending';
   account_display_name: string;
   account_last_four?: string | null;
+  category_name?: string | null;
   confidence: string;
   score: number;
   match_reasons: string[];
@@ -38,6 +39,7 @@ interface DocumentPaymentCheck {
   } | null;
   checked_at?: string | null;
   message?: string | null;
+  notice?: string | null;
   candidates: DocumentPaymentCandidate[];
   confirmed_evidence: Array<{
     transaction_ref: string;
@@ -312,6 +314,7 @@ export default function DocumentPaymentEvidencePanel({
                   <div className="payment-receipt-meta">
                     <span>{candidate.payee}</span>
                     <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span>
+                    {candidate.category_name ? <span>{candidate.category_name}</span> : null}
                     <span>{candidate.status === 'pending' ? 'Pending transaction' : 'Posted transaction'}</span>
                   </div>
                   {candidate.status === 'pending' ? <p>Pending transactions are not posted payment.</p> : null}
@@ -331,6 +334,7 @@ export default function DocumentPaymentEvidencePanel({
           </ol>
         </section>
       ) : paymentCheck?.state === 'no_match' ? <p>No transactions met the match threshold.</p> : null}
+      {paymentCheck?.notice ? <p role="note">{paymentCheck.notice}</p> : null}
       {paymentCheck?.confirmed_evidence.some((item) => !candidates.some((candidate) => candidate.id === item.transaction_ref && candidate.recorded)) ? (
         <section className="payment-linked-evidence" aria-label="Confirmed document payment evidence">
           <strong>Confirmed evidence links</strong>

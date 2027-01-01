@@ -17,7 +17,7 @@ from typing import Annotated, Any, Awaitable, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, or_, select, update
@@ -4142,8 +4142,13 @@ async def create_taxonomy(
 
 @router.put("/documents/{document_id}")
 async def save_intake_document(
-    request: Request, document_id: int, body: IntakeSaveRequest
+    request: Request, document_id: int, body: IntakeSaveRequest, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
+    from doc_intelligence_hub.api.arrival_payment_evidence import (
+        check_payment_evidence_after_review,
+        prepare_review_payment_checks,
+    )
+
     if not request.app.state.hub_settings.write_to_paperless:
         raise HTTPException(
             status_code=409,
@@ -4155,6 +4160,7 @@ async def save_intake_document(
     client = make_paperless_client(request, timeout=30.0)
     action_db = None
     actions_to_confirm: list[Action] = []
+    payment_action_ids: list[int] = []
     initiator = sanitize_initiator(body.initiated_by, fallback="owl-intake-review")
     proposed_values = _intake_patch_values(body.metadata)
     loaded_values = _intake_patch_values(body.base_metadata)
@@ -4410,6 +4416,7 @@ async def save_intake_document(
                             details={"document_id": document_id, "disposition": body.disposition},
                         )
                     )
+                payment_action_ids = prepare_review_payment_checks(action_db, actions_to_confirm)
                 action_db.commit()
             except Exception as exc:
                 action_db.rollback()
@@ -4471,6 +4478,10 @@ async def save_intake_document(
             outcome="replayed" if replayed else "succeeded",
         )
 
+        if payment_action_ids:
+            background_tasks.add_task(
+                check_payment_evidence_after_review, request, payment_action_ids
+            )
         return {
             "document": updated,
             "disposition": body.disposition,

@@ -6,14 +6,14 @@ sidebar_position: 1
 
 # Development Guide
 
-This guide covers everything you need to contribute to the Document Intelligence Hub (OWL) — from setting up your local environment to deploying changes.
+This guide covers everything you need to contribute to OWL Document IQ (OWL) — from setting up your local environment to deploying changes.
 
 ## Dev Environment Setup
 
 ### Prerequisites
 
 - **Python 3.12+** (3.11 minimum, 3.12 recommended)
-- **Node.js 20+** (for frontend development)
+- **Node.js 24** (for frontend development)
 - **Docker & Docker Compose** (for integration testing and local deployment)
 
 ### Installation
@@ -217,7 +217,7 @@ graph LR
 ### Docker Image Details
 
 The Dockerfile uses a 3-stage build:
-1. **frontend-build** — Node 20, builds React/Vite app
+1. **frontend-build** — Node 24, builds React/Vite app
 2. **builder** — Python 3.12, builds the wheel
 3. **runtime** — Python 3.12-slim, installs wheel + supercronic for scheduled jobs
 

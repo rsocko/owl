@@ -1,10 +1,10 @@
 ---
-title: OWL — Document Intelligence Hub
+title: OWL Document IQ
 sidebar_label: User Guide
 sidebar_position: 1
 ---
 
-# OWL 🦉 — Organize. Watch. Learn.
+# OWL Document IQ — Organize. Watch. Learn.
 
 OWL is a document intelligence application that turns your [Paperless-ngx](https://docs.paperless-ngx.com/) archive into an actionable system. It provides a built-in dashboard for triage, tracking, and matching workflows, and also feeds alerts into [Mission Control](https://service-004.example.invalid) for cross-service visibility. It classifies incoming documents, detects missing recurring statements, matches medical EOBs to bills, and surfaces alerts.
 
@@ -20,12 +20,15 @@ Use **Browse → Documents** to open all documents. Hover over Documents or use 
 
 Previews use your browser's PDF viewer by default. Choose **Use OWL viewer** on
 a preview for OWL's own viewer, with page navigation, zoom, rotation, find,
-download and print (opens in a new tab). Zoom by pinching on a trackpad or
+download and print (opens in a new tab). Use the toolbar's **Fit width** and
+**Fit page** buttons to switch views quickly. Zoom by pinching on a trackpad or
 touch screen, holding Ctrl (or ⌘) while scrolling, or double-tapping a touch
 screen. Ctrl/⌘ with F, +, − or 0 works while the viewer has focus, which you can
-give it by clicking the page. **Make default** saves the current
-choice in this browser. If the OWL viewer cannot open a file, OWL says so and
-shows the browser viewer.
+give it by clicking the page. Use the **Hand tool** button or press **H** while
+the viewer has focus to toggle between dragging the document and selecting text.
+Set the default for all devices under
+**Admin → PDF viewer**; switching on a preview affects only that view. If the OWL
+viewer cannot open a file, OWL says so and shows the browser viewer.
 
 ## Document groups
 

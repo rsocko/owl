@@ -1,5 +1,5 @@
 # =============================================================================
-# Document Intelligence Hub — Multi-stage Production Dockerfile
+# OWL Document IQ — Multi-stage Production Dockerfile
 # =============================================================================
 # Build:  docker build -t doc-intelligence-hub .
 # Run:    docker run -p 8001:8001 doc-intelligence-hub
@@ -8,7 +8,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: frontend-build — build the React/Vite UI
 # ---------------------------------------------------------------------------
-FROM node:20-slim AS frontend-build
+FROM node:24-slim AS frontend-build
 
 WORKDIR /frontend
 

@@ -2940,6 +2940,28 @@ async def series_paid_from_suggestion(request: Request, series_id: str) -> dict:
         return suggest_paid_from(session, series.document_ids, signals)
 
 
+def _with_tyrion_payee_name(request: Request, body: DocumentSeriesUpdate) -> DocumentSeriesUpdate:
+    """Accept only known TYRION payees and take their names from the projection."""
+    name = None
+    if "tyrion_payee_ref" not in body.model_fields_set:
+        if "tyrion_payee_name" not in body.model_fields_set:
+            return body
+        raise ValueError("Tyrion payee names are derived from the selected payee")
+    if body.tyrion_payee_ref is not None:
+        legacy_database, deployment_id = _legacy_database(request)
+        service = PayeeReviewService(legacy_database, deployment_id)
+        try:
+            connector_ref = request.app.state.hub_settings.tyrion_payee_connector_ref
+            name = dict(service.list_active_payees(connector_ref)).get(body.tyrion_payee_ref)
+        finally:
+            service.close()
+        if name is None:
+            raise ValueError("Tyrion payee is unavailable or inactive")
+    return DocumentSeriesUpdate.model_validate(
+        {**body.model_dump(exclude_unset=True), "tyrion_payee_name": name}
+    )
+
+
 @router.patch("/series/{series_id}", response_model=DocumentSeries)
 async def update_document_series(
     request: Request, series_id: str, body: DocumentSeriesUpdate
@@ -2960,6 +2982,7 @@ async def update_document_series(
                         raise ValueError("Paid From account is unavailable or inactive")
                 finally:
                     legacy_database.close()
+            body = _with_tyrion_payee_name(request, body)
             return database.update_series(series_id, body)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)

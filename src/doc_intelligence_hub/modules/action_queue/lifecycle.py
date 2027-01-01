@@ -224,6 +224,7 @@ async def project_action_metadata(
     action: Action,
     *,
     action_status: str | None,
+    include_action_amount: bool = True,
 ) -> None:
     """Project current durable facts while replacing stale action inference."""
     if not settings.write_to_paperless or not action.document_id:
@@ -233,7 +234,7 @@ async def project_action_metadata(
     await PaperlessEnricher().enrich_document(
         action.document_id,
         {
-            "amount": action.amount,
+            "amount": action.amount if include_action_amount else None,
             "extracted_data": action.extracted_data or {},
         },
         action_status=action_status,

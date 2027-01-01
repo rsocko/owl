@@ -1,4 +1,4 @@
-"""Unified alerts system for Document Intelligence Hub.
+"""Unified alerts system for OWL Document IQ.
 
 Provides a shared SQLAlchemy-backed alerts table that all modules
 (Statements, EOB Matching, Action Queue) can write to via emitter
@@ -28,7 +28,7 @@ class Base(DeclarativeBase):
 
 
 class Alert(Base):
-    """Unified alert record emitted by any DI Hub module."""
+    """Unified alert record emitted by any OWL module."""
 
     __tablename__ = "alerts"
 

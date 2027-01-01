@@ -204,6 +204,29 @@ async def _run_single_rule(
     ctx = await build_context(rule, document_id=document_id)
     ctx.extra["_execution_dry_run"] = dry_run
 
+    if rule.id == "action-queue-trigger" and ctx.current_document is None:
+        logger.warning("Arrival document %s is unavailable", document_id)
+        return {
+            "rule_id": rule.id,
+            "success": False,
+            "error": "Arrival document is unavailable",
+            "dry_run": dry_run,
+        }
+    if rule.id == "action-queue-trigger" and ctx.current_document:
+        tag_ids = ctx.current_document.get("tags", [])
+        if (
+            tag_ids
+            and all(isinstance(tag_id, int) for tag_id in tag_ids)
+            and len(ctx.current_document.get("tag_names", [])) != len(tag_ids)
+        ):
+            logger.warning("Arrival document %s has unresolved tags", document_id)
+            return {
+                "rule_id": rule.id,
+                "success": False,
+                "error": "Arrival document tags are unavailable",
+                "dry_run": dry_run,
+            }
+
     if not _matches_trigger_filter(rule, ctx.current_document):
         return {
             "rule_id": rule.id,
