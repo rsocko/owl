@@ -394,6 +394,14 @@ retained request/recovery records as JSON, without unlocking or writing to
 Paperless. Save that file in an appropriately protected location before closing
 the tab; it may contain full account identifiers and other sensitive metadata.
 This is a manual backup, not an automatic server-side recovery record.
+The retained manual-recovery archive is not deleted by a subsequent clean save
+or by dismissing the warning. Its download control remains available when that
+document is reopened in this tab, including after reload; archived evidence
+alone is not shown as an unsaved draft. The archive is still session storage and
+can be lost when the tab/browser session closes or storage is cleared.
+If the page stops after storing the recovered draft but before updating its
+in-memory state, restoring that draft pauses autosave. Even later edits wait
+until explicit **Retry metadata save** performs the fresh source/conflict check.
 If recovery versions differ or cannot be saved, OWL retains the versions and
 locks the document rather than choosing one. Restoring this tab keeps that lock;
 there is no automatic unlock. Do not clear the recovery data while investigating.

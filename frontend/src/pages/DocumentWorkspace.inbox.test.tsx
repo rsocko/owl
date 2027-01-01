@@ -5,6 +5,13 @@ import DocumentDetailsEditor from '../components/document-workspace/DocumentDeta
 import { ApiError, endpoints } from '../lib/api';
 
 let DocumentWorkspace: typeof import('./DocumentWorkspace').default;
+
+const readBlobText = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.onerror = reject;
+  reader.readAsText(blob);
+});
 const namingPreviewMock = vi.hoisted(() => vi.fn());
 vi.mock('../lib/namingRules', () => ({ namingRules: { preview: namingPreviewMock } }));
 
@@ -1257,12 +1264,7 @@ describe('DocumentWorkspace inbox mode', () => {
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Download sensitive recovery evidence' }));
       const blob = createUrl.mock.calls[0][0] as Blob;
-      const text = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = reject;
-        reader.readAsText(blob);
-      });
+      const text = await readBlobText(blob);
       const exported = JSON.parse(text);
       expect(exported.documentId).toBe(1);
       expect(exported.snapshot.draft.title).toBe('Export this draft');
@@ -1279,6 +1281,45 @@ describe('DocumentWorkspace inbox mode', () => {
       click.mockRestore();
       createUrl.mockRestore();
     }
+  });
+
+  it('keeps archived recovery evidence accessible after a clean save, warning dismissal, and reload', async () => {
+    saveDocumentMock.mockRejectedValueOnce(new Error('Connection lost'));
+    const first = renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Recovered draft' } });
+    await screen.findByText('Connection lost', {}, { timeout: 3000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Administrator-assisted recovery' }));
+    fireEvent.change(screen.getByLabelText('Administrator recovery confirmation'), {
+      target: { value: 'An administrator has stopped and drained all previous writes to this document.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Retain draft for a new review' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry metadata save' }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save & file' })).toBeEnabled());
+    const archiveKey = Object.keys(window.sessionStorage).find((key) => key.startsWith('owl:inbox-metadata-manual-recovery:1:'));
+    if (!archiveKey) throw new Error('Recovery archive was not retained.');
+    const archived = window.sessionStorage.getItem(archiveKey);
+    const warning = screen.getByText(/The previous save outcome is still unknown/);
+    fireEvent.click(within(warning).getByRole('button', { name: 'Dismiss' }));
+    await waitFor(() => expect(window.sessionStorage.getItem('owl:inbox-metadata-draft:1')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Download sensitive recovery evidence' })).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(archiveKey)).toBe(archived);
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:archive');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Download sensitive recovery evidence' }));
+      const exported = JSON.parse(await readBlobText(createUrl.mock.calls[0][0] as Blob));
+      expect(exported.evidence[archiveKey]).toBe(archived);
+    } finally {
+      click.mockRestore();
+      createUrl.mockRestore();
+    }
+    first.unmount();
+    renderPage('/inbox?document=1');
+    await screen.findByLabelText('Title');
+    expect(screen.getByRole('button', { name: 'Download sensitive recovery evidence' })).toBeInTheDocument();
+    expect(window.sessionStorage.getItem(archiveKey)).toBe(archived);
+    expect(screen.queryByText(/a metadata draft needing attention/)).not.toBeInTheDocument();
   });
 
   it('preserves an unconfirmed draft when cycling and locks writes on return', async () => {

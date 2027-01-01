@@ -121,6 +121,49 @@ it('does not manually release an in-flight request', async () => {
   expect(result.current.snapshot()?.uncertain).not.toBeNull();
 });
 
+it('restores the exact persisted manual-recovery snapshot after a crash without autosaving before explicit fresh review', async () => {
+  save.mockRejectedValueOnce(new Error('Connection lost'));
+  let persisted: MetadataAutosaveSnapshot | undefined;
+  const first = renderHook(() => useMetadataAutosave({
+    debounceMs: 0,
+    beforeManualRecovery: (_original, recovered) => {
+      persisted = structuredClone(recovered);
+      throw new Error('Simulated crash after persistence');
+    },
+  }));
+  init(first.result);
+  act(() => first.result.current.change((draft) => ({ ...draft, title: 'Keep draft' })));
+  await waitFor(() => expect(first.result.current.status).toBe('error'));
+  act(() => expect(first.result.current.recoverAfterAdministratorDrain(MANUAL_RECOVERY_CONFIRMATION)).toBe(false));
+  expect(first.result.current.snapshot()?.uncertain).not.toBeNull();
+  expect(persisted?.uncertain).toBeNull();
+  if (!persisted) throw new Error('No persisted crash-boundary snapshot.');
+  const exactSnapshot = structuredClone(persisted);
+  first.unmount();
+  vi.resetModules();
+  const freshHook = (await import('./useMetadataAutosave')).default;
+  const freshApi = (await import('../../lib/api')).endpoints;
+  const freshSave = vi.mocked(freshApi.intake.saveDocument);
+  const freshLoad = vi.mocked(freshApi.intake.documentCore);
+  freshSave.mockReset();
+  freshLoad.mockReset().mockResolvedValue(core('External title', 'v2'));
+  const fresh = renderHook(() => freshHook({ debounceMs: 0, beforeDispatch: () => {} }));
+  act(() => fresh.result.current.restore(core('External title', 'v2'), exactSnapshot));
+  expect(fresh.result.current.status).toBe('error');
+  expect(fresh.result.current.unsaved).toBe(true);
+  expect(fresh.result.current.draft?.title).toBe('Keep draft');
+  expect(fresh.result.current.postSaveWarning).toContain('still unknown');
+  act(() => fresh.result.current.change((draft) => ({ ...draft, title: 'Later draft' })));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 25)));
+  expect(freshSave).not.toHaveBeenCalled();
+  expect(freshLoad).not.toHaveBeenCalled();
+  await act(async () => fresh.result.current.retry());
+  expect(freshLoad).toHaveBeenCalledTimes(1);
+  expect(fresh.result.current.status).toBe('conflict');
+  expect(fresh.result.current.draft?.title).toBe('Later draft');
+  expect(freshSave).not.toHaveBeenCalled();
+});
+
 it('serializes in-flight edits, retaining the original revision and omitting recovered fields', async () => {
   let finish!: (value: unknown) => void;
   save.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

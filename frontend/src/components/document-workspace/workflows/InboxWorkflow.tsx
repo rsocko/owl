@@ -83,6 +83,7 @@ interface IntakeQueueResponse {
 const QUEUE_PAGE_SIZE = 100;
 const METADATA_DRAFT_PREFIX = 'owl:inbox-metadata-draft:';
 const METADATA_LOCK_PREFIX = 'owl:inbox-metadata-lock:';
+const METADATA_ARCHIVE_PREFIX = 'owl:inbox-metadata-manual-recovery:';
 const metadataDraftKey = (documentId: number) => `${METADATA_DRAFT_PREFIX}${documentId}`;
 const metadataLockKey = (documentId: number) => `${METADATA_LOCK_PREFIX}${documentId}`;
 const METADATA_RECOVERY_EVENT = 'owl-inbox-metadata-recovery';
@@ -183,6 +184,7 @@ export default function InboxWorkflow() {
   const [lockedSnapshot, setLockedSnapshot] = useState<MetadataAutosaveSnapshot | null>(null);
   const [lockedDocumentId, setLockedDocumentId] = useState<number | null>(null);
   const [metadataDraftIds, setMetadataDraftIds] = useState<Set<number>>(() => new Set());
+  const [metadataArchiveIds, setMetadataArchiveIds] = useState<Set<number>>(() => new Set());
   const autosaveRef = useRef<ReturnType<typeof useMetadataAutosave> | null>(null);
   const unpreservedLocks = useRef(new Set<number>());
   const expectedDrafts = useRef(new Map<number, string | null>());
@@ -238,10 +240,11 @@ export default function InboxWorkflow() {
         || sessionStorage.getItem(key) !== JSON.stringify(original)) {
         throw new Error('Recovery data changed. Neither version will be overwritten.');
       }
-      const evidenceKey = `owl:inbox-metadata-manual-recovery:${original.documentId}:${crypto.randomUUID()}`;
+      const evidenceKey = `${METADATA_ARCHIVE_PREFIX}${original.documentId}:${crypto.randomUUID()}`;
       const evidence = JSON.stringify({ recordedAt: new Date().toISOString(), confirmation: MANUAL_RECOVERY_CONFIRMATION, original });
       sessionStorage.setItem(evidenceKey, evidence);
       if (sessionStorage.getItem(evidenceKey) !== evidence) throw new Error('Recovery evidence could not be retained.');
+      window.dispatchEvent(new CustomEvent(METADATA_RECOVERY_EVENT, { detail: { documentId: original.documentId } }));
       persistMetadataSnapshot(original.documentId, JSON.stringify(recovered));
     },
     getSuggestionSelections: () => selectedSuggestions.current,
@@ -363,8 +366,13 @@ export default function InboxWorkflow() {
           expectedDrafts.current.set(detail.documentId, sessionStorage.getItem(metadataDraftKey(detail.documentId)));
         }
         const ids = new Set<number>();
+        const archives = new Set<number>();
         for (let index = 0; index < sessionStorage.length; index += 1) {
           const key = sessionStorage.key(index);
+          if (key?.startsWith(METADATA_ARCHIVE_PREFIX)) {
+            const id = key.slice(METADATA_ARCHIVE_PREFIX.length).split(':')[0];
+            if (/^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))) archives.add(Number(id));
+          }
           const prefix = key?.startsWith(METADATA_DRAFT_PREFIX) ? METADATA_DRAFT_PREFIX
             : key?.startsWith(METADATA_LOCK_PREFIX) ? METADATA_LOCK_PREFIX : null;
           if (!key || !prefix) continue;
@@ -373,6 +381,7 @@ export default function InboxWorkflow() {
         }
         autosaveRef.current?.getRecoveryLocks().forEach((item) => ids.add(item.documentId));
         setMetadataDraftIds(ids);
+        setMetadataArchiveIds(archives);
       } catch {
         setDraftStorageError('Draft recovery is unavailable. Restore browser session storage to save; your edits remain here.');
       }
@@ -825,7 +834,7 @@ export default function InboxWorkflow() {
       for (let index = 0; index < sessionStorage.length; index += 1) {
         const key = sessionStorage.key(index);
         if (key === metadataDraftKey(selectedId) || key === metadataLockKey(selectedId)
-          || key?.startsWith(`owl:inbox-metadata-manual-recovery:${selectedId}:`)) {
+          || key?.startsWith(`${METADATA_ARCHIVE_PREFIX}${selectedId}:`)) {
           evidence[key] = sessionStorage.getItem(key);
         }
       }
@@ -1667,7 +1676,7 @@ export default function InboxWorkflow() {
                   <button type="button" className="btn ghost" onClick={autosave.dismissPostSaveWarning}>Dismiss</button></span> : null}
                 {draftStorageError && draftStorageError !== autosave.error ? <span role="alert">{draftStorageError}</span> : null}
                 {recoveryError ? <span role="alert">{recoveryError}</span> : null}
-                {metadataWriteLocked || autosave.postSaveWarning ? <Button onClick={downloadMetadataRecovery}>Download sensitive recovery evidence</Button> : null}
+                {metadataWriteLocked || autosave.postSaveWarning || selectedId !== null && metadataArchiveIds.has(selectedId) ? <Button onClick={downloadMetadataRecovery}>Download sensitive recovery evidence</Button> : null}
                 {autosaveWarning ? <span role="alert">{autosaveWarning}</span> : null}
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
