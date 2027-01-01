@@ -19,6 +19,11 @@ from doc_intelligence_hub.modules.action_queue.database import (
     get_session,
     init_db,
 )
+from doc_intelligence_hub.modules.action_queue.pipeline import ACTION_QUEUE_ANALYSIS_MODULE_NAME
+from doc_intelligence_hub.modules.analysis_invalidation.database import (
+    init_db as init_invalidation_db,
+)
+from doc_intelligence_hub.modules.analysis_invalidation.service import AnalysisFreshnessService
 
 AI_SUGGESTIONS_DECISION = "suggestions"
 AI_ACTION_ANSWERS: dict[str, str] = {
@@ -60,10 +65,20 @@ DECISIONS: dict[str, tuple[str, set[str]]] = {
 
 
 def _action_suggestion_signature(actions: list[Action]) -> str:
+    """Identify the suggested actions and the document evidence they were analyzed from."""
+    init_invalidation_db()
+    analyses = AnalysisFreshnessService()
+    evidence = {}
+    for document_id in {action.document_id for action in actions}:
+        latest = analyses.get_latest_fingerprint(
+            document_id=document_id, module_name=ACTION_QUEUE_ANALYSIS_MODULE_NAME
+        )
+        evidence[document_id] = latest["source_fingerprint"] if latest else None
     source = [
         {
             "id": action.id,
             "identity": action.analysis_identity,
+            "evidence": evidence[action.document_id],
             "action_type": action.action_type,
             "title": action.title,
             "confidence": action.confidence,
@@ -220,6 +235,7 @@ def list_quick_triage_reviews(
                     "metadata": {
                         "document_id": current_document_id,
                         "freshness": "unverified",
+                        **({"outcome": review.outcome} if reviewed else {}),
                         "decision": AI_SUGGESTIONS_DECISION,
                         "triage_revision": triage.revision if triage else 0,
                         "suggestion_signature": signature,
@@ -228,24 +244,14 @@ def list_quick_triage_reviews(
                     },
                     "deferred_until": None,
                     "resolved_at": review.reviewed_at.isoformat() if reviewed else None,
-                    "resolved_action": "reviewed" if reviewed else None,
+                    "resolved_action": review.outcome if reviewed else None,
                     "created_at": updated_at.isoformat() if updated_at else None,
                 }
             )
         return items
 
 
-def mark_ai_suggestions_reviewed(
-    db: Session,
-    document_id: int,
-    expected_signature: str,
-    *,
-    analysis_is_fresh: bool,
-) -> None:
-    if not analysis_is_fresh:
-        raise ValueError(
-            "Action analysis is no longer fresh. Reload this review before continuing."
-        )
+def _require_current_suggestion(db: Session, document_id: int, expected_signature: str) -> None:
     actions = (
         db.query(Action)
         .filter(
@@ -261,17 +267,42 @@ def mark_ai_suggestions_reviewed(
     suggestion = _ai_suggestion(actions, db.get(IntakeQuickTriage, document_id))
     if suggestion is None or suggestion[2] != expected_signature:
         raise ValueError("AI suggestions changed. Reload this review before continuing.")
-    reviewed_at = datetime.now(UTC).replace(tzinfo=None)
+
+
+def close_ai_suggestions(
+    db: Session,
+    document_id: int,
+    expected_signature: str,
+    outcome: str,
+    *,
+    analysis_is_fresh: bool = False,
+) -> None:
+    """Record a decision about one suggestion set without accepting any answer.
+
+    Marking reviewed needs a fresh analysis; setting aside does not.
+    """
+    if outcome == "reviewed" and not analysis_is_fresh:
+        raise ValueError(
+            "Action analysis is no longer fresh. Reload this review before continuing."
+        )
+    _require_current_suggestion(db, document_id, expected_signature)
+    values = {
+        "suggestion_signature": expected_signature,
+        "outcome": outcome,
+        "reviewed_at": datetime.now(UTC).replace(tzinfo=None),
+    }
     db.execute(
         sqlite_insert(IntakeQuickTriageSuggestionReview)
-        .values(
-            document_id=document_id,
-            suggestion_signature=expected_signature,
-            reviewed_at=reviewed_at,
-        )
-        .on_conflict_do_update(
-            index_elements=["document_id"],
-            set_={"suggestion_signature": expected_signature, "reviewed_at": reviewed_at},
+        .values(document_id=document_id, **values)
+        .on_conflict_do_update(index_elements=["document_id"], set_=values)
+    )
+
+
+def reopen_ai_suggestions(db: Session, document_id: int, expected_signature: str) -> None:
+    _require_current_suggestion(db, document_id, expected_signature)
+    db.execute(
+        delete(IntakeQuickTriageSuggestionReview).where(
+            IntakeQuickTriageSuggestionReview.document_id == document_id
         )
     )
 
@@ -311,7 +342,9 @@ def group_quick_triage_by_document(items: list[dict[str, Any]]) -> list[dict[str
                 "triage_revision": item["metadata"]["triage_revision"],
             }
         )
-        for field in ("freshness", "suggestion_signature", "suggested_answers", "suggested_labels"):
+        for field in (
+            "freshness", "outcome", "suggestion_signature", "suggested_answers", "suggested_labels"
+        ):
             if field in item["metadata"]:
                 grouped[document_id]["metadata"]["decisions"][-1][field] = item["metadata"][field]
     return list(grouped.values())

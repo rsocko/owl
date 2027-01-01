@@ -248,12 +248,13 @@ class IntakeQuickTriageReview(Base):
 
 
 class IntakeQuickTriageSuggestionReview(Base):
-    """A reviewed AI quick-triage suggestion set for one document."""
+    """A reviewed or set-aside AI quick-triage suggestion set for one document."""
 
     __tablename__ = "intake_quick_triage_suggestion_reviews"
 
     document_id = Column(Integer, primary_key=True)
     suggestion_signature = Column(Text, nullable=False)
+    outcome = Column(String, nullable=False, default="reviewed")  # reviewed, set_aside
     reviewed_at = Column(DateTime, nullable=False)
 
 
@@ -832,6 +833,9 @@ def _migrate_missing_columns(engine):
     _expected_additions: dict[str, list[tuple[str, str]]] = {
         "intake_quick_triage": [
             ("touched_answers", "JSON DEFAULT '[]' NOT NULL"),
+        ],
+        "intake_quick_triage_suggestion_reviews": [
+            ("outcome", "TEXT DEFAULT 'reviewed' NOT NULL"),
         ],
         "check_writeback_operations": [
             ("authority_digest", "TEXT"),

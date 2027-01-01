@@ -57,9 +57,13 @@ or dismissing a suggested answer prevents it from resurfacing as an unaccepted
 suggestion. Needs Review lists AI suggestion follow-ups from stored results and
 labels them **unverified**, so the same items and counts appear on every
 refresh. Opening the document in quick triage compares the analysis with the
-current document. Only a fresh result can be marked reviewed. An outdated one
-stays listed until you re-evaluate the document or choose or dismiss the
-suggested answer. If the check fails, choose **Check again**.
+current document. Only a fresh result can be marked reviewed. If the result is
+outdated or cannot be checked, **Set aside** (in Needs Review or quick triage)
+closes the follow-up without accepting any suggested answer. It still requires
+access to the document. A set-aside follow-up appears under resolved items,
+where you can **Reopen** it, and returns on its own if the suggested actions
+change or OWL re-analyzes a changed document. If the check fails, choose
+**Check again**.
 
 For **Series** or **Statement**, quick triage shows available series candidates
 with their evidence. Choosing or dismissing a candidate is explicit. Search
@@ -518,7 +522,8 @@ available in the document header and expanded viewer.
 | `GET /api/intake/documents/{id}/core` | Load source metadata and taxonomies |
 | `GET /api/intake/documents/{id}/quick-triage` | Load saved quick-triage answers, note, and revision |
 | `PUT /api/intake/documents/{id}/quick-triage` | Save answers and note with an expected revision |
-| `PUT /api/intake/documents/{id}/quick-triage/suggestions/review` | Mark the current AI suggestion set reviewed with its expected signature |
+| `PUT /api/intake/documents/{id}/quick-triage/suggestions/review` | Mark the current AI suggestion set reviewed or set it aside, with its expected signature |
+| `DELETE /api/intake/documents/{id}/quick-triage/suggestions/review` | Reopen the current AI suggestion set with its expected signature |
 | `GET /api/intake/documents/{id}/suggestions` | Load saved suggestions; `?refresh=true&source=ml` or `source=ai` refreshes one source, and `if_stale=true` avoids rechecking fresh results |
 | `POST /api/intake/documents/{id}/suggestion-dismissals` | Dismiss, restore, or clear document suggestion identities without changing metadata |
 | `GET /api/intake/documents/{id}/actions` | Load actions and analysis state |

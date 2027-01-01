@@ -538,6 +538,75 @@ def test_unverifiable_suggestions_stay_listed_but_cannot_be_reviewed(
     ).status_code == 200
 
 
+def test_set_aside_suggestions_stay_unaccepted_and_resurface_on_new_evidence(
+    client, monkeypatch, mock_paperless
+):
+    from doc_intelligence_hub.api.routers import intake_review
+    from doc_intelligence_hub.modules.triage import quick_triage_reviews
+
+    install_context(monkeypatch)
+    evidence = {"source_fingerprint": "original"}
+    monkeypatch.setattr(
+        quick_triage_reviews.AnalysisFreshnessService,
+        "get_latest_fingerprint",
+        lambda self, **_kwargs: evidence,
+    )
+    freshness = {"status": "stale"}
+    monkeypatch.setattr(
+        intake_review, "_analysis_freshness_payload", lambda _document, _taxonomies: freshness
+    )
+    mock_paperless.get_document.side_effect = lambda document_id: {"id": document_id}
+    session = get_action_session()
+    try:
+        session.add(
+            Action(
+                document_id=71,
+                document_title="Bill",
+                action_type="PAY",
+                title="Pay bill",
+                confidence=90,
+                status="pending",
+                origin="inferred",
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    queue_url = "/api/triage/review-queue?type=quick_triage"
+    review_url = "/api/intake/documents/71/quick-triage/suggestions/review"
+    signature = client.get(queue_url).json()["items"][0]["metadata"]["suggestion_signature"]
+    body = {"expected_signature": signature, "outcome": "set_aside"}
+
+    # Access and signature checks still apply, without needing a fresh analysis.
+    mock_paperless.get_document.side_effect = RuntimeError("Paperless unavailable")
+    assert client.put(review_url, json=body).status_code == 502
+    mock_paperless.get_document.side_effect = lambda document_id: {"id": document_id}
+    assert client.put(review_url, json={**body, "expected_signature": "0" * 64}).status_code == 409
+    assert client.put(review_url, json={"expected_signature": signature}).status_code == 409
+    assert client.put(review_url, json=body).status_code == 200
+
+    assert client.get(queue_url).json()["items"] == []
+    resolved = client.get(f"{queue_url}&status=resolved").json()["items"]
+    assert [(item["resolved_action"], item["metadata"]["outcome"]) for item in resolved] == [
+        ("set_aside", "set_aside")
+    ]
+    assert client.get("/api/intake/documents/71/quick-triage").json()["answers"] == []
+
+    assert client.delete(f"{review_url}?expected_signature={'0' * 64}").status_code == 409
+    assert client.delete(f"{review_url}?expected_signature={signature}").status_code == 200
+    assert len(client.get(queue_url).json()["items"]) == 1
+    assert client.put(review_url, json=body).status_code == 200
+
+    # Re-analysis of a changed document resurfaces even an identical action.
+    evidence = {"source_fingerprint": "changed"}
+    freshness["status"] = "fresh"
+    reopened = client.get(queue_url).json()["items"]
+    assert len(reopened) == 1
+    assert reopened[0]["metadata"]["suggestion_signature"] != signature
+    assert client.put(review_url, json=body).status_code == 409
+
+
 def test_global_filter_sort_and_paging_includes_context_and_items_past_200(client, monkeypatch):
     install_context(monkeypatch)
     session = get_session()

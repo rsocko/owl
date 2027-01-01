@@ -87,24 +87,11 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
     return () => controller.abort();
   }, [documentId, quick.loaded, quick.unsaved, answerKey, suggestedKey, refresh]);
 
-  const markReviewed = async (review: (typeof reviews)[number]) => {
+  const saveReview = async (request: () => Promise<unknown>) => {
     setBusy(true);
     setError('');
     try {
-      if (review.metadata.decision === 'suggestions') {
-        const signature = review.metadata.suggestion_signature;
-        if (!signature) throw new Error('AI suggestions are unavailable. Refresh review status.');
-        await endpoints.intake.reviewQuickTriageSuggestions(
-          documentId,
-          signature,
-        );
-      } else {
-        await endpoints.intake.reviewQuickTriageDecision(
-          documentId,
-          review.metadata.decision,
-          review.metadata.triage_revision,
-        );
-      }
+      await request();
       if (active.current === documentId) setRefresh((value) => value + 1);
     } catch (reason) {
       if (active.current === documentId) {
@@ -114,7 +101,21 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
       if (active.current === documentId) setBusy(false);
     }
   };
+  const markReviewed = (review: (typeof reviews)[number]) => saveReview(async () => {
+    if (review.metadata.decision === 'suggestions') {
+      const signature = review.metadata.suggestion_signature;
+      if (!signature) throw new Error('AI suggestions are unavailable. Refresh review status.');
+      await endpoints.intake.reviewQuickTriageSuggestions(documentId, signature);
+    } else {
+      await endpoints.intake.reviewQuickTriageDecision(
+        documentId,
+        review.metadata.decision,
+        review.metadata.triage_revision,
+      );
+    }
+  });
   const pending = reviews.filter((review) => review.status === 'pending');
+  const setAside = reviews.filter((review) => review.metadata.outcome === 'set_aside');
   if (!quick.loaded) return null;
   return <section className="quick-triage-suggestion" aria-label="Review progress">
     <h4>Review progress</h4>
@@ -128,16 +129,25 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
         <span>{review.reason}{review.metadata.suggested_labels?.length
           ? ` · ${review.metadata.suggested_labels.join(', ')}` : ''}
           {unverified ? <><br />{review.metadata.freshness === 'stale'
-            ? 'The document changed or has not been analyzed since. Re-evaluate it before marking these reviewed.'
-            : 'The analysis could not be checked. Try again before marking these reviewed.'}</> : null}</span>
-        {unverified
-          ? <button type="button" className="btn" disabled={busy}
-              onClick={() => setRefresh((value) => value + 1)}>Check again</button>
-          : null}
+            ? 'The document changed or has not been analyzed since. Re-evaluate it before marking these reviewed, or set them aside without accepting them.'
+            : 'The analysis could not be checked. Try again before marking these reviewed, or set them aside without accepting them.'}</> : null}</span>
+        {unverified ? <>
+          <button type="button" className="btn" disabled={busy}
+            onClick={() => setRefresh((value) => value + 1)}>Check again</button>
+          <button type="button" className="btn" disabled={busy || quick.unsaved || Boolean(error)}
+            onClick={() => void saveReview(() => endpoints.intake.reviewQuickTriageSuggestions(
+              documentId, review.metadata.suggestion_signature!, 'set_aside'))}>Set aside</button>
+        </> : null}
         <button type="button" className="btn" disabled={busy || blocked || quick.unsaved || Boolean(error) || unverified}
           onClick={() => void markReviewed(review)}>Mark reviewed</button>
       </div>;
     })}
+    {!loading && setAside.map((review) => <div className="quick-triage-row" key={review.metadata.decision}>
+      <span>AI suggestions set aside, not accepted · {review.metadata.suggested_labels?.join(', ')}</span>
+      <button type="button" className="btn" disabled={busy || quick.unsaved || Boolean(error)}
+        onClick={() => void saveReview(() => endpoints.intake.reopenQuickTriageSuggestions(
+          documentId, review.metadata.suggestion_signature!))}>Reopen</button>
+    </div>)}
   </section>;
 }
 

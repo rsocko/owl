@@ -13,6 +13,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
       intake: {
         quickTriage: vi.fn(), saveQuickTriage: vi.fn(), quickTriageReviews: vi.fn(),
         reviewQuickTriageDecision: vi.fn(), reviewQuickTriageSuggestions: vi.fn(),
+        reopenQuickTriageSuggestions: vi.fn(),
       },
       documentSources: {
         seriesContext: vi.fn(), seriesSuggestions: vi.fn(), confirmSeriesSuggestion: vi.fn(),
@@ -68,6 +69,18 @@ it.each([
   render(<Panel />);
   expect(await screen.findByText(explanation)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeDisabled();
+  vi.mocked(endpoints.intake.reviewQuickTriageSuggestions).mockResolvedValue({ decision: 'suggestions', signature: 'a'.repeat(64) });
+  const closed = review(freshness)[0];
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue([
+    { ...closed, status: 'resolved' as 'pending', metadata: { ...closed.metadata, outcome: 'set_aside' } as typeof closed.metadata },
+  ]);
+  fireEvent.click(screen.getByRole('button', { name: 'Set aside' }));
+  expect(await screen.findByText(/set aside, not accepted/)).toBeInTheDocument();
+  expect(endpoints.intake.reviewQuickTriageSuggestions).toHaveBeenLastCalledWith(expect.any(Number), 'a'.repeat(64), 'set_aside');
+  vi.mocked(endpoints.intake.reopenQuickTriageSuggestions).mockResolvedValue({ decision: 'suggestions', signature: 'a'.repeat(64) });
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue(review(freshness));
+  fireEvent.click(screen.getByRole('button', { name: 'Reopen' }));
+  expect(await screen.findByText(explanation)).toBeInTheDocument();
   vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue(review('fresh'));
   fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
   await waitFor(() => expect(screen.getByRole('button', { name: 'Mark reviewed' })).toBeEnabled());

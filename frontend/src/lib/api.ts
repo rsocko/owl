@@ -746,6 +746,7 @@ export const endpoints = {
           suggestion_signature?: string;
           suggested_labels?: string[];
           freshness?: 'fresh' | 'stale' | 'unverified';
+          outcome?: 'reviewed' | 'set_aside';
         };
       }>>(`/api/intake/documents/${id}/quick-triage/reviews`, signal),
     reviewQuickTriageDecision: (id: number, decision: string, expected_revision: number) =>
@@ -753,10 +754,14 @@ export const endpoints = {
         `/api/intake/documents/${id}/quick-triage/reviews/${encodeURIComponent(decision)}`,
         { expected_revision },
       ),
-    reviewQuickTriageSuggestions: (id: number, expected_signature: string) =>
+    reviewQuickTriageSuggestions: (id: number, expected_signature: string, outcome: 'reviewed' | 'set_aside' = 'reviewed') =>
       api.put<{ decision: string; signature: string }>(
         `/api/intake/documents/${id}/quick-triage/suggestions/review`,
-        { expected_signature },
+        { expected_signature, outcome },
+      ),
+    reopenQuickTriageSuggestions: (id: number, expected_signature: string) =>
+      api.delete<{ decision: string; signature: string }>(
+        `/api/intake/documents/${id}/quick-triage/suggestions/review?expected_signature=${encodeURIComponent(expected_signature)}`,
       ),
     relationshipMetadata: (documentId: number) => api.get<{
       id: number;

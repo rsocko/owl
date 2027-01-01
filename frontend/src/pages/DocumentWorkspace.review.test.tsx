@@ -270,6 +270,8 @@ describe('Needs Review actions', () => {
     expect(screen.getByText(/Freshness unverified/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Open quick triage' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set aside' }));
+    await waitFor(() => expect(reviewQuickSuggestionsMock).toHaveBeenCalledWith(42, 'a'.repeat(64), 'set_aside'));
   });
 
   it('keeps grouped quick-triage decisions independent and out of generic shortcuts', async () => {

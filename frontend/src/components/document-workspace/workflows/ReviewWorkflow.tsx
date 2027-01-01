@@ -257,6 +257,8 @@ type QuickReviewDecision = {
   label: string;
   triage_revision: number;
   suggested_labels?: string[];
+  suggestion_signature?: string;
+  outcome?: string;
 };
 
 function quickReviewDecisions(item: TriageItem): QuickReviewDecision[] {
@@ -264,6 +266,7 @@ function quickReviewDecisions(item: TriageItem): QuickReviewDecision[] {
   const values: unknown[] = Array.isArray(metadata.decisions) ? metadata.decisions : [{
     decision: metadata.decision, label: item.reason, triage_revision: metadata.triage_revision,
     suggested_labels: metadata.suggested_labels,
+    suggestion_signature: metadata.suggestion_signature, outcome: metadata.outcome,
   }];
   return values.flatMap((value) => {
     if (!value || typeof value !== 'object') return [];
@@ -278,6 +281,8 @@ function quickReviewDecisions(item: TriageItem): QuickReviewDecision[] {
       label: entry.label,
       triage_revision: entry.triage_revision,
       ...(suggestedLabels.length ? { suggested_labels: suggestedLabels } : {}),
+      ...(typeof entry.suggestion_signature === 'string' ? { suggestion_signature: entry.suggestion_signature } : {}),
+      ...(typeof entry.outcome === 'string' ? { outcome: entry.outcome } : {}),
     }];
   });
 }
@@ -1070,7 +1075,13 @@ export default function ReviewWorkflow() {
     if (documentId === null || quickReviewUncertain) return;
     setBusyAction(`${item.id}-${decision.decision}`);
     try {
-      await endpoints.intake.reviewQuickTriageDecision(documentId, decision.decision, decision.triage_revision);
+      if (decision.decision !== 'suggestions') {
+        await endpoints.intake.reviewQuickTriageDecision(documentId, decision.decision, decision.triage_revision);
+      } else if (item.status === 'resolved') {
+        await endpoints.intake.reopenQuickTriageSuggestions(documentId, decision.suggestion_signature!);
+      } else {
+        await endpoints.intake.reviewQuickTriageSuggestions(documentId, decision.suggestion_signature!, 'set_aside');
+      }
       if (!await loadData()) {
         setQuickReviewUncertain(true);
         setToast({ message: 'Review saved, but the queue could not be refreshed. Refresh before continuing.', tone: 'error' });
@@ -1910,10 +1921,19 @@ export default function ReviewWorkflow() {
                             ? <p>AI suggestions: {decision.suggested_labels.join(', ')}. They remain unaccepted until you choose them in quick triage.</p>
                             : null}
                           {decision.decision === 'suggestions' && selectedItem.status !== 'resolved'
-                            ? <p>Freshness unverified: the document may have changed since this analysis. Open quick triage to check it and mark it reviewed.</p>
+                            ? <p>Freshness unverified: the document may have changed since this analysis. Open quick triage to check it and mark it reviewed, or set it aside without accepting these suggestions. It returns if the suggestions or analyzed document change.</p>
                             : null}
                         </div>
-                        {selectedItem.status === 'resolved' ? <span>Reviewed</span> : decision.decision === 'suggestions' ? null : (
+                        {selectedItem.status === 'resolved'
+                          ? <span>{decision.outcome === 'set_aside' ? 'Set aside, not accepted' : 'Reviewed'}</span>
+                          : null}
+                        {decision.decision === 'suggestions' ? (decision.suggestion_signature
+                          && (selectedItem.status !== 'resolved' || decision.outcome === 'set_aside') ? (
+                            <Button size="sm" disabled={busyAction !== null || quickReviewUncertain || itemDocumentId(selectedItem) === null}
+                              onClick={() => void handleQuickReview(selectedItem, decision)}>
+                              {selectedItem.status === 'resolved' ? 'Reopen' : 'Set aside'}
+                            </Button>
+                          ) : null) : selectedItem.status === 'resolved' ? null : (
                           <Button size="sm" disabled={busyAction !== null || quickReviewUncertain || itemDocumentId(selectedItem) === null}
                             onClick={() => void handleQuickReview(selectedItem, decision)}>Mark reviewed</Button>
                         )}
