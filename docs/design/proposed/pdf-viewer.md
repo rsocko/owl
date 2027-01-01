@@ -206,7 +206,11 @@ Implementation notes:
   `paperless_document_unavailable` still reaches the UI.
 - The browser iframe cannot report HTTP errors. Replace the `Blob` fetch with a
   lightweight availability check that does not download the file.
-- Use `Cache-Control: private`, and review the thumbnail endpoint too.
+- Use `Cache-Control: private, no-cache` and pass validators through: forward
+  `If-None-Match` to Paperless and relay its `ETag` and `304`. Paperless v3.6.3
+  sends `no-cache` with an `ETag` on previews and thumbnails, so an unchanged
+  file is not downloaded to the browser again and an edited one is picked up.
+  Apply the same to the thumbnail endpoint.
 
 ## Synchronized scrolling (#714)
 
