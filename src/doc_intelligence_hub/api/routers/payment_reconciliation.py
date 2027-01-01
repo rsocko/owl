@@ -740,6 +740,16 @@ async def document_payment_review_summary(request: Request, document_id: int) ->
     init_db()
     db = get_session()
     try:
+        from doc_intelligence_hub.api.proposal_payment_evidence import (
+            held_payment,
+            proposal_projection,
+        )
+
+        proposals = [
+            proposal_projection(db, action)
+            for action in db.query(Action).filter_by(document_id=document_id).order_by(Action.id)
+            if held_payment(action)
+        ]
         document = DocumentPaymentReconciliationService(db).projection(document_id)
         document_state = document["state"]
         document_review = document_state in {
@@ -783,6 +793,7 @@ async def document_payment_review_summary(request: Request, document_id: int) ->
         return {
             "document": {"state": document_state, "needs_review": document_review},
             "actions": results,
+            **({"proposals": proposals} if proposals else {}),
         }
     finally:
         db.close()

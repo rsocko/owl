@@ -1,7 +1,7 @@
 """Search Tyrion for payment evidence after a document's arrival analysis.
 
-This only starts the existing action-level and document-level checks. It never
-records or confirms a payment and never creates or completes an action.
+Proposal evidence is separate from accepted-action and document checks. None
+records or confirms a payment or creates or completes an action.
 """
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import HTTPException, Request
@@ -29,6 +29,7 @@ from doc_intelligence_hub.modules.action_queue.analyzer import (
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     DocumentPaymentCheck,
+    Obligation,
     ObligationDocument,
     PaymentCheckRun,
     get_session,
@@ -68,23 +69,78 @@ def prepare_review_payment_checks(db: Session, actions: list[Action]) -> list[in
                 action.origin = "inferred"
             ensure_obligation(db, action)
             ids.append(action.id)
+    from doc_intelligence_hub.api.automatic_payment_work import queue_review_payment_work
+
+    queue_review_payment_work(db, ids)
     return ids
 
 
 async def check_payment_evidence_after_review(request: Request, action_ids: list[int]) -> None:
+    from doc_intelligence_hub.api.automatic_payment_work import (
+        drain_payment_work,
+        queue_review_payment_work,
+    )
+
+    init_db()
+    db = get_session()
+    try:
+        work_ids = queue_review_payment_work(db, action_ids)
+        db.commit()
+    finally:
+        db.close()
+    # Claim one at a time so every lease has its full execution window.
+    for work_id in work_ids:
+        await drain_payment_work(request, [work_id])
+
+
+async def _run_after_review(request: Request, action_ids: list[int]) -> bool:
     """Check only the approved actions, without falling back to a document total."""
     try:
         if not _effective_bill_matching_credentials(request)["url"]:
-            return
+            return False
         init_db()
         db = get_session()
         try:
             targets = _action_targets(db, set(action_ids))
+            unfinished = _unfinished_actions(db, set(action_ids))
         finally:
             db.close()
-        await _check_targets(request, targets)
+        complete = await _check_targets(request, targets)
+        return complete and not (unfinished - {action_id for action_id, _ in targets})
     except Exception:
         logger.exception("Post-review payment evidence failed for actions %s", action_ids)
+        return False
+
+
+def _unfinished_actions(db: Session, action_ids: set[int]) -> set[int]:
+    return {
+        action.id
+        for action in db.query(Action)
+        .join(Obligation, Action.obligation_id == Obligation.id)
+        .filter(
+            Action.id.in_(action_ids),
+            Obligation.status.in_(("open", "payment_detected")),
+            or_(
+                Obligation.primary_action_id == Action.id,
+                Obligation.primary_action_id.is_(None) & Action.is_primary.is_(True),
+            ),
+        )
+        if action.action_ready
+        and (action.action_type or "").upper() == "PAY"
+        and action.superseded_by_action_id is None
+        and action.origin != "analysis_proposal"
+        and action.status in _OPEN_STATUSES
+        and action.obligation_id
+        and _criteria(
+            payee=action.payee_or_owner or action.correspondent,
+            amount=action.amount,
+            bill_date=action.document_date,
+            due_date=action.due_date,
+        )
+        and not db.query(PaymentCheckRun.id)
+        .filter_by(obligation_id=action.obligation_id, status="completed")
+        .first()
+    }
 
 
 def _action_targets(db: Session, action_ids: set[int]) -> list[tuple[int, str]]:
@@ -105,10 +161,11 @@ def _action_targets(db: Session, action_ids: set[int]) -> list[tuple[int, str]]:
     return targets
 
 
-async def _check_targets(request: Request, targets: list[tuple[int, str]]) -> None:
+async def _check_targets(request: Request, targets: list[tuple[int, str]]) -> bool:
+    complete = True
     for action_id, revision in targets:
         try:
-            await _check_payment(
+            result = await _check_payment(
                 request,
                 action_id,
                 PaymentCheckRequest(
@@ -117,46 +174,87 @@ async def _check_targets(request: Request, targets: list[tuple[int, str]]) -> No
                 ),
                 background=True,
             )
+            complete = complete and result.get("status") == "completed"
         except HTTPException as exc:
             logger.warning("Automatic payment check not run for action %s: %s", action_id, exc)
+            complete = False
         except Exception:
             logger.exception("Automatic payment check failed for action %s", action_id)
+            complete = False
+    return complete
 
 
-async def check_payment_evidence_on_arrival(request: Request, document_id: int) -> None:
+async def check_payment_evidence_on_arrival(
+    request: Request, document_id: int, work_id: str | None = None
+) -> None:
+    from doc_intelligence_hub.api.automatic_payment_work import (
+        drain_payment_work,
+        queue_arrival_payment_work,
+    )
+
+    work_id = work_id or queue_arrival_payment_work(document_id)
+    await drain_payment_work(request, [work_id])
+
+
+async def _run_arrival(request: Request, document_id: int) -> bool:
     """Best effort: a failure leaves the payment state unchecked, never 'no match'."""
     try:
+        from doc_intelligence_hub.api.proposal_payment_evidence import check_proposal, held_payment
+
+        init_db()
+        db = get_session()
+        try:
+            actions = _document_payment_actions(db, document_id)
+            proposal_ids = [
+                action.id
+                for action in actions
+                if action.document_id == document_id and held_payment(action)
+            ]
+            action_ids = {action.id for action in actions}
+            unfinished = _unfinished_actions(db, action_ids)
+        finally:
+            db.close()
+        complete = True
+        for action_id in proposal_ids:
+            checked = await check_proposal(request, action_id)
+            complete = checked and complete
         if not _effective_bill_matching_credentials(request)["url"]:
-            return
-        targets, check_document, criteria = _plan(document_id)
-        await _check_targets(request, targets)
+            return False
+        targets, check_document = _plan(document_id)
+        checked = await _check_targets(request, targets)
+        complete = (
+            checked and complete and not (unfinished - {action_id for action_id, _ in targets})
+        )
         if check_document:
-            await _check_document(request, document_id, criteria)
+            checked = await _check_document(request, document_id)
+            complete = checked and complete
+        return complete
     except Exception:
         logger.exception("Arrival payment evidence failed for document %s", document_id)
+        return False
 
 
-def _plan(document_id: int) -> tuple[list[tuple[int, str]], bool, dict | None]:
-    """Choose unchecked PAY actions, or else whether to check the document itself.
+def _document_payment_actions(db: Session, document_id: int) -> list[Action]:
+    linked = select(ObligationDocument.obligation_id).where(
+        ObligationDocument.document_id == document_id,
+        ObligationDocument.excluded.is_(False),
+    )
+    return (
+        db.query(Action)
+        .filter(
+            func.upper(Action.action_type) == "PAY",
+            or_(Action.document_id == document_id, Action.obligation_id.in_(linked)),
+        )
+        .all()
+    )
 
-    Returns action targets, whether to check the document, and criteria taken from
-    a PAY action still awaiting review (None means use Paperless metadata).
-    """
+
+def _plan(document_id: int) -> tuple[list[tuple[int, str]], bool]:
+    """Choose accepted-action targets and independent document-metadata fallback."""
     init_db()
     db = get_session()
     try:
-        linked = select(ObligationDocument.obligation_id).where(
-            ObligationDocument.document_id == document_id,
-            ObligationDocument.excluded.is_(False),
-        )
-        actions = (
-            db.query(Action)
-            .filter(
-                func.upper(Action.action_type) == "PAY",
-                or_(Action.document_id == document_id, Action.obligation_id.in_(linked)),
-            )
-            .all()
-        )
+        actions = _document_payment_actions(db, document_id)
         obligation_ids = {action.obligation_id for action in actions if action.obligation_id}
         # Each obligation (for example, each loan on one document) is checked on its own.
         targets = _action_targets(
@@ -167,7 +265,7 @@ def _plan(document_id: int) -> tuple[list[tuple[int, str]], bool, dict | None]:
             },
         )
 
-        # Actions held for review have no obligation yet, so only the document can be searched.
+        # Held proposals have separate checks; document criteria never borrow their amounts.
         unready = [
             action
             for action in actions
@@ -178,38 +276,37 @@ def _plan(document_id: int) -> tuple[list[tuple[int, str]], bool, dict | None]:
         handled = any(
             action.status != "not_an_action" and action not in unready for action in actions
         )
-        # A document has one check, so it cannot represent several separate payments.
-        if handled or len(unready) > 1:
-            return targets, False, None
-        if not unready:
-            return targets, True, None
-        action = unready[0]
-        criteria = _criteria(
-            payee=action.payee_or_owner or action.correspondent,
-            amount=action.amount,
-            bill_date=action.document_date,
-            due_date=action.due_date,
-        )
-        if criteria and action.reference:
-            criteria["reference"] = action.reference[:160]
-        return targets, criteria is not None, criteria
+        if handled and not unready:
+            return targets, False
+        return targets, True
     finally:
         db.close()
 
 
-async def _check_document(request: Request, document_id: int, criteria: dict | None) -> None:
+async def _check_document(request: Request, document_id: int) -> bool:
     init_db()
     db = get_session()
     try:
         check = db.get(DocumentPaymentCheck, document_id)
-        if check and (check.status in {"checking", "completed"} or check.response_payload):
-            return
+        if check and check.status == "checking":
+            if check.updated_at >= _utcnow() - timedelta(minutes=15):
+                return False
+            from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
+                DocumentPaymentReconciliationService,
+            )
+
+            DocumentPaymentReconciliationService(db).fail_check(
+                document_id, check.run_id, "document_payment_check_interrupted"
+            )
+            db.refresh(check)
+        if check and (check.status == "completed" or check.response_payload):
+            return True
         revision = check.revision if check else 1
     finally:
         db.close()
-    criteria = criteria or await _paperless_criteria(request, document_id)
+    criteria = await _paperless_criteria(request, document_id)
     if criteria:
-        await check_document_payment(
+        result = await check_document_payment(
             request,
             document_id,
             DocumentPaymentCheckRequest(
@@ -218,6 +315,8 @@ async def _check_document(request: Request, document_id: int, criteria: dict | N
                 **criteria,
             ),
         )
+        return result["document_payment_check"]["state"] not in {"checking", "source_unavailable"}
+    return True
 
 
 async def _paperless_criteria(request: Request, document_id: int) -> dict | None:

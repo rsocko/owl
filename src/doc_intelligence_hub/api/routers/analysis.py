@@ -18,6 +18,7 @@ from typing import Any
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 
 from doc_intelligence_hub.api.arrival_payment_evidence import check_payment_evidence_on_arrival
+from doc_intelligence_hub.api.automatic_payment_work import queue_arrival_payment_work
 from doc_intelligence_hub.api.routers import (
     raise_api_error,
     require_paperless_webhook_auth,
@@ -103,8 +104,9 @@ async def trigger_execution(
             for item in result["results"]
         )
     ):
+        work_id = queue_arrival_payment_work(request.document_id)
         background_tasks.add_task(
-            check_payment_evidence_on_arrival, http_request, request.document_id
+            check_payment_evidence_on_arrival, http_request, request.document_id, work_id
         )
     return result
 

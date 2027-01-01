@@ -649,6 +649,39 @@ class DocumentPaymentCheck(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class ProposalPaymentCheck(Base):
+    """Read-only transaction evidence for one unaccepted PAY proposal."""
+
+    __tablename__ = "proposal_payment_checks"
+
+    action_id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, nullable=False, index=True)
+    input_digest = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="unchecked")
+    run_id = Column(String, nullable=True)
+    request_payload = Column(JSON, nullable=True)
+    response_payload = Column(JSON, nullable=True)
+    error_code = Column(String, nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AutomaticPaymentWork(Base):
+    """Restart-recoverable automatic search intent; never a payment command."""
+
+    __tablename__ = "automatic_payment_work"
+
+    id = Column(String, primary_key=True)
+    document_id = Column(Integer, nullable=True)
+    action_ids = Column(JSON, nullable=True)
+    generation = Column(Integer, nullable=False, default=1)
+    status = Column(String, nullable=False, default="pending", index=True)
+    available_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    lease_until = Column(DateTime, nullable=True)
+    lease_token = Column(String, nullable=True)
+    error_code = Column(String, nullable=True)
+
+
 class TyrionTransactionFact(Base):
     """Cached Monarch category of a TYRION transaction, used only to rank candidates."""
 

@@ -57,12 +57,13 @@ been processed.
 | Document | What is checked |
 | --- | --- |
 | Has ready, open PAY actions | Each one separately, including several loans on one statement |
-| Has one PAY action held for review | The document, using the action's payee, amount, and dates |
+| Has one or several PAY proposals held for review | Each proposal first, using its own amount, payee, dates, and reference; then separate document evidence where the document has bill/receipt/statement criteria |
 | Has no PAY action (or only ones marked *Not an Action*), and is a bill, receipt, proof of payment, or non-bank/investment statement | The document, using Paperless correspondent, **Document Amount**, and document or due date |
 
 Results are candidates only. OWL never records or confirms a payment, creates an
-action, or completes one from this search. Dismissed transactions stay dismissed,
-and completed checks are not repeated.
+action, or completes one from this search. Proposal searches do not create
+obligations. Dismissed transactions stay dismissed, and unchanged completed
+checks are not repeated.
 
 Accepting or correcting action classification in Needs Review, or using Inbox's
 **Confirm and file**, schedules checks for the ready, open PAY actions that were
@@ -72,7 +73,13 @@ required to start the check. Restoring a false-positive action through Action
 Queue also schedules a check when it becomes ready.
 
 Use `GET /api/payment-reconciliation/v2/documents/{id}/review-summary` to refresh
-the document and action evidence after approval. Scheduling alone is not payment
+the document, accepted-action, and proposal evidence. When there are held
+proposals, the response adds a `proposals` list keyed by `action_id`, with
+`scope: "proposal"`, criteria, state, reason, candidates, and search context.
+`search_scheduled` indicates pending or running work, not payment coverage.
+Proposal candidates are read-only (`recorded: false`, `can_confirm: false`):
+accept the action before using the existing action payment-review commands.
+Scheduling alone is not payment
 coverage; the result may still be unchecked, checking, unavailable, or no match.
 Quick Triage answers alone do not accept action classification.
 
@@ -85,14 +92,38 @@ Limitations:
 
 - A document without a PAY action needs a **Document Amount** already in
   Paperless; arrival does not extract one just for this search.
-- Several PAY actions held for review cannot share a document check. They are
-  checked independently after acceptance. Before acceptance, separate proposal
-  evidence would require its own storage/projection contract; the existing
-  action check requires an accepted obligation.
+- A proposal missing its own amount stays **unchecked** with reason
+  `missing_amount`; the document total is never substituted. A document search
+  may still find aggregate evidence, but it is not allocated to any proposal.
+- Missing payee/date criteria also stay unchecked. Changed proposal inputs hide
+  the old snapshot; a new arrival delivery rechecks them. Filling in missing
+  criteria alone does not promise an immediate new search.
 - An action missing its own amount, payee, or date stays unchecked after approval.
 - Automatic checks do not repeat a completed check. Use the existing manual
   check or scheduled refresh to search again later.
-- The search runs in memory, so a restart can lose it.
+
+### Restart recovery
+
+Search intent is persisted in OWL's Action Queue SQLite database before the
+arrival response, and in the same transaction as accepted-action preparation.
+An always-on worker drains pending work every 30 seconds, independently of the
+optional scheduled payment evidence refresh. Keep this database on persistent
+storage.
+
+Each work item uses a conditional database claim with a 15-minute lease.
+Interrupted work can be reclaimed after that lease expires, including interrupted
+proposal or document searches. Failed/unconfigured work is retried after
+30 minutes; accepted-action searches still respect their existing six-hour
+source-failure backoff. One source failure does not prevent the other proposals
+or document from being searched.
+
+This is restart-recoverable **at-least-once search**, not exactly-once execution:
+a crash after Tyrion answers but before the snapshot commits may repeat the
+read-only query. Completed snapshots prevent ordinary replay. Recovery still
+requires a running OWL process, its persisted database, and eventual source
+availability. It does not make arrival AI analysis itself durable: a crash before
+search intent is saved still requires webhook redelivery or another analysis
+event. Turning off arrival stops new arrival work, not previously persisted work.
 
 ## Paperless Workflow setup
 

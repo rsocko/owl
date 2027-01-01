@@ -1,17 +1,21 @@
-"""Payment evidence follows persisted operator approval, not review proposals."""
+"""Proposal evidence stays separate from accepted-action payment checks."""
 
 from datetime import date
 from unittest.mock import AsyncMock
 
 import pytest
+from starlette.requests import Request
 
 from doc_intelligence_hub.api import arrival_payment_evidence as evidence
 from doc_intelligence_hub.api.routers import payment_reconciliation
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    AutomaticPaymentWork,
     DocumentPaymentCheck,
+    DocumentPaymentEvidenceLink,
     Obligation,
     PaymentCheckRun,
+    ProposalPaymentCheck,
     get_session,
 )
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
@@ -234,3 +238,105 @@ def test_restoring_false_positive_payments_schedules_only_ready_actions(
             response = client.patch(f"/api/queue/actions/{action_id}", json={"status": "pending"})
             assert response.status_code == 200, response.text
     _assert_independent_checks(payment_source, ids)
+
+
+@pytest.mark.asyncio
+async def test_review_summary_exposes_separate_read_only_proposal_candidates(
+    client, app, mock_paperless, payment_source, monkeypatch
+):
+    ids = _held_actions(proposal=True)
+    mock_paperless.get_document.return_value = {
+        "id": 42,
+        "title": "Loan statement",
+        "created": "2026-10-10",
+        "correspondent": 1,
+        "tags": [1],
+        "custom_fields": [{"field": 9, "value": "999.00"}],
+    }
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 9, "name": "Document Amount", "data_type": "float"}
+    ]
+    no_match = payment_source.side_effect
+
+    async def matched(query):
+        payload = (await no_match(query)).model_dump(by_alias=True, mode="json")
+        transaction_ref = f"transaction:{query.bill_ref}"
+        payload.update(
+            matchStatus="matched",
+            paymentStatus="paid",
+            selectedTransactionRef=transaction_ref,
+            candidates=[
+                {
+                    "rank": 1,
+                    "transactionRef": transaction_ref,
+                    "transactionDate": "2026-10-10",
+                    "transactionState": "posted",
+                    "payee": "Loan Co",
+                    "amountMinor": query.expected_amount_minor,
+                    "currency": "USD",
+                    "accountDisplayName": "Checking",
+                    "scoreBasisPoints": 9600,
+                    "confidence": "high",
+                    "signals": [
+                        {"kind": "amount", "strength": "exact", "contributionBasisPoints": 5500},
+                        {"kind": "date", "strength": "strong", "contributionBasisPoints": 2200},
+                        {"kind": "payee", "strength": "strong", "contributionBasisPoints": 1400},
+                        {"kind": "account", "strength": "partial", "contributionBasisPoints": 500},
+                    ],
+                }
+            ],
+        )
+        payload["searchContext"]["candidatePoolSize"] = 1
+        return TyrionBillMatchResponseV2.model_validate(payload)
+
+    payment_source.side_effect = matched
+    monkeypatch.setattr(
+        payment_reconciliation, "transaction_categories", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(evidence, "make_paperless_client", lambda _: mock_paperless)
+    monkeypatch.setattr(payment_reconciliation, "make_paperless_client", lambda _: mock_paperless)
+    await evidence.check_payment_evidence_on_arrival(
+        Request({"type": "http", "app": app, "method": "POST", "headers": []}), 42
+    )
+
+    summary = client.get("/api/payment-reconciliation/v2/documents/42/review-summary")
+    assert summary.status_code == 200, summary.text
+    proposals = summary.json()["proposals"]
+    assert [item["action_id"] for item in proposals] == list(ids)
+    assert [item["criteria"]["amount_minor"] for item in proposals] == [10_000, 20_000]
+    assert [item["candidates"][0]["amount"] for item in proposals] == [100, 200]
+    assert all(item["state"] == "posted_match" and item["needs_review"] for item in proposals)
+    assert all(
+        not item["candidates"][0]["recorded"] and not item["candidates"][0]["can_confirm"]
+        for item in proposals
+    )
+    assert summary.json()["actions"] == []
+    assert summary.json()["document"]["state"] == "posted_match"
+    assert [call.args[0].expected_amount_minor for call in payment_source.await_args_list] == [
+        10_000,
+        20_000,
+        99_900,
+    ]
+    db = get_session()
+    try:
+        assert db.query(ProposalPaymentCheck).count() == 2
+        assert db.query(Obligation).count() == db.query(PaymentCheckRun).count() == 0
+        assert db.get(AutomaticPaymentWork, "arrival:42").status == "completed"
+        assert all(
+            action.amount in {100, 200} and not action.action_ready for action in db.query(Action)
+        )
+        db.add(
+            DocumentPaymentEvidenceLink(
+                document_id=42,
+                transaction_ref=proposals[0]["candidates"][0]["id"],
+                state="rejected",
+                candidate={},
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    dismissed = client.get("/api/payment-reconciliation/v2/documents/42/review-summary").json()[
+        "proposals"
+    ][0]
+    assert dismissed["candidates"][0]["rejected"] and not dismissed["needs_review"]

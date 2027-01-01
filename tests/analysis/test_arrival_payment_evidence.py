@@ -1,6 +1,7 @@
 """Tyrion payment evidence gathered after arrival analysis."""
 
-from datetime import date
+import asyncio
+from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -8,18 +9,23 @@ import httpx
 import pytest
 
 from doc_intelligence_hub.api import arrival_payment_evidence as evidence
+from doc_intelligence_hub.api import automatic_payment_work as work
+from doc_intelligence_hub.api.proposal_payment_evidence import proposal_projection
 from doc_intelligence_hub.modules.action_queue.config import settings as database_settings
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    AutomaticPaymentWork,
     DocumentPaymentCheck,
     Obligation,
     PaymentCheckRun,
+    ProposalPaymentCheck,
     get_session,
     init_db,
 )
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     TyrionBillMatchingClient,
     TyrionBillMatchResponseV2,
+    _utcnow,
 )
 
 DOCUMENT_ID = 42
@@ -131,6 +137,7 @@ def _add_actions(*specs: dict) -> None:
                     amount=100.0 * index,
                     due_date=date(2026, 10, 20),
                     payee_or_owner="City Utilities",
+                    reference=spec.get("reference"),
                     status=spec.get("status", "pending"),
                     action_ready=ready,
                     obligation_id=f"obligation-{index}" if ready else None,
@@ -194,25 +201,41 @@ async def test_document_without_payment_criteria_is_not_searched(
 
 
 @pytest.mark.asyncio
-async def test_pay_action_awaiting_review_gets_a_document_check(tyrion):
+async def test_pay_action_awaiting_review_gets_a_proposal_check(tyrion, monkeypatch):
     _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
 
     await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
 
-    (check,) = _rows(DocumentPaymentCheck)
+    (check,) = _rows(ProposalPaymentCheck)
     assert check.request_payload["expectedAmountMinor"] == 10_000
+    assert check.status == "completed"
+    assert _rows(DocumentPaymentCheck) == []
+    assert _rows(Obligation) == []
 
 
 @pytest.mark.asyncio
-async def test_multiple_held_payments_never_use_document_total(tyrion, monkeypatch):
-    _add_actions({"ready": False}, {"ready": False})
+async def test_multiple_held_payments_are_searched_before_separate_document_total(
+    tyrion, monkeypatch
+):
+    _add_actions({"ready": False, "reference": "LOAN-1"}, {"ready": False, "reference": "LOAN-2"})
     _paperless(monkeypatch, title="Loan statement", amount="USD999.00")
 
     await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
     await evidence.check_payment_evidence_after_review(tyrion.request, [1, 2])
 
-    tyrion.check.assert_not_awaited()
-    assert _rows(DocumentPaymentCheck) == []
+    assert [call.args[0].expected_amount_minor for call in tyrion.check.await_args_list] == [
+        10_000,
+        20_000,
+        99_900,
+    ]
+    assert [call.args[0].reference for call in tyrion.check.await_args_list] == [
+        "LOAN-1",
+        "LOAN-2",
+        None,
+    ]
+    assert len(_rows(ProposalPaymentCheck)) == 2
+    assert len(_rows(DocumentPaymentCheck)) == 1
     assert _rows(Obligation) == []
 
 
@@ -243,6 +266,263 @@ async def test_proposal_origin_never_triggers_an_action_check(tyrion):
 
     tyrion.check.assert_not_awaited()
     assert _rows(PaymentCheckRun) == []
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("document_amount", [None, "USD999.00"])
+async def test_missing_proposal_amount_is_unchecked_not_no_match(
+    tyrion, monkeypatch, document_amount
+):
+    _add_actions({"ready": False}, {"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=document_amount)
+    db = get_session()
+    try:
+        db.get(Action, 1).amount = None
+        db.commit()
+    finally:
+        db.close()
+
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+
+    assert tyrion.check.await_count == (2 if document_amount else 1)
+    db = get_session()
+    try:
+        first = proposal_projection(db, db.get(Action, 1))
+        second = proposal_projection(db, db.get(Action, 2))
+        assert first["state"] == "unchecked" and first["reason"] == "missing_amount"
+        assert first["candidates"] == []
+        assert second["state"] == "no_match"
+        assert db.query(Obligation).count() == db.query(PaymentCheckRun).count() == 0
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_proposal_failure_does_not_block_other_proposals_and_is_retried(tyrion, monkeypatch):
+    _add_actions({"ready": False}, {"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+
+    def one_offline(query):
+        if query.expected_amount_minor == 10_000:
+            raise httpx.ConnectError("offline")
+        return _no_match(query)
+
+    tyrion.check.side_effect = one_offline
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+    db = get_session()
+    try:
+        assert db.get(ProposalPaymentCheck, 1).status == "source_unavailable"
+        assert db.get(ProposalPaymentCheck, 2).status == "completed"
+        projection = proposal_projection(db, db.get(Action, 1))
+        assert projection["state"] == "source_unavailable" and projection["search_scheduled"]
+        job = db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}")
+        assert job.status == "pending"
+        job.available_at = _utcnow() - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+    tyrion.check.side_effect = _no_match
+
+    await work.drain_payment_work(tyrion.request)
+
+    assert tyrion.check.await_count == 3
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_restart_recovers_expired_work_lease_without_creating_obligations(
+    tyrion, monkeypatch
+):
+    _add_actions({"ready": False}, {"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    work_id = work.queue_arrival_payment_work(DOCUMENT_ID)
+    (claimed,) = work._claim([work_id], limit=1)
+    assert claimed["id"] == work_id
+    assert work._claim([work_id], limit=1) == []
+    # A different DB session sees persisted intent even if its original worker never ran.
+    db = get_session()
+    try:
+        row = db.get(AutomaticPaymentWork, work_id)
+        assert row.status == "running"
+        row.lease_until = _utcnow() - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+
+    await work.drain_payment_work(tyrion.request)
+    await work.drain_payment_work(tyrion.request)
+
+    assert tyrion.check.await_count == 2
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+    assert len(_rows(ProposalPaymentCheck)) == 2
+    assert _rows(Obligation) == []
+
+
+@pytest.mark.asyncio
+async def test_changed_proposal_inputs_hide_old_candidates_and_recheck(tyrion, monkeypatch):
+    _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+    db = get_session()
+    try:
+        action = db.get(Action, 1)
+        action.amount = 250
+        action.version += 1
+        db.commit()
+        assert proposal_projection(db, action)["state"] == "unchecked"
+    finally:
+        db.close()
+
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+
+    assert [call.args[0].expected_amount_minor for call in tyrion.check.await_args_list] == [
+        10_000,
+        25_000,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_proposal_search_is_recovered_after_lease_expiry(tyrion, monkeypatch):
+    _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    work_id = work.queue_arrival_payment_work(DOCUMENT_ID)
+    tyrion.check.side_effect = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await work.drain_payment_work(tyrion.request, [work_id])
+    db = get_session()
+    try:
+        job = db.get(AutomaticPaymentWork, work_id)
+        assert job.status == "running"
+        check = db.get(ProposalPaymentCheck, 1)
+        assert check.status == "checking"
+        job.lease_until = _utcnow() - timedelta(seconds=1)
+        check.updated_at = _utcnow() - timedelta(minutes=16)
+        db.commit()
+    finally:
+        db.close()
+    tyrion.check.side_effect = _no_match
+
+    await work.drain_payment_work(tyrion.request, [work_id])
+
+    assert tyrion.check.await_count == 2
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+    assert _rows(ProposalPaymentCheck)[0].status == "completed"
+    assert _rows(Obligation) == []
+
+
+@pytest.mark.asyncio
+async def test_approval_work_is_persisted_before_background_callback(tyrion):
+    _add_actions({"ready": False})
+    db = get_session()
+    try:
+        action = db.get(Action, 1)
+        action.action_ready = True
+        assert evidence.prepare_review_payment_checks(db, [action]) == [1]
+        db.commit()
+    finally:
+        db.close()
+    assert _rows(AutomaticPaymentWork)[0].status == "pending"
+
+    await work.drain_payment_work(tyrion.request)
+
+    assert tyrion.check.await_count == 1
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+    assert _rows(Action)[0].status == "pending"
+
+
+def test_redelivery_during_a_lease_keeps_new_work_pending(tyrion):
+    work_id = work.queue_arrival_payment_work(DOCUMENT_ID)
+    (claimed,) = work._claim([work_id], limit=1)
+    work.queue_arrival_payment_work(DOCUMENT_ID)
+
+    work._release(claimed, True, None)
+
+    (job,) = _rows(AutomaticPaymentWork)
+    assert job.status == "pending" and job.generation == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_drains_persisted_work_on_startup(tyrion, monkeypatch):
+    _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    work.queue_arrival_payment_work(DOCUMENT_ID)
+    drained = asyncio.Event()
+    original = work.drain_payment_work
+
+    async def observed(request):
+        await original(request)
+        drained.set()
+
+    monkeypatch.setattr(work, "drain_payment_work", observed)
+    worker = asyncio.create_task(work.payment_work_worker(tyrion.request.app))
+    try:
+        await asyncio.wait_for(drained.wait(), timeout=10)
+    finally:
+        worker.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await worker
+
+    assert tyrion.check.await_count == 1
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_document_search_is_recovered_after_lease_expiry(tyrion, monkeypatch):
+    _paperless(monkeypatch, title="Water bill")
+    work_id = work.queue_arrival_payment_work(DOCUMENT_ID)
+    work._claim([work_id], limit=1)
+    db = get_session()
+    try:
+        db.add(
+            DocumentPaymentCheck(
+                document_id=DOCUMENT_ID,
+                revision=2,
+                status="checking",
+                run_id="interrupted",
+                updated_at=_utcnow() - timedelta(minutes=16),
+            )
+        )
+        db.get(AutomaticPaymentWork, work_id).lease_until = _utcnow() - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+
+    await work.drain_payment_work(tyrion.request)
+
+    assert tyrion.check.await_count == 1
+    assert _rows(DocumentPaymentCheck)[0].status == "completed"
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_committed_proposal_snapshot_is_not_researched_after_worker_interruption(
+    tyrion, monkeypatch
+):
+    _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    work_id = work.queue_arrival_payment_work(DOCUMENT_ID)
+    original_release = work._release
+
+    def interrupted(*args):
+        raise RuntimeError("worker interrupted after snapshot commit")
+
+    monkeypatch.setattr(work, "_release", interrupted)
+    with pytest.raises(RuntimeError, match="after snapshot commit"):
+        await work.drain_payment_work(tyrion.request)
+    assert _rows(ProposalPaymentCheck)[0].status == "completed"
+    monkeypatch.setattr(work, "_release", original_release)
+    db = get_session()
+    try:
+        db.get(AutomaticPaymentWork, work_id).lease_until = _utcnow() - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+
+    await work.drain_payment_work(tyrion.request)
+
+    assert tyrion.check.await_count == 1
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
 
 
 @pytest.mark.asyncio

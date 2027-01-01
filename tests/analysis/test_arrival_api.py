@@ -43,6 +43,7 @@ def arrival_client(monkeypatch):
     )
     monkeypatch.setattr(analysis, "execute_trigger", execute)
     monkeypatch.setattr(analysis, "check_payment_evidence_on_arrival", AsyncMock())
+    monkeypatch.setattr(analysis, "queue_arrival_payment_work", lambda _: None)
     with TestClient(app) as client:
         yield client, execute
 
@@ -215,6 +216,7 @@ def test_authenticated_arrival_reaches_existing_pipeline_only_when_rule_enabled(
     monkeypatch.setattr(rule_executor, "route_result", route_result)
     payment_evidence = AsyncMock()
     monkeypatch.setattr(analysis, "check_payment_evidence_on_arrival", payment_evidence)
+    monkeypatch.setattr(analysis, "queue_arrival_payment_work", lambda _: None)
     app = FastAPI()
     app.state.hub_settings = HubSettings(
         _env_file=None, paperless_webhook_token="test-arrival-secret", analyze_on_arrival=True
