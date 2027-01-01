@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OWL · Inbox quick triage prototype</title>
+  <style>
+    :root { color-scheme: light; --bg:#f3f5f9; --surface:#fff; --border:#cbd2de; --ink:#18263c; --muted:#526179; --blue:#1f5fa9; --blue-dark:#174d89; --selected:#eaf2fe; --green:#14804d; --green-soft:#e8f5ee; --amber:#84510c; --amber-soft:#fff4df; }
+    * { box-sizing:border-box; }
+    [hidden] { display:none !important; }
+    body { height:100dvh; min-height:0; margin:0; display:flex; flex-direction:column; color:var(--ink); background:var(--bg); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    button,input,select,textarea { font:inherit; color:inherit; }
+    button { cursor:pointer; }
+    button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible { outline:3px solid #6b9fdf; outline-offset:2px; }
+    .skip { position:absolute; top:-100px; left:8px; z-index:10; background:white; padding:8px; }
+    .skip:focus { top:8px; }
+    .prototype { min-height:32px; flex:none; padding:6px 16px; background:#152335; color:#e7edf6; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px 12px; font-size:12px; }
+    .prototype a { color:white; font-weight:700; }
+    .prototype button { color:white; border:0; background:none; text-decoration:underline; }
+    .demo-ai { display:flex; align-items:center; gap:5px; font-size:11px; }
+    .demo-ai select { width:auto; margin:0; padding:2px 5px; color:#18263c; }
+    .topnav { height:54px; flex:none; display:flex; align-items:center; gap:26px; padding:0 20px; background:white; border-bottom:1px solid var(--border); }
+    .brand { display:flex; align-items:center; gap:8px; font-size:16px; font-weight:800; }
+    .mark { width:30px; height:30px; background:var(--blue); color:white; border-radius:8px; display:grid; place-items:center; }
+    .mark svg { width:22px; fill:none; stroke:currentColor; stroke-width:1.6; }
+    .brand small { display:block; font-size:9px; font-weight:600; color:var(--muted); line-height:1; }
+    .nav { align-self:stretch; display:flex; align-items:stretch; gap:20px; color:var(--muted); font-weight:650; }
+    .nav span { display:flex; align-items:center; }
+    .nav .active { color:var(--blue); border-bottom:3px solid var(--blue); }
+    .top-end { margin-left:auto; color:var(--muted); font-size:12px; }
+    .workspace { min-height:0; flex:1; display:grid; grid-template-columns:235px minmax(330px, 1fr) minmax(470px, 570px); overflow:hidden; }
+    .workspace.panel-closed { grid-template-columns:235px minmax(0,1fr); }
+    .queue { background:#f9fafc; border-right:1px solid var(--border); overflow:auto; }
+    .queue-head { padding:18px 16px 12px; }
+    h1,h2,h3,p { margin:0; }
+    h1 { font-size:20px; letter-spacing:-.02em; }
+    .muted { color:var(--muted); }
+    .queue-head p { margin-top:3px; font-size:12px; color:var(--muted); }
+    .queue-tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; padding:0 12px 12px; }
+    .queue-tabs button { padding:8px 5px; border:1px solid var(--border); background:white; border-radius:6px; font-weight:700; font-size:12px; }
+    .queue-tabs button.active { background:var(--selected); color:var(--blue-dark); border-color:#81a9d8; }
+    .compact-queue,.compact-view { display:none; }
+    .queue-label { padding:10px 16px; border-top:1px solid var(--border); color:var(--muted); font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+    .review-views { display:flex; gap:5px; padding:0 12px 10px; }
+    .review-views button { flex:1; padding:7px 4px; background:white; border:1px solid var(--border); border-radius:6px; font-size:11px; font-weight:700; }
+    .review-views button.active { color:var(--blue-dark); background:var(--selected); border-color:#81a9d8; }
+    .queue-item { width:100%; text-align:left; display:flex; gap:10px; padding:13px 15px; border:0; border-top:1px solid #e3e7ed; background:transparent; }
+    .queue-item.active { background:var(--selected); box-shadow:inset 3px 0 var(--blue); }
+    .thumbnail { flex:0 0 34px; height:44px; border:1px solid #cbd2de; background:linear-gradient(#fff 25%,#e0e5eb 25%,#e0e5eb 28%,#fff 28%,#fff 45%,#e0e5eb 45%,#e0e5eb 48%,#fff 48%); }
+    .queue-item strong,.queue-item small { display:block; }
+    .queue-item strong { font-size:12px; line-height:1.3; }
+    .queue-item small { color:var(--muted); margin-top:4px; font-size:11px; }
+    .queue-empty { padding:14px 16px; color:var(--muted); font-size:12px; }
+    .queue-foot { margin:18px 16px; padding-top:14px; border-top:1px solid var(--border); color:var(--muted); font-size:12px; }
+    .source { min-width:0; min-height:0; display:flex; flex-direction:column; background:#e9edf3; }
+    .source-head { background:white; border-bottom:1px solid var(--border); padding:14px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .source-head h2 { font-size:16px; }
+    .source-head p { color:var(--muted); font-size:12px; margin-top:3px; }
+    .source-actions { display:flex; align-items:center; gap:8px; }
+    .triage-toggle { padding:7px 9px; border:1px solid var(--border); border-radius:6px; background:white; color:var(--blue-dark); font-size:12px; font-weight:700; white-space:nowrap; }
+    .triage-toggle kbd { color:var(--muted); font-size:11px; }
+    .source-tools { height:38px; padding:0 18px; display:flex; align-items:center; justify-content:space-between; font-size:12px; color:var(--muted); border-bottom:1px solid var(--border); }
+    .paper-scroll { overflow:auto; flex:1; padding:26px; }
+    .paper { width:min(100%,520px); min-height:610px; margin:auto; padding:clamp(28px,5vw,52px); background:white; box-shadow:0 4px 16px #273c531a; color:#263344; }
+    .paper-brand { font-size:15px; font-weight:800; letter-spacing:.04em; }
+    .paper-kind { margin-top:30px; font-size:11px; letter-spacing:.07em; font-weight:750; color:#526179; }
+    .paper h2 { font-size:24px; margin-top:8px; line-height:1.2; }
+    .paper > p { margin-top:13px; font-size:13px; color:#4b5a6e; }
+    .paper-table { width:100%; border-collapse:collapse; margin-top:30px; font-size:13px; }
+    .paper-table th,.paper-table td { padding:12px 3px; border-bottom:1px solid #dde3ea; text-align:left; }
+    .paper-table th:last-child,.paper-table td:last-child { text-align:right; }
+    .paper .paper-note { margin-top:48px; font-size:11px; }
+    .panel { min-width:0; min-height:0; background:white; border-left:1px solid var(--border); display:flex; flex-direction:column; }
+    .panel-head { padding:10px 20px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .panel-head h2 { font-size:16px; }
+    .panel-head-actions { display:flex; align-items:center; gap:10px; }
+    .panel-head-actions a { color:var(--blue); font-size:12px; font-weight:700; white-space:nowrap; }
+    .saved { font-size:12px; color:var(--green); white-space:nowrap; }
+    .saved.failed { color:#a32b2b; font-weight:700; }
+    .save-warning { margin:10px 20px 0; padding:9px 11px; border:1px solid #dca4a4; border-radius:6px; background:#fff4f3; color:#842c2c; font-size:12px; }
+    .retry-save { color:#842c2c; }
+    .panel-scroll { padding:0 20px 24px; overflow:auto; flex:1; }
+    .section { padding:11px 0; border-bottom:1px solid #e3e7ed; }
+    .section h3 { font-size:14px; }
+    .section-intro { margin-top:3px; color:var(--muted); font-size:12px; }
+    .disclosure summary { cursor:pointer; font-size:12px; font-weight:700; color:var(--blue-dark); }
+    .metadata-summary { display:inline; margin-left:5px; font-weight:500; color:var(--muted); }
+    .keep-disclosure { margin-top:10px; }
+    .keep-disclosure .chips { margin-top:8px; }
+    .meta-grid { margin-top:11px; display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    label { display:block; font-size:12px; font-weight:650; }
+    label.wide { grid-column:1/-1; }
+    input,select,textarea { width:100%; margin-top:4px; padding:8px 9px; border:1px solid var(--border); border-radius:6px; background:white; }
+    textarea { resize:vertical; }
+    .provenance { display:block; margin-top:3px; color:var(--blue-dark); font-size:11px; font-weight:500; }
+    .provenance button,.link { border:0; background:transparent; color:var(--blue); padding:0; font-weight:700; text-decoration:underline; }
+    .group-label { display:block; margin-top:9px; margin-bottom:5px; font-size:12px; font-weight:700; color:#394b63; }
+    .category-label { display:inline-flex; align-items:center; gap:4px; }
+    .category-label svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    .category-actions { --group-ink:#5f3f86; --group-bg:#efe8f8; --group-border:#c9b3df; }
+    .category-money { --group-ink:#12635f; --group-bg:#dff3ef; --group-border:#97cbc2; }
+    .category-belongs { --group-ink:#175e8e; --group-bg:#e3f1fa; --group-border:#a4cce5; }
+    .category-keep { --group-ink:#45596b; --group-bg:#edf1f4; --group-border:#b8c5ce; }
+    .category-label { color:var(--group-ink); }
+    .chips { display:flex; flex-wrap:wrap; gap:5px; }
+    .chip { min-height:36px; border:1px solid var(--border); border-radius:6px; padding:7px 7px; background:#fff; font-weight:650; font-size:12px; text-align:left; }
+    .chips[class*="category-"] .chip:not([aria-pressed="true"]):not(.other-chip) { color:var(--group-ink); background:var(--group-bg); border-color:var(--group-border); }
+    .money-chips { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); }
+    .money-chips .chip { display:flex; justify-content:space-between; align-items:center; gap:3px; }
+    .chip:hover { border-color:var(--blue); }
+    .chip[aria-pressed="true"] { color:white; background:var(--group-ink, var(--blue-dark)); border-color:var(--group-ink, var(--blue-dark)); box-shadow:inset 0 0 0 1px var(--group-ink, var(--blue-dark)); }
+    .chip-content { position:relative; min-width:0; display:inline-flex; align-items:center; gap:4px; }
+    .chip-content svg { width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    .chip-content svg.selection-mark { position:absolute; top:-5px; left:-5px; width:10px; height:10px; padding:1px; border-radius:50%; color:var(--group-ink, var(--blue-dark)); background:white; stroke-width:2.5; }
+    .chip-content svg.chip-origin { width:13px; height:13px; margin-left:1px; stroke-width:2; }
+    .chip kbd { color:var(--muted); font-size:10px; font-weight:500; margin-left:3px; }
+    .chip[aria-pressed="true"] kbd { color:white; }
+    .ai-tag { color:var(--blue-dark); font-size:11px; font-weight:650; }
+    .answer-help { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin-top:3px; color:var(--muted); font-size:12px; }
+    .answer-help .ai-legend { display:inline-flex; align-items:center; gap:3px; color:var(--blue-dark); font-weight:700; }
+    .ai-legend svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+    .accept-answers { border:0; padding:2px 0; background:transparent; color:var(--blue); font-size:12px; font-weight:700; text-decoration:underline; text-underline-offset:2px; }
+    .suggestions-strip { padding:7px 0; border-bottom:1px solid #e3e7ed; display:flex; align-items:center; flex-wrap:wrap; gap:5px 7px; }
+    .suggestions-title { display:flex; align-items:center; gap:7px; font-size:12px; font-weight:700; }
+    .analysis-indicator { display:inline-flex; align-items:center; gap:5px; }
+    .analysis-indicator.active::before { content:""; width:11px; height:11px; border:2px solid #a4cce5; border-top-color:#175e8e; border-radius:50%; animation:analysis-spin 1s linear infinite; }
+    @keyframes analysis-spin { to { transform:rotate(360deg); } }
+    @media (prefers-reduced-motion:reduce) { .analysis-indicator.active::before { animation:none; } }
+    .suggestion-links { display:contents; }
+    .suggestion-links button { padding:4px 7px; border:1px solid var(--border); border-radius:6px; background:#f7f9fc; color:var(--blue-dark); font-size:12px; font-weight:700; }
+    .suggestion-message { flex-basis:100%; color:var(--muted); font-size:12px; }
+    .detail { padding:13px 0; border-bottom:1px solid #e3e7ed; }
+    .detail:last-child { border-bottom:0; }
+    .detail-head { display:flex; align-items:start; justify-content:space-between; gap:10px; }
+    .detail-head strong { font-size:13px; }
+    .detail p { margin-top:4px; color:var(--muted); font-size:12px; }
+    .detail .candidate { margin-top:9px; padding:10px; background:#f6f8fb; border:1px solid #dfe5ec; border-radius:6px; }
+    .candidate-row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+    .candidate strong { font-size:12px; }
+    .candidate p { margin-top:3px; }
+    .candidate-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+    .series-alternatives { margin-top:9px; }
+    .series-alternatives summary { cursor:pointer; color:var(--blue); font-size:12px; font-weight:700; text-decoration:underline; text-underline-offset:2px; }
+    .small-button,.button { padding:8px 11px; background:white; border:1px solid var(--border); border-radius:6px; font-weight:700; white-space:nowrap; }
+    .small-button { font-size:12px; }
+    .button.primary { background:var(--blue); color:white; border-color:var(--blue); min-height:44px; padding:10px 18px; }
+    .button.primary:hover { background:var(--blue-dark); }
+    .button:disabled,.small-button:disabled { opacity:.55; cursor:not-allowed; }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:9px; }
+    .item { margin-top:8px; padding:9px 10px; background:#f7f9fc; border:1px solid #dfe5ec; border-radius:6px; }
+    .item-head { display:flex; justify-content:space-between; gap:8px; }
+    .item-head strong { font-size:12px; }
+    .item p { margin:3px 0 0; }
+    .state { display:inline-block; padding:2px 6px; color:var(--amber); background:var(--amber-soft); border-radius:4px; font-size:10px; font-weight:700; }
+    .state.confirmed { color:#12613c; background:var(--green-soft); }
+    .panel-footer { border-top:1px solid var(--border); padding:12px 20px; display:flex; align-items:center; justify-content:space-between; gap:12px; background:white; }
+    .panel-footer p { max-width:245px; color:var(--muted); font-size:11px; }
+    .footer-actions { display:flex; gap:7px; }
+    .notice { margin-top:10px; padding:10px 12px; border-radius:6px; background:var(--selected); color:#24476e; font-size:12px; }
+    .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+    @media (max-width:1100px) { .workspace { grid-template-columns:190px minmax(280px,1fr) minmax(420px, 48%); } .paper-scroll { padding:15px; } .panel-scroll { padding-left:16px; padding-right:16px; } }
+    @media (max-width:1050px) and (min-width:601px) {
+      .top-end,.nav span:not(.active) { display:none; }
+      .workspace { grid-template-columns:minmax(0, 40%) minmax(0, 60%); grid-template-rows:auto minmax(0,1fr); min-height:0; }
+      .workspace.panel-closed { grid-template-columns:minmax(0,1fr); }
+      .queue { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; border-right:0; border-bottom:1px solid var(--border); }
+      .queue-head { padding:8px 14px; }
+      .queue-head h1 { font-size:16px; }
+      .queue-head p { display:none; }
+      .queue-tabs { display:flex; padding:6px; }
+      .queue-tabs button { padding:6px 9px; }
+      .queue-label,.queue-list,.queue-foot,.review-views { display:none; }
+      .compact-queue { display:block; min-width:0; flex:1 1 200px; padding:0 12px; }
+      .compact-queue select { margin:0; padding:6px; }
+      .compact-view { display:block; padding:0 0 0 8px; }
+      .compact-view select { margin:0; padding:6px; }
+      .paper { padding:24px; }
+      .panel-head { padding:8px 12px; }
+      .panel-head #panel-subtitle { display:none; }
+      .panel-footer { padding:8px 12px; }
+      .panel-footer p { display:none; }
+      .footer-actions { width:100%; flex-wrap:wrap; justify-content:flex-end; }
+      .footer-actions .button { font-size:12px; }
+    }
+    @media (max-width:600px) {
+      body { height:auto; min-height:100dvh; }
+      .top-end,.nav span:not(.active) { display:none; }
+      .workspace { height:auto; flex:none; display:flex; flex-direction:column; overflow:visible; }
+      .queue { border:0; }
+      .queue-head { padding-bottom:6px; }
+      .queue-tabs { max-width:360px; }
+      .queue-label,.queue-list,.queue-foot { display:none; }
+      .compact-queue { display:block; padding:0 12px 8px; }
+      .compact-view { display:block; padding:0 12px; }
+      .source { min-height:0; max-height:330px; }
+      .paper { min-height:400px; }
+      .paper-scroll { overflow:auto; }
+      .panel { border:0; }
+      .panel-scroll { overflow:visible; }
+      .panel-footer { position:sticky; bottom:0; flex-wrap:wrap; padding:8px 12px; }
+      .panel-footer p { display:none; }
+      .footer-actions { flex-wrap:wrap; }
+      .money-chips { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .panel-head-actions { flex-direction:column; align-items:flex-end; gap:2px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#triage">Skip to triage</a>
+  <div class="prototype"><a href="../index.html">← All OWL mockups</a><span>Design prototype · synthetic documents · no writes</span><label class="demo-ai">Demo AI state <select id="demo-ai"><option value="ready">Ready</option><option value="analyzing">Analyzing</option><option value="unavailable">Unavailable</option></select></label><label class="demo-ai">Demo save <select id="demo-save"><option value="working">Working</option><option value="failing">Failing</option></select></label><button type="button" id="demo-evidence">Demo: new series evidence</button><button id="reset" type="button">Reset demo</button></div>
+  <header class="topnav">
+    <div class="brand"><span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 9.5 7.5 5 12 8l4.5-3L20 9.5V15a8 8 0 0 1-16 0Z"/><circle cx="9" cy="13" r="1.5"/><circle cx="15" cy="13" r="1.5"/><path d="m10.5 16 1.5 1.2 1.5-1.2"/></svg></span><span>OWL<small>Organize. Watch. Learn.</small></span></div>
+    <nav class="nav" aria-label="Workspace"><span class="active">Inbox</span><span>Actions</span><span>Needs Review</span></nav>
+    <span class="top-end">Paperless connected · demo</span>
+  </header>
+  <main class="workspace" id="triage">
+    <aside class="queue" aria-label="Inbox queue">
+      <div class="queue-head"><h1>Inbox</h1><p>Quick triage · new arrivals</p></div>
+      <div class="queue-tabs" role="group" aria-label="Inbox queue">
+        <button type="button" class="active" data-queue="new">New <span id="new-count"></span></button>
+        <button type="button" data-queue="ready">Needs Review <span id="ready-count"></span></button>
+        <button type="button" data-queue="processing" id="processing-tab" hidden>Analyzing <span id="processing-count"></span></button>
+      </div>
+      <label class="compact-view" id="compact-view-wrap" hidden><span class="sr-only">Needs Review view</span><select id="compact-view"><option value="documents">By document</option><option value="decisions">By decision</option></select></label>
+      <label class="compact-queue"><span class="sr-only">Choose document or decision</span><select id="compact-doc" aria-label="Choose document or decision"></select></label>
+      <div class="queue-label" id="queue-label">New arrivals</div>
+      <div class="review-views" id="review-views" role="group" aria-label="Needs Review view" hidden>
+        <button type="button" class="active" data-view="documents">By document</button>
+        <button type="button" data-view="decisions">By decision</button>
+      </div>
+      <div class="queue-list" id="queue-list"></div>
+      <p class="queue-empty" id="queue-empty" hidden></p>
+      <p class="queue-foot">Needs Review brings together decisions across workflows, including filed documents. This demo simulates analysis finishing when you move on.</p>
+    </aside>
+    <section class="source" aria-label="Source document">
+      <div class="source-head"><div><h2 id="source-title"></h2><p id="source-subtitle"></p></div><div class="source-actions"><button type="button" class="triage-toggle" id="toggle-triage" aria-controls="triage-panel" aria-expanded="true">Quick triage <kbd>Q</kbd></button></div></div>
+      <div class="source-tools"><strong>Source evidence</strong><span>1 / 1 · Fit width</span></div>
+      <div class="paper-scroll"><article class="paper" id="paper"></article></div>
+    </section>
+    <section class="panel" id="triage-panel" aria-label="Quick triage details">
+      <div class="panel-head"><div><h2 id="panel-title">Quick triage</h2><span class="muted" id="panel-subtitle">Make the obvious decisions, then move on.</span></div><div class="panel-head-actions"><a href="#next-steps">Review suggestions ↓</a><span class="saved" id="save-state" role="status">Saved in demo</span></div></div>
+      <div class="save-warning" id="save-warning" role="status" hidden>Changes are only in this tab and may be lost if you leave or reload. <button class="link retry-save" id="retry-save" type="button">Retry saving</button></div>
+      <div class="panel-scroll">
+        <div class="notice" id="ready-notice" hidden></div>
+        <section class="suggestions-strip" aria-label="Suggestions overview"><div class="suggestions-title"><span>Suggestions</span><span class="ai-tag analysis-indicator" id="analysis-status" role="status"></span></div><div class="suggestion-links" id="suggestion-links"></div><p class="suggestion-message" id="suggestion-message"></p></section>
+        <section class="section">
+          <details class="disclosure" id="metadata-details">
+          <summary>Document details <span class="metadata-summary" id="metadata-summary"></span></summary>
+          <p class="section-intro">Edit the basics; your changes are saved automatically in this demo.</p>
+          <div class="meta-grid">
+            <label class="wide">Title<input data-field="title"><span class="provenance" id="title-provenance"></span></label>
+            <label>Correspondent<input data-field="correspondent"></label>
+            <label>Document type<input data-field="type"></label>
+            <label>Document date<input data-field="date" type="date"></label>
+          </div>
+          </details>
+        </section>
+        <section class="section"><h3>What is this?</h3>
+          <div class="answer-help" id="answer-help"><span>Choose all that apply; tap to change.</span><span class="ai-legend" id="answer-legend"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 14 9l6 3-6 2-2 7-2-7-6-2 6-3zM19 3v4M17 5h4"/></svg>AI suggested</span><button type="button" class="accept-answers" id="accept-answers"></button><span id="answer-status" role="status"></span></div>
+          <span class="group-label"><span class="category-label category-actions"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l2 2 4-4M5 4h14v16H5z"/></svg>What I need to do</span></span><div class="chips category-actions" id="actions"></div>
+          <span class="group-label"><span class="category-label category-money"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/></svg>Money</span> <span class="muted">· one tap starts the next step</span></span><div class="chips money-chips category-money" id="money"></div>
+          <span class="group-label"><span class="category-label category-belongs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>Belongs with</span> <span class="muted">· or add any other answer</span></span><div class="chips category-belongs" id="belongs"></div>
+          <details class="disclosure keep-disclosure"><summary><span class="category-label category-keep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16l-7-4-7 4z"/></svg>Keep</span> <span class="metadata-summary" id="keep-summary"></span></summary><div class="chips category-keep" id="keep"></div></details>
+          <label id="other-wrap" hidden>What else should OWL know?<textarea data-field="note" rows="2" placeholder="Add a short note"></textarea></label>
+        </section>
+        <section class="section" id="next-steps" tabindex="-1"><h3>Next steps <span class="ai-tag">· suggestions to review</span></h3><p class="section-intro">Only steps relevant to your answers appear here.</p><div id="steps"></div></section>
+      </div>
+      <footer class="panel-footer"><p id="footer-help">Autosave does not file, confirm a match, or complete an action.</p><div class="footer-actions"><button type="button" class="button" id="undo">Undo edit</button><button type="button" class="button" id="keep-inbox">Keep in Inbox &amp; next</button><button type="button" class="button primary" id="next">File &amp; next →</button></div></footer>
+    </section>
+  </main>
+  <script>
+    const groups = {
+      actions: ['Pay','Reply or submit','Sign','Schedule','Renew or cancel','Review','Nothing'],
+      money: ['Bill or invoice','Statement','EOB or claim','Proof of payment','Payment notice','Money owed to me'],
+      belongs: ['Series','Group or project','Another document'],
+      keep: ['Reference','Tax record','Warranty','Legal or identity','Duplicate','Junk']
+    };
+    const initial = [
+      {id:11999,title:'Harbor Bank — loan statement — October 2026',originalTitle:'Statement 11999',correspondent:'Harbor Bank',type:'Statement',date:'2026-10-15',note:'',answers:['Pay','Statement','Series'],stage:'new',filed:false,series:false,group:[],links:[],actionsConfirmed:[],source:'statement'},
+      {id:12001,title:'Northline Energy — payment confirmation',originalTitle:'Payment confirmation',correspondent:'Northline Energy',type:'Receipt',date:'2026-10-17',note:'',answers:['Proof of payment','Reference'],stage:'new',filed:false,series:false,group:[],links:[],actionsConfirmed:[],source:'receipt'},
+      {id:12002,title:'Oak & Co — renovation estimate',originalTitle:'Estimate',correspondent:'Oak & Co',type:'Estimate',date:'2026-10-18',note:'',answers:['Review','Group or project'],stage:'new',filed:false,series:false,group:[],links:[],actionsConfirmed:[],source:'project'}
+    ];
+    const seriesCandidates = [
+      {id:'loan', title:'Harbor Bank · loan statements', reason:'Same correspondent and account numbers · 11 earlier statements'},
+      {id:'account', title:'Harbor Bank · account statements', reason:'Same correspondent · account details need review'}
+    ];
+    const newSeries = {id:'mortgage', title:'Harbor Bank · mortgage statements', reason:'New sample evidence: account number matches a recently updated series'};
+    const seriesOptions = d => d.source === 'statement' ? [...seriesCandidates, ...(d.seriesNewEvidence ? [newSeries] : [])] : [];
+    const availableSeries = d => seriesOptions(d).filter(item => !(d.dismissedSeries || []).includes(item.id));
+    const seriesSuppressed = d => d.seriesNotApplicable && !d.seriesRevisit;
+    let docs = JSON.parse(sessionStorage.getItem('owl-triage-demo') || 'null') || structuredClone(initial);
+    let current = docs[0].id, queue = 'new', reviewView = 'documents', undoState = null, compactEntries = [], aiState = 'ready', unsaved = false;
+    const el = id => document.getElementById(id);
+    const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const doc = () => docs.find(d => d.id === current);
+    function renderSaveState() {
+      el('save-state').textContent = unsaved ? 'Not saved' : 'Saved in demo';
+      el('save-state').classList.toggle('failed', unsaved);
+      el('save-warning').hidden = !unsaved;
+      el('next').disabled = unsaved;
+      el('keep-inbox').disabled = unsaved || (queue !== 'new' && doc().filed);
+    }
+    function save() {
+      try {
+        if (el('demo-save').value === 'failing') { unsaved = true; renderSaveState(); return false; }
+        sessionStorage.setItem('owl-triage-demo', JSON.stringify(docs)); unsaved = false; renderSaveState(); return true;
+      } catch (error) {
+        console.error('Demo save failed:', error);
+        unsaved = true; renderSaveState(); return false;
+      }
+    }
+    const snapshot = () => { undoState = JSON.stringify(docs); };
+    const moneyKey = n => `<kbd>${n + 1}</kbd>`;
+    const icons = {
+      'Pay':'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>',
+      'Reply or submit':'<path d="M9 10 5 14l4 4M5 14h10a4 4 0 0 0 4-4V6"/>',
+      'Sign':'<path d="m4 20 4-1 11-11-3-3L5 16l-1 4zM14 7l3 3M13 20h7"/>',
+      'Schedule':'<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M8 3v6M16 3v6M4 10h16M8 14h3"/>',
+      'Renew or cancel':'<path d="M20 7v5h-5M4 17v-5h5M5 9a7 7 0 0 1 12-3l3 3M19 15a7 7 0 0 1-12 3l-3-3"/>',
+      'Review':'<circle cx="10" cy="10" r="6"/><path d="m15 15 5 5M8 10l2 2 3-3"/>',
+      'Nothing':'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>',
+      'Bill or invoice':'<path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/>',
+      'Statement':'<path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/>',
+      'EOB or claim':'<path d="M12 20s-7-4.4-7-9a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 4.6-7 9-7 9zM12 10v5M9.5 12.5h5"/>',
+      'Proof of payment':'<path d="M5 3h14v18H5zM8 12l2 2 5-5"/>',
+      'Payment notice':'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+      'Money owed to me':'<circle cx="12" cy="12" r="9"/><path d="M12 6v12M15 9c-1-2-6-2-6 0 0 3 6 1 6 4 0 2-5 2-6 0"/>',
+      'Series':'<path d="M3 12a9 9 0 0 1 15-6l2 2M21 4v4h-4M21 12a9 9 0 0 1-15 6l-2-2M3 20v-4h4"/>',
+      'Group or project':'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18M8 5V3h8v2"/>',
+      'Another document':'<path d="M5 3h10l4 4v14H5zM15 3v5h4M8 12h8M8 16h6"/>',
+      'Other':'<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+      'Reference':'<path d="M5 4h14v16l-7-4-7 4z"/>',
+      'Tax record':'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M14 11h2M8 15h2M14 15h2"/>',
+      'Warranty':'<path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6zM9 12l2 2 4-4"/>',
+      'Legal or identity':'<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8" cy="10" r="2"/><path d="M5.5 16c.5-2 4.5-2 5 0M14 10h4M14 14h4"/>',
+      'Duplicate':'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>',
+      'Junk':'<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'
+    };
+    const icon = value => icons[value] ? `<svg viewBox="0 0 24 24" aria-hidden="true">${icons[value]}</svg>` : '';
+    const sparkle = '<svg class="chip-origin" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 14 9l6 3-6 2-2 7-2-7-6-2 6-3zM19 3v4M17 5h4"/></svg>';
+    const suggestedAnswers = d => d.answers.filter(value => initial.find(item => item.id === d.id).answers.includes(value) && !(d.touchedAnswers || []).includes(value));
+    function renderChips() {
+      const suggestions = suggestedAnswers(doc());
+      for (const [group, values] of Object.entries(groups)) {
+        el(group).innerHTML = values.map((value, i) => {
+          const selected = doc().answers.includes(value);
+          const suggested = suggestions.includes(value);
+          return `<button class="chip" type="button" data-answer="${escapeHtml(value)}" aria-pressed="${selected}" ${suggested ? 'aria-label="' + escapeHtml(value) + ', AI suggested"' : ''}><span class="chip-content">${selected ? '<svg class="selection-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>' : ''}${icon(value)}${escapeHtml(value)}${suggested ? sparkle : ''}</span>${group === 'money' ? ' ' + moneyKey(i) : ''}</button>`;
+        }).join('');
+        if (group === 'belongs') el(group).insertAdjacentHTML('beforeend', `<button class="chip other-chip" type="button" data-answer="Other" aria-pressed="${doc().answers.includes('Other')}"><span class="chip-content">${doc().answers.includes('Other') ? '<svg class="selection-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>' : ''}${icon('Other')}Other</span></button>`);
+      }
+      el('other-wrap').hidden = !doc().answers.includes('Other');
+      const keep = doc().answers.filter(answer => groups.keep.includes(answer));
+      el('keep-summary').textContent = keep.length ? `· ${keep.join(', ')}` : '· optional';
+      el('answer-legend').hidden = !suggestions.length;
+      el('accept-answers').hidden = !suggestions.length;
+      el('accept-answers').textContent = `Accept ${suggestions.length} suggested ${suggestions.length === 1 ? 'answer' : 'answers'}`;
+    }
+    function renderQueue() {
+      el('new-count').textContent = docs.filter(d => d.stage === 'new').length;
+      el('ready-count').textContent = docs.filter(d => d.stage === 'ready').length;
+      el('processing-count').textContent = docs.filter(d => d.stage === 'processing').length;
+      el('processing-tab').hidden = !docs.some(d => d.stage === 'processing');
+      document.querySelectorAll('[data-queue]').forEach(b => b.classList.toggle('active', b.dataset.queue === queue));
+      document.querySelectorAll('[data-queue]').forEach(b => { b.disabled = !docs.some(d => d.stage === b.dataset.queue); });
+      el('queue-label').textContent = queue === 'new' ? 'New arrivals' : queue === 'processing' ? 'Analysis in progress' : 'Needs Review · from triage';
+      el('review-views').hidden = queue !== 'ready';
+      document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b.dataset.view === reviewView));
+      const visible = docs.filter(d => d.stage === queue);
+      const entries = queue === 'ready' && reviewView === 'decisions'
+        ? visible.flatMap(d => reviewDecisions(d).map(label => ({d,label})))
+        : visible.map(d => ({d,label:d.title}));
+      el('queue-list').innerHTML = entries.map(({d,label}) => `<button class="queue-item ${d.id === current ? 'active' : ''}" type="button" data-doc="${d.id}" ${reviewView === 'decisions' && queue === 'ready' ? (label === 'Review AI-entered title' ? 'data-focus-title="true"' : 'data-focus-steps="true"') : ''}><span class="thumbnail" aria-hidden="true"></span><span><strong>${escapeHtml(label)}</strong><small>#${d.id} · ${queue === 'ready' ? (d.filed ? 'Filed · ready to review' : 'In Inbox · ready to review') : queue === 'processing' ? 'Analysis in progress' : 'New arrival'}</small></span></button>`).join('');
+      el('compact-view-wrap').hidden = queue !== 'ready';
+      el('compact-view').value = reviewView;
+      compactEntries = entries;
+      const currentIndex = entries.findIndex(entry => entry.d.id === current);
+      el('compact-doc').innerHTML = entries.map(({d,label}, index) => `<option value="${index}" ${index === currentIndex ? 'selected' : ''}>${escapeHtml(label)}${queue === 'ready' ? (d.filed ? ' · Filed' : ' · In Inbox') : ''}</option>`).join('');
+      el('queue-empty').hidden = visible.length > 0;
+      el('queue-empty').textContent = queue === 'new' ? 'No new arrivals in this demo.' : 'No triage follow-ups are ready yet.';
+    }
+    function reviewDecisions(d) {
+      const items = [];
+      if (!d.titleReviewed && !d.titleEdited && d.title !== d.originalTitle) items.push('Review AI-entered title');
+      if ((d.answers.includes('Series') || d.answers.includes('Statement') || d.seriesRevisit) && !d.series && !seriesSuppressed(d) && availableSeries(d).length) items.push('Confirm series match');
+      if (d.series && d.seriesNewSuggestionPending) items.push('Review possible series change');
+      if (d.source === 'statement' && !d.answers.includes('Nothing') && (d.answers.includes('Pay') || d.answers.includes('Statement'))) {
+        ['1842','7316'].filter(id => !d.actionsConfirmed.includes(id)).forEach(id => items.push(`Review Pay action · •••• ${id}`));
+      }
+      if (d.source === 'receipt' && d.answers.includes('Proof of payment') && !d.links.includes('invoice')) items.push('Review invoice match');
+      if (d.source === 'project' && d.answers.includes('Group or project') && !d.group.includes('Kitchen renovation')) items.push('Review group suggestion');
+      return items.length ? items : ['Review remaining document details'];
+    }
+    function renderPaper() {
+      const d = doc();
+      const bodies = {
+        statement: `<div class="paper-brand">HARBOR BANK</div><div class="paper-kind">LOAN STATEMENT · OCTOBER 2026</div><h2>Your loan summary</h2><p>Two accounts have separate payments due on November 5, 2026.</p><table class="paper-table"><thead><tr><th>Account</th><th>Payment due</th></tr></thead><tbody><tr><td>Loan ending 1842</td><td>$215.00</td></tr><tr><td>Loan ending 7316</td><td>$146.00</td></tr><tr><th>Statement total</th><th>$361.00</th></tr></tbody></table><p>Payment due November 5, 2026. Please pay each loan separately.</p>`,
+        receipt: `<div class="paper-brand">NORTHLINE ENERGY</div><div class="paper-kind">PAYMENT CONFIRMATION</div><h2>Thank you for your payment.</h2><p>Your payment was received on October 17, 2026.</p><table class="paper-table"><tbody><tr><th>Account</th><td>Ending 4821</td></tr><tr><th>Payment received</th><td>$84.20</td></tr><tr><th>Reference</th><td>October utility bill</td></tr></tbody></table><p>This confirmation is proof of payment, not a new bill.</p>`,
+        project: `<div class="paper-brand">OAK &amp; CO</div><div class="paper-kind">PROJECT ESTIMATE</div><h2>Kitchen renovation</h2><p>Prepared for the kitchen renovation project. Please review the proposed scope and reply with any changes.</p><table class="paper-table"><tbody><tr><th>Cabinet installation</th><td>$4,800.00</td></tr><tr><th>Countertop work</th><td>$2,100.00</td></tr><tr><th>Estimated total</th><td>$6,900.00</td></tr></tbody></table><p>This is an estimate, not an invoice.</p>`
+      };
+      el('paper').innerHTML = bodies[d.source] + '<p class="paper-note">Synthetic document for design review.</p>';
+      el('source-title').textContent = d.title;
+      el('source-subtitle').textContent = `Paperless #${d.id} · ${d.correspondent} · ${d.type}`;
+    }
+    const candidate = (title, reason, key, accepted, label='Accept') => `<div class="candidate"><div class="candidate-row"><div><strong>${title}</strong><p>${reason}</p></div><button class="small-button" type="button" data-decision="${key}">${accepted ? 'Remove' : label}</button></div>${accepted ? '<p><span class="state confirmed">Accepted in demo</span></p>' : '<p><span class="state">Suggested · not confirmed</span></p>'}</div>`;
+    function renderSeries(d, suggestionsReady) {
+      const options = availableSeries(d);
+      const selected = seriesOptions(d).find(item => item.id === (d.seriesChoice || 'loan')) || seriesCandidates[0];
+      const match = item => `<div class="candidate"><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(item.reason)}</p><p><span class="state">Possible match · not confirmed</span></p><div class="candidate-actions"><button type="button" class="small-button" data-series-accept="${item.id}">${d.series ? 'Switch to this series' : 'Choose series'}</button><button type="button" class="link" data-series-dismiss="${item.id}" aria-label="Dismiss ${escapeHtml(item.title)}">Dismiss</button></div></div>`;
+      let content;
+      if (d.series) {
+        content = `<div class="candidate"><strong>${escapeHtml(selected.title)}</strong><p><span class="state confirmed">Added in demo</span></p><div class="candidate-actions"><button type="button" class="small-button" data-series-remove>Remove from series</button></div></div>`;
+        if (d.seriesNewSuggestionPending) content += '<p>New evidence suggests another possible match. Your current series is unchanged.</p>';
+        const alternatives = options.filter(item => item.id !== selected.id);
+        if (suggestionsReady && alternatives.length) content += `<details class="series-alternatives"><summary>Review other matches (${alternatives.length})</summary><p>Choosing another series will replace the current membership.</p>${alternatives.map(match).join('')}</details>`;
+      } else if (seriesSuppressed(d)) {
+        content = '<p>Marked not a series for now. OWL may revisit if new evidence or series rules change.</p><div class="row"><button type="button" class="link" data-series-reconsider>Undo not a series</button></div>';
+      } else {
+        content = d.seriesRevisit ? `<p>New sample evidence: ${d.seriesNotApplicable || (d.dismissedSeries || []).length ? 'OWL is revisiting your earlier decision.' : 'OWL found another possible match.'} Nothing has been changed.</p>` : '';
+        content += suggestionsReady
+          ? options.length
+            ? `<p>${options.length > 1 ? 'Possible matches · review before choosing.' : 'Review this possible match before choosing.'}</p>${match(options[0])}${options.length > 1 ? `<details class="series-alternatives"><summary>See other matches (${options.length - 1})</summary>${options.slice(1).map(match).join('')}</details>` : ''}`
+            : '<p>No remaining sample suggestions. Search or create a series below.</p>'
+          : `<p>${aiState === 'analyzing' ? 'Still analyzing for matches.' : 'Analysis is unavailable.'} You can still search or create a series.</p>`;
+        content += `<div class="row"><button class="link" data-toggle="series-options" type="button">Search or create series</button>${suggestionsReady && (d.dismissedSeries || []).length ? '<button class="link" data-series-restore type="button">Restore dismissed matches</button>' : ''}<button class="link" data-series-not type="button">Not a series</button></div><div id="series-options" hidden><label>Find or create a series<input placeholder="Search series or enter a new name"></label><p>Search and creation are a design preview.</p></div>`;
+      }
+      return `<div class="detail"><div class="detail-head"><strong>Series match</strong>${!d.series && !seriesSuppressed(d) ? '<span class="ai-tag">AI suggestion</span>' : ''}</div>${content}</div>`;
+    }
+    function renderSteps() {
+      const d = doc(), a = d.answers, sections = [];
+      if (aiState !== 'ready') {
+        const message = aiState === 'analyzing' ? 'Analysis is still running. Suggestions will appear when ready.' : 'Analysis is unavailable. Try again when the service is available.';
+        el('steps').innerHTML = `<div class="detail"><p>${message}</p>${a.includes('Pay') ? '<label>Amount<input data-field="amount" placeholder="$0.00"></label><label>Due date<input data-field="due" type="date"></label>' : ''}${a.includes('Proof of payment') ? '<label>Find an invoice<input data-field="invoiceSearch" placeholder="Search documents"></label>' : ''}</div>${a.includes('Series') || a.includes('Statement') || d.series || d.seriesRevisit ? renderSeries(d, false) : ''}`;
+        renderSuggestionSummary();
+        return;
+      }
+      if (a.includes('Series') || a.includes('Statement') || d.series || d.seriesRevisit) sections.push(renderSeries(d, true));
+      if ((a.includes('Pay') || a.includes('Statement') || a.includes('Bill or invoice')) && !a.includes('Nothing') && !(a.includes('Bill or invoice') && a.includes('Proof of payment'))) sections.push(`<div class="detail"><div class="detail-head"><strong>Actions · ${d.source === 'statement' ? '2 items' : 'proposed'}</strong><span class="ai-tag">AI extracted</span></div><p>Review each item separately. Selecting Pay does not complete it.</p>${d.source === 'statement' ? [ ['1842','$215.00'],['7316','$146.00'] ].map(([id,amount]) => `<div class="item"><div class="item-head"><strong>Pay loan · •••• ${id}</strong><span class="state ${d.actionsConfirmed.includes(id) ? 'confirmed' : ''}">${d.actionsConfirmed.includes(id) ? 'Confirmed' : 'Proposed'}</span></div><p>${escapeHtml(d['amount'+id] || amount)} · due ${escapeHtml(d['due'+id] || '2026-11-05')} · ${d['paid'+id] ? 'paid date ' + escapeHtml(d['paid'+id]) : 'paid date not recorded'}</p><div class="row"><button type="button" class="small-button" data-action-id="${id}">${d.actionsConfirmed.includes(id) ? 'Undo confirmation' : 'Confirm action'}</button><button type="button" class="link" data-toggle="edit-${id}">Edit details</button></div><div id="edit-${id}" hidden><label>Amount<input data-field="amount${id}" value="${escapeHtml(d['amount'+id] || amount)}"></label><label>Due date<input data-field="due${id}" value="${escapeHtml(d['due'+id] || '2026-11-05')}" type="date"></label><label>Paid date<input data-field="paid${id}" value="${escapeHtml(d['paid'+id] || '')}" type="date"></label></div></div>`).join('') + '<p>Statement total $361.00 is context, not a third action.</p>' : '<label>Amount<input data-field="amount" placeholder="$0.00"></label><label>Due date<input data-field="due" type="date"></label><p>Action details are a proposal until confirmed. For autopay, OWL would watch for payment instead.</p>'}</div>`);
+      const otherActions = groups.actions.filter(x => !['Pay','Nothing'].includes(x) && a.includes(x));
+      if (otherActions.length) sections.push(`<div class="detail"><strong>Other work to review</strong><p>${otherActions.map(escapeHtml).join(' · ')}</p><label>Due date<input data-field="otherDue" type="date" value="${escapeHtml(d.otherDue || '')}"></label><p>OWL will suggest details for review; no action is completed automatically.</p></div>`);
+      if (a.includes('Bill or invoice') && a.includes('Proof of payment')) sections.push('<div class="detail"><strong>Paid bill</strong><p>OWL will propose the payment link; it will not propose a new Pay action.</p></div>');
+      if (a.includes('Proof of payment') || a.includes('Payment notice')) sections.push(`<div class="detail"><div class="detail-head"><strong>Find the invoice</strong><span class="ai-tag">AI suggestion</span></div><p>${a.includes('Payment notice') ? 'A scheduled payment is expected, not paid.' : 'A payment can cover part of an invoice or several items.'}</p>${d.source === 'receipt' ? candidate('Northline Energy · October bill · $84.20','Account •••• 4821 and amount match · no open action required','invoice',d.links.includes('invoice'),'Link invoice') : '<p>No sample invoice suggestion for this document. Search all documents below.</p>'}<label>Search bills, invoices, or statements<input data-field="invoiceSearch" placeholder="Search all documents" value="${escapeHtml(d.invoiceSearch || '')}"></label><label>Payment coverage<select data-field="coverage"><option ${d.coverage === 'Full payment' ? 'selected' : ''}>Full payment</option><option ${d.coverage === 'Part payment' ? 'selected' : ''}>Part payment</option><option ${d.coverage === 'Multiple items' ? 'selected' : ''}>Multiple items</option></select></label><p>Linking does not mark an action complete.</p></div>`);
+      if (a.includes('Group or project')) sections.push(`<div class="detail"><div class="detail-head"><strong>Group or project</strong><span class="ai-tag">AI suggestion</span></div><p>Add to one or more open document groups. Membership requires your approval.</p>${d.source === 'project' ? candidate('Kitchen renovation','Similar estimate and project dates in this group','group',d.group.includes('Kitchen renovation'),'Add group') : '<p>No sample group suggestion for this document. Choose an open group below.</p>'}<label>Find open groups<input data-field="groupSearch" placeholder="Search recent groups" value="${escapeHtml(d.groupSearch || '')}"></label><div class="row"><button type="button" class="small-button" data-decision="other-group">${d.group.includes('Home maintenance') ? 'Remove' : 'Add'} Home maintenance</button><button type="button" class="link" data-toggle="new-group">New group</button></div><div id="new-group" hidden><label>New group name<input data-field="newGroup" placeholder="Name this group" value="${escapeHtml(d.newGroup || '')}"></label><button type="button" class="small-button" data-decision="create-group">Create group</button></div>${d.group.length ? `<p>Selected: ${d.group.map(escapeHtml).join(', ')}</p>` : ''}</div>`);
+      if (a.includes('EOB or claim')) sections.push('<div class="detail"><strong>Medical bill matching</strong><p>OWL will look for related bills and suggest a match for review.</p></div>');
+      if (a.includes('Money owed to me')) sections.push('<div class="detail"><strong>Money owed to me</strong><p>OWL will suggest a deposit or receipt follow-up; decide whether it still needs tracking.</p></div>');
+      if (a.includes('Another document')) sections.push('<div class="detail"><strong>Related document</strong><label>Find a document<input data-field="relatedSearch" placeholder="Search documents"></label><p>Choose whether it updates, replaces, or supports this document.</p></div>');
+      if (!sections.length) sections.push('<div class="detail"><p>No extra details needed for these answers yet.</p></div>');
+      el('steps').innerHTML = sections.join('');
+      renderSuggestionSummary();
+    }
+    function renderSuggestionSummary() {
+      el('analysis-status').textContent = aiState === 'ready' ? 'Ready · demo' : aiState === 'analyzing' ? 'Analyzing…' : 'Unavailable';
+      el('analysis-status').hidden = aiState === 'ready';
+      el('analysis-status').classList.toggle('active', aiState === 'analyzing');
+      const links = el('suggestion-links');
+      links.innerHTML = '';
+      el('suggestion-message').textContent = aiState === 'analyzing' ? (unsaved ? 'Analysis is running. Retry saving before moving on.' : 'You can move on while analysis runs. Existing choices stay put.') : aiState === 'unavailable' ? 'Suggestions are unavailable; your choices stay put.' : '';
+      if (aiState !== 'ready') return;
+      const details = [...el('steps').querySelectorAll(':scope > .detail')].filter(item => item.querySelector('strong'));
+      details.forEach((detail, index) => {
+        detail.id = `suggestion-${index}`;
+        detail.tabIndex = -1;
+        const label = detail.querySelector('strong').textContent;
+        links.insertAdjacentHTML('beforeend', `<button type="button" data-suggestion-target="${detail.id}">${escapeHtml(label)} ↓</button>`);
+      });
+      if (!details.length) el('suggestion-message').textContent = 'No suggestions for the selected answers yet.';
+    }
+    function render() {
+      const d = doc();
+      el('answer-status').textContent = '';
+      renderQueue(); renderPaper(); renderChips(); renderSteps();
+      document.querySelectorAll('[data-field]').forEach(input => { if (Object.hasOwn(d, input.dataset.field)) input.value = d[input.dataset.field]; });
+      el('title-provenance').innerHTML = d.title === d.originalTitle ? 'Paperless value' : d.titleEdited ? 'Edited by you' : d.titleReviewed ? 'AI entered · reviewed' : `AI entered · unreviewed · Previous: ${escapeHtml(d.originalTitle)} · <button type="button" id="accept-title">Accept</button> · <button type="button" id="revert-title">Revert</button><br>Source: “${d.source === 'statement' ? 'LOAN STATEMENT · OCTOBER 2026' : d.source === 'receipt' ? 'PAYMENT CONFIRMATION' : 'Kitchen renovation'}”`;
+      el('metadata-summary').textContent = `· ${d.correspondent} · ${d.type} · ${d.date}${!d.titleReviewed && !d.titleEdited && d.title !== d.originalTitle ? ' · AI title unreviewed' : ''}`;
+      el('ready-notice').hidden = queue === 'new';
+      el('ready-notice').textContent = `${queue === 'processing' ? 'Analysis is running' : 'Review follow-up'} · ${d.filed ? 'Filed' : 'Still in Inbox'}. Filing and confirmation are separate.`;
+      el('panel-title').textContent = queue === 'ready' ? 'Needs Review' : 'Quick triage';
+      el('panel-subtitle').textContent = queue === 'ready' ? 'From triage · Inbox and filed documents.' : 'Make the obvious decisions, then move on.';
+      el('next').textContent = queue === 'new' ? 'File & next →' : 'Review later →';
+      el('keep-inbox').textContent = queue !== 'new' ? (d.filed ? 'Filed' : 'File document') : 'Keep in Inbox & next';
+      renderSaveState();
+      el('demo-evidence').disabled = d.source !== 'statement';
+      el('footer-help').textContent = queue !== 'new' ? 'Confirm suggestions individually; filing never completes an action.' : 'File when metadata is ready, or keep it in Inbox while analysis continues.';
+      el('undo').disabled = !undoState;
+    }
+    function choose(answer) {
+      const d = doc(); snapshot();
+      const has = d.answers.includes(answer);
+      d.touchedAnswers = [...new Set([...(d.touchedAnswers || []), answer, ...(answer === 'Nothing' ? d.answers.filter(x => groups.actions.includes(x)) : groups.actions.includes(answer) ? ['Nothing'] : [])])];
+      if (has) d.answers = d.answers.filter(x => x !== answer);
+      else { if (answer === 'Nothing') d.answers = d.answers.filter(x => !groups.actions.includes(x)); else if (groups.actions.includes(answer)) d.answers = d.answers.filter(x => x !== 'Nothing'); d.answers.push(answer); }
+      save(); render();
+      const selectedButton = [...document.querySelectorAll('[data-answer]')].find(button => button.dataset.answer === answer);
+      if (selectedButton) selectedButton.focus({preventScroll:true});
+    }
+    function toggleTriage() {
+      const panel = el('triage-panel');
+      panel.hidden = !panel.hidden;
+      el('triage').classList.toggle('panel-closed', panel.hidden);
+      el('toggle-triage').setAttribute('aria-expanded', String(!panel.hidden));
+    }
+    document.addEventListener('click', event => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      if (button.id === 'toggle-triage') return toggleTriage();
+      if (button.id === 'retry-save') { save(); return render(); }
+      if (button.id === 'demo-evidence') {
+        snapshot(); const d = doc(); d.seriesNewEvidence = true; d.seriesRevisit = true;
+        d.dismissedSeries = (d.dismissedSeries || []).filter(id => id !== 'loan');
+        if (d.series) d.seriesNewSuggestionPending = true;
+        save(); render(); el('next-steps').scrollIntoView({block:'start'}); return;
+      }
+      if (button.id === 'accept-answers') {
+        snapshot(); const d = doc(); d.touchedAnswers = [...new Set([...(d.touchedAnswers || []), ...suggestedAnswers(d)])];
+        save(); render(); el('answer-status').textContent = 'Suggested answers accepted. Matches and actions still need separate review.';
+        return;
+      }
+      if (button.dataset.suggestionTarget) { const target = el(button.dataset.suggestionTarget); if (target) { target.scrollIntoView({block:'start'}); target.focus({preventScroll:true}); } return; }
+      if (button.dataset.answer) return choose(button.dataset.answer);
+      if (button.dataset.doc) { current = Number(button.dataset.doc); undoState = null; render(); if (button.dataset.focusTitle) { el('metadata-details').open = true; el('metadata-details').scrollIntoView({block:'start'}); } else if (button.dataset.focusSteps) el('steps').scrollIntoView({block:'start'}); else document.querySelector('.panel-scroll').scrollTop = 0; return; }
+      if (button.dataset.view) { reviewView = button.dataset.view; return renderQueue(); }
+      if (button.dataset.queue) { queue = button.dataset.queue; const first = docs.find(d => d.stage === queue); if (first) current = first.id; undoState = null; return render(); }
+      if (button.dataset.toggle) { const target = el(button.dataset.toggle); target.hidden = !target.hidden; return; }
+      if (button.dataset.seriesAccept) { snapshot(); doc().series = true; doc().seriesChoice = button.dataset.seriesAccept; doc().seriesNotApplicable = false; doc().seriesRevisit = false; doc().seriesNewSuggestionPending = false; save(); return render(); }
+      if (button.dataset.seriesDismiss) { snapshot(); doc().dismissedSeries = [...new Set([...(doc().dismissedSeries || []), button.dataset.seriesDismiss])]; if (button.dataset.seriesDismiss === 'mortgage') doc().seriesNewSuggestionPending = false; save(); return render(); }
+      if (button.hasAttribute('data-series-restore')) { snapshot(); doc().dismissedSeries = []; save(); return render(); }
+      if (button.hasAttribute('data-series-not')) { snapshot(); doc().seriesNotApplicable = true; doc().seriesRevisit = false; save(); return render(); }
+      if (button.hasAttribute('data-series-reconsider')) { snapshot(); doc().seriesNotApplicable = false; doc().seriesRevisit = false; save(); return render(); }
+      if (button.hasAttribute('data-series-remove')) { snapshot(); doc().series = false; doc().seriesNewSuggestionPending = false; delete doc().seriesChoice; save(); return render(); }
+      if (button.dataset.actionId) { snapshot(); const id = button.dataset.actionId; doc().actionsConfirmed = doc().actionsConfirmed.includes(id) ? doc().actionsConfirmed.filter(x => x !== id) : [...doc().actionsConfirmed,id]; save(); return render(); }
+      if (button.dataset.decision) {
+        snapshot(); const d = doc(), key = button.dataset.decision;
+        if (key === 'series') d.series = !d.series;
+        if (key === 'invoice') d.links = d.links.includes('invoice') ? d.links.filter(x => x !== 'invoice') : [...d.links,'invoice'];
+        if (key === 'group' || key === 'other-group') { const name = key === 'group' ? 'Kitchen renovation' : 'Home maintenance'; d.group = d.group.includes(name) ? d.group.filter(x => x !== name) : [...d.group,name]; }
+        if (key === 'create-group') { if (!d.newGroup || !d.newGroup.trim()) { el('new-group').hidden = false; el('new-group').querySelector('input').focus(); return; } if (!d.group.includes(d.newGroup.trim())) d.group.push(d.newGroup.trim()); }
+        save(); return render();
+      }
+      if (button.id === 'revert-title') { snapshot(); doc().title = doc().originalTitle; doc().titleEdited = false; save(); return render(); }
+      if (button.id === 'accept-title') { snapshot(); doc().titleReviewed = true; save(); return render(); }
+      if (button.id === 'undo' && undoState) { docs = JSON.parse(undoState); undoState = null; save(); return render(); }
+      if (button.id === 'reset') { docs = structuredClone(initial); current = docs[0].id; queue = 'new'; reviewView = 'documents'; undoState = null; aiState = 'ready'; el('demo-ai').value = aiState; el('demo-save').value = 'working'; save(); return render(); }
+      if (button.id === 'next' || button.id === 'keep-inbox') {
+        snapshot();
+        if (queue !== 'new' && button.id === 'keep-inbox') { doc().filed = true; if (!save()) doc().filed = false; return render(); }
+        const oldFiled = doc().filed, oldStage = doc().stage;
+        if (queue === 'new') { doc().filed = button.id === 'next'; doc().stage = aiState === 'analyzing' ? 'processing' : 'ready'; }
+        if (!save()) { doc().filed = oldFiled; doc().stage = oldStage; return render(); }
+        const visible = docs.filter(d => d.stage === queue);
+        let next = visible.find(d => d.id !== current) || visible[0];
+        if (!next && queue === 'new') { queue = docs.some(d => d.stage === 'ready') ? 'ready' : 'processing'; next = docs.find(d => d.stage === queue); }
+        if (next) current = next.id;
+        undoState = null; render(); document.querySelector('.panel-scroll').scrollTop = 0;
+      }
+    });
+    el('demo-ai').addEventListener('change', event => {
+      aiState = event.target.value;
+      if (aiState === 'ready') {
+        docs.filter(d => d.stage === 'processing').forEach(d => { d.stage = 'ready'; });
+        if (queue === 'processing') queue = 'ready';
+        save();
+      }
+      render();
+    });
+    el('compact-view').addEventListener('change', event => { reviewView = event.target.value; renderQueue(); });
+    el('compact-doc').addEventListener('change', event => {
+      const entry = compactEntries[Number(event.target.value)];
+      if (!entry) return;
+      current = entry.d.id; undoState = null; render();
+      if (queue === 'ready' && reviewView === 'decisions') {
+        if (entry.label === 'Review AI-entered title') { el('metadata-details').open = true; el('metadata-details').scrollIntoView({block:'start'}); }
+        else el('steps').scrollIntoView({block:'start'});
+      } else document.querySelector('.panel-scroll').scrollTop = 0;
+    });
+    document.addEventListener('input', event => {
+      const input = event.target.closest('[data-field]');
+      if (!input) return;
+      snapshot(); doc()[input.dataset.field] = input.value; if (input.dataset.field === 'title') { doc().titleEdited = true; el('title-provenance').textContent = 'Edited by you'; } save(); el('undo').disabled = false;
+      if (['title','correspondent','type','date'].includes(input.dataset.field)) { el('source-title').textContent = doc().title; el('source-subtitle').textContent = `Paperless #${doc().id} · ${doc().correspondent} · ${doc().type}`; el('metadata-summary').textContent = `· ${doc().correspondent} · ${doc().type} · ${doc().date}`; }
+    });
+    document.addEventListener('keydown', event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
+      if (event.key.toLowerCase() === 'q') { event.preventDefault(); toggleTriage(); return; }
+      const n = Number(event.key); if (!el('triage-panel').hidden && n >= 1 && n <= 6) { event.preventDefault(); choose(groups.money[n-1]); }
+    });
+    render();
+  </script>
+</body>
+</html>
