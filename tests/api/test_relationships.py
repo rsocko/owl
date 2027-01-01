@@ -399,6 +399,54 @@ def test_manual_payment_evidence_without_payable_action_saves_relationship(
         assert db.query(Obligation).count() == 0
 
 
+@pytest.mark.parametrize("origin", ["analysis_proposal", "inferred"])
+def test_payment_link_does_not_count_an_unreviewed_action(client, mock_paperless, origin):
+    with get_action_queue_session() as db:
+        action = Action(
+            document_id=10,
+            document_title="Invoice",
+            action_type="PAY",
+            title="Suggested payment",
+            status="pending",
+            origin=origin,
+            action_ready=False,
+            review_state="needs_review",
+        )
+        db.add(action)
+        db.commit()
+        action_id = action.id
+    documents = {
+        10: {"id": 10, "title": "Invoice", "document_type": 1},
+        20: {"id": 20, "title": "Receipt", "document_type": 2},
+    }
+    mock_paperless.get_document.side_effect = lambda document_id: documents[document_id]
+    mock_paperless.get_document_content.return_value = ""
+    mock_paperless.fetch_all_metadata.return_value = ({}, {}, {1: "Bill", 2: "Receipt"})
+    body = {"left_document_id": 10, "right_document_id": 20}
+    projection = {"synced": True, "status": "synced", "error": None, "error_code": None}
+    with (
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.project_relationships_to_paperless",
+            new=AsyncMock(return_value=projection),
+        ),
+        patch(
+            "doc_intelligence_hub.api.routers.relationships.make_paperless_client",
+            return_value=mock_paperless,
+        ),
+    ):
+        explicit = client.post(
+            "/api/relationships/payment-evidence", json={**body, "action_id": action_id}
+        )
+        response = client.post("/api/relationships/payment-evidence", json=body)
+    assert explicit.status_code == 409
+    assert response.status_code == 200
+    assert response.json()["counted"] is False
+    assert response.json()["count_reason"] == "no_payment_action"
+    with get_action_queue_session() as db:
+        assert db.get(Action, action_id).obligation_id is None
+        assert db.query(Obligation).count() == 0
+
+
 def test_paid_check_links_to_pay_obligation_but_received_check_is_rejected(client, mock_paperless):
     with get_action_queue_session() as db:
         db.add(
