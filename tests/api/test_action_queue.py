@@ -1022,9 +1022,7 @@ class TestUpdateAction:
                 },
             )
         assert resp.status_code == 200
-        enricher.sync_document_amount.assert_awaited_once_with(
-            action["document_id"], 123.45, source="action_queue"
-        )
+        enricher.sync_document_amount.assert_not_awaited()
         data = resp.json()
         assert data["status"] == "pending"
         assert data["action_type"] == "TASK"
@@ -1061,9 +1059,7 @@ class TestUpdateAction:
                 },
             )
         assert resp.status_code == 200
-        enricher.sync_document_amount.assert_awaited_once_with(
-            action["document_id"], None, source="action_queue"
-        )
+        enricher.sync_document_amount.assert_not_awaited()
         data = resp.json()
         assert data["summary"] is None
         assert data["due_date"] is None

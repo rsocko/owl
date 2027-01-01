@@ -1,7 +1,8 @@
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, TriangleAlert } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ListChecks, TriangleAlert } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import DocumentWorkspaceDocumentView from '../components/document-workspace/DocumentWorkspaceDocumentView';
+import SharedQuickTriage from '../components/document-workspace/SharedQuickTriage';
 import { ocrTab } from '../components/document-workspace/OcrTabLabel';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
 import type { IntakeCore } from '../components/document-workspace/documentDetailsModel';
@@ -21,7 +22,7 @@ import '../styles/document-browser.css';
 import '../styles/document-workspace.css';
 import '../styles/document-workspace-inbox.css';
 
-type Tab = 'details' | 'actions' | 'related' | 'investigation' | 'notes' | 'history' | 'ocr';
+type Tab = 'quick' | 'details' | 'actions' | 'related' | 'investigation' | 'notes' | 'history' | 'ocr';
 type Navigation = { previous: boolean; next: boolean; onPrevious: () => void; onNext: () => void };
 type BrowsePage = {
   results: Array<{ id: number }>;
@@ -37,12 +38,14 @@ export default function BrowseDocumentDetail() {
   return <BrowseDocument key={id} documentId={id} />;
 }
 
-export function BrowseDocument({ documentId, embedded = false, onDirtyChange, navigation, onDeleted }: {
+export function BrowseDocument({ documentId, embedded = false, onDirtyChange, navigation, onDeleted, initialTab, parentGuardsNavigation = false }: {
   documentId: number;
   embedded?: boolean;
   onDirtyChange?: (dirty: boolean) => void;
   navigation?: Navigation;
   onDeleted?: () => void;
+  initialTab?: 'quick';
+  parentGuardsNavigation?: boolean;
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -55,13 +58,15 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   );
   const [tab, setTab] = useState<Tab>(() => {
     const params = new URLSearchParams(location.search);
-    return params.get('reviewPayment') === '1' ? 'actions'
+    return initialTab === 'quick' ? 'quick' : params.get('reviewPayment') === '1' ? 'actions'
       : params.get('tab') === 'related' ? 'related'
         : params.get('tab') === 'investigation' ? 'investigation' : 'details';
   });
   const [detailsDirty, setDetailsDirty] = useState(false);
   const [actionDirty, setActionDirty] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
+  const [quickDirty, setQuickDirty] = useState(false);
+  const previousTab = useRef<Tab>('details');
   const [loading, setLoading] = useState(true);
   const [actionsLoading, setActionsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -75,7 +80,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const [advanceAfterSave, setAdvanceAfterSave] = useState(false);
   const active = useRef(true);
   const dirtyRef = useRef(false);
-  const dirty = detailsDirty || actionDirty || noteDirty || busy;
+  const dirty = detailsDirty || actionDirty || noteDirty || quickDirty || busy;
   dirtyRef.current = dirty;
   const search = location.search;
   const browseParams = new URLSearchParams(search);
@@ -88,7 +93,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   const pageNumber = Number(browseParams.get('page') || 1);
   const index = browsePage?.results.findIndex((item) => item.id === documentId) ?? -1;
   const ocr = useOcrSummary(documentId);
-  useUnsavedWorkspaceWarning(dirty);
+  useUnsavedWorkspaceWarning(dirty, !parentGuardsNavigation);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
@@ -113,8 +118,8 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
     return () => { current = false; };
   }, [documentId, embedded, browseQuery, hasBrowseContext, navigationRevision]);
   useEffect(() => {
-    onDirtyChange?.(detailsDirty || actionDirty || noteDirty || busy);
-  }, [detailsDirty, actionDirty, noteDirty, busy, onDirtyChange]);
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const loadCore = useCallback(async () => {
@@ -146,13 +151,29 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
   }, [documentId]);
 
   const changeTab = useCallback((value: string) => {
-    if ((detailsDirty || actionDirty || noteDirty || busy) && value !== tab) {
+    if ((detailsDirty || actionDirty || noteDirty || quickDirty || busy) && value !== tab) {
       setMessage('Save or discard your changes before switching tabs.');
       return;
     }
     setMessage('');
+    if (value !== 'quick') previousTab.current = value as Tab;
     setTab(value as Tab);
-  }, [detailsDirty, actionDirty, noteDirty, busy, tab]);
+  }, [detailsDirty, actionDirty, noteDirty, quickDirty, busy, tab]);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey
+        || !(target instanceof HTMLElement) || target.isContentEditable
+        || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+        || document.querySelector('[role="dialog"][aria-modal="true"]')
+        || event.key.toLowerCase() !== 'q') return;
+      event.preventDefault();
+      changeTab(tab === 'quick' ? previousTab.current : 'quick');
+    };
+    document.addEventListener('keydown', handleShortcut);
+    return () => document.removeEventListener('keydown', handleShortcut);
+  }, [changeTab, tab]);
 
   useEffect(() => { void loadCore(); void loadActions(); }, [loadCore, loadActions]);
 
@@ -252,7 +273,7 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       seriesRevision={core.document.modified}
       countActions={actionsLoading || actionError ? undefined : actions}
       onReviewPayment={(actionId) => {
-        if (detailsDirty || actionDirty || noteDirty || busy) {
+        if (dirty) {
           setMessage('Save or discard your changes before reviewing payment.');
           return;
         }
@@ -263,7 +284,10 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
       }}
       onTabChange={changeTab}
       previewUrl={`${core.preview_url || endpoints.documents.previewUrl(documentId)}#page=1&view=FitH`}
-      headerActions={controls || navigationError || core.paperless_url ? <>
+      headerActions={<>
+        <button type="button" className="btn" onClick={() => changeTab(tab === 'quick' ? previousTab.current : 'quick')}>
+          <ListChecks size={16} /> Quick triage <kbd>Q</kbd>
+        </button>
         {controls || navigationError ? <div className="browser-detail-navigation">
           {controls ? <nav aria-label="Document navigation" className="browser-detail-navigation-controls">
             <button type="button" className="btn browser-detail-navigation-button" aria-label="Previous document" title="Previous document" disabled={dirty || navigationBusy || !controls.previous} onClick={controls.onPrevious}><ChevronLeft size={18} aria-hidden="true" /></button>
@@ -286,9 +310,24 @@ export function BrowseDocument({ documentId, embedded = false, onDirtyChange, na
           </div> : null}
         </div> : null}
         {core.paperless_url ? <a className="btn" href={core.paperless_url} target="_blank" rel="noreferrer">Open in Paperless</a> : null}
-      </> : undefined}
-      tabs={[{ key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'investigation', label: 'Investigate' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
+      </>}
+      tabs={[{ key: 'quick', label: 'Quick triage' }, { key: 'details', label: 'Details' }, { key: 'actions', label: 'Actions' }, { key: 'related', label: 'Related' }, { key: 'investigation', label: 'Investigate' }, { key: 'notes', label: 'Notes' }, { key: 'history', label: 'History' }, ocrTab(ocr.assessment)]}
     >
+      {tab === 'quick' ? <SharedQuickTriage key={documentId} core={core} actions={actions}
+        actionsLoading={actionsLoading || Boolean(actionError)} actionReviewDirty={actionDirty}
+        onRelated={() => changeTab('related')} onChanged={loadCore} onDirtyChange={setQuickDirty}
+        onToast={setMessage}
+        actionReview={<DocumentActionsTab
+          documentId={documentId} actions={actions} selectedActionId={selectedAction}
+          onSelectAction={(id) => { setPaymentFocus(null); setSelectedAction(id); }}
+          onDirtyChange={setActionDirty} loading={actionsLoading} error={actionError} busy={busy}
+          hideDocumentPayment onOpenNotes={() => changeTab('notes')} onRefresh={loadActions}
+          onSave={(action: DocumentAction, draft: DocumentActionDraft) => runAction(() => endpoints.actionQueue.updateAction(String(action.id), {
+            version: action.version, ...documentActionMutation(draft, action),
+          }))}
+          onCreate={(draft: DocumentActionDraft) => runAction(() => endpoints.intake.createAction(documentId, documentActionMutation(draft)))}
+          onStatus={changeStatus}
+        />} /> : null}
       {tab === 'details' ? <>
         <DocumentDetailsEditor documentId={documentId} onDirtyChange={setDetailsDirty}
           onSaved={() => void loadCore()} onSaveAndNext={controls ? () => setAdvanceAfterSave(true) : undefined}

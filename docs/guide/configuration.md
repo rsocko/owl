@@ -77,9 +77,11 @@ URLs, SQL and parameters. Latency histograms also provide counts; SQLite
 operation results distinguish busy and locked errors.
 
 The Series page requests correspondent metadata first, then loads complete
-OCR-derived account evidence in the background. Both requests share the same
-route label, so that route's latency histogram combines the lightweight and
-full requests; it does not measure browser rendering or page-load time.
+OCR-derived account evidence in the background. HTTP metrics for
+`/api/sources/{correspondent_id}/documents` have a bounded `mode` label:
+`metadata` for `include_ocr=false` and `full` for the default OCR-enriched
+request. Requests rejected before the route executes have no mode label.
+These metrics do not measure browser rendering or page-load time.
 
 To benchmark chosen documents before and after a change, run the script from a
 repository checkout. It reports sizes and timings, never document content:

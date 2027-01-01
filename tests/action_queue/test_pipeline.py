@@ -6,6 +6,8 @@ import asyncio
 import copy
 import logging
 import time
+from datetime import date
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -50,6 +52,153 @@ VALID_EXTRACTION = {
         "extracted_data": {},
     },
 }
+
+
+def test_manual_values_survive_reanalysis_as_field_suggestions(db):
+    from doc_intelligence_hub.modules.action_queue.action_values import (
+        dismiss_action_suggestion,
+        visible_action_suggestions,
+    )
+
+    pipeline = Pipeline()
+    pipeline._correspondent_cache = {}
+    pipeline._doc_type_cache = {}
+    pipeline._tag_cache = {}
+    with get_session() as session:
+        action = Action(
+            document_id=42,
+            document_title="Statement",
+            action_type="PAY",
+            title="My payment",
+            amount=110,
+            due_date=date(2026, 12, 10),
+            action_index=0,
+            origin="user",
+            human_reviewed=True,
+            human_corrected_fields=["title", "amount", "due_date"],
+        )
+        session.add(action)
+        session.commit()
+        proposed = {
+            **VALID_EXTRACTION["actions"][0],
+            "title": "Suggested payment",
+            "amount": 120,
+            "due_date": "2026-12-12",
+        }
+        updated = pipeline._store_action(
+            session,
+            {"id": 42, "title": "Statement", "tags": []},
+            proposed,
+            VALID_EXTRACTION["document_assessment"],
+            allow_protected_index_match=True,
+        )
+        assert updated.id == action.id
+        assert updated.title == "My payment"
+        assert updated.amount == 110
+        assert updated.due_date == date(2026, 12, 10)
+        suggestions = visible_action_suggestions(updated)
+        amount = next(item for item in suggestions if item["field"] == "amount")
+        assert amount["current_value"] == 110
+        assert amount["value"] == 120
+        dismiss_action_suggestion(updated, amount["id"])
+        session.commit()
+        pipeline._store_action(
+            session,
+            {"id": 42, "title": "Statement", "tags": []},
+            proposed,
+            VALID_EXTRACTION["document_assessment"],
+            allow_protected_index_match=True,
+        )
+        assert not any(item["field"] == "amount" for item in visible_action_suggestions(updated))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [1, 2, 4])
+async def test_multi_loan_statement_keeps_item_details_and_reviewed_actions(db, monkeypatch, count):
+    pipeline = Pipeline()
+    items = [
+        {
+            **VALID_EXTRACTION["actions"][0],
+            "item_type": "loan",
+            "item_identifier": f"TEST-{index}",
+            "title": f"Pay loan {index}",
+            "amount": 120 + index * 60,
+            "currency": "USD",
+            "due_date": f"2026-12-{10 + index:02}",
+            "paid_date": None,
+            "item_review_reasons": [],
+        }
+        for index in range(count)
+    ]
+    extraction = {
+        "actions": items,
+        "document_assessment": {
+            **VALID_EXTRACTION["document_assessment"],
+            "extracted_data": {"account_identifier": "WRONG-DOCUMENT-ACCOUNT"},
+        },
+    }
+    monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+    )
+    monkeypatch.setattr(pipeline.paperless, "list_documents", AsyncMock(return_value=_make_docs(1)))
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document_content",
+        AsyncMock(return_value="Synthetic loans with amounts due."),
+    )
+    monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        pipeline.analyzer,
+        "analyze_document",
+        AsyncMock(side_effect=lambda doc: copy.deepcopy(extraction)),
+    )
+    await pipeline.run(force=True, dry_run=False)
+    session = get_session()
+    try:
+        actions = session.query(Action).order_by(Action.item_identifier).all()
+        assert len(actions) == count
+        assert len({a.obligation_id for a in actions}) == count
+        for index, action in enumerate(actions):
+            assert action.amount == items[index]["amount"]
+            assert action.due_date == date.fromisoformat(items[index]["due_date"])
+            assert action.paid_date is None
+            assert action.document_amount is None
+            assert action.extracted_data["account_identifier"] == f"TEST-{index}"
+        protected = actions[0]
+        protected_id = protected.id
+        protected.title = "Operator reviewed payment"
+        protected.amount = 111
+        protected.human_reviewed = True
+        protected.status = "completed"
+        protected.document_amount = 999
+        protected.document_amount_overridden = True
+        session.commit()
+    finally:
+        session.close()
+    extraction["actions"] = [
+        {**item, "title": f"Changed title {index}", "amount": 500, "due_date": "2027-01-01"}
+        for index, item in enumerate(reversed(items))
+    ]
+    await pipeline.run(force=True, dry_run=False)
+    session = get_session()
+    try:
+        actions = session.query(Action).all()
+        assert len(actions) == count
+        protected = session.get(Action, protected_id)
+        assert protected.title == "Operator reviewed payment"
+        assert protected.amount == 111
+        assert protected.due_date == date(2026, 12, 10)
+        assert protected.status == "completed"
+        assert all(a.amount != 500 for a in actions if a.id != protected_id)
+        assert all(
+            any(s["field"] == "amount" and s["value"] == 500 for s in a.field_suggestions)
+            for a in actions
+        )
+    finally:
+        session.close()
 
 
 def _make_docs(n: int) -> list[dict]:
@@ -136,6 +285,232 @@ def db(tmp_path):
     aq_settings.database_url = original
     triage_database.configure("sqlite:///data/triage.db")
     ai_config.settings.database_url = original_ai_db_url
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tags", "reviewed", "origin", "proposal_only"),
+    [
+        ([], False, "analysis", True),
+        (None, False, "analysis", True),
+        ([99], False, "analysis", True),
+        ([7], True, "analysis", True),
+        ([7], False, "user", True),
+        ([7], False, "analysis", False),
+    ],
+)
+async def test_targeted_reanalysis_preserves_filed_and_confirmed_actions(
+    db, monkeypatch, tags, reviewed, origin, proposal_only
+):
+    from doc_intelligence_hub.api.routers import intake_review
+
+    pipeline = Pipeline()
+    monkeypatch.setattr(aq_settings, "write_to_paperless", True)
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {7: "iNbOx"}, {}))
+    )
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document",
+        AsyncMock(return_value={"id": 42, "title": "Bill", "tags": tags, "added": "2026-01-01"}),
+    )
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document_content",
+        AsyncMock(return_value="A synthetic bill with a payment due soon."),
+    )
+    monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        pipeline.analyzer,
+        "analyze_document",
+        AsyncMock(return_value=copy.deepcopy(VALID_EXTRACTION)),
+    )
+    monkeypatch.setattr(pipeline.enricher, "ensure_custom_fields_exist", AsyncMock())
+    enrich = AsyncMock()
+    monkeypatch.setattr(pipeline.enricher, "enrich_document", enrich)
+    with get_session() as session:
+        action = Action(
+            document_id=42,
+            document_title="Bill",
+            action_type="PAY",
+            title="Pay bill",
+            amount=10,
+            urgency="MEDIUM",
+            action_index=0,
+            origin=origin,
+            human_reviewed=reviewed,
+            action_ready=True,
+            review_state="ready",
+        )
+        session.add(action)
+        session.commit()
+        action_id = action.id
+
+    async def run_target(**kwargs):
+        assert kwargs.pop("covered_dates_config_path") is None
+        assert kwargs.pop("covered_date_ai_enabled") is False
+        return await pipeline.run(**kwargs)
+
+    monkeypatch.setattr(intake_review, "_sync_action_queue_settings", lambda _request: None)
+    monkeypatch.setattr(intake_review, "run_pipeline", run_target)
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                statement_tracker_config=None,
+                hub_settings=SimpleNamespace(covered_date_ai_enabled=False),
+            )
+        )
+    )
+    result = await intake_review._run_targeted_analysis(
+        request, None, 42, "unused", force=True, verify_source=False
+    )
+    assert result["failed"] == 0
+    with get_session() as session:
+        action = session.get(Action, action_id)
+        if proposal_only:
+            assert action.amount == 10
+            assert action.action_ready is True
+            assert action.review_state == "ready"
+            assert any(
+                s["field"] == "amount" and s["value"] == 50 for s in action.field_suggestions
+            )
+            enrich.assert_not_awaited()
+        else:
+            assert action.amount == 50
+            enrich.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_filed_reanalysis_creates_reviewable_new_and_no_action_proposals(db, monkeypatch):
+    from doc_intelligence_hub.modules.action_queue.obligations import (
+        backfill_obligations,
+        ensure_obligation,
+        reconcile_relationship_obligations,
+        refresh_payment_obligation,
+    )
+    from doc_intelligence_hub.modules.triage.database import list_queue_items
+
+    pipeline = Pipeline()
+    monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+    )
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document",
+        AsyncMock(return_value={"id": 42, "title": "Bill", "tags": [], "added": "2026-01-01"}),
+    )
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document_content",
+        AsyncMock(return_value="A synthetic bill with a payment due soon."),
+    )
+    monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=True))
+    analyze = AsyncMock(return_value=copy.deepcopy(VALID_EXTRACTION))
+    monkeypatch.setattr(pipeline.analyzer, "analyze_document", analyze)
+    await pipeline.run(document_id=42, force=True)
+    await pipeline.run(document_id=42, force=True)
+    with get_session() as session:
+        actions = session.query(Action).all()
+        assert len(actions) == 1
+        assert actions[0].action_ready is False
+        assert actions[0].review_state == "needs_review"
+        assert actions[0].origin == "analysis_proposal"
+        assert actions[0].obligation_id is None
+        with pytest.raises(ValueError, match="Review and accept"):
+            ensure_obligation(session, actions[0])
+        refresh_payment_obligation(session, actions[0])
+        assert actions[0].obligation_id is None
+        assert backfill_obligations(session) == 0
+        assert reconcile_relationship_obligations(session, {42}) == 0
+        session.refresh(actions[0])
+        assert actions[0].obligation_id is None
+        action_id = actions[0].id
+        actions[0].human_reviewed = True
+        actions[0].action_ready = True
+        actions[0].review_state = "ready"
+        session.commit()
+    analyze.return_value = {
+        "actions": [],
+        "document_assessment": {
+            **VALID_EXTRACTION["document_assessment"],
+            "requires_action": False,
+        },
+    }
+    await pipeline.run(document_id=42, force=True)
+    with get_session() as session:
+        action = session.get(Action, action_id)
+        assert action.status == "pending"
+        assert action.action_ready is True
+        assert action.review_state == "ready"
+    reviews = list_queue_items()
+    assert any("suggests no action" in item["reason"] for item in reviews)
+
+
+@pytest.mark.asyncio
+async def test_user_owned_child_action_protects_inbox_document(db, monkeypatch):
+    pipeline = Pipeline()
+    monkeypatch.setattr(aq_settings, "write_to_paperless", False)
+    monkeypatch.setattr(pipeline.paperless, "list_correspondents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(pipeline.paperless, "list_custom_fields", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        pipeline.paperless, "fetch_all_metadata", AsyncMock(return_value=({}, {}, {}))
+    )
+    monkeypatch.setattr(pipeline.paperless, "list_documents", AsyncMock(return_value=_make_docs(1)))
+    monkeypatch.setattr(
+        pipeline.paperless,
+        "get_document_content",
+        AsyncMock(return_value="A synthetic document with no action needed."),
+    )
+    monkeypatch.setattr(pipeline.analyzer, "health_check", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        pipeline.analyzer,
+        "analyze_document",
+        AsyncMock(
+            return_value={
+                "actions": [],
+                "document_assessment": {
+                    **VALID_EXTRACTION["document_assessment"],
+                    "requires_action": False,
+                },
+            }
+        ),
+    )
+    with get_session() as session:
+        parent = Action(
+            document_id=1,
+            document_title="Bill",
+            action_type="REVIEW",
+            title="Review bill",
+            status="pending",
+            action_ready=True,
+        )
+        session.add(parent)
+        session.flush()
+        child = Action(
+            document_id=1,
+            document_title="Bill",
+            action_type="PAY",
+            title="User payment",
+            amount=10,
+            parent_action_id=parent.id,
+            origin="user",
+            status="pending",
+            action_ready=True,
+        )
+        session.add(child)
+        session.commit()
+        parent_id, child_id = parent.id, child.id
+    result = await pipeline.run(force=True)
+    assert result["failed"] == 0
+    with get_session() as session:
+        assert session.get(Action, parent_id).status == "pending"
+        assert session.get(Action, child_id).status == "pending"
+        assert session.get(Action, child_id).amount == 10
 
 
 @pytest.mark.asyncio
@@ -822,7 +1197,7 @@ class TestPipelineErrorIsolation:
         finally:
             session.close()
 
-    def test_reanalysis_keeps_refreshed_paperless_amount_without_claiming_human_edit(self, db):
+    def test_document_amount_does_not_override_unreviewed_action_inference(self, db):
         pipeline = Pipeline()
         pipeline._correspondent_cache = {}
         pipeline._doc_type_cache = {}
@@ -849,7 +1224,8 @@ class TestPipelineErrorIsolation:
                 VALID_EXTRACTION["document_assessment"],
             )
             assert updated.id == action.id
-            assert updated.amount == updated.document_amount == 200
+            assert updated.amount == 125
+            assert updated.document_amount == 200
             assert "amount" not in updated.human_corrected_fields
         finally:
             session.close()
@@ -1144,7 +1520,7 @@ class TestPipelineErrorIsolation:
             assert action.action_ready is True
             assert action.review_state == "ready"
             assert action.review_item_id is None
-            assert action.confidence == 45
+            assert action.confidence == 80
         finally:
             session.close()
 
@@ -1217,7 +1593,11 @@ class TestPipelineErrorIsolation:
         assert get_queue_item(review_item["id"])["status"] == "resolved"
 
     @pytest.mark.asyncio
-    async def test_no_action_result_preserves_only_human_corrected_sibling(self, db, monkeypatch):
+    async def test_no_action_result_preserves_all_actions_on_corrected_document(
+        self, db, monkeypatch
+    ):
+        from doc_intelligence_hub.modules.triage.database import list_queue_items
+
         pipeline = Pipeline()
         no_action_extraction = {
             "actions": [],
@@ -1286,11 +1666,13 @@ class TestPipelineErrorIsolation:
             assert corrected.status == "pending"
             assert corrected.action_ready is True
             assert corrected.amount == 395.0
-            assert unreviewed.status == "not_an_action"
-            assert unreviewed.action_ready is False
-            assert unreviewed.review_state == "resolved_no_action"
+            assert unreviewed.status == "pending"
+            assert unreviewed.action_ready is True
+            assert unreviewed.review_state == "ready"
         finally:
             session.close()
+        reviews = list_queue_items()
+        assert len([item for item in reviews if "suggests no action" in item["reason"]]) == 2
 
     @pytest.mark.asyncio
     async def test_no_action_classification_updates_paperless(self, db, monkeypatch):

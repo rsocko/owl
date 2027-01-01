@@ -1,7 +1,8 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { endpoints } from '../lib/api';
 import '../styles/document-preview.css';
 import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
+import QuickTriageDialog from './document-workspace/QuickTriageDialog';
 
 export interface DocumentPane {
   documentId: number;
@@ -28,14 +29,15 @@ export default function SideBySideViewerModal({
   right,
   onClose,
 }: SideBySideViewerModalProps) {
+  const [quickDocument, setQuickDocument] = useState<number | null>(null);
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && quickDocument === null) {
         e.stopPropagation();
         onClose();
       }
     },
-    [onClose],
+    [onClose, quickDocument],
   );
 
   useEffect(() => {
@@ -65,16 +67,17 @@ export default function SideBySideViewerModal({
           </button>
         </div>
         <div className="doc-sbs-body">
-          <PdfPane {...left} />
+          <PdfPane {...left} onQuickTriage={setQuickDocument} />
           <div className="doc-sbs-divider" />
-          <PdfPane {...right} />
+          <PdfPane {...right} onQuickTriage={setQuickDocument} />
         </div>
+        {quickDocument !== null ? <QuickTriageDialog documentId={quickDocument} onClose={() => setQuickDocument(null)} /> : null}
       </div>
     </div>
   );
 }
 
-function PdfPane({ documentId, title, paperlessUrl }: DocumentPane) {
+function PdfPane({ documentId, title, paperlessUrl, onQuickTriage }: DocumentPane & { onQuickTriage: (id: number) => void }) {
   const previewSrc = endpoints.documents.previewUrl(documentId);
   const downloadUrl = endpoints.documents.downloadUrl(documentId);
 
@@ -83,6 +86,7 @@ function PdfPane({ documentId, title, paperlessUrl }: DocumentPane) {
       <div className="doc-sbs-pane-header">
         <span className="doc-sbs-pane-title">{title ?? `Document #${documentId}`}</span>
         <div className="doc-sbs-pane-actions">
+          <button type="button" onClick={() => onQuickTriage(documentId)} aria-label={`Quick triage ${title ?? `document ${documentId}`}`}>Quick triage</button>
           {paperlessUrl && (
             <a href={paperlessUrl} target="_blank" rel="noreferrer" title="View in Paperless">
               📄

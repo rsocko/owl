@@ -1960,6 +1960,23 @@
   gap: 0.5rem;
 }
 
+.intake-footer-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.intake-footer-left > span[role="status"],
+.intake-footer-left > span[role="alert"] {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.intake-footer-left > span[role="alert"] {
+  flex-basis: 100%;
+  color: var(--danger);
+}
+
 .intake-footer-left > span {
   color: var(--text-muted);
   font-size: 0.66rem;

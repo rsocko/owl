@@ -312,7 +312,7 @@ class TestMcListActions:
         assert {action["id"] for action in reopened} == {"1", "2"}
         assert next(action for action in reopened if action["id"] == "2")["action_ready"] is True
 
-    def test_amount_feedback_can_clear_paperless_document_amount(self, seeded_client):
+    def test_amount_feedback_clears_only_the_action_amount(self, seeded_client):
         from unittest.mock import AsyncMock, patch
 
         enricher = AsyncMock()
@@ -327,7 +327,7 @@ class TestMcListActions:
 
         assert response.status_code == 200
         assert response.json()["amount"] is None
-        enricher.sync_document_amount.assert_awaited_once_with(42, None, source="action_queue")
+        enricher.sync_document_amount.assert_not_awaited()
 
     def test_connector_preserves_additive_cta_shape_and_file_source_action(self, seeded_client):
         db = get_session()

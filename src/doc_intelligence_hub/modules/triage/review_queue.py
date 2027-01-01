@@ -225,6 +225,8 @@ def item_title(item: dict[str, Any]) -> str:
         return str(meta.get("latest_filename") or item.get("reason") or "Paperless import")
     if kind == "naming_review":
         return f"Titles: {meta.get('name') or target}"
+    if kind == "quick_triage":
+        return f"{item.get('reason') or 'Quick triage'}: Document #{target}"
     if kind == "action_classification":
         return str(
             meta.get("title")

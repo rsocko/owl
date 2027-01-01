@@ -26,6 +26,12 @@ HEADERS = {"Authorization": "Bearer test-arrival-secret"}
 PAYLOAD = {"trigger_type": "document_added", "document_id": "42", "dry_run": False}
 
 
+@pytest.fixture(autouse=True)
+def recovery_stubs(monkeypatch):
+    monkeypatch.setattr(analysis, "begin_arrival_analysis", lambda _: {"id": "recovery"})
+    monkeypatch.setattr(analysis, "finish_arrival_analysis", lambda *args: None)
+
+
 @pytest.fixture
 def arrival_client(monkeypatch):
     app = FastAPI()
@@ -44,6 +50,8 @@ def arrival_client(monkeypatch):
         }
     )
     monkeypatch.setattr(analysis, "execute_trigger", execute)
+    monkeypatch.setattr(analysis, "check_payment_evidence_on_arrival", AsyncMock())
+    monkeypatch.setattr(analysis, "queue_arrival_payment_work", lambda _: None)
     with TestClient(app) as client:
         yield client, execute
 
@@ -137,6 +145,52 @@ def test_failed_delivery_is_not_acknowledged_as_success(arrival_client, result):
     execute.return_value = result
     response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
     assert response.status_code == 503
+
+
+def test_arrival_recovery_is_leased_before_analysis_and_completed_after_search_enqueue(
+    arrival_client, monkeypatch
+):
+    client, execute = arrival_client
+    events = []
+    monkeypatch.setattr(
+        analysis, "begin_arrival_analysis", lambda _: events.append("persist") or {"id": "recovery"}
+    )
+
+    async def analyze(**kwargs):
+        events.append("analyze")
+        return {"errors": [], "results": [{"success": True}]}
+
+    execute.side_effect = analyze
+    monkeypatch.setattr(
+        analysis, "queue_arrival_payment_work", lambda _: events.append("search") or "arrival:42"
+    )
+    monkeypatch.setattr(
+        analysis, "finish_arrival_analysis", lambda _, complete: events.append(complete)
+    )
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == 200
+    assert events == ["persist", "analyze", "search", True]
+
+
+def test_leased_arrival_returns_retry_without_analyzing(arrival_client, monkeypatch):
+    client, execute = arrival_client
+    monkeypatch.setattr(analysis, "begin_arrival_analysis", lambda _: None)
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+    assert response.status_code == 503
+    execute.assert_not_awaited()
+
+
+def test_dry_run_never_persists_recovery(arrival_client, monkeypatch):
+    client, _ = arrival_client
+
+    def persist(_):
+        pytest.fail("Dry run must not persist arrival recovery")
+
+    monkeypatch.setattr(analysis, "begin_arrival_analysis", persist)
+    response = client.post(
+        "/api/analysis/execute", json={**PAYLOAD, "dry_run": True}, headers=HEADERS
+    )
+    assert response.status_code == 200
 
 
 def test_in_flight_duplicate_is_not_acknowledged_as_success(arrival_client):
@@ -288,6 +342,9 @@ def test_authenticated_arrival_reaches_existing_pipeline_only_when_rule_enabled(
         return {"insight_id": "test-insight"}
 
     monkeypatch.setattr(rule_executor, "route_result", route_result)
+    payment_evidence = AsyncMock()
+    monkeypatch.setattr(analysis, "check_payment_evidence_on_arrival", payment_evidence)
+    monkeypatch.setattr(analysis, "queue_arrival_payment_work", lambda _: None)
     app = FastAPI()
     app.state.hub_settings = HubSettings(
         _env_file=None, paperless_webhook_token="test-arrival-secret", analyze_on_arrival=True
@@ -297,6 +354,8 @@ def test_authenticated_arrival_reaches_existing_pipeline_only_when_rule_enabled(
         first = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
         second = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
     assert first.status_code == second.status_code == 200
+    # Analyzed and redelivered documents look for payment evidence; skipped rules do not.
+    assert payment_evidence.await_count == (2 if enabled else 0)
     if enabled:
         assert first.json()["insights_created"] == 1
         assert second.json()["results"][0]["reason"] == "already_processed"

@@ -54,6 +54,71 @@ def _document(**overrides):
     }
 
 
+def test_quick_triage_saves_answers_with_revision_and_no_paperless_writes(client, mock_paperless):
+    mock_paperless.get_document.return_value = _document()
+    url = "/api/intake/documents/42/quick-triage"
+    assert client.get(url).json() == {
+        "answers": [],
+        "touched_answers": [],
+        "note": "",
+        "revision": 0,
+    }
+    payload = {
+        "answers": ["pay", "statement", "series", "other"],
+        "touched_answers": ["pay", "respond"],
+        "note": "Check account",
+        "expected_revision": 0,
+    }
+    saved = client.put(url, json=payload)
+    assert saved.status_code == 200
+    assert saved.json() == {
+        "answers": payload["answers"],
+        "touched_answers": payload["touched_answers"],
+        "note": payload["note"],
+        "revision": 1,
+    }
+    assert client.get(url).json() == saved.json()
+    assert client.put(url, json=payload).status_code == 409
+    updated = client.put(url, json={**payload, "answers": ["statement"], "expected_revision": 1})
+    assert updated.json() == {
+        "answers": ["statement"],
+        "touched_answers": payload["touched_answers"],
+        "note": payload["note"],
+        "revision": 2,
+    }
+    old_client = client.put(
+        url, json={"answers": ["statement"], "note": "Edited", "expected_revision": 2}
+    )
+    assert old_client.json()["touched_answers"] == ["pay", "respond"]
+    assert client.get("/api/intake/documents/43/quick-triage").json()["answers"] == []
+    mock_paperless.update_document.assert_not_awaited()
+
+
+@pytest.mark.parametrize("answers", [["nothing", "pay"], ["pay", "pay"], ["unrecognized"]])
+def test_quick_triage_rejects_invalid_answers(client, mock_paperless, answers):
+    mock_paperless.get_document.return_value = _document()
+    response = client.put(
+        "/api/intake/documents/42/quick-triage",
+        json={"answers": answers, "note": "", "expected_revision": 0},
+    )
+    assert response.status_code == 422
+
+
+def test_quick_triage_requires_document_access(client, mock_paperless):
+    request = httpx.Request("GET", "http://paperless/api/documents/42/")
+    mock_paperless.get_document.side_effect = httpx.HTTPStatusError(
+        "Forbidden", request=request, response=httpx.Response(403, request=request)
+    )
+    assert client.get("/api/intake/documents/42/quick-triage").status_code == 403
+    assert (
+        client.put(
+            "/api/intake/documents/42/quick-triage",
+            json={"answers": ["pay"], "note": "", "expected_revision": 0},
+        ).status_code
+        == 403
+    )
+
+
 def test_suggestion_dismissals_persist_per_document_and_do_not_change_metadata(
     client, mock_paperless
 ):
@@ -3337,4 +3402,153 @@ def test_user_pay_action_requires_amount(client, mock_paperless):
     )
 
     assert response.status_code == 422
-    mock_paperless.get_document.assert_not_awaited()
+    mock_paperless.get_document.assert_awaited_once_with(42)
+
+
+def test_manual_pay_defaults_and_matching_are_available_without_analysis(
+    client, mock_paperless, monkeypatch
+):
+    monkeypatch.setattr(intake_review, "_taxonomy_cache", None)
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 11, "name": "Document Amount", "data_type": "monetary"},
+        {"id": 12, "name": "Document Due Date", "data_type": "date"},
+    ]
+    mock_paperless.get_document.return_value = _document(
+        custom_fields=[{"field": 11, "value": "175.25"}, {"field": 12, "value": "2026-10-25"}]
+    )
+    created = client.post(
+        "/api/intake/documents/42/actions",
+        json={"action_type": "PAY", "title": "Pay bill"},
+    )
+    assert created.status_code == 200, created.text
+    action = created.json()
+    assert action["amount"] == action["document_amount"] == 175.25
+    assert action["due_date"] == "2026-10-25"
+    assert action["payee_or_owner"] == "UnitedHealth"
+    assert action["obligation_id"]
+    check = client.get(f"/api/payment-reconciliation/v2/actions/{action['id']}")
+    assert check.status_code == 200, check.text
+    second = client.post(
+        "/api/intake/documents/42/actions",
+        json={"action_type": "PAY", "title": "Second payment"},
+    )
+    assert second.status_code == 422
+    second = client.post(
+        "/api/intake/documents/42/actions",
+        json={
+            "action_type": "PAY",
+            "title": "Second payment",
+            "amount": 30,
+            "item_identifier": "TEST-B",
+        },
+    ).json()
+    assert second["obligation_id"] != action["obligation_id"]
+    assert second["amount"] == 30
+    assert second["document_amount"] == 175.25
+    assert second["due_date"] is None
+    assert second["item_identifier"] == "TEST-B"
+    assert client.get("/api/queue/actions").status_code == 200
+    listed = client.get("/api/intake/documents/42/actions").json()["actions"]
+    assert len(listed) == 2
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_manual_payment_correction_is_local_and_supports_an_account_id(
+    client, mock_paperless, monkeypatch
+):
+    monkeypatch.setattr(client.app.state.hub_settings, "write_to_paperless", False)
+    mock_paperless.get_document.return_value = _document()
+    action = client.post(
+        "/api/intake/documents/42/actions",
+        json={"action_type": "PAY", "title": "Pay bill", "amount": 100, "currency": "USD"},
+    ).json()
+    changed = client.patch(
+        f"/api/queue/actions/{action['id']}",
+        json={"version": action["version"], "amount": 125, "item_identifier": "TEST-A"},
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["amount"] == 125
+    assert changed.json()["document_amount"] == action["document_amount"]
+    assert changed.json()["item_identifier"] == "TEST-A"
+    with get_action_session() as db:
+        obligation = db.get(Obligation, changed.json()["obligation_id"])
+        assert obligation.expected_amount_minor == 12500
+        assert obligation.currency == "USD"
+    cleared = client.patch(
+        f"/api/queue/actions/{action['id']}",
+        json={"version": changed.json()["version"], "currency": None},
+    )
+    assert cleared.status_code == 200, cleared.text
+    with get_action_session() as db:
+        obligation = db.get(Obligation, cleared.json()["obligation_id"])
+        assert obligation.currency is None
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_action_suggestion_dismissal_is_versioned_and_new_evidence_remains_reviewable(
+    client, mock_paperless
+):
+    from doc_intelligence_hub.modules.action_queue.action_values import propose_action_value
+
+    mock_paperless.get_document.return_value = _document()
+    action = client.post(
+        "/api/intake/documents/42/actions",
+        json={"action_type": "PAY", "title": "Pay bill", "amount": 100},
+    ).json()
+    with get_action_session() as db:
+        stored = db.get(Action, action["id"])
+        propose_action_value(stored, "amount", 120, source="analysis", reason="Page states 120.")
+        db.commit()
+    url = f"/api/queue/actions/{action['id']}"
+    suggested = client.get(url).json()
+    suggestion_id = suggested["field_suggestions"][0]["id"]
+    assert (
+        client.patch(
+            url, json={"version": suggested["version"] + 1, "dismiss_suggestion_id": suggestion_id}
+        ).status_code
+        == 409
+    )
+    dismissed = client.patch(
+        url, json={"version": suggested["version"], "dismiss_suggestion_id": suggestion_id}
+    )
+    assert dismissed.status_code == 200, dismissed.text
+    assert dismissed.json()["amount"] == 100
+    assert dismissed.json()["field_suggestions"] == []
+    with get_action_session() as db:
+        stored = db.get(Action, action["id"])
+        propose_action_value(stored, "amount", 120, source="analysis", reason="Page states 120.")
+        db.commit()
+    assert client.get(url).json()["field_suggestions"] == []
+    with get_action_session() as db:
+        stored = db.get(Action, action["id"])
+        propose_action_value(
+            stored, "amount", 130, source="analysis", reason="New page states 130."
+        )
+        db.commit()
+    newer = client.get(url).json()
+    assert newer["field_suggestions"][0]["value"] == 130
+    assert client.patch(url, json={"dismiss_suggestion_id": suggestion_id}).status_code == 409
+    accepted = client.patch(url, json={"amount": 130, "version": newer["version"]})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["field_suggestions"] == []
+
+
+def test_invoice_candidates_treat_unclassified_document_as_payment_proof(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    proof = _document(title="Bank screenshot")
+    bill = _document(id=77, title="Utility bill")
+    receipt = _document(id=78, title="Payment receipt")
+    mock_paperless.get_document.return_value = proof
+    mock_paperless.list_documents.return_value = [proof, bill, receipt]
+    url = "/api/intake/documents/42/relationship-candidates?purpose=invoice"
+
+    for suffix in ("&stage=quick", "&search=true&q=bill"):
+        candidates = {
+            item["document"]["id"]: item for item in client.get(url + suffix).json()["candidates"]
+        }
+        recommendation = candidates[77]["recommendation"]
+        assert recommendation["source_document_id"] == 42
+        assert recommendation["target_document_id"] == 77
+        assert recommendation["relationship_type"] == "supports"
+        assert candidates[77]["pay_actions"] == []
+        assert (78 in candidates) is ("search" in suffix)

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { documentActionDraft, documentActionMutation, formatActionPhone, sortDocumentActionsByUrgency } from './documentActions';
 
 describe('urgency correction', () => {
+  it('keeps an explicitly cleared payment currency in the mutation', () => {
+    const action = { id: 1, action_type: 'PAY', title: 'Pay bill', amount: 100, currency: 'USD' };
+    expect(documentActionMutation({ ...documentActionDraft(action), currency: '' }, action))
+      .toHaveProperty('currency', null);
+  });
+
   it('sends urgency only when explicitly changed on an existing action', () => {
     const action = { id: 1, title: 'Review', urgency: 'HIGH' };
     const draft = documentActionDraft(action);

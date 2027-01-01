@@ -14,6 +14,21 @@ def analyzer():
 
 
 class TestPayDetection:
+    def test_multi_loan_statement_requires_review_without_item_extraction(self, analyzer):
+        result = analyzer.analyze_document(
+            {
+                "title": "Synthetic loan statement",
+                "content": (
+                    "Loan number TEST-A payment due $120 on December 10.\n"
+                    "Loan number TEST-B payment due $180 on December 20.\n"
+                    "Total due $300."
+                ),
+            }
+        )
+        assert result["actions"][0]["action_type"] == "REVIEW"
+        assert result["actions"][0]["amount"] is None
+        assert result["document_assessment"]["overall_confidence"] < 70
+
     def test_received_check_is_not_inferred_as_pay(self, analyzer):
         result = analyzer.analyze_document(
             {
