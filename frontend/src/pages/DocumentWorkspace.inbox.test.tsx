@@ -1176,7 +1176,7 @@ describe('DocumentWorkspace inbox mode', () => {
     renderPage('/inbox?document=1');
     await screen.findByText('Reanalyzing');
     fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
-    expect(await screen.findByLabelText('Title')).toHaveValue('Document 2');
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Document 2'));
     expect(saveDocumentMock).not.toHaveBeenCalled();
   });
 
