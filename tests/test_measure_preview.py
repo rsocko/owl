@@ -34,3 +34,16 @@ def test_reports_timings_revalidation_and_range_without_document_content():
     assert paperless["range"] is False
     assert missing == {"document_id": 404, "source": "owl", "error": "HTTP 404"}
     assert "private" not in measure_preview.format_table(rows) + repr(rows)
+
+
+def test_revalidates_by_date_when_there_is_no_etag():
+    modified = "Wed, 30 Dec 2026 20:19:06 GMT"
+
+    def handle(request):
+        if request.headers.get("if-modified-since") == modified:
+            return httpx.Response(304)
+        return httpx.Response(200, content=b"%PDF-1.7", headers={"last-modified": modified})
+
+    client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handle))
+
+    assert measure_preview.run(client, None, [1], "preview", 1)[0]["revalidate_status"] == 304

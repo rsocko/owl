@@ -55,7 +55,7 @@ def fetch(client: httpx.Client, url: str, headers: dict[str, str] | None = None)
 
 
 def measure(client: httpx.Client, url: str, runs: int) -> dict:
-    """Time full downloads, then one revalidation using the returned ETag."""
+    """Time full downloads, then one revalidation like the browser would send."""
     fetch(client, url)  # Warm-up: connection setup and server caches are not counted.
     samples = [fetch(client, url) for _ in range(runs)]
     failed = next((sample for sample in samples if sample.status != 200), None)
@@ -69,8 +69,13 @@ def measure(client: httpx.Client, url: str, runs: int) -> dict:
         "slowest_ms": round(max(s.total_ms for s in samples)),
         "linearized": b"/Linearized" in last.head if last.head.startswith(b"%PDF") else None,
     }
+    conditional = {}
     if etag := last.headers.get("etag"):
-        again = fetch(client, url, {"If-None-Match": etag})
+        conditional = {"If-None-Match": etag}
+    elif modified := last.headers.get("last-modified"):
+        conditional = {"If-Modified-Since": modified}
+    if conditional:
+        again = fetch(client, url, conditional)
         result["revalidate_status"] = again.status
         result["revalidate_ms"] = round(again.total_ms)
     return result
