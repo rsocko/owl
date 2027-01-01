@@ -42,13 +42,31 @@ the other actions.
 | Group | Answers | What OWL then asks for |
 |---|---|---|
 | What I need to do | Pay, reply or submit, sign, schedule, renew or cancel, review, nothing | Due date; amount and payee for Pay |
-| Its part in a payment (skip if not about money) | Bill or invoice, statement, EOB or claim, proof of payment, payment notice (pending or scheduled), money owed to me (refund, reimbursement, check received) | Amount, account; candidate invoices for proof of payment |
+| Money (what part it plays in a payment; skip if not about money) | See the subtypes below | Depends on the subtype |
 | Belongs with | A series, another document (updates, replaces, supports) | Candidate series or documents |
 | Keep | Reference, tax record, warranty, legal or identity record, duplicate, junk | Tax year where relevant |
 
 These record OWL intent. They map to Paperless type or tags only where
 configured, not into a second filing taxonomy. "Duplicate" and "junk" never
 delete anything.
+
+### Money subtypes
+
+Each subtype is a one-tap chip, visible without opening a menu, with a keyboard
+shortcut and preselected by AI. Picking it starts the OWL step straight away.
+
+| Subtype | OWL does | You confirm |
+|---|---|---|
+| Bill or invoice | Extracts amount and due date; proposes a Pay action, or watches for the payment if the series is on autopay; looks for a payment already received | Amount, due date, action |
+| Statement | Matches the series; extracts balance, amount due, and due date, one item per account or loan | Series, items, which need paying |
+| EOB or claim | Extracts patient, provider, service dates, and amounts; runs medical bill matching | The matching bill |
+| Proof of payment | Extracts amount and paid date; proposes the bill or invoice it pays; no Pay action | The link, and part or full payment |
+| Payment notice (pending or scheduled) | Links it to the bill as expected payment, not counted as paid | The link |
+| Money owed to me | Extracts amount and source; proposes a follow-up such as deposit or confirm receipt, without assuming it is still needed | Whether to track it |
+
+Several can apply. A bill stamped paid is **Bill** + **Proof of payment**, so
+OWL records the payment and proposes no Pay action. OWL only proposes: a tap
+never marks anything paid or complete, or confirms a link.
 
 **Other** is always available, alone or with other answers, and takes a short
 free-text note. OWL saves the note with the document and the answers chosen.
