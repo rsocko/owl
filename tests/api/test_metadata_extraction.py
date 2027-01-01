@@ -64,6 +64,7 @@ def test_metadata_extraction_preview_and_run_are_action_queue_independent(
     result = response.json()["results"][0]
     assert result["fields"][0]["field_name"] == "invoice_number"
     assert result["fields"][0]["value"] == "INV-2026-42"
+    assert "source_content_sha256" not in result
     assert "actions" not in gateway.await_args.args[0]
     assert "Never classify" in gateway.await_args.kwargs["system"]
     assert client.get("/api/metadata-extraction/1").json()["status"] == "succeeded"
@@ -201,6 +202,164 @@ def test_apply_saves_reviewed_value_and_skips_existing_metadata(
     assert response.json()["results"][0]["saved_to_owl"] is True
     assert response.json()["results"][0]["saved_to_paperless"] is True
     mock_paperless.update_custom_fields_verified.assert_awaited_once()
+
+
+def test_apply_allows_unrelated_metadata_edits_after_extraction(
+    client, mock_paperless, monkeypatch
+):
+    document = _document(1)
+    mock_paperless.get_document.side_effect = lambda document_id: document
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 4, "name": "Invoice Number", "data_type": "string"}
+    ]
+    monkeypatch.setattr(
+        metadata_extraction,
+        "chat_json",
+        AsyncMock(
+            return_value={
+                "fields": {
+                    "invoice_number": {
+                        "value": "INV-2026-42",
+                        "confidence": 98,
+                        "evidence": "Invoice number: INV-2026-42",
+                    }
+                }
+            }
+        ),
+    )
+    client.post("/api/metadata-extraction/run", json={"document_ids": [1]})
+    document["title"] = "Operator-edited title"
+    document["modified"] = "2026-01-03T00:00:00Z"
+
+    response = client.post(
+        "/api/metadata-extraction/apply",
+        json={
+            "document_id": 1,
+            "field_names": ["invoice_number"],
+            "expected_modified": "2026-01-02T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"][0]["status"] == "saved"
+    mock_paperless.update_custom_fields_verified.assert_awaited_once_with(
+        1,
+        [{"field": 4, "value": "INV-2026-42"}],
+        numeric_field_ids=set(),
+        expected_modified="2026-01-03T00:00:00Z",
+    )
+
+
+def test_apply_skips_a_field_changed_after_extraction(client, mock_paperless, monkeypatch):
+    document = _document(1)
+    mock_paperless.get_document.side_effect = lambda document_id: document
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 4, "name": "Invoice Number", "data_type": "string"}
+    ]
+    monkeypatch.setattr(
+        metadata_extraction,
+        "chat_json",
+        AsyncMock(
+            return_value={
+                "fields": {
+                    "invoice_number": {
+                        "value": "INV-SUGGESTED",
+                        "confidence": 98,
+                        "evidence": "Invoice number: INV-2026-42",
+                    }
+                }
+            }
+        ),
+    )
+    client.post("/api/metadata-extraction/run", json={"document_ids": [1]})
+    document["custom_fields"] = [{"field": 4, "value": "INV-OPERATOR"}]
+    document["modified"] = "2026-01-03T00:00:00Z"
+
+    response = client.post(
+        "/api/metadata-extraction/apply",
+        json={
+            "document_id": 1,
+            "field_names": ["invoice_number"],
+            "expected_modified": "2026-01-02T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["results"] == [
+        {
+            "field_name": "invoice_number",
+            "status": "skipped_changed_since_extraction",
+        }
+    ]
+    mock_paperless.update_custom_fields_verified.assert_not_awaited()
+
+
+def test_apply_rejects_document_text_changed_after_extraction(client, mock_paperless, monkeypatch):
+    document = _document(1)
+    mock_paperless.get_document.side_effect = lambda document_id: document
+    mock_paperless.list_custom_fields.return_value = [
+        {"id": 4, "name": "Invoice Number", "data_type": "string"}
+    ]
+    monkeypatch.setattr(
+        metadata_extraction,
+        "chat_json",
+        AsyncMock(
+            return_value={
+                "fields": {
+                    "invoice_number": {
+                        "value": "INV-2026-42",
+                        "confidence": 98,
+                        "evidence": "Invoice number: INV-2026-42",
+                    }
+                }
+            }
+        ),
+    )
+    client.post("/api/metadata-extraction/run", json={"document_ids": [1]})
+    document["content"] = "Invoice number: INV-CHANGED"
+
+    response = client.post(
+        "/api/metadata-extraction/apply",
+        json={
+            "document_id": 1,
+            "field_names": ["invoice_number"],
+            "expected_modified": "2026-01-02T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "source_revision_conflict"
+    mock_paperless.update_custom_fields_verified.assert_not_awaited()
+
+
+def test_metadata_extraction_runs_with_bounded_concurrency(client, mock_paperless, monkeypatch):
+    document_ids = list(range(1, 7))
+    mock_paperless.get_document.side_effect = lambda document_id: _document(document_id)
+    mock_paperless.list_custom_fields.return_value = []
+    active = 0
+    max_active = 0
+
+    async def gateway(*args, **kwargs):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        try:
+            await asyncio.sleep(0.01)
+            return {"fields": {}}
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(metadata_extraction, "chat_json", gateway)
+
+    response = client.post(
+        "/api/metadata-extraction/run",
+        json={"document_ids": document_ids},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["results"]) == len(document_ids)
+    assert max_active > 1
+    assert max_active <= metadata_extraction._MAX_CONCURRENT_EXTRACTIONS
 
 
 def test_account_identifier_is_masked_in_batch_results(client, mock_paperless, monkeypatch):
