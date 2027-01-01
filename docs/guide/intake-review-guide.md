@@ -65,7 +65,10 @@ Choosing a series may apply its automatic title rule; use **Review series
 period** to continue in Related. Relevant action and related-document reviewers can be
 expanded in quick triage. The Tyrion evidence panel distinguishes a search in
 progress, no matches, and unavailable or unchecked evidence. Recording evidence
-does not complete a Pay action.
+does not complete a Pay action. Pending transactions are not posted payments.
+If saving an evidence decision is unconfirmed, retry the same decision; OWL
+retains its request in browser session storage to avoid submitting a different
+decision while the first may still be running.
 
 In the expanded Actions reviewer, use **Add action** to add a payment, or
 **Save and add another payment** for another item on the same document. Only
