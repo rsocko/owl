@@ -1,0 +1,94 @@
+.owl-pdf-viewer {
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: #273443;
+  color: #fff;
+}
+
+.owl-pdf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: .25rem .5rem;
+  padding: .3rem .5rem;
+  background: #111b29;
+  font-size: .75rem;
+}
+
+.owl-pdf-group {
+  display: flex;
+  align-items: center;
+  gap: .25rem;
+}
+
+.owl-pdf-toolbar button,
+.owl-pdf-toolbar a,
+.owl-pdf-toolbar input,
+.owl-pdf-toolbar select,
+.owl-pdf-password input,
+.owl-pdf-password button {
+  min-height: 1.85rem;
+  padding: .2rem .4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgb(255 255 255 / 20%);
+  border-radius: var(--radius-sm);
+  background: #1d2a3b;
+  color: #fff;
+  font: inherit;
+  text-decoration: none;
+}
+
+.owl-pdf-toolbar button,
+.owl-pdf-toolbar a,
+.owl-pdf-password button {
+  min-width: 1.85rem;
+  cursor: pointer;
+}
+
+.owl-pdf-toolbar button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.owl-pdf-toolbar input[aria-label='Page number'] {
+  width: 3rem;
+  text-align: center;
+}
+
+.owl-pdf-find input {
+  width: 6rem;
+  justify-content: flex-start;
+}
+
+.owl-pdf-find span {
+  min-width: 3.5rem;
+}
+
+.owl-pdf-password {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  padding: .75rem;
+  font-size: .8rem;
+}
+
+.owl-pdf-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* PDF.js requires an absolutely positioned scroll container. */
+.owl-pdf-container {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  padding-bottom: 3rem;
+}

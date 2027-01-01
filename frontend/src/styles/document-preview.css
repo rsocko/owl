@@ -704,10 +704,16 @@
   background: var(--card);
 }
 
-.doc-sbs-pane-iframe {
+.doc-sbs-pane-preview {
+  position: relative;
   flex: 1;
+  min-height: 0;
+}
+
+.doc-sbs-pane-preview iframe {
   border: none;
   width: 100%;
+  height: 100%;
 }
 
 /* Responsive: stack vertically on narrow screens */

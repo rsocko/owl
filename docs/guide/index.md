@@ -16,6 +16,14 @@ Document matching uses Paperless search. Correspondents come from OWL's source c
 
 Use **Browse → Documents** to open all documents. Hover over Documents or use its shortcut button to open pinned Paperless views; on mobile, use the button to expand them. Series, Document groups, and Correspondents are separate entries under Browse.
 
+## PDF previews
+
+Previews use your browser's PDF viewer by default. Choose **Use OWL viewer** on
+a preview for OWL's own viewer, with page navigation, zoom, rotation, find,
+download and print (opens in a new tab). **Make default** saves the current
+choice in this browser. If the OWL viewer cannot open a file, OWL says so and
+shows the browser viewer.
+
 ## Document groups
 
 Use **Browse → Document groups** to create a Paperless tag as a group or explicitly

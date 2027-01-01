@@ -2292,8 +2292,19 @@
   position: absolute;
   right: .75rem;
   bottom: .75rem;
+  max-width: calc(100% - 1.5rem);
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: .4rem;
+}
+
+.document-workspace-preview-tools > span {
+  padding: .35rem .65rem;
+  border-radius: var(--radius-sm);
+  background: rgb(17 27 41 / 86%);
+  color: #fff;
+  font-size: .68rem;
 }
 
 .document-workspace-preview-tools a,

@@ -2,10 +2,20 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentPreviewPane from './DocumentPreviewPane';
 
+// jsdom has no canvas, so PDF.js itself is replaced.
+vi.mock('./PdfJsRenderer', () => ({
+  default: ({ downloadUrl, onError }: { downloadUrl?: string; onError: () => void }) => (
+    <div data-testid="owl-viewer">{downloadUrl}<button type="button" onClick={onError}>Fail viewer</button></div>
+  ),
+}));
+
+const pdf = () => new Response('%PDF-1.4', { headers: { 'content-type': 'application/pdf' } });
+
 describe('DocumentPreviewPane', () => {
   const fetchMock = vi.fn();
   const revoke = vi.fn();
   beforeEach(() => {
+    localStorage.clear();
     fetchMock.mockReset();
     revoke.mockReset();
     vi.stubGlobal('fetch', fetchMock);
@@ -76,6 +86,30 @@ describe('DocumentPreviewPane', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     expect(screen.queryByTitle('Preview of Old')).not.toBeInTheDocument();
     expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
+  it('switches one view to the OWL viewer and only saves the default on request', async () => {
+    fetchMock.mockImplementation(async () => pdf());
+    render(<DocumentPreviewPane title="Bill" previewUrl="/api/statements/documents/7/preview" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use OWL viewer' }));
+    expect(await screen.findByTestId('owl-viewer')).toHaveTextContent('/api/documents/7/download');
+    expect(screen.queryByTitle('Preview of Bill')).not.toBeInTheDocument();
+    expect(localStorage.getItem('owl:pdf-viewer')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Make default' }));
+    expect(localStorage.getItem('owl:pdf-viewer')).toBe('owl');
+    expect(screen.queryByRole('button', { name: 'Make default' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use browser viewer' })).toBeInTheDocument();
+  });
+
+  it('falls back to the browser viewer with a message when PDF.js fails', async () => {
+    localStorage.setItem('owl:pdf-viewer', 'owl');
+    fetchMock.mockImplementation(async () => pdf());
+    render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Fail viewer' }));
+    expect(screen.getByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#view=FitH');
+    expect(screen.getByRole('status')).toHaveTextContent('OWL viewer could not open this file');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry OWL viewer' }));
+    expect(await screen.findByTestId('owl-viewer')).toBeInTheDocument();
   });
 
   it('shows a preview skeleton while the PDF is loading', () => {

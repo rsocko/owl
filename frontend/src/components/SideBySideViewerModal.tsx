@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import { endpoints } from '../lib/api';
 import '../styles/document-preview.css';
+import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
 
 export interface DocumentPane {
   documentId: number;
@@ -95,7 +96,14 @@ function PdfPane({ documentId, title, paperlessUrl }: DocumentPane) {
           </a>
         </div>
       </div>
-      <iframe className="doc-sbs-pane-iframe" src={previewSrc} title={title ?? 'Document preview'} />
+      <div className="doc-sbs-pane-preview">
+        <DocumentPreviewPane
+          title={title ?? `document #${documentId}`}
+          iframeTitle={title ?? 'Document preview'}
+          previewUrl={previewSrc}
+          paperlessUrl={paperlessUrl}
+        />
+      </div>
     </div>
   );
 }

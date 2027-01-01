@@ -1,6 +1,18 @@
 import { AlertTriangle, ExternalLink, Maximize2 } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { endpoints } from '../../lib/api';
 import LoadingSkeleton from '../LoadingSkeleton';
+import { setDefaultPdfViewer, useDefaultPdfViewer, type PdfViewer } from './pdfViewerPreference';
+
+// Loaded only when the OWL viewer is chosen, so browser-viewer users never download PDF.js.
+const PdfJsRenderer = lazy(() => import('./PdfJsRenderer').catch(() => ({
+  default: FailedRenderer as typeof import('./PdfJsRenderer').default,
+})));
+
+function FailedRenderer({ onError }: { onError: () => void }) {
+  useEffect(onError, [onError]);
+  return <></>;
+}
 
 export type PreviewAvailability = 'loading' | 'available' | 'source_unavailable' | 'preview_unavailable';
 
@@ -31,6 +43,12 @@ export default function DocumentPreviewPane({
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<PreviewState>({ url: previewUrl, availability: 'loading' });
   const current = state.url === previewUrl ? state : { url: previewUrl, availability: 'loading' as const };
+  const defaultViewer = useDefaultPdfViewer();
+  const [override, setOverride] = useState<PdfViewer | null>(null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const viewer = override ?? defaultViewer;
+  const failed = failedUrl === previewUrl;
+  const useOwlViewer = viewer === 'owl' && !failed;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -104,10 +122,41 @@ export default function DocumentPreviewPane({
   const fragmentParams = new URLSearchParams(previewUrl.split('#')[1] || '');
   if (!fragmentParams.has('zoom') && !fragmentParams.has('view')) fragmentParams.set('view', 'FitH');
   const fragment = `#${fragmentParams.toString()}`;
+  const label = iframeTitle ?? `Preview of ${title}`;
+  const sourceUrl = previewUrl.split('#')[0];
+  const documentId = sourceUrl.match(/\/documents\/(\d+)\/preview/)?.[1];
+  const switchViewer = () => {
+    setFailedUrl(null);
+    setOverride(useOwlViewer ? 'browser' : 'owl');
+  };
+  const frame = <iframe title={label} src={`${current.blobUrl}${fragment}`} />;
   return (
     <>
-      <iframe title={iframeTitle ?? `Preview of ${title}`} src={`${current.blobUrl}${fragment}`} />
+      {useOwlViewer ? (
+        <Suspense fallback={<div className="document-preview-recovery" aria-busy="true"><LoadingSkeleton label="Loading OWL viewer..." variant="preview" /></div>}>
+          <PdfJsRenderer
+            key={current.blobUrl}
+            url={current.blobUrl!}
+            fragment={fragment}
+            label={label}
+            downloadUrl={documentId ? endpoints.documents.downloadUrl(documentId) : undefined}
+            printUrl={`${sourceUrl}${fragment}`}
+            onError={() => setFailedUrl(previewUrl)}
+          />
+        </Suspense>
+      ) : frame}
       <div className="document-workspace-preview-tools">
+        {viewer === 'owl' && failed ? (
+          <span role="status">OWL viewer could not open this file. Showing the browser viewer.</span>
+        ) : null}
+        <button type="button" onClick={switchViewer}>
+          {useOwlViewer ? 'Use browser viewer' : failed ? 'Retry OWL viewer' : 'Use OWL viewer'}
+        </button>
+        {override && override !== defaultViewer && !failed ? (
+          <button type="button" onClick={() => { setDefaultPdfViewer(override); setOverride(null); }}>
+            Make default
+          </button>
+        ) : null}
         {onExpand ? (
           <button type="button" onClick={onExpand}>
             <Maximize2 size={15} /> Expand
