@@ -6,10 +6,14 @@ from datetime import date
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.responses import FileResponse, Response
 from starlette.responses import StreamingResponse
 
+from doc_intelligence_hub.core.paperless.file_proxy import (
+    request_validators,
+    revalidated_file_response,
+)
 from doc_intelligence_hub.modules.statements.config import AppConfig, load_config, resolve_api_token
 from doc_intelligence_hub.modules.statements.database import Database
 from doc_intelligence_hub.modules.statements.detector import discover_providers
@@ -107,37 +111,31 @@ def create_app(config_path: str) -> FastAPI:
         return {"paperless_url": config.source.paperless_url}
 
     @app.get("/api/documents/{doc_id}/thumb")
-    async def document_thumbnail(doc_id: int):
+    async def document_thumbnail(request: Request, doc_id: int):
         """Proxy thumbnail from Paperless (requires auth token)."""
         config = load_config(config_path)
         token = resolve_api_token(config)
         url = f"{config.source.paperless_url}/api/documents/{doc_id}/thumb/"
+        headers = {"Authorization": f"Token {token}", **request_validators(request.headers)}
         async with httpx.AsyncClient(verify=config.source.verify_ssl) as client:
-            resp = await client.get(url, headers={"Authorization": f"Token {token}"}, timeout=15)
-            if resp.status_code == 200:
-                return Response(
-                    content=resp.content,
-                    media_type=resp.headers.get("content-type", "image/webp"),
-                    headers={"Cache-Control": "public, max-age=86400"},
-                )
+            resp = await client.get(url, headers=headers, timeout=15)
+            if resp.status_code in (200, 304):
+                return revalidated_file_response(resp, "image/webp")
             return Response(status_code=resp.status_code)
 
     @app.get("/api/documents/{doc_id}/preview")
-    async def document_preview(doc_id: int):
+    async def document_preview(request: Request, doc_id: int):
         """Proxy PDF preview from Paperless (requires auth token)."""
         config = load_config(config_path)
         token = resolve_api_token(config)
         url = f"{config.source.paperless_url}/api/documents/{doc_id}/preview/"
+        headers = {"Authorization": f"Token {token}", **request_validators(request.headers)}
         async with httpx.AsyncClient(
             verify=config.source.verify_ssl, follow_redirects=True
         ) as client:
-            resp = await client.get(url, headers={"Authorization": f"Token {token}"}, timeout=30)
-            if resp.status_code == 200:
-                return Response(
-                    content=resp.content,
-                    media_type=resp.headers.get("content-type", "application/pdf"),
-                    headers={"Cache-Control": "public, max-age=3600"},
-                )
+            resp = await client.get(url, headers=headers, timeout=30)
+            if resp.status_code in (200, 304):
+                return revalidated_file_response(resp, "application/pdf")
             return Response(status_code=resp.status_code)
 
     return app

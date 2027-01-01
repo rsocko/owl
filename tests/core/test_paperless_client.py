@@ -204,6 +204,29 @@ async def test_restore_document_rejects_an_unconfirmed_response():
 
 
 @pytest.mark.asyncio
+async def test_fetch_document_file_forwards_validators_and_accepts_not_modified():
+    def handler(request):
+        assert request.url.path == "/api/documents/7/preview/"
+        assert request.headers["authorization"] == "Token test-token"
+        assert request.headers["if-none-match"] == '"checksum"'
+        return httpx.Response(304, headers={"etag": '"checksum"'})
+
+    client = PaperlessClient(base_url="https://paperless.test", token="test-token")
+    client._client = httpx.AsyncClient(
+        base_url=client.base_url,
+        headers={"Authorization": "Token test-token"},
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        response = await client.fetch_document_file(
+            7, "preview", validators={"if-none-match": '"checksum"'}
+        )
+    finally:
+        await client.aclose()
+    assert response.status_code == 304
+
+
+@pytest.mark.asyncio
 async def test_health_check(client):
     result = await client.health_check()
     assert result["status"] == "ok"

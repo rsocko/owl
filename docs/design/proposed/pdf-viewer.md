@@ -12,6 +12,12 @@ scrolling), [#637](https://github.com/rsocko/owl/issues/637) (richer preview),
 [#397](https://github.com/rsocko/owl/issues/397) (payment evidence) and
 [#853](https://github.com/rsocko/owl/issues/853) (page editing handoff).
 
+Work items: [#926](https://github.com/rsocko/owl/issues/926) (streaming and
+private caching), [#927](https://github.com/rsocko/owl/issues/927) (shared
+component and OWL viewer) and
+[#928](https://github.com/rsocko/owl/issues/928) (search and evidence
+highlights).
+
 ## Recommendation
 
 **Support both viewers behind one component.**
@@ -100,9 +106,29 @@ still need OWL to build the controls.
 | Annotation editor (highlight, text, ink, stamp, signature) and `saveDocument` | Writes changes into the PDF | Skip; see [Editing](#editing) |
 | XFA forms and embedded JavaScript | Active content | Keep disabled |
 
-Printing and downloading are not automatic with a custom viewer. Keep **Open
-preview**, which hands both back to the browser. Paperless hides its Print menu
-item on mobile and when the browser viewer is selected.
+### Download, print and zoom
+
+Printing and downloading are not automatic with a custom viewer, and neither
+needs the browser viewer's own buttons. Paperless hides its Print menu item on
+mobile and when the browser viewer is selected.
+
+- **Download:** a toolbar link to the existing
+  `/api/documents/{id}/download` endpoint, as several OWL previews already have.
+- **Print:** open the preview in a new tab, which uses the browser viewer and its
+  print command. Printing directly from a hidden frame is possible but less
+  reliable across browsers and on mobile.
+- **Zoom:** PDF.js supports user zoom and fit modes, and code can set the scale or
+  scroll to a position on a page. Zooming to a passage or field needs its
+  coordinates, from the text layer or stored OCR boxes.
+
+### Maintenance and security
+
+PDF.js is maintained by Mozilla, ships inside Firefox and has released about
+monthly (v6.5.438 in November 2026). It has had high-severity advisories where a
+malicious PDF could run script, including
+[GHSA-hq66-cqwq-w95j](https://github.com/mozilla/pdf.js/security/advisories/GHSA-hq66-cqwq-w95j)
+(fixed in 6.2.108). Pin a patched version, set `enableScripting` to `false` and
+keep dependency alerts on.
 
 ## OWL today
 
@@ -110,8 +136,11 @@ item on mobile and when the browser viewer is selected.
   in an iframe. Nothing appears until the download finishes.
 - `SideBySideViewerModal.tsx` and the expanded preview in `InboxWorkflow.tsx`
   use their own iframes.
+- So does the side-by-side preview panel in `SourceDocumentEvidence.tsx`. It has
+  no loading or unavailable state and does not default to fit width.
 - `GET /api/statements/documents/{id}/preview` buffers the whole file in OWL
-  before responding, and marks private documents `Cache-Control: public`.
+  before responding. It and the thumbnail endpoint send
+  `Cache-Control: private, no-cache` and pass Paperless revalidation through.
 - There is no PDF library in the frontend.
 - OCR Quality already renders page images with word boxes
   (`RegionOverlayViewer.tsx`), from a server-side download and parse.
@@ -134,7 +163,7 @@ The renderer contract is small: go to page, set zoom, set search terms, set
 highlights, and report page and scroll position. The browser renderer supports
 only the initial page and zoom, and says so through a capability flag.
 
-Move the two direct iframes to the shared component.
+Move the three direct iframes to the shared component.
 
 ### Preference
 
@@ -178,7 +207,10 @@ Implementation notes:
   `paperless_document_unavailable` still reaches the UI.
 - The browser iframe cannot report HTTP errors. Replace the `Blob` fetch with a
   lightweight availability check that does not download the file.
-- Use `Cache-Control: private`, and review the thumbnail endpoint too.
+- Implemented: previews and thumbnails use `Cache-Control: private, no-cache`.
+  OWL forwards `If-None-Match` and `If-Modified-Since` to Paperless and relays
+  `ETag`, `Last-Modified` and `304`, so an unchanged file is not sent to the
+  browser again and an edited one is picked up.
 
 ## Synchronized scrolling (#714)
 
@@ -247,7 +279,7 @@ replaced documents afterwards. See
 1. **Measure.** Check Range and linearization. Record time to first page and
    memory for small, large, scanned, CJK and password-protected documents, on
    desktop and mobile.
-2. **Stream** the preview and make caching private. Useful on its own.
+2. **Stream** the preview. Useful on its own (private caching is already done).
 3. **Shared component** with the preference and a basic OWL viewer. Browser
    remains the default.
 4. **Synchronized comparison** (#714).
