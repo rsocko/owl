@@ -14,12 +14,14 @@ from sqlalchemy import or_
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
+from doc_intelligence_hub.api.automatic_payment_work import queue_arrival_payment_work
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
     AutomaticPaymentWork,
     DocumentPaymentEvidenceLink,
     ProposalPaymentCheck,
     get_session,
+    init_db,
 )
 from doc_intelligence_hub.modules.action_queue.match_policy import apply_match_policy, hidden_notice
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
@@ -61,7 +63,6 @@ def proposal_inputs(action: Action) -> tuple[str, dict | None, str | None]:
     digest = hashlib.sha256(
         json.dumps(
             [
-                action.version,
                 action.amount,
                 action.payee_or_owner,
                 action.correspondent,
@@ -80,6 +81,72 @@ def proposal_inputs(action: Action) -> tuple[str, dict | None, str | None]:
     return digest, criteria, reason
 
 
+def _reset(check: ProposalPaymentCheck, digest: str, error_code: str | None) -> None:
+    check.input_digest = digest
+    check.status = "unchecked"
+    check.error_code = error_code
+    check.request_payload = None
+    check.response_payload = None
+    check.checked_at = None
+    check.updated_at = _utcnow()
+
+
+def queue_changed_proposals() -> None:
+    """Queue a new search for held proposals whose search inputs were corrected."""
+    init_db()
+    db = get_session()
+    try:
+        document_ids = set()
+        rows = db.query(ProposalPaymentCheck, Action).join(
+            Action, Action.id == ProposalPaymentCheck.action_id
+        )
+        for check, action in rows:
+            if not held_payment(action):
+                continue
+            digest, criteria, reason = proposal_inputs(action)
+            if check.input_digest == digest:
+                continue
+            _reset(check, digest, reason or "proposal_changed")
+            if criteria:
+                document_ids.add(action.document_id)
+        # Queue first: a crash before the reset commits only repeats this detection.
+        for document_id in document_ids:
+            queue_arrival_payment_work(document_id)
+        db.commit()
+    finally:
+        db.close()
+
+
+def request_proposal_search(document_id: int, action_id: int) -> str | None:
+    """Discard one proposal's saved result and queue a fresh read-only search.
+
+    Returns the queued work id, or None when that proposal is already being searched.
+    """
+    init_db()
+    db = get_session()
+    try:
+        action = db.get(Action, action_id)
+        if action is None or action.document_id != document_id:
+            raise KeyError("Suggested payment was not found for this document.")
+        if not held_payment(action):
+            raise ValueError("This payment is no longer awaiting review.")
+        digest, criteria, _ = proposal_inputs(action)
+        if criteria is None:
+            raise ValueError("Add the amount, payee and a date before searching.")
+        check = db.get(ProposalPaymentCheck, action_id)
+        if check is None:
+            check = ProposalPaymentCheck(action_id=action_id, document_id=document_id)
+            db.add(check)
+        elif check.status == "checking" and check.updated_at >= _utcnow() - STALE_AFTER:
+            if check.input_digest == digest:
+                return None
+        _reset(check, digest, None)
+        db.commit()
+    finally:
+        db.close()
+    return queue_arrival_payment_work(document_id)
+
+
 def proposal_projection(db: Session, action: Action) -> dict:
     digest, criteria, reason = proposal_inputs(action)
     check = db.get(ProposalPaymentCheck, action.id)
@@ -93,7 +160,7 @@ def proposal_projection(db: Session, action: Action) -> dict:
         )
         .first()
         is not None
-    )
+    ) or bool(check and not current and criteria)  # the worker queues corrected inputs
     rejected_refs = {
         row.transaction_ref
         for row in db.query(DocumentPaymentEvidenceLink).filter_by(

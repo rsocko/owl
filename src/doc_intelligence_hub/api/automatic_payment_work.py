@@ -165,7 +165,13 @@ async def payment_work_worker(app) -> None:
             "query_string": b"",
         }
     )
+    from doc_intelligence_hub.api.proposal_payment_evidence import queue_changed_proposals
+
     while True:
+        try:
+            queue_changed_proposals()
+        except Exception:
+            logger.exception("Could not queue corrected payment proposals")
         try:
             await drain_payment_work(request)
         except Exception:

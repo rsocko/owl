@@ -7,10 +7,15 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import BackgroundTasks, HTTPException
 
 from doc_intelligence_hub.api import arrival_payment_evidence as evidence
 from doc_intelligence_hub.api import automatic_payment_work as work
-from doc_intelligence_hub.api.proposal_payment_evidence import proposal_projection
+from doc_intelligence_hub.api.proposal_payment_evidence import (
+    proposal_projection,
+    queue_changed_proposals,
+)
+from doc_intelligence_hub.api.routers.payment_reconciliation import search_proposal_payment
 from doc_intelligence_hub.modules.action_queue.config import settings as database_settings
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
@@ -134,7 +139,7 @@ def _add_actions(*specs: dict) -> None:
                     document_title="Loan statement",
                     action_type="PAY",
                     title=f"Pay loan {index}",
-                    amount=100.0 * index,
+                    amount=spec.get("amount", 100.0 * index),
                     due_date=date(2026, 10, 20),
                     payee_or_owner="City Utilities",
                     reference=spec.get("reference"),
@@ -523,6 +528,65 @@ async def test_committed_proposal_snapshot_is_not_researched_after_worker_interr
 
     assert tyrion.check.await_count == 1
     assert _rows(AutomaticPaymentWork)[0].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_corrected_proposal_is_searched_again_once(tyrion, monkeypatch):
+    _add_actions({"ready": False, "amount": None})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+    tyrion.check.assert_not_awaited()
+
+    def edit(**values):
+        db = get_session()
+        try:
+            action = db.get(Action, 1)
+            for name, value in values.items():
+                setattr(action, name, value)
+            db.commit()
+        finally:
+            db.close()
+
+    edit(amount=100, version=2)
+    queue_changed_proposals()
+    await work.drain_payment_work(tyrion.request)
+    assert tyrion.check.await_count == 1
+
+    edit(title="Renamed suggestion", version=3)
+    queue_changed_proposals()
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_search_again_replaces_a_cached_proposal_result(tyrion, monkeypatch):
+    _add_actions({"ready": False})
+    _paperless(monkeypatch, title="Loan statement", amount=None)
+    await evidence.check_payment_evidence_on_arrival(tyrion.request, DOCUMENT_ID)
+    tasks = BackgroundTasks()
+
+    response = await search_proposal_payment(tyrion.request, DOCUMENT_ID, 1, tasks)
+    await tasks()
+
+    assert response["status"] == "queued"
+    assert tyrion.check.await_count == 2
+    assert _rows(ProposalPaymentCheck)[0].status == "completed"
+    assert _rows(Action)[0].status == "pending"
+    assert _rows(Obligation) == []
+
+
+@pytest.mark.parametrize(
+    "values,action_id,status",
+    [({"ready": True}, 1, 409), ({"ready": False, "amount": None}, 1, 409), ({}, 99, 404)],
+)
+@pytest.mark.asyncio
+async def test_search_again_refuses_unsearchable_payments(tyrion, values, action_id, status):
+    _add_actions(values)
+
+    with pytest.raises(HTTPException) as error:
+        await search_proposal_payment(tyrion.request, DOCUMENT_ID, action_id, BackgroundTasks())
+
+    assert error.value.status_code == status
+    assert _rows(AutomaticPaymentWork) == []
 
 
 @pytest.mark.asyncio

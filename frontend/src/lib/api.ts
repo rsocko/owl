@@ -659,6 +659,8 @@ export const endpoints = {
       api.get(`/api/payment-reconciliation/v2/documents/${documentId}`),
     paymentReviewSummary: (documentId: number, signal?: AbortSignal) =>
       api.get<import('./documentActions').PaymentReviewSummary>(`/api/payment-reconciliation/v2/documents/${documentId}/review-summary`, signal),
+    searchProposalPayment: (documentId: number, actionId: number) =>
+      api.post<{ status: 'queued' | 'checking' }>(`/api/payment-reconciliation/v2/documents/${documentId}/proposals/${actionId}/search`),
     refreshPaymentTag: (id: string) =>
       api.post<{
         payment_tag: import('./documentActions').PaymentTagEvidence;

@@ -14,6 +14,7 @@ export function usePaymentReview(documentId: number, enabled: boolean, actionRev
   const [state, setState] = useState<{ documentId: number; result: PaymentReviewSummary | null; error: boolean }>({
     documentId, result: null, error: false,
   });
+  const scheduledPolls = useRef(0);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -29,7 +30,9 @@ export function usePaymentReview(documentId: number, enabled: boolean, actionRev
         });
     };
     const changed = (event: Event) => {
-      if ((event as CustomEvent<{ documentId: number }>).detail.documentId === documentId) load();
+      if ((event as CustomEvent<{ documentId: number }>).detail.documentId !== documentId) return;
+      scheduledPolls.current = 0;
+      load();
     };
     load();
     window.addEventListener('owl-payment-review-changed', changed);
@@ -39,7 +42,6 @@ export function usePaymentReview(documentId: number, enabled: boolean, actionRev
   const checking = Boolean(result && (result.document.state === 'checking' || result.actions.some((action) => action.state === 'checking')
     || result.proposals?.some((proposal) => proposal.state === 'checking')));
   const scheduled = Boolean(result?.proposals?.some((proposal) => proposal.search_scheduled));
-  const scheduledPolls = useRef(0);
   useEffect(() => { scheduledPolls.current = 0; }, [documentId, actionRevision]);
   useEffect(() => {
     if (!enabled || (!checking && !scheduled)) {

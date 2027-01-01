@@ -96,11 +96,16 @@ Limitations:
   `missing_amount`; the document total is never substituted. A document search
   may still find aggregate evidence, but it is not allocated to any proposal.
 - Missing payee/date criteria also stay unchecked. Changed proposal inputs hide
-  the old snapshot; a new arrival delivery rechecks them. Filling in missing
-  criteria alone does not promise an immediate new search.
+  the old snapshot, and OWL's worker queues one new read-only search once the
+  suggestion has its amount, payee and date, whichever screen made the correction.
+  Suggestions that were never searched are not picked up by an edit.
+  **Search again** (`POST /api/payment-reconciliation/v2/documents/{document_id}/proposals/{action_id}/search`)
+  discards one held suggestion's cached result and queues a fresh search,
+  including for a completed no match.
 - An action missing its own amount, payee, or date stays unchecked after approval.
-- Automatic checks do not repeat a completed check. Use the existing manual
-  check or scheduled refresh to search again later.
+- Automatic checks do not repeat a completed check for unchanged inputs. For
+  accepted actions, use the existing manual check or scheduled refresh to search
+  again later.
 
 ### Restart recovery
 

@@ -1,7 +1,9 @@
+import { useState } from 'react';
+import { endpoints } from '../../lib/api';
 import type { DocumentAction, PaymentProposalEvidence } from '../../lib/documentActions';
 import { formatApiDateTime, formatTransactionDate } from '../../lib/dateTime';
 import { Button } from '../ui';
-import { usePaymentReview } from './paymentReview';
+import { notifyPaymentReviewChanged, usePaymentReview } from './paymentReview';
 
 type ProposalAction = Pick<DocumentAction, 'id' | 'title' | 'action_type' | 'origin' | 'version'>;
 
@@ -30,6 +32,25 @@ function statusMessage(proposal: PaymentProposalEvidence) {
     return 'Transactions have not been checked for this suggestion.';
   }
   return proposal.candidates.length ? '' : 'No transaction candidates are available.';
+}
+
+function SearchAgain({ documentId, actionId, title }: { documentId: number; actionId: number; title: string }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const search = () => {
+    setBusy(true);
+    setFailed(false);
+    endpoints.actionQueue.searchProposalPayment(documentId, actionId)
+      .then(() => notifyPaymentReviewChanged(documentId))
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div>
+      <Button size="sm" variant="default" disabled={busy} onClick={search} aria-label={`Search again for ${title}`}>Search again</Button>
+      {failed ? <p role="alert">The search could not be started.</p> : null}
+    </div>
+  );
 }
 
 /** Read-only transaction search results for PAY suggestions that still await approval. */
@@ -69,6 +90,7 @@ export default function ProposalPaymentEvidence({ documentId, actions = [] }: {
             </div>
             {message ? <p role="status">{message}</p> : null}
             {proposal.notice ? <p role="note">{proposal.notice}</p> : null}
+            {criteria && proposal.state !== 'checking' ? <SearchAgain documentId={documentId} actionId={proposal.action_id} title={title} /> : null}
             {proposal.candidates.length ? (
               <ol className="document-payment-cards">
                 {proposal.candidates.map((candidate) => (

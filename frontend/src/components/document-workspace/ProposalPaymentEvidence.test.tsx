@@ -4,8 +4,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaymentProposalEvidence } from '../../lib/documentActions';
 import ProposalPaymentEvidence from './ProposalPaymentEvidence';
 
-const { summary } = vi.hoisted(() => ({ summary: vi.fn() }));
-vi.mock('../../lib/api', () => ({ endpoints: { actionQueue: { paymentReviewSummary: summary } } }));
+const { summary, search } = vi.hoisted(() => ({ summary: vi.fn(), search: vi.fn() }));
+vi.mock('../../lib/api', () => ({
+  endpoints: { actionQueue: { paymentReviewSummary: summary, searchProposalPayment: search } },
+}));
 
 const action = { id: 7, title: 'Pay water bill', action_type: 'PAY', origin: 'analysis_proposal' as const };
 
@@ -53,7 +55,20 @@ describe('ProposalPaymentEvidence', () => {
     expect(await screen.findByText('City Water')).toBeTruthy();
     expect(screen.getByText('Dismissed')).toBeTruthy();
     expect(screen.getByRole('region', { name: 'Suggestion: Pay gas bill' })).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button', { name: /confirm|reject/i })).toBeNull();
+  });
+
+  it('searches one suggestion again and reloads its result', async () => {
+    const criteria = { payee: 'City Water', amount_minor: 4000, currency: 'USD' };
+    respond(proposal({ state: 'no_match', criteria }));
+    search.mockResolvedValue({ status: 'queued' });
+    render(<ProposalPaymentEvidence documentId={42} actions={[action]} />);
+    const button = await screen.findByRole('button', { name: 'Search again for Pay water bill' });
+    respond(proposal({ state: 'checking', criteria }));
+    fireEvent.click(button);
+    expect(await screen.findByText(/searching transaction records/i)).toBeTruthy();
+    expect(search).toHaveBeenCalledWith(42, 7);
+    expect(screen.queryByRole('button', { name: /search again/i })).toBeNull();
   });
 
   it('backs off while a search stays scheduled', async () => {
