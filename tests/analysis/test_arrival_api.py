@@ -29,7 +29,7 @@ PAYLOAD = {"trigger_type": "document_added", "document_id": "42", "dry_run": Fal
 @pytest.fixture(autouse=True)
 def recovery_stubs(monkeypatch):
     monkeypatch.setattr(analysis, "begin_arrival_analysis", lambda _: {"id": "recovery"})
-    monkeypatch.setattr(analysis, "finish_arrival_analysis", lambda *args: None)
+    monkeypatch.setattr(analysis, "finish_arrival_analysis", lambda *args: True)
 
 
 @pytest.fixture
@@ -165,7 +165,7 @@ def test_arrival_recovery_is_leased_before_analysis_and_completed_after_search_e
         analysis, "queue_arrival_payment_work", lambda _: events.append("search") or "arrival:42"
     )
     monkeypatch.setattr(
-        analysis, "finish_arrival_analysis", lambda _, complete: events.append(complete)
+        analysis, "finish_arrival_analysis", lambda _, complete: events.append(complete) or True
     )
     response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
     assert response.status_code == 200
@@ -178,6 +178,16 @@ def test_leased_arrival_returns_retry_without_analyzing(arrival_client, monkeypa
     response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
     assert response.status_code == 503
     execute.assert_not_awaited()
+
+
+def test_lost_arrival_lease_is_not_acknowledged_as_success(arrival_client, monkeypatch):
+    client, _ = arrival_client
+    monkeypatch.setattr(analysis, "finish_arrival_analysis", lambda *_: False)
+
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "arrival_analysis_lease_lost"
 
 
 def test_dry_run_never_persists_recovery(arrival_client, monkeypatch):

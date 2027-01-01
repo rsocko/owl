@@ -8,11 +8,13 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi.testclient import TestClient
 
 from doc_intelligence_hub.api import arrival_payment_evidence as evidence
 from doc_intelligence_hub.api import automatic_payment_work as work
 from doc_intelligence_hub.api import proposal_payment_evidence as proposals
+from doc_intelligence_hub.api.app import HubSettings
 from doc_intelligence_hub.api.proposal_payment_evidence import (
     proposal_projection,
     queue_changed_proposals,
@@ -40,7 +42,7 @@ DOCUMENT_ID = 42
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("analysis_committed", [False, True])
-async def test_arrival_crash_before_search_enqueue_recovers_analysis_and_proposal_evidence(
+async def test_arrival_crash_before_search_enqueue_requires_reconciliation(
     tyrion, monkeypatch, analysis_committed
 ):
     from doc_intelligence_hub.api.routers import analysis
@@ -76,121 +78,123 @@ async def test_arrival_crash_before_search_enqueue_recovers_analysis_and_proposa
     db.commit()
     db.close()
 
-    async def recover_analysis(**kwargs):
-        if not analysis_committed:
-            _add_actions({"ready": False})
-        return {
-            "errors": [],
-            "results": [
-                {"success": True, "skipped": analysis_committed, "reason": "already_processed"}
-            ],
-        }
-
-    recovered = AsyncMock(side_effect=recover_analysis)
+    recovered = AsyncMock()
     monkeypatch.setattr(rule_executor, "execute_trigger", recovered)
-    _paperless(monkeypatch, title="Loan statement", amount=None)
     await work.drain_payment_work(tyrion.request, [f"arrival-analysis:{DOCUMENT_ID}"])
-    recovered.assert_awaited_once_with(
-        trigger_type=TriggerType.DOCUMENT_ADDED,
-        document_id=DOCUMENT_ID,
-        rule_ids=["action-queue-trigger"],
-        dry_run=False,
-    )
-    await work.drain_payment_work(tyrion.request, [f"arrival:{DOCUMENT_ID}"])
+    recovered.assert_not_awaited()
     db = get_session()
-    assert db.get(AutomaticPaymentWork, f"arrival-analysis:{DOCUMENT_ID}").status == "completed"
-    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}").status == "completed"
-    assert db.get(ProposalPaymentCheck, 1).status == "completed"
-    assert db.query(Obligation).count() == 0
-    assert db.get(Action, 1).action_ready is False
-    assert db.get(Action, 1).status == "pending"
+    recovery = db.get(AutomaticPaymentWork, f"arrival-analysis:{DOCUMENT_ID}")
+    assert recovery.status == "needs_reconciliation"
+    assert recovery.error_code == "arrival_analysis_outcome_uncertain"
+    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}") is None
     db.close()
-    tyrion.check.assert_awaited_once()
+    tyrion.check.assert_not_awaited()
+    assert work.begin_arrival_analysis(DOCUMENT_ID) is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "result",
-    [
-        {"errors": [{"error": "source unavailable"}], "results": []},
-        {"errors": [], "results": [{"success": False}]},
-        {
-            "errors": [],
-            "results": [{"success": True, "skipped": True, "reason": "already_pending"}],
-        },
-    ],
-)
-async def test_recovered_analysis_failure_keeps_intent_without_searching(
-    tyrion, monkeypatch, result
-):
-    from doc_intelligence_hub.modules.analysis import rule_executor
-
+async def test_failed_analysis_keeps_uncertain_intent_without_replay(tyrion, monkeypatch):
     job = work.begin_arrival_analysis(DOCUMENT_ID)
     work.finish_arrival_analysis(job, False)
-    db = get_session()
-    db.get(AutomaticPaymentWork, job["id"]).available_at = _utcnow()
-    db.commit()
-    db.close()
-    monkeypatch.setattr(rule_executor, "execute_trigger", AsyncMock(return_value=result))
     await work.drain_payment_work(tyrion.request, [job["id"]])
     db = get_session()
-    assert db.get(AutomaticPaymentWork, job["id"]).status == "pending"
+    assert db.get(AutomaticPaymentWork, job["id"]).status == "needs_reconciliation"
     assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}") is None
     db.close()
     tyrion.check.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "blocked_result",
-    [
-        {"errors": [], "results": [], "message": "No matching rules found"},
-        {
-            "errors": [],
-            "results": [{"success": True, "skipped": True, "reason": "trigger_filter_not_matched"}],
-        },
-    ],
-)
-async def test_recovery_retains_blocked_rule_intent_until_analysis_can_resume(
-    tyrion, monkeypatch, caplog, blocked_result
-):
-    from doc_intelligence_hub.modules.analysis import rule_executor
+def test_legacy_pending_arrival_is_quarantined_without_claiming(tyrion):
+    db = get_session()
+    try:
+        db.add(
+            AutomaticPaymentWork(
+                id=f"arrival-analysis:{DOCUMENT_ID}",
+                document_id=DOCUMENT_ID,
+                generation=3,
+                status="pending",
+                available_at=_utcnow(),
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+    assert work._claim(None, limit=1) == []
+    assert work.begin_arrival_analysis(DOCUMENT_ID) is None
+    assert work.list_arrival_reconciliation(0, 100) == [
+        {"document_id": DOCUMENT_ID, "generation": 3, "status": "needs_reconciliation"}
+    ]
+
+
+def test_concurrent_arrivals_only_start_one_analysis(tyrion):
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        jobs = list(executor.map(lambda _: work.begin_arrival_analysis(DOCUMENT_ID), range(4)))
+    claimed = [job for job in jobs if job is not None]
+    assert len(claimed) == 1
+    assert work.finish_arrival_analysis(claimed[0], True)
+
+
+def test_stale_arrival_cannot_complete_after_reconciliation(tyrion):
+    original = work.begin_arrival_analysis(DOCUMENT_ID)
+    db = get_session()
+    try:
+        db.get(AutomaticPaymentWork, original["id"]).lease_until = _utcnow() - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+    assert not work.finish_arrival_analysis(original, True)
+    assert work.list_arrival_reconciliation(0, 100)[0]["generation"] == original["generation"]
+    assert not work.finish_arrival_analysis(original, True)
+    assert work.acknowledge_arrival_reconciliation(DOCUMENT_ID, original["generation"])
+    replacement = work.begin_arrival_analysis(DOCUMENT_ID)
+    assert not work.finish_arrival_analysis(original, True)
+    assert work.finish_arrival_analysis(replacement, True)
+
+
+def test_reconciliation_requires_authenticated_explicit_review_and_current_generation(tyrion):
+    from doc_intelligence_hub.api.routers import analysis
 
     job = work.begin_arrival_analysis(DOCUMENT_ID)
     db = get_session()
     db.get(AutomaticPaymentWork, job["id"]).lease_until = _utcnow() - timedelta(seconds=1)
     db.commit()
     db.close()
-    execute = AsyncMock(
-        side_effect=[
-            blocked_result,
-            {
-                "errors": [],
-                "results": [{"success": True, "skipped": True, "reason": "already_processed"}],
-            },
-        ]
+    app = FastAPI()
+    app.state.hub_settings = HubSettings(
+        _env_file=None, paperless_webhook_token="test-arrival-secret"
     )
-    monkeypatch.setattr(rule_executor, "execute_trigger", execute)
-    await work.drain_payment_work(tyrion.request, [job["id"]])
-    db = get_session()
-    recovery = db.get(AutomaticPaymentWork, job["id"])
-    assert recovery.status == "pending"
-    assert recovery.error_code == "arrival_analysis_incomplete"
-    assert recovery.available_at > _utcnow()
-    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}") is None
-    assert db.query(Action).count() == 0
-    assert db.query(Obligation).count() == 0
-    assert "blocked by current rule/filter" in caplog.text
+    app.include_router(analysis.router)
+    headers = {"Authorization": "Bearer test-arrival-secret"}
+    path = f"/api/analysis/arrival-reconciliation/{DOCUMENT_ID}/acknowledge"
+    with TestClient(app) as client:
+        assert client.get("/api/analysis/arrival-reconciliation").status_code == 401
+        response = client.get("/api/analysis/arrival-reconciliation", headers=headers)
+        assert response.json() == {
+            "items": [
+                {"document_id": DOCUMENT_ID, "generation": 1, "status": "needs_reconciliation"}
+            ]
+        }
+        assert client.post(path, json={"generation": 1, "reviewed": True}).status_code == 401
+        assert (
+            client.post(
+                path, headers=headers, json={"generation": 1, "reviewed": False}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(path, headers=headers, json={"generation": 2, "reviewed": True}).status_code
+            == 409
+        )
+        assert work.begin_arrival_analysis(DOCUMENT_ID) is None
+        assert (
+            client.post(path, headers=headers, json={"generation": 1, "reviewed": True}).status_code
+            == 200
+        )
+        assert client.get("/api/analysis/arrival-reconciliation", headers=headers).json() == {
+            "items": []
+        }
+    assert work.begin_arrival_analysis(DOCUMENT_ID)["generation"] == 2
     tyrion.check.assert_not_awaited()
-    recovery.available_at = _utcnow()
-    db.commit()
-    db.close()
-    await work.drain_payment_work(tyrion.request, [job["id"]])
-    db = get_session()
-    assert db.get(AutomaticPaymentWork, job["id"]).status == "completed"
-    assert db.get(AutomaticPaymentWork, job["id"]).error_code is None
-    assert db.get(AutomaticPaymentWork, f"arrival:{DOCUMENT_ID}").status == "pending"
-    db.close()
 
 
 def _no_match(request):
@@ -636,6 +640,25 @@ def test_redelivery_during_a_lease_keeps_new_work_pending(tyrion):
 
     (job,) = _rows(AutomaticPaymentWork)
     assert job.status == "pending" and job.generation == 2
+
+
+def test_expired_or_replaced_lease_cannot_record_a_work_outcome(tyrion):
+    work_id = work.queue_arrival_payment_work(DOCUMENT_ID)
+    (original,) = work._claim([work_id], limit=1)
+    db = get_session()
+    try:
+        db.get(AutomaticPaymentWork, work_id).lease_until = _utcnow() - timedelta(seconds=1)
+        db.commit()
+    finally:
+        db.close()
+
+    assert work._release(original, True, None) is False
+    assert _rows(AutomaticPaymentWork)[0].status == "running"
+    (replacement,) = work._claim([work_id], limit=1)
+    assert work._release(original, True, None) is False
+    assert _rows(AutomaticPaymentWork)[0].lease_token == replacement["token"]
+    assert work._release(replacement, True, None) is True
+    assert _rows(AutomaticPaymentWork)[0].status == "completed"
 
 
 def test_concurrent_redeliveries_keep_every_generation(tyrion):
