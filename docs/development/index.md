@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Development Guide
 
-This guide covers everything you need to contribute to the Document Intelligence Hub (OWL) — from setting up your local environment to deploying changes.
+This guide covers everything you need to contribute to OWL Document IQ (OWL) — from setting up your local environment to deploying changes.
 
 ## Dev Environment Setup
 

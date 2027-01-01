@@ -1,4 +1,4 @@
-# Document Intelligence Hub — Scheduling Configuration
+# OWL Document IQ — Scheduling Configuration
 #
 # The hub has a BUILT-IN SCHEDULER (APScheduler) that runs all module
 # pipelines automatically. No external orchestrator is needed.

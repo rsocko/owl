@@ -273,7 +273,12 @@ The durable boundary is:
 
 ## Brand Commitments
 
-The product name is **OWL**, expanded as **Organize. Watch. Learn.**
+The product name is **OWL Document IQ**. **OWL** is the short name, and its
+supporting tagline is **Organize. Watch. Learn.** Use the full name for product
+identity and introductions; use OWL where a concise in-product reference is
+clear. Document IQ describes the product's evidence-led intelligence, not a
+promise that every decision is automated or that every correction immediately
+trains a model.
 
 The brand expresses quiet competence: calm, precise, watchful, and trustworthy
 with sensitive financial and medical information. The owl metaphor should be

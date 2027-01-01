@@ -1,4 +1,4 @@
-"""External notification channels for Document Intelligence Hub alerts.
+"""External notification channels for OWL Document IQ alerts.
 
 Currently supports Gotify push notifications. Configure via environment
 variables:

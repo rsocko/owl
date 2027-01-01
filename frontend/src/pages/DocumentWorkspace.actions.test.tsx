@@ -119,6 +119,9 @@ const {
 vi.mock('../lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/api')>(),
   endpoints: {
+    documentViews: { fieldSettings: vi.fn().mockResolvedValue({
+      detail_default: [], detail_default_configured: false, detail_document_types: [],
+    }) },
     documentSources: { seriesContext: seriesContextMock, externalSignals: externalSignalsMock, seriesSuggestions: seriesSuggestionsMock, confirmSeriesSuggestion: confirmSeriesSuggestionMock, recentSeriesDocuments: recentSeriesDocumentsMock, addSeriesMembers: addSeriesMembersMock, seriesAssignments: vi.fn().mockResolvedValue([{ document_id: 101, is_member: true, legacy_period: null, confirmed: [], candidates: [], pending: [], dismissed_period_suggestions: [] }]) },
     coverage: { seriesPeriods: vi.fn().mockResolvedValue([]) },
     actionQueue: {
@@ -146,6 +149,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       documentOcr: documentOcrMock,
       documentCore: documentCoreMock,
       documentSuggestions: documentSuggestionsMock,
+      savedCheckExtraction: vi.fn().mockResolvedValue({ result: null, stale: false }),
       saveDocument: saveDocumentMock,
       createAction: createActionMock,
       documentRelationships: documentRelationshipsMock,
@@ -734,6 +738,8 @@ describe('DocumentWorkspace actions mode', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    documentCoreMock.mockReset();
+    paymentCheckMock.mockReset();
     statusMock.mockResolvedValue({
       database: { pending: 3, snoozed: 0, completed: 0, dismissed: 0, not_an_action: 0 },
       read_only: false,
@@ -2885,9 +2891,9 @@ describe('DocumentWorkspace actions mode', () => {
     ["Won't do", 'dismissed'],
   ])('selects the following document after %s removes the current one', async (outcome, status) => {
     const queue = [
-      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: '2026-10-01' },
-      { ...actions[2], id: 12, document_id: 112, document_title: 'Middle document', due_date: '2026-10-02' },
-      { ...actions[2], id: 13, document_id: 113, document_title: 'Next document', due_date: '2026-10-03' },
+      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: dateOffset(1) },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Middle document', due_date: dateOffset(2) },
+      { ...actions[2], id: 13, document_id: 113, document_title: 'Next document', due_date: dateOffset(3) },
     ];
     actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
     updateActionMock.mockImplementation(async (_id: string, payload: { status: string }) => {
@@ -2904,9 +2910,9 @@ describe('DocumentWorkspace actions mode', () => {
 
   it('selects the preceding document when the last matching document is completed', async () => {
     const queue = [
-      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: '2026-10-01' },
-      { ...actions[2], id: 12, document_id: 112, document_title: 'Previous document', due_date: '2026-10-02' },
-      { ...actions[2], id: 13, document_id: 113, document_title: 'Last document', due_date: '2026-10-03' },
+      { ...actions[2], id: 11, document_id: 111, document_title: 'First document', due_date: dateOffset(1) },
+      { ...actions[2], id: 12, document_id: 112, document_title: 'Previous document', due_date: dateOffset(2) },
+      { ...actions[2], id: 13, document_id: 113, document_title: 'Last document', due_date: dateOffset(3) },
     ];
     actionsMock.mockImplementation(async () => ({ actions: queue.map((action) => ({ ...action })), total: queue.length }));
     updateActionMock.mockImplementation(async () => { queue[2].status = 'completed'; });
@@ -3197,6 +3203,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
+    expect(await screen.findByText('Ready to check')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     await waitFor(() => expect(checkPaymentMock).toHaveBeenLastCalledWith('1', {
       revision: 'v1:2:2',
@@ -3221,6 +3228,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
+    expect(await screen.findByText('Ready to check')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Checking accounts')).toBeInTheDocument();
     expect(checkPaymentMock).toHaveBeenCalledTimes(1);
@@ -3242,6 +3250,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
+    expect(await screen.findByText('Ready to check')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Payment details changed. Review the refreshed results and try again.')).toBeInTheDocument();
     expect(checkPaymentMock).toHaveBeenCalledTimes(2);
@@ -3262,6 +3271,7 @@ describe('DocumentWorkspace actions mode', () => {
     }));
     renderWorkspace();
 
+    expect(await screen.findByText('Ready to check')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
     expect(await screen.findByText('Payment details changed, but could not be refreshed. Retry the payment check.')).toBeInTheDocument();
     expect(checkPaymentMock).toHaveBeenCalledTimes(1);

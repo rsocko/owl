@@ -5,6 +5,12 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
+def test_openapi_uses_product_name(client):
+    response = client.get("/openapi.json")
+    assert response.status_code == 200
+    assert response.json()["info"]["title"] == "OWL Document IQ"
+
+
 class TestHealthEndpoint:
     """Tests for GET /health."""
 

@@ -92,6 +92,12 @@ async def trigger_execution(
             "Arrival analysis failed; retry delivery or use the scheduled Action Queue run.",
             result,
         )
+    if arrival and any(item.get("reason") == "already_pending" for item in result["results"]):
+        raise_api_error(
+            503,
+            "arrival_analysis_pending",
+            "Arrival analysis is still in progress; check the result and retry if necessary.",
+        )
     return result
 
 

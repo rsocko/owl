@@ -1,7 +1,9 @@
 """Arrival contract tests without external services or application startup."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -9,7 +11,7 @@ from pydantic import SecretStr
 
 from doc_intelligence_hub.api.app import HubSettings
 from doc_intelligence_hub.api.routers import analysis
-from doc_intelligence_hub.modules.action_queue.fast_path import FastPathResult
+from doc_intelligence_hub.modules.action_queue.fast_path import FastPathCoordinator, FastPathResult
 from doc_intelligence_hub.modules.analysis import rule_executor, rule_registry
 from doc_intelligence_hub.modules.analysis.models import (
     ContextData,
@@ -135,6 +137,80 @@ def test_failed_delivery_is_not_acknowledged_as_success(arrival_client, result):
     execute.return_value = result
     response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
     assert response.status_code == 503
+
+
+def test_in_flight_duplicate_is_not_acknowledged_as_success(arrival_client):
+    client, execute = arrival_client
+    execute.return_value = {
+        "rules_executed": 1,
+        "insights_created": 0,
+        "errors": [],
+        "results": [{"success": True, "skipped": True, "reason": "already_pending"}],
+    }
+
+    response = client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "arrival_analysis_pending"
+    response = client.post(
+        "/api/analysis/execute", json={**PAYLOAD, "trigger_type": "manual"}, headers=HEADERS
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_pending_duplicate_can_retry_after_first_run_fails(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def runner(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            return {"failed": 1}
+        return {"processed": 1}
+
+    coordinator = FastPathCoordinator(runner=runner, min_interval_seconds=0)
+    monkeypatch.setattr(action_queue_rule, "trigger_fast_path_analysis", coordinator.trigger)
+    rule = RuleConfig(
+        id="action-queue-trigger",
+        name="Arrival",
+        analyzer="builtin:action_queue_trigger",
+        trigger=RuleTrigger(type=TriggerType.DOCUMENT_ADDED, filter=TriggerFilter(tags=["Inbox"])),
+    )
+    monkeypatch.setattr(rule_registry, "_rules", {rule.id: rule})
+    monkeypatch.setattr(
+        rule_executor,
+        "build_context",
+        AsyncMock(return_value=ContextData(current_document={"id": 42, "tag_names": ["Inbox"]})),
+    )
+    monkeypatch.setattr(rule_executor.db, "upsert_rule_state", lambda *args, **kwargs: None)
+    monkeypatch.setattr(rule_executor, "route_result", lambda *args: {"insight_id": "test"})
+    app = FastAPI()
+    app.state.hub_settings = HubSettings(
+        _env_file=None, paperless_webhook_token="test-arrival-secret", analyze_on_arrival=True
+    )
+    app.include_router(analysis.router)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        first = asyncio.create_task(
+            client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+        )
+        await started.wait()
+        duplicate = await client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+        release.set()
+        failed = await first
+        retry = await client.post("/api/analysis/execute", json=PAYLOAD, headers=HEADERS)
+
+    assert duplicate.status_code == 503
+    assert duplicate.json()["detail"]["code"] == "arrival_analysis_pending"
+    assert failed.status_code == 503
+    assert retry.status_code == 200
+    assert calls == 2
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,7 @@ sidebar_position: 1
 
 # Installation & Setup
 
-Get OWL (the Document Intelligence Hub) running alongside your Paperless-ngx instance in under 5 minutes.
+Get OWL Document IQ (OWL) running alongside your Paperless-ngx instance in under 5 minutes.
 
 ## Prerequisites
 

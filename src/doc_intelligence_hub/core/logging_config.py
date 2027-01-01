@@ -1,4 +1,4 @@
-"""Shared logging configuration for the Document Intelligence Hub.
+"""Shared logging configuration for OWL Document IQ.
 
 Supports two output formats controlled by the ``LOG_FORMAT`` environment variable:
 

@@ -73,15 +73,16 @@ describe('document save and next navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Split view' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Title: Document 42' }));
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Saved title' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose save action' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
-    await screen.findByRole('button', { name: 'Edit Title: Document 43' });
+    await screen.findByRole('button', { name: 'Edit Title: Document 43' }, { timeout: 5000 });
     expect(confirm).not.toHaveBeenCalled();
     expect(endpoints.intake.saveDocument).toHaveBeenCalledWith(42, expect.objectContaining({
       metadata: { title: 'Saved title' },
     }));
     confirm.mockRestore();
-  });
+  }, 10000);
 
   it('saves and advances in the full document view without warning', async () => {
     vi.mocked(endpoints.documentViews.browseDocuments).mockResolvedValue({

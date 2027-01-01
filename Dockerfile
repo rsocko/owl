@@ -1,5 +1,5 @@
 # =============================================================================
-# Document Intelligence Hub — Multi-stage Production Dockerfile
+# OWL Document IQ — Multi-stage Production Dockerfile
 # =============================================================================
 # Build:  docker build -t doc-intelligence-hub .
 # Run:    docker run -p 8001:8001 doc-intelligence-hub
