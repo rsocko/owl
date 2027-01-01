@@ -286,6 +286,11 @@ different scan of the same document.
 
 - With three or more documents in a period, choose either side from a list. The document
   shown on one side cannot be picked on the other.
+- **Sync scrolling** is on by default and uses the OWL viewer for both previews. It
+  matches the page and position within it; the shorter document stops at its end while
+  you can continue through the longer one. Turn sync off to scroll independently. Turn
+  it back on to align the other preview with the last one scrolled. The choice is
+  remembered in this browser; switching a preview to the browser viewer turns sync off.
 - The **Relationship** row at the top of the table links the two documents, from any place
   the comparison opens. See [Link or deduplicate documents](#link-or-deduplicate-documents).
 - From a series period, the row below it sets the primary document and keeps both (or all)
