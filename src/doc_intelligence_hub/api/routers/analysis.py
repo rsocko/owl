@@ -15,8 +15,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from doc_intelligence_hub.api.routers import (
+    raise_api_error,
+    require_paperless_webhook_auth,
+)
 from doc_intelligence_hub.modules.analysis.models import (
     ExecuteRequest,
     ExecuteResponse,
@@ -42,15 +46,52 @@ from doc_intelligence_hub.modules.analysis.rule_registry import (
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 
 
-@router.post("/execute", response_model=ExecuteResponse)
-async def trigger_execution(request: ExecuteRequest) -> dict[str, Any]:
+@router.post(
+    "/execute",
+    response_model=ExecuteResponse,
+    dependencies=[Depends(require_paperless_webhook_auth)],
+)
+async def trigger_execution(
+    request: ExecuteRequest,
+    http_request: Request,
+) -> dict[str, Any]:
     """Execute rules by trigger type, with optional rule ID filter."""
+    arrival = request.trigger_type == TriggerType.DOCUMENT_ADDED
+    rule_ids = request.rule_ids
+    if arrival:
+        if request.document_id is None:
+            raise_api_error(422, "document_id_required", "A positive document ID is required.")
+        if rule_ids is not None and rule_ids != ["action-queue-trigger"]:
+            raise_api_error(
+                422,
+                "arrival_rule_not_supported",
+                "Document-added webhooks only support action-queue-trigger.",
+            )
+        if not http_request.app.state.hub_settings.analyze_on_arrival:
+            return {
+                "rules_executed": 0,
+                "insights_created": 0,
+                "errors": [],
+                "results": [
+                    {"success": True, "skipped": True, "reason": "arrival_analysis_disabled"}
+                ],
+            }
+        rule_ids = ["action-queue-trigger"]
     result = await execute_trigger(
         trigger_type=request.trigger_type,
         document_id=request.document_id,
-        rule_ids=request.rule_ids,
+        rule_ids=rule_ids,
         dry_run=request.dry_run,
     )
+    if arrival and (
+        result.get("errors") or any(not item.get("success", True) for item in result["results"])
+    ):
+        raise_api_error(
+            503,
+            "arrival_analysis_failed",
+            "Arrival analysis failed; retry delivery or use the scheduled Action Queue run.",
+            result,
+        )
     return result
 
 
