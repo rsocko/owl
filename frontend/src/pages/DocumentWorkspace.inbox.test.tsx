@@ -1050,6 +1050,38 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(screen.getByRole('button', { name: 'Re-evaluate' })).toBeEnabled();
   });
 
+  it('ignores a late analysis refresh after moving to another document', async () => {
+      let finish!: (value: ReturnType<typeof core>) => void;
+      let calls = 0;
+      documentCoreMock.mockImplementation((id: number) => {
+        if (id !== 1) return Promise.resolve(core(id));
+        calls += 1;
+        if (calls === 1) return Promise.resolve({ ...core(1), analysis: { ...core(1).analysis, status: 'reanalyzing' } });
+        return new Promise((resolve) => { finish = resolve; });
+      });
+      renderPage('/inbox?document=1');
+      await screen.findByText('Reanalyzing');
+      await waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
+      fireEvent.click(screen.getByRole('button', { name: /Document 2/ }));
+      await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Document 2'));
+      await act(async () => finish(core(1)));
+      expect(screen.getByLabelText('Title')).toHaveValue('Document 2');
+  });
+
+  it('reports an analysis refresh failure and allows retry', async () => {
+      let calls = 0;
+      documentCoreMock.mockImplementation((id: number) => {
+        calls += 1;
+        if (calls === 1) return Promise.resolve({ ...core(id), analysis: { ...core(id).analysis, status: 'reanalyzing' } });
+        if (calls === 2) return Promise.reject(new Error('Connection lost'));
+        return Promise.resolve(core(id));
+      });
+      renderPage('/inbox?document=1');
+      expect(await screen.findByText(/Could not check analysis: Connection lost/, {}, { timeout: 3000 })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Retry analysis status' }));
+      expect(await screen.findByText('Fresh', {}, { timeout: 3000 })).toBeInTheDocument();
+  });
+
   it('labels the explicit control Analyze when no prior analysis exists', async () => {
     documentCoreMock.mockResolvedValue({
       ...core(1),

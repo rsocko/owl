@@ -159,6 +159,8 @@ export default function InboxWorkflow() {
   const [loadingCore, setLoadingCore] = useState(false);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [loadingActions, setLoadingActions] = useState(false);
+  const [analysisPollError, setAnalysisPollError] = useState('');
+  const [analysisPollRetry, setAnalysisPollRetry] = useState(0);
   const quick = useQuickTriage(
     quickEnabled ? selectedId : null,
     core?.analysis.status === 'fresh' && !loadingActions ? suggestedAnswersFromActions(actions) : [],
@@ -300,6 +302,7 @@ export default function InboxWorkflow() {
     setCoreError('');
     setSuggestionError('');
     setActionError('');
+    setAnalysisPollError('');
     setLoadingCore(true);
     setLoadingSuggestions(true);
     setLoadingActions(true);
@@ -397,20 +400,23 @@ export default function InboxWorkflow() {
     if (selectedId != null) void loadDocument(selectedId);
   }, [loadDocument, selectedId]);
   useEffect(() => {
-    if (!core || core.analysis.status !== 'reanalyzing') return undefined;
+    if (!core || core.analysis.status !== 'reanalyzing' || analysisPollError) return undefined;
     const documentId = core.document.id;
+    let active = true;
     const timeout = window.setTimeout(() => {
       void Promise.all([
         endpoints.intake.documentCore(documentId),
         endpoints.intake.documentActions(documentId),
       ]).then(([coreResponse, actionsResponse]) => {
-        if (selectedId !== documentId) return;
+        if (!active || selectedIdRef.current !== documentId) return;
         setCore(coreResponse as IntakeCore);
         setActions((actionsResponse as { actions: IntakeAction[] }).actions);
-      }).catch(() => undefined);
+      }).catch((error: unknown) => {
+        if (active && selectedIdRef.current === documentId) setAnalysisPollError(errorMessage(error));
+      });
     }, 1500);
-    return () => window.clearTimeout(timeout);
-  }, [core, selectedId]);
+    return () => { active = false; window.clearTimeout(timeout); };
+  }, [analysisPollError, analysisPollRetry, core, selectedId]);
   useEffect(() => {
     if (!previewExpanded) return undefined;
     const previousOverflow = document.body.style.overflow;
@@ -1103,6 +1109,7 @@ export default function InboxWorkflow() {
                     <span><strong>{analysisLabel}</strong><small>{analysisDetail}</small><small>{analysisProvenance}</small></span>
                   </div>
                 ) : null}
+                {analysisPollError ? <div role="alert">Could not check analysis: {analysisPollError}. <button type="button" className="btn ghost" onClick={() => { setAnalysisPollError(''); setAnalysisPollRetry((value) => value + 1); }}>Retry analysis status</button></div> : null}
                 <Button disabled={!core} onClick={() => chooseTab(tab === 'quick' ? previousTab.current : 'quick')}>
                   <ListChecks size={16} /> Quick triage <kbd>Q</kbd>
                 </Button>
