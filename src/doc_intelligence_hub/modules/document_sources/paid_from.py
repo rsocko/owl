@@ -16,7 +16,7 @@ def _normalized(value: str) -> str:
     return " ".join(value.split()).casefold()
 
 
-def _recorded_posted_payments(db: Session, document_ids: list[int]):
+def recorded_posted_payments(db: Session, document_ids: list[int]):
     """Yield (transaction_ref, document_id, date, account_name, last_four)."""
     for offset in range(0, len(document_ids), 500):
         batch = document_ids[offset : offset + 500]
@@ -90,7 +90,7 @@ def suggest_paid_from(db: Session, document_ids: list[int], signals: Sequence) -
     returned only when those details identify exactly one signal and it is active.
     """
     transactions: dict[str, dict] = {}
-    for ref, document_id, date, name, last_four in _recorded_posted_payments(db, document_ids):
+    for ref, document_id, date, name, last_four in recorded_posted_payments(db, document_ids):
         item = transactions.setdefault(
             ref, {"date": date, "documents": set(), "name": None, "last_four": None}
         )

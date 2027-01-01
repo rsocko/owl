@@ -610,6 +610,32 @@ can be verified against that mapping. A mapping can improve payee evidence, but 
 not select or record a payment. Tyrion's leading candidate is advisory; the operator
 must review and confirm it, and separately mark the `PAY` action complete.
 
+##### Which transactions are shown, and in what order
+
+These rules apply to on-demand checks, background refreshes, and document-only
+checks:
+
+- Transactions dated before the document date are hidden, and OWL says how many.
+  With no document date, the cutoff is 45 days before the due date. An earlier
+  **Advanced search** start date widens the cutoff, and transactions you already
+  recorded are never hidden.
+- Payments on or before the due date rank ahead of later ones, and closer dates
+  rank ahead of distant ones. Without a due date, closeness to the document date
+  is used.
+- The payee linked to the document's series ranks higher, as does a transaction in
+  the series' Monarch category. Without a series category, OWL uses your tag and
+  document type category mappings.
+- Payees and categories seen on payments already recorded for the same series (or,
+  without a series, the same correspondent) give a smaller boost.
+
+The order can therefore differ from Tyrion's scores, which are shown unchanged. A
+Tyrion suggestion that no longer ranks first is shown as ambiguous.
+
+Set the series **Tyrion payee** and **Monarch category** in the series' payment
+settings, and tag or document type mappings under **Settings → Tyrion**. OWL caches
+each candidate's Monarch category for seven days. If Tyrion cannot supply
+categories, the other rules still apply.
+
 **Find more** runs a discovery search with a wider date range and more results while
 keeping the bill amount and amount tolerance unchanged by default. A single primary
 button shows **Find transactions** before the first search, **Find more** after a
@@ -774,7 +800,7 @@ uniquely match available Tyrion account details, OWL displays transactions with
 matching details first. This is only a hint: account identity is not verified,
 other accounts remain visible, and Tyrion's scores and suggestions do not change.
 Without usable account details or when membership or account details are ambiguous,
-the original order remains. Tyrion's account signals may not include every account.
+the ranked order described above remains. Tyrion's account signals may not include every account.
 Transaction dates show their distance before or after the due date used in the
 check, or the document date when no due date was supplied. Distances of 8–30 days
 are highlighted in amber and those over 30 days in a stronger warning color, in

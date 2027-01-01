@@ -604,6 +604,30 @@ class DocumentPaymentCheck(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class TyrionTransactionFact(Base):
+    """Cached Monarch category of a TYRION transaction, used only to rank candidates."""
+
+    __tablename__ = "tyrion_transaction_facts"
+
+    connector_ref = Column(String, primary_key=True)
+    transaction_ref = Column(String, primary_key=True)
+    category_id = Column(String, nullable=True)
+    category_name = Column(String, nullable=True)
+    fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class MonarchCategoryMapping(Base):
+    """Operator rule linking a Paperless tag or document type to a Monarch category."""
+
+    __tablename__ = "monarch_category_mappings"
+
+    source_kind = Column(String, primary_key=True)  # tag | document_type
+    source_id = Column(Integer, primary_key=True)
+    category_id = Column(String, primary_key=True)
+    category_name = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class DocumentPaymentEvidenceLink(Base):
     """User-confirmed or rejected transaction association for a standalone document."""
 
