@@ -714,6 +714,8 @@ class TestListActions:
             "due_date",
             "amount",
             "document_amount",
+            "field_suggestions",
+            "human_corrected_fields",
             "document_due_date",
             "corrected_fields",
             "urgency",
@@ -1459,7 +1461,7 @@ class TestUpdateAction:
         assert response.json()["review_state"] == "needs_review"
         projection.assert_awaited_once()
         assert projection.await_args.kwargs["action_status"] is None
-        enricher.sync_document_amount.assert_awaited_once_with(42, None, source="action_queue")
+        enricher.sync_document_amount.assert_not_awaited()
         db = get_session()
         try:
             siblings = db.query(Action).filter_by(document_id=42).all()
@@ -1467,8 +1469,9 @@ class TestUpdateAction:
             untouched = next(action for action in siblings if action.id != 1)
             assert "amount" in corrected.human_corrected_fields
             assert "amount" not in untouched.human_corrected_fields
-            assert all(action.document_amount_overridden for action in siblings)
-            assert untouched.version == 2
+            assert untouched.amount is None
+            assert untouched.document_amount_overridden is False
+            assert untouched.version == 1
         finally:
             db.close()
 
@@ -2050,7 +2053,11 @@ class TestRefreshAction:
         assert action["version"] == 2
         assert latest_resp.status_code == 200
         assert latest_resp.json()["document_amount"] == 200.0
-        assert latest_resp.json()["amount"] == 200.0
+        assert latest_resp.json()["amount"] == 125.5
+        assert any(
+            item["field"] == "amount" and item["value"] == 200.0
+            for item in latest_resp.json()["field_suggestions"]
+        )
 
     def test_refresh_action_clears_removed_metadata(self, seeded_client):
         from unittest.mock import AsyncMock, patch

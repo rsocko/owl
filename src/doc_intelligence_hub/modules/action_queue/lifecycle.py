@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy.orm import Session, object_session
 
@@ -167,6 +167,19 @@ def mark_human_corrections(
     }
     corrected.update(str(field) for field in fields)
     action.human_corrected_fields = sorted(corrected)
+    if isinstance(action.relationship_base_snapshot, dict):
+        action.relationship_base_snapshot = {
+            **action.relationship_base_snapshot,
+            **{
+                field: (
+                    getattr(action, field).isoformat()
+                    if isinstance(getattr(action, field), date)
+                    else getattr(action, field)
+                )
+                for field in fields
+                if field in action.relationship_base_snapshot
+            },
+        }
     if classification_reviewed:
         action.human_reviewed = True
 
@@ -409,9 +422,6 @@ def record_action_feedback(
         recalculate_action_risk(action)
     elif feedback_type == "wrong_amount" and corrected_amount_supplied:
         action.amount = corrected_amount
-        if not action.item_type:
-            action.document_amount = corrected_amount
-            action.document_amount_overridden = True
         mark_human_corrections(action, {"amount"})
         action_changed = True
         recalculate_action_risk(action)

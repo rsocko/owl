@@ -690,11 +690,6 @@ async def _resolve_action_classification(
 
                     value = date.fromisoformat(value)
                 setattr(action, field, value)
-                if field == "amount":
-                    siblings = db.query(Action).filter_by(document_id=action.document_id).all()
-                    for sibling in siblings:
-                        sibling.document_amount = value
-                        sibling.document_amount_overridden = True
             mark_human_corrections(
                 action,
                 CLASSIFICATION_FIELDS.intersection(payload),
@@ -702,6 +697,11 @@ async def _resolve_action_classification(
             )
             recalculate_action_risk(action)
             refresh_recommended_cta(action)
+            from doc_intelligence_hub.modules.action_queue.obligations import (
+                refresh_payment_obligation,
+            )
+
+            refresh_payment_obligation(db, action)
             if not action_has_critical_details(action):
                 reason = "Correction saved, but critical details are still missing."
                 action.version = original_version + 1

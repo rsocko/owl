@@ -74,13 +74,23 @@ from doc_intelligence_hub.modules.action_queue.database import (
     get_session,
     init_db,
 )
-from doc_intelligence_hub.modules.action_queue.lifecycle import mark_action_ready
+from doc_intelligence_hub.modules.action_queue.lifecycle import (
+    mark_action_ready,
+    mark_human_corrections,
+    recalculate_action_risk,
+    refresh_recommended_cta,
+)
+from doc_intelligence_hub.modules.action_queue.obligations import (
+    associate_pay_action,
+    refresh_payment_obligation,
+)
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     recorded_posted_coverage,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import (
     ACTION_QUEUE_ANALYSIS_MODULE_NAME,
     ACTION_QUEUE_ANALYSIS_MODULE_VERSION,
+    _action_analysis_identity,
     _analysis_config_hash,
     run_pipeline,
 )
@@ -540,6 +550,8 @@ class UserActionCreateRequest(BaseModel):
     amount: float | None = Field(default=None, ge=0)
     due_date: date | None = None
     reference: str | None = None
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    item_identifier: str | None = Field(default=None, min_length=1, max_length=120)
 
     @field_validator("action_type")
     @classmethod
@@ -563,12 +575,6 @@ class UserActionCreateRequest(BaseModel):
         if value is None:
             return None
         return value.strip() or None
-
-    @model_validator(mode="after")
-    def require_payment_amount(self) -> "UserActionCreateRequest":
-        if self.action_type == "PAY" and self.amount is None:
-            raise ValueError("amount is required for PAY actions")
-        return self
 
 
 def _raise_paperless_error(exc: Exception, operation: str) -> None:
@@ -4380,6 +4386,11 @@ async def create_user_action(
     try:
         try:
             document = await client.get_document(document_id)
+            taxonomies = await _load_taxonomies(client)
+            metadata = _relationship_metadata(document, taxonomies)
+            document_details = _relationship_document_payload(
+                document, taxonomies, metadata=metadata
+            )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the action source document")
     finally:
@@ -4391,17 +4402,69 @@ async def create_user_action(
         next_index = (
             db.query(func.max(Action.action_index)).filter_by(document_id=document_id).scalar()
         )
+        amount = body.amount
+        document_amount = _relationship_amount(metadata.get("amount"))
+        has_payments = (
+            db.query(Action.id)
+            .filter(
+                Action.document_id == document_id,
+                Action.action_type == "PAY",
+                Action.superseded_by_action_id.is_(None),
+            )
+            .first()
+        )
+        if body.action_type == "PAY" and "amount" not in body.model_fields_set and not has_payments:
+            amount = float(document_amount) if document_amount is not None else None
+        if body.action_type == "PAY" and amount is None:
+            raise HTTPException(status_code=422, detail="amount is required for PAY actions")
+        due_date = body.due_date
+        raw_due_date = metadata.get("document_due_date")
+        if (
+            body.action_type == "PAY"
+            and "due_date" not in body.model_fields_set
+            and raw_due_date
+            and not has_payments
+        ):
+            due_date = date.fromisoformat(str(raw_due_date)[:10])
         action = Action(
             document_id=document_id,
             document_title=document.get("title") or f"Document {document_id}",
             action_type=body.action_type,
             title=body.title,
             summary=body.summary,
-            payee_or_owner=body.payee_or_owner,
-            amount=body.amount,
-            due_date=body.due_date,
+            payee_or_owner=(
+                body.payee_or_owner
+                if "payee_or_owner" in body.model_fields_set
+                else metadata.get("correspondent")
+            ),
+            amount=amount,
+            due_date=due_date,
             reference=body.reference,
-            correspondent=None,
+            currency=(
+                body.currency
+                if "currency" in body.model_fields_set
+                else document_details.get("currency")
+            ),
+            item_type="account" if body.item_identifier else None,
+            item_identifier=body.item_identifier,
+            analysis_identity=(
+                _action_analysis_identity(
+                    {"action_type": body.action_type, "item_identifier": body.item_identifier}
+                )
+                if body.item_identifier
+                else None
+            ),
+            correspondent=metadata.get("correspondent"),
+            document_type=metadata.get("document_type_name"),
+            tags=[
+                item["name"]
+                for item in taxonomies["tags"]
+                if item.get("id") in (document.get("tags") or [])
+            ],
+            document_amount=float(document_amount) if document_amount is not None else None,
+            document_due_date=date.fromisoformat(str(raw_due_date)[:10]) if raw_due_date else None,
+            document_amount_overridden=True,
+            document_due_date_overridden=True,
             document_date=(
                 date.fromisoformat(document["created"][:10]) if document.get("created") else None
             ),
@@ -4416,6 +4479,30 @@ async def create_user_action(
         )
         db.add(action)
         db.flush()
+        mark_human_corrections(
+            action,
+            {
+                "action_type",
+                "title",
+                "amount",
+                "due_date",
+                "payee_or_owner",
+                "reference",
+                "summary",
+                "item_identifier",
+            }
+            | (
+                {"currency"}
+                if action.currency is not None or "currency" in body.model_fields_set
+                else set()
+            ),
+            classification_reviewed=True,
+        )
+        recalculate_action_risk(action)
+        refresh_recommended_cta(action)
+        if action.action_type == "PAY":
+            associate_pay_action(db, action, document)
+            refresh_payment_obligation(db, action)
         db.add(
             ActionLifecycleEvent(
                 action_id=action.id,

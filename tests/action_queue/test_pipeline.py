@@ -53,6 +53,64 @@ VALID_EXTRACTION = {
 }
 
 
+def test_manual_values_survive_reanalysis_as_field_suggestions(db):
+    from doc_intelligence_hub.modules.action_queue.action_values import (
+        dismiss_action_suggestion,
+        visible_action_suggestions,
+    )
+
+    pipeline = Pipeline()
+    pipeline._correspondent_cache = {}
+    pipeline._doc_type_cache = {}
+    pipeline._tag_cache = {}
+    with get_session() as session:
+        action = Action(
+            document_id=42,
+            document_title="Statement",
+            action_type="PAY",
+            title="My payment",
+            amount=110,
+            due_date=date(2026, 12, 10),
+            action_index=0,
+            origin="user",
+            human_reviewed=True,
+            human_corrected_fields=["title", "amount", "due_date"],
+        )
+        session.add(action)
+        session.commit()
+        proposed = {
+            **VALID_EXTRACTION["actions"][0],
+            "title": "Suggested payment",
+            "amount": 120,
+            "due_date": "2026-12-12",
+        }
+        updated = pipeline._store_action(
+            session,
+            {"id": 42, "title": "Statement", "tags": []},
+            proposed,
+            VALID_EXTRACTION["document_assessment"],
+            allow_protected_index_match=True,
+        )
+        assert updated.id == action.id
+        assert updated.title == "My payment"
+        assert updated.amount == 110
+        assert updated.due_date == date(2026, 12, 10)
+        suggestions = visible_action_suggestions(updated)
+        amount = next(item for item in suggestions if item["field"] == "amount")
+        assert amount["current_value"] == 110
+        assert amount["value"] == 120
+        dismiss_action_suggestion(updated, amount["id"])
+        session.commit()
+        pipeline._store_action(
+            session,
+            {"id": 42, "title": "Statement", "tags": []},
+            proposed,
+            VALID_EXTRACTION["document_assessment"],
+            allow_protected_index_match=True,
+        )
+        assert not any(item["field"] == "amount" for item in visible_action_suggestions(updated))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("count", [1, 2, 4])
 async def test_multi_loan_statement_keeps_item_details_and_reviewed_actions(db, monkeypatch, count):
@@ -908,7 +966,7 @@ class TestPipelineErrorIsolation:
         finally:
             session.close()
 
-    def test_reanalysis_keeps_refreshed_paperless_amount_without_claiming_human_edit(self, db):
+    def test_document_amount_does_not_override_unreviewed_action_inference(self, db):
         pipeline = Pipeline()
         pipeline._correspondent_cache = {}
         pipeline._doc_type_cache = {}
@@ -935,7 +993,8 @@ class TestPipelineErrorIsolation:
                 VALID_EXTRACTION["document_assessment"],
             )
             assert updated.id == action.id
-            assert updated.amount == updated.document_amount == 200
+            assert updated.amount == 125
+            assert updated.document_amount == 200
             assert "amount" not in updated.human_corrected_fields
         finally:
             session.close()

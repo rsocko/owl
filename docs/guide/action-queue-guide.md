@@ -25,6 +25,27 @@ and has its own lifecycle, independent of the document's other actions. Mark it
 done, remind yourself later, or choose **Won't do** as appropriate. OWL does not
 offer a way to detach an action into a standalone task outside OWL.
 
+Choose `PAY` to track a payment before AI has run. Saving immediately enables the
+same receipt and transaction evidence workflow as an inferred payment. The first
+payment can start with Document Amount and Document Due Date; review those defaults.
+The saved payment amount and pay-by date belong to that action. Editing them does
+not change Paperless document facts or other payments on the document.
+
+For another payment, use **Save and add another payment**. Only the payee carries
+over; enter the next amount and pay-by date, and optionally a **Loan/account ID**.
+You can add or correct that ID on an existing payment. Each payment retains its
+own evidence, coverage, and completion control; there is no separate obligation
+management screen.
+
+User-entered values and corrections survive re-analysis and relationship refresh.
+Conflicting later analysis, related-document evidence, or Document Amount changes
+appear as **Suggested** values beside the action field. **Why suggested?** shows
+the supporting explanation. Applying a suggestion changes the draft only; choose
+**Save action** to accept it. Dismissing keeps the saved value and suppresses the
+same proposal when it is seen again; a different proposed value can appear later.
+Payment coverage is recalculated after an amount correction, but evidence never
+automatically completes an action.
+
 Paperless remains the source of document metadata. Inbox saves refresh existing
 Action Queue snapshots immediately; external Paperless edits are picked up by
 the scheduled incremental reconciliation (every 15 minutes by default). This

@@ -3100,11 +3100,24 @@ class PaymentReconciliationService:
             raise KeyError("obligation_not_found")
         if snapshot.source_system == "tyrion_bill_match" and snapshot.evidence:
             normalized_bill = snapshot.evidence[0]
+            primary = (
+                self.db.get(Action, obligation.primary_action_id)
+                if obligation.primary_action_id is not None
+                else None
+            )
+            currency_owned = bool(primary and "currency" in (primary.human_corrected_fields or []))
             if (
                 obligation.expected_amount_minor is None
                 and normalized_bill.amount_minor is not None
             ):
                 obligation.expected_amount_minor = normalized_bill.amount_minor
+                if not currency_owned:
+                    obligation.currency = normalized_bill.currency
+            elif (
+                obligation.currency is None
+                and normalized_bill.currency is not None
+                and not currency_owned
+            ):
                 obligation.currency = normalized_bill.currency
 
         payload = snapshot.model_dump(mode="json")

@@ -169,12 +169,21 @@ def _base_snapshot(action: Action) -> dict[str, Any]:
 
 def _restore_base(action: Action) -> None:
     snapshot = _base_snapshot(action)
-    action.title = snapshot.get("title") or action.title
-    action.summary = snapshot.get("summary")
+    from .action_values import apply_inferred_values
+
     raw_due_date = snapshot.get("due_date")
-    action.due_date = date.fromisoformat(raw_due_date) if raw_due_date else None
-    action.amount = snapshot.get("amount")
-    action.urgency = snapshot.get("urgency") or "LOW"
+    apply_inferred_values(
+        action,
+        {
+            "title": snapshot.get("title") or action.title,
+            "summary": snapshot.get("summary"),
+            "due_date": date.fromisoformat(raw_due_date) if raw_due_date else None,
+            "amount": snapshot.get("amount"),
+            "urgency": snapshot.get("urgency") or "LOW",
+        },
+        source="relationship",
+        reason="Previously recorded source values differ from this action.",
+    )
     action.severity = snapshot.get("severity") or "safe"
     action.risk_score = int(snapshot.get("risk_score") or 0)
     action.ai_reasoning = snapshot.get("ai_reasoning")
@@ -398,6 +407,7 @@ def reconcile_relationship_obligations(
             Action.action_type == "PAY",
             Action.document_id.in_(expanded),
             Action.item_type.is_(None),
+            Action.origin != "user",
         )
         .order_by(Action.created_at.asc(), Action.id.asc())
         .all()
@@ -410,6 +420,7 @@ def reconcile_relationship_obligations(
                 Action.action_type == "PAY",
                 Action.obligation_id.in_(obligation_ids),
                 Action.item_type.is_(None),
+                Action.origin != "user",
             )
             .all()
         )
@@ -605,12 +616,21 @@ def reconcile_relationship_obligations(
         }
 
         source = _base_snapshot(authoritative)
-        canonical.title = source.get("title") or canonical.title
-        canonical.summary = source.get("summary")
+        from .action_values import apply_inferred_values
+
         raw_due_date = source.get("due_date")
-        canonical.due_date = date.fromisoformat(raw_due_date) if raw_due_date else None
-        canonical.amount = source.get("amount")
-        canonical.urgency = _urgency_for_adjustment(source.get("urgency") or "LOW", adjustment)
+        apply_inferred_values(
+            canonical,
+            {
+                "title": source.get("title") or canonical.title,
+                "summary": source.get("summary"),
+                "due_date": date.fromisoformat(raw_due_date) if raw_due_date else None,
+                "amount": source.get("amount"),
+                "urgency": _urgency_for_adjustment(source.get("urgency") or "LOW", adjustment),
+            },
+            source="relationship",
+            reason=f"Related source document #{authoritative_document_id}: {explanation}",
+        )
         canonical.severity = (
             "critical"
             if canonical.urgency == "CRITICAL"
@@ -666,6 +686,7 @@ def reconcile_relationship_obligations(
         obligation.authoritative_document_id = authoritative_document_id
         obligation.relationship_rules = rules
         obligation.relationship_explanation = explanation
+        refresh_payment_obligation(db, canonical)
         after = {
             "identity_key": obligation.identity_key,
             "primary_action_id": obligation.primary_action_id,
@@ -1179,7 +1200,7 @@ def associate_pay_action(db: Session, action: Action, document: dict[str, Any]) 
     if action.action_type != "PAY":
         return ensure_obligation(db, action)
     obligation = ensure_obligation(db, action)
-    if action.item_type:
+    if action.item_type or action.origin == "user":
         # Document relationships do not identify a particular loan on a statement.
         obligation.authoritative_document_id = action.document_id
         obligation.expected_amount_minor = (
@@ -1193,6 +1214,30 @@ def associate_pay_action(db: Session, action: Action, document: dict[str, Any]) 
     _add_action_document(db, obligation, action, document)
     reconcile_relationship_obligations(db, {action.document_id})
     return db.query(Obligation).filter_by(id=action.obligation_id).one()
+
+
+def refresh_payment_obligation(db: Session, action: Action) -> None:
+    """Synchronize corrected payment facts without rebuilding document relationships."""
+    if action.action_type != "PAY":
+        return
+    obligation = ensure_obligation(db, action)
+    _add_action_document(db, obligation, action, {})
+    expected_amount = (
+        int((Decimal(str(action.amount)) * 100).quantize(Decimal("1")))
+        if action.amount is not None
+        else None
+    )
+    changed = obligation.expected_amount_minor != expected_amount
+    obligation.expected_amount_minor = expected_amount
+    if (
+        action.currency is not None or "currency" in (action.human_corrected_fields or [])
+    ) and obligation.currency != action.currency:
+        obligation.currency = action.currency
+        changed = True
+    if changed:
+        from .payment_reconciliation import PaymentReconciliationService
+
+        PaymentReconciliationService(db).recompute_obligation(obligation)
 
 
 def backfill_obligations(db: Session) -> int:

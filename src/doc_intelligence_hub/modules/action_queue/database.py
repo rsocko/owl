@@ -125,6 +125,7 @@ class Action(Base):
     review_item_id = Column(String, nullable=True, index=True)
     human_reviewed = Column(Boolean, nullable=False, default=False, index=True)
     human_corrected_fields = Column(JSON, nullable=False, default=list)
+    field_suggestions = Column(JSON, nullable=False, default=list)
     analysis_identity = Column(String, nullable=True, index=True)
     action_index = Column(Integer, nullable=True)
     is_primary = Column(Boolean, nullable=False, default=True)
@@ -833,6 +834,7 @@ def _migrate_missing_columns(engine):
             ("review_item_id", "TEXT"),
             ("human_reviewed", "BOOLEAN DEFAULT 0 NOT NULL"),
             ("human_corrected_fields", "TEXT DEFAULT '[]' NOT NULL"),
+            ("field_suggestions", "TEXT DEFAULT '[]' NOT NULL"),
             ("analysis_identity", "TEXT"),
             ("acknowledged_at", "TIMESTAMP"),
             ("snoozed_until", "TIMESTAMP"),

@@ -41,6 +41,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 
+from .action_values import apply_inferred_values, propose_action_value
 from .analyzer import (
     ANALYSIS_PROMPT,
     COVERED_PERIOD_FIELD,
@@ -58,8 +59,6 @@ from .lifecycle import (
     action_has_critical_details,
     action_has_human_classification,
     mark_action_ready,
-    recalculate_action_risk,
-    refresh_recommended_cta,
     route_action_to_review,
     transition_action_status,
 )
@@ -70,6 +69,7 @@ from .obligation_projection import (
 from .obligations import (
     associate_pay_action,
     reconcile_deleted_source_documents,
+    refresh_payment_obligation,
     suggest_receipt_match,
 )
 from .risk_scoring import compute_risk_score
@@ -1181,14 +1181,6 @@ class Pipeline:
                     ):
                         continue
                     document_action.document_amount = document_amount
-                    if (
-                        not document_action.item_type
-                        and document_amount_overridden
-                        and document_action.amount != document_amount
-                    ):
-                        document_action.amount = document_amount
-                        recalculate_action_risk(document_action)
-                        refresh_recommended_cta(document_action)
                     document_action.document_due_date = document_due_date
                     document_action.document_amount_overridden = document_amount_overridden
                     document_action.document_due_date_overridden = document_due_date_overridden
@@ -1242,6 +1234,7 @@ class Pipeline:
                         if not action_has_human_classification(stored_action):
                             mark_action_ready(stored_action)
                         associate_pay_action(db, stored_action, doc)
+                        refresh_payment_obligation(db, stored_action)
                 if actions_requiring_review:
                     reason = "; ".join(dict.fromkeys(all_review_reasons))
                     db.commit()
@@ -1617,14 +1610,19 @@ class Pipeline:
             if is_item and (
                 action_has_human_classification(existing) or existing.status != "pending"
             ):
+                for field in ("title", "summary", "amount", "currency", "due_date", "paid_date"):
+                    propose_action_value(
+                        existing,
+                        field,
+                        self._parse_date(action_data.get(field))
+                        if field in {"due_date", "paid_date"}
+                        else action_data.get(field),
+                        source="analysis",
+                        reason=assessment.get("reasoning") or "Later analysis of this item.",
+                    )
                 return existing
             if document.get("title") is not None:
                 existing.document_title = str(document["title"])
-            corrected_fields = {
-                str(field)
-                for field in (existing.human_corrected_fields or [])
-                if isinstance(field, str)
-            }
             if existing.status == "source_deleted":
                 existing.status = "pending"
                 existing.action_ready = True
@@ -1638,6 +1636,9 @@ class Pipeline:
                 "amount": action_data.get("amount"),
                 "urgency": action_data["urgency"],
             }
+            for field in ("payee_or_owner", "reference", "currency"):
+                if field in action_data:
+                    inferred_values[field] = action_data[field]
             if is_item:
                 inferred_values.update(
                     item_type=action_data.get("item_type"),
@@ -1645,11 +1646,12 @@ class Pipeline:
                     currency=action_data.get("currency"),
                     paid_date=self._parse_date(action_data.get("paid_date")),
                 )
-            for field, value in inferred_values.items():
-                if field == "amount" and existing.document_amount_overridden and not is_item:
-                    existing.amount = existing.document_amount
-                elif field not in corrected_fields:
-                    setattr(existing, field, value)
+            apply_inferred_values(
+                existing,
+                inferred_values,
+                source="analysis",
+                reason=assessment.get("reasoning") or "Later analysis of this document.",
+            )
             existing.severity = urgency_to_severity(existing.urgency)
             existing.confidence = action_data.get("confidence", 0)
             existing.risk_score = compute_risk_score(
@@ -1659,7 +1661,7 @@ class Pipeline:
                 confidence=action_data.get("confidence", 0),
                 action_type=existing.action_type,
             )
-            if "correspondent" not in corrected_fields:
+            if "correspondent" not in (existing.human_corrected_fields or []):
                 existing.correspondent = correspondent_name
             existing.document_date = document_date
             existing.document_type = document_type_name
@@ -1667,11 +1669,11 @@ class Pipeline:
             existing.extracted_data = extracted_data
             existing.ai_reasoning = assessment.get("reasoning")
             existing.recommended_cta = _serialize_cta(action_data.get("recommended_cta"))
-            if not is_item:
+            if not is_item and existing.origin != "user":
                 existing.action_index = action_index
             else:
                 existing.version = (existing.version or 1) + 1
-            if existing.analysis_identity is None or is_item:
+            if existing.origin != "user" and (existing.analysis_identity is None or is_item):
                 existing.analysis_identity = analysis_identity
             existing.is_primary = is_primary
             existing.updated_at = datetime.utcnow()

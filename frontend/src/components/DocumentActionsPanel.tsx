@@ -13,6 +13,7 @@ import {
   type DocumentAction,
   type DocumentActionDraft,
   type DocumentActionStatus,
+  type ActionFieldSuggestion,
   type PaymentTagEvidence,
   type RelatedDuplicateEvidence,
   type RelatedPaymentEvidence,
@@ -26,6 +27,7 @@ import DocumentRelationshipsPanel, { type PaymentInboxDocument, type PaymentRece
 import DocumentNotesHistory from './DocumentNotesHistory';
 import DocumentViewerModal from './DocumentViewerModal';
 import type { RelatedDocument } from './document-workspace/tabs/DocumentRelatedTab';
+import type { IntakeCore } from './document-workspace/documentDetailsModel';
 import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
 import { Badge, Button, EmptyState, ErrorState } from './ui';
 import CurrentDocumentAmount from './CurrentDocumentAmount';
@@ -357,6 +359,11 @@ export default function DocumentActionsPanel({
   const [draft, setDraft] = useState<DocumentActionDraft>(() => documentActionDraft(selectedAction));
   const [newActionOpen, setNewActionOpen] = useState(false);
   const [newAction, setNewAction] = useState<DocumentActionDraft>(() => documentActionDraft());
+  const newActionEditedFields = useRef(new Set<keyof DocumentActionDraft>());
+  const newActionDefaults = useRef<Partial<DocumentActionDraft>>({});
+  const [defaultsLoading, setDefaultsLoading] = useState(false);
+  const [defaultsError, setDefaultsError] = useState('');
+  const [suggestionBusy, setSuggestionBusy] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
   const [createError, setCreateError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -384,6 +391,69 @@ export default function DocumentActionsPanel({
   const tagRequest = useRef(0);
   const selectedActionIdRef = useRef(selectedAction?.id);
   selectedActionIdRef.current = selectedAction?.id;
+
+  useEffect(() => {
+    if (!newActionOpen || !documentId) return;
+    newActionDefaults.current = {};
+    let cancelled = false;
+    setDefaultsError('');
+    setDefaultsLoading(true);
+    void endpoints.intake.documentCore(documentId).then((response) => {
+      if (cancelled) return;
+      const core = response as IntakeCore;
+      const fields = core.document.review_fields || [];
+      const firstPayment = !actions.some((action) => normalizeDocumentActionType(action.action_type) === 'PAY');
+      const amount = fields.find((field) => field.field_key === 'document_amount')?.value;
+      const dueDate = fields.find((field) => field.field_key === 'document_due_date')?.value;
+      const defaults: Partial<DocumentActionDraft> = {
+        payee_or_owner: core.taxonomies.correspondents.find((item) => item.id === core.document.correspondent)?.name || '',
+        ...(firstPayment && amount != null ? { amount: String(amount) } : {}),
+        ...(firstPayment && typeof dueDate === 'string' ? { due_date: dueDate.slice(0, 10) } : {}),
+      };
+      newActionDefaults.current = defaults;
+      setNewAction((current) => ({
+        ...current,
+        ...Object.fromEntries(Object.entries(defaults).filter(([field]) =>
+          !newActionEditedFields.current.has(field as keyof DocumentActionDraft)
+          && (current.action_type === 'PAY' || !['amount', 'due_date'].includes(field)))),
+      }));
+    }).catch((error: unknown) => {
+      if (!cancelled) setDefaultsError(`Document defaults unavailable. Enter the details manually. ${error instanceof Error ? error.message : ''}`);
+    }).finally(() => { if (!cancelled) setDefaultsLoading(false); });
+    return () => { cancelled = true; };
+  }, [newActionOpen, documentId]);
+
+  const dismissSuggestion = async (suggestion: ActionFieldSuggestion) => {
+    if (!selectedAction) return;
+    setSuggestionBusy(true);
+    setSaveError('');
+    try {
+      await endpoints.actionQueue.updateAction(String(selectedAction.id), {
+        version: selectedAction.version, dismiss_suggestion_id: suggestion.id,
+      });
+      await onRefresh();
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Could not dismiss this suggestion. Refresh and try again.');
+    } finally {
+      setSuggestionBusy(false);
+    }
+  };
+
+  const createNewAction = async (addAnother = false) => {
+    setCreateError('');
+    try {
+      await onCreate(newAction);
+      newActionDefaults.current = {};
+      newActionEditedFields.current = new Set(addAnother
+        ? ['amount', 'due_date', 'payee_or_owner', 'reference', 'item_identifier'] : []);
+      setNewAction(addAnother
+        ? { ...documentActionDraft(), action_type: 'PAY', payee_or_owner: newAction.payee_or_owner }
+        : documentActionDraft());
+      setNewActionOpen(addAnother);
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Could not add action.');
+    }
+  };
 
   useEffect(() => {
     onBusyChange?.(paymentBusy || tagLoading);
@@ -641,6 +711,8 @@ export default function DocumentActionsPanel({
       <div className="action-set-header">
         <div><strong>Actions on this document</strong><span>Each action has an independent lifecycle.</span></div>
         {!triageMode ? <Button size="sm" onClick={() => {
+          newActionEditedFields.current.clear();
+          newActionDefaults.current = {};
           if (newActionOpen) {
             setNewAction(documentActionDraft());
             setCreateError('');
@@ -660,27 +732,39 @@ export default function DocumentActionsPanel({
       {newActionOpen ? (
         <ActionForm
           draft={newAction}
-          onChange={setNewAction}
+          onChange={(next) => {
+            if (next.action_type === 'PAY' && newAction.action_type !== 'PAY') {
+              next = { ...next, ...Object.fromEntries(
+                Object.entries(newActionDefaults.current).filter(([field]) =>
+                  ['amount', 'due_date'].includes(field)
+                  && !newActionEditedFields.current.has(field as keyof DocumentActionDraft)),
+              ) };
+            }
+            for (const field of Object.keys(next) as Array<keyof DocumentActionDraft>) {
+              if (next[field] !== newAction[field]) newActionEditedFields.current.add(field);
+            }
+            setNewAction(next);
+          }}
           footer={(
+            <div className="action-save-row">
             <Button
               variant="primary"
               size="sm"
               disabled={!validActionDraft(newAction) || busy || dirty}
-              onClick={() => {
-                setCreateError('');
-                void onCreate(newAction).then(() => {
-                  setNewAction(documentActionDraft());
-                  setNewActionOpen(false);
-                }).catch((error: unknown) => {
-                  setCreateError(error instanceof Error ? error.message : 'Could not add action.');
-                });
-              }}
+              onClick={() => void createNewAction()}
             >
               Add action
             </Button>
+            {newAction.action_type === 'PAY' ? <Button size="sm"
+              disabled={!validActionDraft(newAction) || busy || dirty}
+              onClick={() => void createNewAction(true)}>Save and add another payment</Button> : null}
+            </div>
           )}
         />
       ) : null}
+      {defaultsLoading ? <p role="status">Loading document defaults…</p> : null}
+      {newActionOpen && defaultsError ? <p role="alert">{defaultsError}</p> : null}
+      {newActionOpen && newAction.action_type === 'PAY' ? <p>Amount and pay-by date are for this payment only. Document details stay unchanged.</p> : null}
       {newActionOpen && dirty ? <p>Save or discard the selected action before adding another.</p> : null}
       {!loading && !error && !actions.length ? (
         <EmptyState title="No action analysis yet" desc="Refresh analysis or add an action manually." />
@@ -779,7 +863,21 @@ export default function DocumentActionsPanel({
             key={selectedAction.id}
             compact
             draft={draft}
-            onChange={setDraft}
+            onChange={(next) => {
+              if (next.action_type === 'PAY' && draft.action_type !== 'PAY'
+                && !next.amount && !selectedAction.human_corrected_fields?.includes('amount')
+                && selectedAction.document_amount != null) {
+                next = { ...next, amount: String(selectedAction.document_amount) };
+              }
+              setDraft(next);
+            }}
+            suggestions={selectedAction.field_suggestions}
+            suggestionDisabled={busy || dirty || newActionDirty || suggestionBusy}
+            onApplySuggestion={(suggestion) => {
+              if (suggestion.field === 'paid_date') return;
+              setDraft((current) => ({ ...current, [suggestion.field]: suggestion.value == null ? '' : String(suggestion.value) }));
+            }}
+            onDismissSuggestion={(suggestion) => void dismissSuggestion(suggestion)}
             footer={(
               <div className="action-save-row">
                 <Button
@@ -1108,11 +1206,19 @@ function ActionForm({
   onChange,
   footer,
   compact = false,
+  suggestions = [],
+  suggestionDisabled = false,
+  onApplySuggestion,
+  onDismissSuggestion,
 }: {
   draft: DocumentActionDraft;
   onChange: (draft: DocumentActionDraft) => void;
   footer: ReactNode;
   compact?: boolean;
+  suggestions?: ActionFieldSuggestion[];
+  suggestionDisabled?: boolean;
+  onApplySuggestion?: (suggestion: ActionFieldSuggestion) => void;
+  onDismissSuggestion?: (suggestion: ActionFieldSuggestion) => void;
 }) {
   const { defaultCurrency } = useCurrencySettings();
   const [editing, setEditing] = useState<keyof DocumentActionDraft | null>(null);
@@ -1121,8 +1227,22 @@ function ActionForm({
     ? DOCUMENT_ACTION_TYPES
     : [draft.action_type, ...DOCUMENT_ACTION_TYPES];
   const field = (key: keyof DocumentActionDraft, label: string, input: ReactNode, wide = false) => {
+    const matches = suggestions.filter((suggestion) => suggestion.field === key);
+    const proposed = matches.length ? <div className="intake-field-suggestions" aria-label={`Suggestions for ${label}`}>
+      <span>Suggested:</span>
+      {matches.map((suggestion) => <span className="intake-suggestion" key={suggestion.id}>
+        <button type="button" disabled={suggestionDisabled} title={suggestion.reason}
+          aria-label={`Apply ${suggestion.value ?? 'Not set'} suggestion for ${label}`}
+          onClick={() => onApplySuggestion?.(suggestion)}>{suggestion.value ?? 'Not set'}</button>
+        <button type="button" className="intake-dismiss-suggestion" disabled={suggestionDisabled}
+          aria-label={`Dismiss ${suggestion.value ?? 'Not set'} suggestion for ${label}`}
+          onClick={() => onDismissSuggestion?.(suggestion)}><X size={14} aria-hidden="true" /></button>
+      </span>)}
+      <details><summary>Why suggested?</summary>{matches.map((suggestion) =>
+        <p key={suggestion.id}>{suggestion.reason}</p>)}</details>
+    </div> : null;
     if (!compact || editing === key) {
-      return <label className={wide ? 'wide' : undefined}><span>{label}</span>{input}</label>;
+      return <div className={wide ? 'wide' : undefined}><label><span>{label}</span>{input}</label>{proposed}</div>;
     }
     return (
       <div className={`action-compact-field${wide ? ' wide' : ''}`}>
@@ -1133,6 +1253,7 @@ function ActionForm({
               ? formatDocumentCurrency(Number(draft.amount), null, defaultCurrency) || draft.amount
               : draft[key] || 'Not set'}
         </button>
+        {proposed}
       </div>
     );
   };
@@ -1151,8 +1272,11 @@ function ActionForm({
       {schema.amount ? (
         field('amount', 'Amount', <CurrencyInput autoFocus={compact && editing === 'amount'} value={draft.amount} onChange={(amount) => onChange({ ...draft, amount })} />)
       ) : null}
+      {draft.action_type === 'PAY' && (draft.currency || suggestions.some((suggestion) => suggestion.field === 'currency'))
+        ? field('currency', 'Currency', <input maxLength={3} value={draft.currency || ''} onChange={(event) => onChange({ ...draft, currency: event.target.value.toUpperCase() })} />) : null}
       {field('due_date', schema.due, <input autoFocus={compact && editing === 'due_date'} type="date" value={draft.due_date} onChange={(event) => onChange({ ...draft, due_date: event.target.value })} />)}
       {schema.reference ? field('reference', schema.reference, <input autoFocus={compact && editing === 'reference'} value={draft.reference} onChange={(event) => onChange({ ...draft, reference: event.target.value })} />) : null}
+      {draft.action_type === 'PAY' ? field('item_identifier', 'Loan/account ID', <input autoFocus={compact && editing === 'item_identifier'} value={draft.item_identifier || ''} onChange={(event) => onChange({ ...draft, item_identifier: event.target.value })} />) : null}
       {field('summary', 'Details', <textarea autoFocus={compact && editing === 'summary'} rows={3} value={draft.summary} onChange={(event) => onChange({ ...draft, summary: event.target.value })} />, true)}
       <div className="wide">{footer}</div>
     </div>
