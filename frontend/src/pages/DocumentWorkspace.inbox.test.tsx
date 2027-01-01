@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import DocumentWorkspace from './DocumentWorkspace';
 import DocumentDetailsEditor from '../components/document-workspace/DocumentDetailsEditor';
-import { endpoints } from '../lib/api';
+import { ApiError, endpoints } from '../lib/api';
 
 const namingPreviewMock = vi.hoisted(() => vi.fn());
 vi.mock('../lib/namingRules', () => ({ namingRules: { preview: namingPreviewMock } }));
@@ -107,7 +107,8 @@ const {
   saveQuickTriageMock: vi.fn(),
 }));
 
-vi.mock('../lib/api', () => ({
+vi.mock('../lib/api', async (importOriginal) => ({
+  ApiError: (await importOriginal<typeof import('../lib/api')>()).ApiError,
   api: { get: vi.fn().mockResolvedValue({ events: [], completion_notes: [] }), post: vi.fn() },
   endpoints: {
     documentViews: { fieldSettings: vi.fn().mockResolvedValue({
@@ -312,7 +313,7 @@ describe('DocumentWorkspace inbox mode', () => {
     confirmPeriodMock.mockReset();
     dismissRelationshipMock.mockResolvedValue({ dismissed: true });
     restoreRelationshipMock.mockResolvedValue({ dismissed: false });
-    saveDocumentMock.mockResolvedValue({ filed: false });
+    saveDocumentMock.mockReset().mockResolvedValue({ document: { modified: 'revision-saved' }, filed: false });
   });
 
   it('flags existing OCR concerns in the inbox list separately from actions', async () => {
@@ -362,6 +363,7 @@ describe('DocumentWorkspace inbox mode', () => {
   it('saves and advances, remembers the choice, and switches back to save', async () => {
     renderPage();
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Updated title' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose save action' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
@@ -372,7 +374,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save & next' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(3));
     expect(await screen.findByRole('button', { name: 'Save changes' })).toBeInTheDocument();
     expect(screen.getByLabelText('Title')).toHaveValue('Document 1');
   });
@@ -383,7 +385,6 @@ describe('DocumentWorkspace inbox mode', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     renderPage();
     const title = await screen.findByLabelText('Title');
-    fireEvent.change(title, { target: { value: 'Updated title' } });
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     await waitFor(() => expect(title).toBeDisabled());
@@ -398,14 +399,14 @@ describe('DocumentWorkspace inbox mode', () => {
     confirm.mockRestore();
   });
 
-  it('does not advance when saving fails', async () => {
+  it('does not advance when an explicit save fails', async () => {
     saveDocumentMock.mockRejectedValueOnce(new Error('Save failed'));
     renderPage();
-    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Unsaved title' } });
+    await screen.findByLabelText('Title');
     fireEvent.click(screen.getByRole('button', { name: 'Choose save action' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save & next' }));
     expect(await screen.findByText('Save failed')).toBeInTheDocument();
-    expect(screen.getByLabelText('Title')).toHaveValue('Unsaved title');
+    expect(screen.getByLabelText('Title')).toHaveValue('Document 1');
     expect(documentCoreMock).not.toHaveBeenCalledWith(2);
   });
 
@@ -1139,6 +1140,93 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(saveDocumentMock).not.toHaveBeenCalled();
   });
 
+  it('serializes metadata edits and allows cycling after they save', async () => {
+    let finish!: (value: unknown) => void;
+    saveDocumentMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce({ document: { modified: 'revision-3' }, filed: false });
+    documentCoreMock.mockImplementation((id: number) => Promise.resolve(id === 1
+      ? { ...core(id), analysis: { ...core(id).analysis, status: 'reanalyzing' } }
+      : core(id)));
+    renderPage('/inbox?document=1');
+    const title = await screen.findByLabelText('Title');
+    fireEvent.change(title, { target: { value: 'First edit' } });
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('Saving metadata…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+    fireEvent.change(title, { target: { value: 'Later edit' } });
+    await act(async () => finish({ document: { modified: 'revision-2' }, filed: false }));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2));
+    expect(saveDocumentMock).toHaveBeenLastCalledWith(1, expect.objectContaining({
+      disposition: 'save', metadata: { title: 'Later edit' }, base_metadata: { title: 'First edit' },
+    }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Next document' }));
+    expect(await screen.findByLabelText('Title')).toHaveValue('Document 2');
+  });
+
+  it('undoes a saved metadata edit through the same conflict-checked write path', async () => {
+    renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Edited title' } });
+    const undo = await screen.findByRole('button', { name: 'Undo metadata save' });
+    fireEvent.click(undo);
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2));
+    expect(saveDocumentMock).toHaveBeenLastCalledWith(1, expect.objectContaining({
+      disposition: 'save', metadata: { title: 'Document 1' }, base_metadata: { title: 'Edited title' },
+    }));
+    await waitFor(() => expect(screen.getByLabelText('Title')).toHaveValue('Document 1'));
+  });
+
+  it('retains the draft and blocks navigation when an autosave is unconfirmed', async () => {
+    saveDocumentMock.mockRejectedValueOnce(new Error('Connection lost'));
+    renderPage('/inbox?document=1');
+    const title = await screen.findByLabelText('Title');
+    fireEvent.change(title, { target: { value: 'Keep my draft' } });
+    expect(await screen.findByText('Connection lost', {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(title).toHaveValue('Keep my draft');
+    expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+    const saved = window.sessionStorage.getItem('owl:inbox-metadata-draft:1');
+    expect(saved).toContain('Keep my draft');
+    expect(saved).toContain('"uncertain"');
+  });
+
+  it('allows correcting metadata after a definite validation rejection', async () => {
+    saveDocumentMock.mockRejectedValueOnce(new ApiError('Invalid value', 422));
+    renderPage('/inbox?document=1');
+    const title = await screen.findByLabelText('Title');
+    fireEvent.change(title, { target: { value: 'Invalid' } });
+    expect(await screen.findByText('Invalid value')).toBeInTheDocument();
+    fireEvent.change(title, { target: { value: 'Corrected' } });
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next document' })).toBeEnabled());
+  });
+
+  it('recovers a draft after leaving without silently resubmitting an uncertain write', async () => {
+    saveDocumentMock.mockImplementationOnce(() => new Promise(() => {}));
+    const first = renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Recover me' } });
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(1));
+    fireEvent(window, new Event('beforeunload', { cancelable: true }));
+    first.unmount();
+    renderPage('/inbox?document=1');
+    expect(await screen.findByLabelText('Title')).toHaveValue('Recover me');
+    expect(await screen.findByText('Metadata not saved')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next document' })).toBeDisabled();
+    expect(saveDocumentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns when the browser cannot retain an unsaved draft', async () => {
+    const storage = window.sessionStorage;
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      value: { getItem: () => null, removeItem: () => {}, setItem: () => { throw new Error('Storage unavailable'); } },
+    });
+    saveDocumentMock.mockImplementationOnce(() => new Promise(() => {}));
+    renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Draft title' } });
+    expect(await screen.findByText(/Draft recovery is unavailable/)).toBeInTheDocument();
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: storage });
+  });
+
   it('ignores a late analysis refresh after moving to another document', async () => {
       let finish!: (value: ReturnType<typeof core>) => void;
       let calls = 0;
@@ -1832,6 +1920,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
   it('shows every warning when a save has multiple partial failures', async () => {
     saveDocumentMock.mockResolvedValueOnce({
+      document: { modified: 'revision-2' },
       filed: false,
       warnings: [
         { message: 'Automatic reanalysis could not be scheduled.' },
@@ -1840,7 +1929,6 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage();
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'New title' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText(/Automatic reanalysis could not be scheduled.*Action Queue metadata could not be refreshed/)).toBeInTheDocument();
   });
 
@@ -1934,18 +2022,40 @@ describe('DocumentWorkspace inbox mode', () => {
     ));
   });
 
-  it('discards metadata changes and advances without saving when deferred', async () => {
+  it('does not automatically write a recovered identifier when another field changes or the document is filed', async () => {
+    documentCoreMock.mockResolvedValue({
+      ...core(1),
+      document: { ...core(1).document, review_fields: [{
+        field: 9, field_key: 'account_identifier', name: 'Account Identifier',
+        value: 'RECOVERED123', stored_value: 'ending 123', identifier_class: 'provider_account',
+        recovered_from_document: true, data_type: 'string', editable: true, audit: false,
+      }] },
+    });
+    renderPage('/inbox?document=1');
+    fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Edited title' } });
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(1));
+    expect(saveDocumentMock.mock.calls[0][1].metadata).toEqual({ title: 'Edited title' });
+    const file = screen.getByRole('button', { name: 'Save & file' });
+    await waitFor(() => expect(file).toBeEnabled());
+    fireEvent.click(file);
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(2));
+    expect(saveDocumentMock.mock.calls[1][1].metadata).toEqual({});
+  });
+
+  it('does not discard a pending metadata save when deferred', async () => {
+    let finish!: (value: unknown) => void;
+    saveDocumentMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     renderPage();
 
     const title = await screen.findByLabelText('Title');
     fireEvent.change(title, { target: { value: 'Unsaved title' } });
-    expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
-
+    expect(screen.getByRole('button', { name: 'Defer & next' })).toBeDisabled();
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(1));
+    expect(title).toHaveValue('Unsaved title');
+    await act(async () => finish({ document: { modified: 'revision-2' }, filed: false }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Defer & next' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Defer & next' }));
-
-    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledWith(2));
-    expect(saveDocumentMock).not.toHaveBeenCalled();
-    expect(await screen.findByText('Changes discarded; document kept in Inbox.')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Title')).toHaveValue('Document 2');
   });
 
   it('keeps save actions disabled until the refreshed revision finishes loading', async () => {
@@ -1989,10 +2099,13 @@ describe('DocumentWorkspace inbox mode', () => {
       },
     });
     saveDocumentMock.mockRejectedValueOnce(conflict);
+    documentCoreMock.mockResolvedValueOnce(core(1)).mockResolvedValue({
+      ...core(1),
+      document: { ...core(1).document, title: 'External title', modified: 'revision-2' },
+    });
     renderPage();
 
     fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Unsaved title' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     expect(await screen.findByText('Paperless changed while you were reviewing')).toBeInTheDocument();
     expect(screen.getByText('External title')).toBeInTheDocument();
@@ -2059,9 +2172,8 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Inbox view' }));
     fireEvent.click(await screen.findByRole('radio', { name: /Missing type/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Bill' }));
-    fireEvent.click(screen.getByRole('button', { name: /Save changes/ }));
-
-    await waitFor(() => expect(documentCoreMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(documentsMock).toHaveBeenCalledTimes(3));
     const queue = within(container.querySelector('.intake-queue') as HTMLElement);
     expect(await queue.findByRole('button', { name: /Document 1/ })).toHaveAttribute('aria-current', 'true');
     expect(screen.getByText('Document 1', { selector: 'h2' })).toBeInTheDocument();

@@ -9,7 +9,7 @@ import {
   Minimize2,
   RefreshCw,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Button, EmptyState, ErrorState, Modal, SkeletonLoader, Toast } from '../../ui';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
@@ -23,13 +23,14 @@ import NamingRuleSuggestion from '../NamingRuleSuggestion';
 import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import useQuickTriage from '../useQuickTriage';
+import useMetadataAutosave, { type MetadataAutosaveSnapshot } from '../useMetadataAutosave';
 import QuickTriagePanel from '../QuickTriagePanel';
 import QuickTriageGroups from '../QuickTriageGroups';
 import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../../lib/quickTriage';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
   namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
-  type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
+  type ConflictChoice, type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from '../documentDetailsModel';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
@@ -78,6 +79,7 @@ interface IntakeQueueResponse {
 }
 
 const QUEUE_PAGE_SIZE = 100;
+const metadataDraftKey = (documentId: number) => `owl:inbox-metadata-draft:${documentId}`;
 
 interface IntakeAction extends DocumentAction {
   id: number;
@@ -134,8 +136,6 @@ export default function InboxWorkflow() {
   const [queueSort, setQueueSort] = useState<QueueSort>('newest');
   const [pinnedFilteredId, setPinnedFilteredId] = useState<number | null>(null);
   const [core, setCore] = useState<IntakeCore | null>(null);
-  const [metadata, setMetadata] = useState<MetadataDraft | null>(null);
-  const [baseline, setBaseline] = useState<MetadataDraft | null>(null);
   const [accountIdentifierClass, setAccountIdentifierClass] =
     useState<AccountIdentifierClass>('service_account');
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
@@ -145,6 +145,47 @@ export default function InboxWorkflow() {
   const [checkingMl, setCheckingMl] = useState(false);
   const suggestionGeneration = useRef(0);
   const selectedSuggestions = useRef<NonNullable<IntakeSavePayload['suggestion_selections']>>([]);
+  const refreshQueueAfterAutosave = useRef<() => void>(() => {});
+  const [autosaveWarning, setAutosaveWarning] = useState('');
+  const [draftStorageError, setDraftStorageError] = useState('');
+  const [autosaveConflictOpen, setAutosaveConflictOpen] = useState(false);
+  const [autosaveConflictChoices, setAutosaveConflictChoices] = useState<Record<string, ConflictChoice>>({});
+  const autosave = useMetadataAutosave({
+    getSuggestionSelections: () => selectedSuggestions.current,
+    beforeDispatch: (snapshot) => {
+      try {
+        sessionStorage.setItem(metadataDraftKey(snapshot.documentId), JSON.stringify(snapshot));
+        setDraftStorageError('');
+      } catch {
+        const message = 'Draft recovery is unavailable. Restore browser session storage to save; your edits remain here.';
+        setDraftStorageError(message);
+        throw new Error(message);
+      }
+    },
+    onSaved: (result, payload) => {
+      const saved = new Set(payload.suggestion_selections?.map((item) => `${item.source}:${item.key}`));
+      selectedSuggestions.current = selectedSuggestions.current.filter((item) => !saved.has(`${item.source}:${item.key}`));
+      if (result?.warnings?.length) setAutosaveWarning(result.warnings.map((item) => item.message).join(' '));
+      refreshQueueAfterAutosave.current();
+    },
+  });
+  const metadata = autosave.draft;
+  const baseline = autosave.storedBaseline;
+  const {
+    change: changeMetadata, clear: clearMetadata, initialize: initializeMetadata,
+    restore: restoreMetadata, snapshot: metadataSnapshot, setIdentifierClass: setAutosaveIdentifierClass,
+    addSavedTag, conflict: metadataConflict, status: metadataStatus, unsaved: metadataUnsaved,
+  } = autosave;
+  const setMetadata = useCallback<Dispatch<SetStateAction<MetadataDraft | null>>>((update) => {
+    if (update === null) {
+      clearMetadata();
+      return;
+    }
+    changeMetadata((current) => {
+      const next = typeof update === 'function' ? update(current) : update;
+      return next ?? current;
+    });
+  }, [changeMetadata, clearMetadata]);
   const [suggestionSources, setSuggestionSources] = useState<Record<string, { available: boolean; error?: string | null }>>({});
   const [suggestionsCached, setSuggestionsCached] = useState(false);
   const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
@@ -192,7 +233,7 @@ export default function InboxWorkflow() {
 
   const dirty = useMemo(() => Boolean(metadata && baseline && JSON.stringify(metadata) !== JSON.stringify(baseline)), [baseline, metadata]);
   const saving = ['save', 'file_only', 'confirm_and_file', 'resolve-conflict'].includes(busyKey) || quick.unsaved || groupPending;
-  useUnsavedWorkspaceWarning(dirty || actionPanelDirty || quick.unsaved || groupPending);
+  useUnsavedWorkspaceWarning(dirty || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending);
   const pendingActions = actions.filter((action) => !['completed', 'not_an_action', 'dismissed'].includes(action.status));
   const selectedQueueItem = queue.find((item) => item.id === selectedId);
   const filteredQueue = useMemo(() => {
@@ -206,6 +247,36 @@ export default function InboxWorkflow() {
     const duration = getToastDuration(tone);
     if (duration) window.setTimeout(() => setToast(null), duration);
   }, []);
+
+  useEffect(() => {
+    if (!metadataConflict) return;
+    setAutosaveConflictChoices(Object.fromEntries(metadataConflict.conflicts.map((item) => [item.field, 'paperless'])));
+    setAutosaveConflictOpen(true);
+  }, [metadataConflict]);
+
+  useEffect(() => {
+    setAutosaveIdentifierClass(accountIdentifierClass);
+  }, [accountIdentifierClass, setAutosaveIdentifierClass]);
+
+  useEffect(() => {
+    if (selectedId == null) return undefined;
+    const persist = () => {
+      const snapshot = metadataSnapshot();
+      if (!snapshot || snapshot.documentId !== selectedId) return;
+      try {
+        const pending = snapshot.uncertain || snapshot.pendingUndo
+          || JSON.stringify(snapshot.draft) !== JSON.stringify(snapshot.displayedBaseline);
+        if (metadataUnsaved || pending) sessionStorage.setItem(metadataDraftKey(selectedId), JSON.stringify(snapshot));
+        else sessionStorage.removeItem(metadataDraftKey(selectedId));
+        setDraftStorageError('');
+      } catch {
+        setDraftStorageError('Draft recovery is unavailable. Restore browser session storage to save; your edits remain here.');
+      }
+    };
+    persist();
+    window.addEventListener('beforeunload', persist);
+    return () => window.removeEventListener('beforeunload', persist);
+  }, [metadata, metadataSnapshot, metadataStatus, metadataUnsaved, selectedId]);
 
   const loadQueue = useCallback(async (
     pageCount = 1,
@@ -282,13 +353,30 @@ export default function InboxWorkflow() {
     }
   }, [loadingMoreQueue, nextQueueCursor, queueFilter, queueQuery, queueSort]);
 
+  refreshQueueAfterAutosave.current = () => {
+    const id = selectedIdRef.current;
+    const previous = queue.find((item) => item.id === id);
+    if (id == null) return;
+    void loadQueue(Math.max(1, Math.ceil(queue.length / QUEUE_PAGE_SIZE)), queueQuery, queueFilter, queueSort)
+      .then((refreshed) => {
+        const view = queueViewRef.current;
+        if (selectedIdRef.current !== id || view.queueQuery !== queueQuery
+          || view.queueFilter !== queueFilter || view.queueSort !== queueSort) return;
+        const current = refreshed.find((item) => item.id === id);
+        const pin = !current || !matchesQueueFilter(current, '', queueFilter);
+        if (!current && previous) setQueue([previous, ...refreshed]);
+        setPinnedFilteredId(pin ? id : null);
+      });
+  };
+
   const loadDocument = useCallback(async (id: number) => {
     const currentRequest = ++requestId.current;
     const currentSuggestion = ++suggestionGeneration.current;
     selectedSuggestions.current = [];
     setCore(null);
     setMetadata(null);
-    setBaseline(null);
+    setAutosaveWarning('');
+    setDraftStorageError('');
     setAccountIdentifierClass('service_account');
     setSuggestions([]);
     setDismissedSuggestions([]);
@@ -317,9 +405,16 @@ export default function InboxWorkflow() {
           (field) => field.field_key === 'account_identifier',
         );
         setCore(nextCore);
-        setMetadata(nextMetadata);
-        setBaseline(initialMetadata(nextCore, true));
-        setAccountIdentifierClass(accountIdentifierField?.identifier_class || 'service_account');
+        const identifierClass = accountIdentifierField?.identifier_class || 'service_account';
+        setAccountIdentifierClass(identifierClass);
+        const stored = sessionStorage.getItem(metadataDraftKey(id));
+        if (stored) {
+          const snapshot = JSON.parse(stored) as MetadataAutosaveSnapshot;
+          restoreMetadata(nextCore, snapshot);
+          setAccountIdentifierClass(snapshot.identifierClass);
+        } else {
+          initializeMetadata(nextCore, nextMetadata, initialMetadata(nextCore, true), identifierClass);
+        }
       })
       .catch((error) => {
         if (requestId.current === currentRequest) setCoreError(errorMessage(error));
@@ -388,7 +483,7 @@ export default function InboxWorkflow() {
         if (requestId.current === currentRequest) setLoadingActions(false);
       });
     await Promise.all([coreRequest, suggestionsRequest, actionsRequest]);
-  }, []);
+  }, [initializeMetadata, restoreMetadata, setMetadata]);
 
   useEffect(() => {
     const timeout = window.setTimeout(
@@ -453,18 +548,14 @@ export default function InboxWorkflow() {
 
   const groupAdded = useCallback((documentId: number, tagId: number, name: string) => {
     if (selectedIdRef.current !== documentId) return;
-    const addTag = (draft: MetadataDraft | null) => draft && ({
-      ...draft, tags: draft.tags.includes(String(tagId)) ? draft.tags : [...draft.tags, String(tagId)],
-    });
-    setMetadata(addTag);
-    setBaseline(addTag);
+    addSavedTag(documentId, tagId);
     setCore((current) => current && current.document.id === documentId ? {
       ...current,
       document: { ...current.document, tags: [...new Set([...(current.document.tags ?? []), tagId])] },
       taxonomies: { ...current.taxonomies, tags: current.taxonomies.tags.some((tag) => tag.id === tagId)
         ? current.taxonomies.tags : [...current.taxonomies.tags, { id: tagId, name }] },
     } : current);
-  }, []);
+  }, [addSavedTag]);
 
   const chooseTab = (next: ReviewTab) => {
     if (groupPending && next !== 'quick' && next !== tab) {
@@ -526,7 +617,10 @@ export default function InboxWorkflow() {
   };
 
   const selectDocument = (id: number) => {
-    if (saving) return;
+    if (saving || autosave.unsaved) {
+      showToast('Wait for metadata changes to save or resolve the save error before opening another document.', 'error');
+      return;
+    }
     if (actionPanelDirty) {
       showToast('Save or discard action edits before opening another document.', 'error');
       return;
@@ -537,6 +631,10 @@ export default function InboxWorkflow() {
 
   const reloadCurrentDocument = async () => {
     if (!core) return;
+    if (autosave.unsaved) {
+      showToast('Resolve the pending metadata save before reloading.', 'error');
+      return;
+    }
     if (actionPanelDirty) {
       showToast('Save or discard action edits before reloading.', 'error');
       return;
@@ -566,7 +664,7 @@ export default function InboxWorkflow() {
         setBusyKey('');
       }
     }
-    showToast('Changes discarded; document kept in Inbox.');
+    showToast('Document kept in Inbox.');
   };
 
   const moveQueueFocus = (direction: -1 | 1) => {
@@ -706,13 +804,24 @@ export default function InboxWorkflow() {
   };
 
   const save = async (disposition: Disposition, advance = false) => {
-    if (!core || !metadata || !baseline) return;
+    if (!core || !metadata || !baseline || autosave.unsaved) return;
     saveAndNext.current = advance;
     setBusyKey(disposition);
     try {
-      const patches = sparseMetadataPatch(metadata, baseline, core, accountIdentifierClass);
+      const displayed = autosave.snapshot()?.displayedBaseline;
+      const metadataToSave = disposition === 'save' || !displayed ? metadata : {
+        ...metadata,
+        customFields: Object.fromEntries(Object.entries(metadata.customFields).map(([id, value]) => {
+          const field = core.document.review_fields?.find((item) => String(item.field) === id);
+          return [id, field?.recovered_from_document && value === displayed.customFields[id]
+            ? baseline.customFields[id] ?? '' : value];
+        })),
+      };
+      const patches = sparseMetadataPatch(metadataToSave, baseline, core, accountIdentifierClass);
       await performSave({
-        expected_modified: core.document.modified,
+        expected_modified: Object.keys(patches.metadata).length === 0
+          ? autosave.lastSavedModified ?? core.document.modified
+          : autosave.expectedModified ?? core.document.modified,
         ...patches,
         disposition,
         action_versions: disposition === 'confirm_and_file'
@@ -856,7 +965,7 @@ export default function InboxWorkflow() {
       showToast('Save or discard action edits before refreshing analysis.', 'error');
       return;
     }
-    if (dirty) {
+    if (dirty || autosave.unsaved) {
       showToast('Save or discard metadata changes before refreshing analysis.', 'error');
       return;
     }
@@ -879,8 +988,7 @@ export default function InboxWorkflow() {
       if (requestId.current !== currentRequest) return;
       setCore(response.core);
       const refreshedMetadata = initialMetadata(response.core);
-      setMetadata(refreshedMetadata);
-      setBaseline(refreshedMetadata);
+      autosave.initialize(response.core, refreshedMetadata, initialMetadata(response.core, true), accountIdentifierClass);
       setActions(response.actions.actions);
       setSelectedActionId((current) => (
         current && response.actions.actions.some((action) => action.id === current)
@@ -1046,7 +1154,7 @@ export default function InboxWorkflow() {
                   else queueButtonRefs.current.delete(item.id);
                 }}
                 type="button"
-                disabled={saving}
+                disabled={saving || autosave.unsaved}
                 className={`intake-queue-item${item.id === selectedId ? ' active' : ''}`}
                 aria-current={item.id === selectedId ? 'true' : undefined}
                 onFocus={() => setFocusedId(item.id)}
@@ -1100,7 +1208,7 @@ export default function InboxWorkflow() {
               activeTab={tab}
               showCounts
               onDeleted={() => leaveDeletedDocument(selectedId)}
-              deleteBlocked={dirty || actionPanelDirty || quick.unsaved || groupPending}
+              deleteBlocked={dirty || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending}
               seriesRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
               countActions={loadingActions || actionError ? undefined : actions.filter((action) => action.document_id === selectedId)}
               onReviewPayment={(actionId) => {
@@ -1296,9 +1404,9 @@ export default function InboxWorkflow() {
               <div className="intake-footer-left">
                 {fromNeedsReview
                   ? <Link to="/needs-review?type=quick_triage">Back to Needs Review</Link>
-                  : <Button disabled={!core || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>}
+                  : <Button disabled={!core || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void deferDocument()}><FileClock size={16} /> Defer & next</Button>}
                 {!fromNeedsReview ? <Button
-                  disabled={!core || saving || actionPanelDirty
+                  disabled={!core || saving || autosave.unsaved || actionPanelDirty
                     || filteredQueue.findIndex((item) => item.id === selectedId) < 0
                     || filteredQueue.findIndex((item) => item.id === selectedId) >= filteredQueue.length - 1}
                   onClick={() => {
@@ -1306,12 +1414,26 @@ export default function InboxWorkflow() {
                     if (index >= 0 && filteredQueue[index + 1]) selectDocument(filteredQueue[index + 1].id);
                   }}
                 >Next document</Button> : null}
-                <span className={dirty || actionPanelDirty || quick.unsaved || groupPending ? 'intake-dirty' : ''}>{groupPending ? 'Group change pending · open Quick triage' : dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}</span>
+                <span role="status" aria-live="polite" className={dirty || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending ? 'intake-dirty' : ''}>
+                  {groupPending ? 'Group change pending · open Quick triage'
+                    : autosave.status === 'saving' ? 'Saving metadata…'
+                      : autosave.status === 'error' || autosave.status === 'conflict' ? 'Metadata not saved'
+                        : autosave.unsaved ? 'Metadata changes pending'
+                          : dirty || actionPanelDirty || quick.unsaved ? 'Unsaved changes' : 'All changes saved'}
+                </span>
+                {autosave.canUndo ? <Button disabled={autosave.status === 'error' || autosave.status === 'conflict'} onClick={autosave.undo}>Undo metadata save</Button> : null}
+                {autosave.status === 'error' ? <Button onClick={() => void autosave.retry()}>Check metadata save</Button> : null}
+                {autosave.conflict ? <Button onClick={() => setAutosaveConflictOpen(true)}>Review metadata conflict</Button> : null}
+                {autosave.error ? <span role="alert">{autosave.error}</span> : null}
+                {autosave.postSaveWarning ? <span role="alert">{autosave.postSaveWarning}{' '}
+                  <button type="button" className="btn ghost" onClick={autosave.dismissPostSaveWarning}>Dismiss</button></span> : null}
+                {draftStorageError && draftStorageError !== autosave.error ? <span role="alert">{draftStorageError}</span> : null}
+                {autosaveWarning ? <span role="alert">{autosaveWarning}</span> : null}
                 {core && !core.write_enabled ? <span className="intake-write-warning">Paperless writes are disabled.</span> : null}
               </div>
               <div className="intake-footer-actions">
                 <SaveSplitButton
-                  disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending}
+                  disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending}
                   saving={busyKey === 'save'}
                   canNext={filteredQueue.findIndex((item) => item.id === selectedId) >= 0
                     && (filteredQueue.findIndex((item) => item.id === selectedId) < filteredQueue.length - 1 || Boolean(nextQueueCursor))}
@@ -1319,11 +1441,11 @@ export default function InboxWorkflow() {
                 />
                 {!fromNeedsReview && (pendingActions.length ? (
                   <>
-                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
-                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
+                    <Button disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> File only</Button>
+                    <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('confirm_and_file')}><CheckCircle2 size={16} /> Confirm action{pendingActions.length === 1 ? '' : 's'} & file</Button>
                   </>
                 ) : (
-                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
+                  <Button variant="primary" disabled={!core?.write_enabled || Boolean(busyKey) || autosave.unsaved || actionPanelDirty || quick.unsaved || groupPending} onClick={() => void save('file_only')}><FileCheck2 size={16} /> Save & file</Button>
                 ))}
               </div>
             </footer>
@@ -1345,6 +1467,42 @@ export default function InboxWorkflow() {
             <DocumentPreviewPane title={title} iframeTitle={`Expanded preview of ${title}`} previewUrl={previewUrl} />
           </div>
         </div>
+      ) : null}
+      {autosaveConflictOpen && autosave.conflict ? (
+        <Modal
+          title="Paperless changed while you were reviewing"
+          onClose={() => setAutosaveConflictOpen(false)}
+          footer={(
+            <>
+              <Button variant="ghost" onClick={() => setAutosaveConflictOpen(false)}>Continue editing</Button>
+              <Button variant="primary" disabled={autosave.status === 'saving'} onClick={() => {
+                void autosave.resolveConflict(autosaveConflictChoices).then(() => setAutosaveConflictOpen(false));
+              }}>Resolve &amp; save</Button>
+            </>
+          )}
+        >
+          <div className="intake-conflict-dialog">
+            <p>Choose the value to keep for each field. Later edits remain in your draft.</p>
+            {autosave.conflict.conflicts.map((conflict) => (
+              <fieldset className="intake-conflict-field" key={conflict.field}>
+                <legend>{conflict.label}</legend>
+                <div className="intake-conflict-history">
+                  <span>When opened</span>
+                  <strong>{formatConflictValue(conflict.field, conflict.loaded_value, core)}</strong>
+                </div>
+                {(['paperless', 'owl'] as const).map((choice) => (
+                  <label className={`intake-conflict-choice${autosaveConflictChoices[conflict.field] === choice ? ' selected' : ''}`} key={choice}>
+                    <input type="radio" name={`autosave-conflict-${conflict.field}`} value={choice}
+                      checked={autosaveConflictChoices[conflict.field] === choice}
+                      onChange={() => setAutosaveConflictChoices((current) => ({ ...current, [conflict.field]: choice }))} />
+                    <span><strong>{choice === 'paperless' ? 'Keep Paperless' : 'Apply OWL'}</strong></span>
+                    <b>{formatConflictValue(conflict.field, choice === 'paperless' ? conflict.paperless_value : conflict.owl_value, core)}</b>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        </Modal>
       ) : null}
       {writeConflict ? (
         <Modal

@@ -309,25 +309,44 @@ can be bookmarked or shared, for example
 
 ## Metadata and filing decisions
 
-Paperless remains authoritative. OWL loads the current `modified` revision and
-compares it again immediately before writeback. OWL sends only fields changed
-in the workspace. For **Save changes**, OWL applies a draft over a newer
+Paperless remains authoritative. Operator metadata edits save automatically
+after a short pause. The footer shows pending, saving, saved, or failed status;
+**Undo metadata save** reverses the most recently saved batch. Later edits are
+preserved while a save is in progress. OWL loads the current `modified`
+revision and compares it again immediately before writeback. OWL sends only
+fields changed by the operator. OWL applies a draft over a newer
 revision when the edited fields still match their loaded values, preserving
 unrelated Paperless edits, including background updates. Filing decisions
 still require review on a changed revision unless the request is a replay.
 
+Navigation and filing wait for pending metadata saves. **Next document** moves
+to the next loaded item without filing or confirming an action, including while
+analysis is running. Use **Load more** at the end of the loaded queue. If a
+save fails, the draft remains visible and **Check metadata save** checks its
+status without blindly sending it again. A request whose outcome is uncertain
+may remain blocked; checking a document cannot prove an earlier write is no
+longer in flight.
+
+Unsaved metadata drafts are kept in this tab's session storage for recovery
+after a reload or navigation. They can contain sensitive document metadata,
+including account identifiers; anyone with access to the browser session may
+read them. They are not a durable backup and may be lost when the tab or
+browser session closes. OWL warns before leaving with unsaved changes and
+pauses autosave if browser storage is unavailable, so an unconfirmed request
+cannot be dispatched without its recovery record.
+
 If the same field changed in both places, OWL shows the loaded, current
 Paperless, and reviewed OWL values. Choose **Keep Paperless** or **Apply OWL**
 for each conflict, or choose **Continue editing** without discarding the draft.
-If a prior request succeeded but its response was lost, matching values are
-treated as an idempotent replay rather than written again.
+Paperless revision checks and the subsequent write are separate requests, so a
+concurrent outside edit in that narrow interval cannot be excluded.
 
 | Control | Result |
 |---|---|
 | **Save changes** | Persist metadata without changing Inbox disposition |
 | **Save & next** | Persist metadata, keep the `Inbox` tag, and open the next document in the current queue |
 | **Next document** | Open the next loaded document without filing or confirming an action |
-| **Defer & next** | Discard unsaved metadata changes, keep the `Inbox` tag, and advance |
+| **Defer & next** | Keep the `Inbox` tag and advance after pending metadata saves finish |
 | **Save & file** | Persist metadata, remove the `Inbox` tag, and advance |
 | **File only** | File the document while leaving proposed actions pending |
 | **Confirm action(s) & file** | Confirm active actions and file the document |
@@ -386,7 +405,10 @@ Identifier are editable in the metadata panel. Account Identifier shows the
 exact Paperless value in this trusted review flow and requires an identifier
 type when changed so OWL can validate the value before writing it back. For
 legacy masked Paperless values, OWL restores a single confidently labeled exact
-match from the document text and stages it for review and save.
+match from the document text and stages it for review. Saving an unrelated field
+or filing does not apply the recovered value; explicitly save or edit it to accept it.
+Identifier type is used for validation; Paperless does not store it separately,
+so changing only the type cannot be saved as metadata.
 
 Paperless stores the full identifier, including separators. OWL masks identifiers
 in general-purpose responses and correction history and excludes exact values
