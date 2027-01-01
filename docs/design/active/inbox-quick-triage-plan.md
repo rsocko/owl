@@ -14,7 +14,8 @@ related:
 # Inbox Quick Triage Plan
 
 Plan for Journey 9 and use cases O-7 to O-10, W-12 to W-14, and L-7 to L-8.
-Nothing here is implemented unless the "Today" column says so.
+Nothing here is implemented unless the "Today" column or the sequence table says
+so.
 
 ## Decisions
 
@@ -27,11 +28,38 @@ Nothing here is implemented unless the "Today" column says so.
 | Device | Desktop first |
 | Auto-save | Operator edits save automatically; high-confidence AI values are applied but stay distinguishable and reviewable |
 | "What is this?" | Multiple answers allowed |
-| AI finishing later | "Ready to confirm" queue; no interruption |
+| AI finishing later | Surfaces as a follow-up in Needs Review, not a separate queue; no interruption |
+| Filing vs. confirming | Separate; a document can leave the Inbox before analysis finishes and be confirmed later |
 | Payment notification after payment | Keep the document, mark it superseded |
-| Multi-item statement | One action per account or loan (example: Paperless document 11999, two loans with separate IDs, amounts, and paid dates) |
+| Multi-item statement | One action per account or loan; a statement can hold any number (example: Paperless document 11999, loans with their own loan numbers, payment schedules, amounts, and required due dates) |
 | New vs. backlog | Operator-set "start fresh" date |
 | AI on new documents | Runs automatically, with a setting to turn it off |
+
+## Triage interaction
+
+Agreed while reviewing the prototype
+(`docs\mockups\inbox-quick-triage\index.html`).
+
+- A compact quick-triage panel, with no required popup or OK step. Core metadata
+  expands on demand, Keep answers are optional disclosure, and the primary
+  choices and filing controls stay visible without scrolling.
+- Choices save automatically. A failed save is shown, with retry.
+- Suggestions appear in one consolidated list, not spread across tabs. Each
+  selected answer can trigger its suggestions on its own, including an
+  AI-selected answer the operator has not yet accepted.
+- "No matches" and "analysis still running" look different, as does analysis
+  being unavailable.
+- Late results never interrupt or overwrite the operator's choices.
+- Needs Review shows triage follow-ups across filed and unfiled documents, and
+  can be viewed **By document** (outstanding decisions grouped) or **By
+  decision**. Each decision is resolved independently.
+
+### Series suggestions
+
+- Dismissing a candidate or choosing "Not a series" is not permanent. OWL may
+  suggest it again when new evidence or changed series rules support it.
+- A confirmed series is never replaced silently; switching shows an inline
+  warning first.
 
 ## "What is this?"
 
@@ -53,7 +81,8 @@ delete anything.
 
 ### Money subtypes
 
-Each subtype is a one-tap chip, visible without opening a menu, with a keyboard
+Each subtype is a one-tap chip (all six in two rows), visible without opening a
+menu, with a keyboard
 shortcut and preselected by AI. Picking it starts the OWL step straight away.
 
 | Subtype | OWL does | You confirm |
@@ -94,9 +123,10 @@ change, not automatic, and the original note is kept.
 |---|---|
 | Core and custom metadata editing | Inbox and document details |
 | Save and advance | Inbox save-and-next; `/mobile-triage` |
-| AI actions with human review | Action Queue and Needs Review; analysis runs on a schedule (8:00 and 14:00 by default), not on arrival |
+| AI actions with human review | Action Queue and Needs Review; analysis runs on a schedule (8:00 and 14:00 by default), and on arrival once the [Paperless webhook is set up](../../guide/paperless-arrival-analysis.md) |
 | Extraction without correct metadata | Yes. Title and correspondent are hints only. Series matching does depend on them |
-| Parallel processing | Paperless ML and AI suggestions run concurrently; batch metadata extraction is sequential |
+| Parallel processing | Paperless ML and AI suggestions run concurrently, as does batch metadata extraction (up to 4 at once) |
+| Editing while AI runs | Yes. Unrelated edits no longer block applying extraction |
 | Learning from corrections | `extraction_corrections` records confirmed and corrected values; actions record human review |
 | Bulk edits | Correspondent, type, storage path, tags, custom fields; one operation, up to 100 documents |
 
@@ -144,9 +174,8 @@ from the measured accept rate. That is how automation grows more trustworthy.
 
 ### Concurrency
 
-Applying extraction currently fails if the document changed after extraction
-ran. Replace the whole-document revision check with a per-field check: apply
-when the target field has not changed since extraction and the document text is
+Implemented (#934). Applying extraction checks each target field: it is applied
+when the field has not changed since extraction and the document text is
 unchanged. This lets the operator edit metadata while AI runs.
 
 ### Order within one document
@@ -166,10 +195,11 @@ series re-runs the dependent steps.
 
 ### Analyze on arrival
 
-Detect new Inbox documents and queue suggestions, extraction, and action
-analysis. Reuses the event-driven work in #81, #574, and #67; polling is an
-acceptable first step. Running on arrival sends document text to the configured
-AI provider without a click, so it needs an explicit setting.
+A Paperless webhook now runs action analysis on new Inbox documents, on by
+default and switched off with `OWL_ANALYZE_ON_ARRIVAL`. Still to do: queue
+suggestions and extraction on arrival, and the rest of the event-driven work in
+#81, #574, and #67. Running on arrival sends document text to the configured AI
+provider without a click.
 
 ## Sequence
 
@@ -177,8 +207,8 @@ Sizes are relative: S, M, L.
 
 | Phase | Item | Size | Priority | Related issues |
 |---|---|---|---|---|
-| 0 Foundations | Per-field conflict check and concurrent extraction | S | High | #934 |
-| 0 | Analyze new documents on arrival | M | High | #81, #574, #67 |
+| 0 Foundations | Per-field conflict check and concurrent extraction (done) | S | High | #934 |
+| 0 | Analyze new documents on arrival (action analysis done) | M | High | #81, #574, #67 |
 | 1 Series, actions, payments | "What is this?" chips that drive visible fields | M | High | #935, #300 |
 | 1 | Series match at triage and fill from series | M | High | #945, #818, #795 |
 | 1 | Extract actions and details, including one per item | L | High | #943 |
@@ -186,7 +216,7 @@ Sizes are relative: S, M, L.
 | 1 | Add to a group or project, with suggestions | M | Medium | #947 |
 | 2 Faster triage | Value provenance ledger | M | High | #933 |
 | 2 | Auto-apply and correct values, AI markers, review filter | M | High | #938 |
-| 2 | Auto-save, Ready to confirm queue, larger actions and keyboard flow | M | High | #936, #861, #863 |
+| 2 | Auto-save, Needs Review follow-ups, compact actions and keyboard flow | M | High | #936, #861, #863 |
 | 2 | New vs. backlog split by start-fresh date | S | High | #940, #857 |
 | 3 Catch-up bulk | Inbox selection with bulk edit, AI run, and add action | M | Medium | #942 |
 | 3 | Variable-based bulk titles | M | Medium | #903 |

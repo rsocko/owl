@@ -583,9 +583,11 @@ fills in the rest; anything uncertain or unchecked is easy to find later.
 4. The operator's edits save automatically. High-confidence AI values fill
    empty fields or correct Paperless guesses, and are marked as AI-entered and
    unreviewed.
-5. The operator moves on. Documents still being processed appear later in a
-   **Ready to confirm** queue; nothing interrupts the current document.
-6. The operator confirms or corrects, then files using the Journey 1 outcomes.
+5. The operator files using the Journey 1 outcomes, or moves on. A document can
+   leave the Inbox before analysis finishes.
+6. Late results appear as follow-ups in Needs Review, grouped by document or by
+   decision, where the operator confirms or corrects them. Nothing interrupts
+   the current document.
 
 **Rules:**
 
