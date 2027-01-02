@@ -85,23 +85,23 @@ def _same_document_amount(left: Any, right: Any) -> bool:
 
 
 def _update_action_amount_cache(document_id: int, amount: Decimal | None) -> None:
+    from doc_intelligence_hub.modules.action_queue.action_values import propose_action_value
     from doc_intelligence_hub.modules.action_queue.database import Action, get_session, init_db
-    from doc_intelligence_hub.modules.action_queue.lifecycle import (
-        mark_human_corrections,
-        recalculate_action_risk,
-        refresh_recommended_cta,
-    )
 
     init_db()
     db = get_session()
     try:
         for action in db.query(Action).filter_by(document_id=document_id).all():
             action.document_amount = float(amount) if amount is not None else None
-            action.amount = action.document_amount
             action.document_amount_overridden = True
-            mark_human_corrections(action, {"amount"})
-            recalculate_action_risk(action)
-            refresh_recommended_cta(action)
+            if not action.item_type:
+                propose_action_value(
+                    action,
+                    "amount",
+                    action.document_amount,
+                    source="document",
+                    reason=f"Document #{document_id} has a different Document Amount.",
+                )
             action.version = (action.version or 1) + 1
         db.commit()
     finally:

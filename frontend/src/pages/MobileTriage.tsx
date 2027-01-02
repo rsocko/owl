@@ -316,15 +316,17 @@ export default function MobileTriage() {
       : filter === 'inbox'
         ? inboxError || !inboxLoaded ? null : Math.max(available.length, (inboxTotal ?? scopedItems.length) - skippedInScope)
         : loading || error || !data ? null : available.length;
+  const quickReviewCount = reviewStats?.by_type_status.quick_triage?.pending ?? 0;
+  const mobileReviewCount = reviewStats ? Math.max(0, reviewStats.pending - quickReviewCount) : null;
   const counts: Record<Filter, number | null> = {
     action: error ? null : data?.actions.length ?? null,
     payment: error ? null : data?.payments.length ?? null,
     related: error ? null : data?.related.length ?? null,
     inbox: inboxTotal,
-    review: reviewStats?.pending ?? null,
+    review: mobileReviewCount,
   };
   const reviewCount = (type: ReviewType) => type === 'all'
-    ? reviewStats?.pending ?? null
+    ? mobileReviewCount
     : reviewStats ? reviewStats.by_type_status[type]?.pending ?? 0 : null;
   const countLabel = (count: number | null, failed: boolean, suffix: string) => count === null
     ? failed ? 'Count unavailable' : 'Loading count…'
@@ -417,6 +419,7 @@ export default function MobileTriage() {
             <button type="button" onClick={() => setReviewMenu(false)}>Change category</button>
             <h2 id="triage-review-choose">Needs Review</h2>
             <p className="mobile-triage-hint">Choose a review type to focus on those decisions.</p>
+            {quickReviewCount > 0 ? <p className="mobile-triage-hint">{quickReviewCount} quick-triage decisions are available in <Link to="/needs-review?type=quick_triage">Needs Review</Link>.</p> : null}
             <div className="mobile-triage-categories">
               {REVIEW_TYPES.map(([type, look]) => {
                 const count = reviewCount(type);
@@ -444,6 +447,7 @@ export default function MobileTriage() {
                 </button>
               ))}
             </div>
+            {quickReviewCount > 0 ? <p className="mobile-triage-hint">{quickReviewCount} quick-triage decisions are available in <Link to="/needs-review?type=quick_triage">Needs Review</Link>.</p> : null}
           </section>
         ) : (
           <div className="mobile-triage-workspace">

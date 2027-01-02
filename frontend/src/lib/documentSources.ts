@@ -71,6 +71,23 @@ export interface PaperlessCorrespondentSettings {
 
 export const matchingAlgorithms = ['Disabled', 'Any word', 'All words', 'Exact', 'Regular expression', 'Fuzzy', 'Automatic'];
 
+export interface CategoryMapping {
+  source_kind: 'tag' | 'document_type';
+  source_id: number;
+  category_id: string;
+  category_name: string;
+}
+
+export interface MatchOptions {
+  payees: { payee_ref: string; name: string }[];
+  categories: { id: string; name: string; group: string }[];
+  categories_error: string | null;
+  tags: { id: number; name: string }[];
+  document_types: { id: number; name: string }[];
+  paperless_error: string | null;
+  mappings: CategoryMapping[];
+}
+
 export interface DocumentSeries {
   id: string;
   source_correspondent_id: number;
@@ -80,6 +97,10 @@ export interface DocumentSeries {
   icon?: string | null;
   paid_from_account_id?: string | null;
   expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null;
+  tyrion_payee_ref?: string | null;
+  tyrion_payee_name?: string | null;
+  monarch_category_id?: string | null;
+  monarch_category_name?: string | null;
   schedule?: SeriesSchedule | null;
   schedule_updated_at?: string | null;
   schedule_review_required?: boolean;
@@ -160,6 +181,9 @@ export interface SeriesSuggestion {
 export interface SeriesSuggestions {
   candidates: SeriesSuggestion[];
   limited: boolean;
+  decision_fingerprint?: string;
+  not_series?: boolean;
+  current_member?: boolean;
 }
 
 export interface WebsiteLookup {

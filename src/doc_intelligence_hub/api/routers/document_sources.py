@@ -397,6 +397,7 @@ def _document_evidence(document: _SourceEvidenceRecord) -> SourceSeriesAnalysisD
 async def list_source_documents(
     request: Request, correspondent_id: int, include_ocr: bool = True
 ) -> list[SourceSeriesAnalysisDocument]:
+    request.state.source_documents_mode = "full" if include_ocr else "metadata"
     database = _database(request)
     client = make_paperless_client(request, timeout=60.0)
     try:
@@ -950,22 +951,64 @@ async def document_series_context(request: Request, document_id: int) -> dict:
 
 
 @router.get("/documents/{document_id}/series-suggestions")
-async def document_series_suggestions(request: Request, document_id: int) -> dict:
+async def document_series_suggestions(
+    request: Request,
+    document_id: int,
+    include_alternatives: bool = False,
+    include_decision: bool = False,
+) -> dict:
     client = make_paperless_client(request, timeout=60.0)
     database = _database(request)
     try:
         current = await client.get_document(document_id)
         correspondent_id = current.get("correspondent")
+        series_list: list[DocumentSeries] = []
+        current_member = False
+
+        def finish(candidates: list[dict], fingerprints: list[str], limited: bool) -> dict:
+            snapshot = {
+                "matcher_version": 1,
+                "document": document_id,
+                "modified": current.get("modified"),
+                "correspondent": correspondent_id,
+                "series": sorted(
+                    (series.id, series.membership_revision, series.updated_at.isoformat())
+                    for series in series_list
+                ),
+                "matches": sorted(fingerprints),
+                "limited": limited,
+            }
+            fingerprint = hashlib.sha256(
+                json.dumps(snapshot, sort_keys=True).encode("utf-8")
+            ).hexdigest()
+            not_series = (
+                not current_member
+                and database.series_relevance_fingerprint(document_id) == fingerprint
+            )
+            result = {"candidates": [] if not_series else candidates, "limited": limited}
+            if include_decision:
+                result.update(
+                    decision_fingerprint=fingerprint,
+                    not_series=not_series,
+                    current_member=current_member,
+                )
+            return result
+
         if not isinstance(correspondent_id, int) or isinstance(correspondent_id, bool):
-            return {"candidates": [], "limited": False}
+            return finish([], [], False)
         series_list = database.list_series(correspondent_id)
-        if any(document_id in series.document_ids for series in series_list):
-            return {"candidates": [], "limited": False}
-        sampled_series = [series for series in series_list if series.document_ids]
+        current_member = any(document_id in series.document_ids for series in series_list)
+        if not include_alternatives and current_member:
+            return finish([], [], False)
+        sampled_series = [
+            series
+            for series in series_list
+            if series.document_ids and document_id not in series.document_ids
+        ]
         limited = len(sampled_series) > 20
         sampled_series = sampled_series[:20]
         if not sampled_series:
-            return {"candidates": [], "limited": limited}
+            return finish([], [], limited)
         semaphore = asyncio.Semaphore(4)
 
         async def sample(series: DocumentSeries) -> tuple[DocumentSeries, list[dict], bool]:
@@ -1003,6 +1046,7 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
         target_invoice = invoice_number(current)
         dismissed = database.dismissed_series_suggestions(document_id)
         candidates = []
+        fingerprints = []
         for series, items, _ in samples:
             for item in items:
                 evidence = by_id[int(item["id"])]
@@ -1052,6 +1096,7 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
                 fingerprint = hashlib.sha256(
                     json.dumps(fingerprint_data, sort_keys=True).encode("utf-8")
                 ).hexdigest()
+                fingerprints.append(fingerprint)
                 if dismissed.get(series.id) != fingerprint:
                     candidates.append(
                         {
@@ -1067,7 +1112,41 @@ async def document_series_suggestions(request: Request, document_id: int) -> dic
                         }
                     )
                 break
-        return {"candidates": candidates, "limited": limited}
+        return finish(candidates, fingerprints, limited)
+    finally:
+        database.close()
+        await client.aclose()
+
+
+@router.put("/documents/{document_id}/series-relevance", status_code=204)
+async def mark_document_not_series(
+    request: Request, document_id: int, body: SeriesSuggestionDismiss
+) -> Response:
+    result = await document_series_suggestions(
+        request, document_id, include_alternatives=True, include_decision=True
+    )
+    if result["current_member"]:
+        raise_api_error(
+            409, "source_membership_conflict", "Remove the confirmed series membership first."
+        )
+    if body.fingerprint != result["decision_fingerprint"]:
+        raise_api_error(409, "series_evidence_changed", "Series evidence changed. Review it again.")
+    database = _database(request)
+    try:
+        database.set_series_relevance_fingerprint(document_id, body.fingerprint)
+        return Response(status_code=204)
+    finally:
+        database.close()
+
+
+@router.delete("/documents/{document_id}/series-relevance", status_code=204)
+async def clear_document_not_series(request: Request, document_id: int) -> Response:
+    client = make_paperless_client(request, timeout=30.0)
+    database = _database(request)
+    try:
+        await client.get_document(document_id)
+        database.clear_series_relevance_fingerprint(document_id)
+        return Response(status_code=204)
     finally:
         database.close()
         await client.aclose()
@@ -1102,7 +1181,7 @@ async def dismiss_document_series_suggestion(
 async def _validate_series_suggestion(
     request: Request, document_id: int, series_id: str, fingerprint: str
 ) -> None:
-    result = await document_series_suggestions(request, document_id)
+    result = await document_series_suggestions(request, document_id, include_alternatives=True)
     if not any(
         candidate["series_id"] == series_id and candidate["fingerprint"] == fingerprint
         for candidate in result["candidates"]
@@ -2862,6 +2941,28 @@ async def series_paid_from_suggestion(request: Request, series_id: str) -> dict:
         return suggest_paid_from(session, series.document_ids, signals)
 
 
+def _with_tyrion_payee_name(request: Request, body: DocumentSeriesUpdate) -> DocumentSeriesUpdate:
+    """Accept only known TYRION payees and take their names from the projection."""
+    name = None
+    if "tyrion_payee_ref" not in body.model_fields_set:
+        if "tyrion_payee_name" not in body.model_fields_set:
+            return body
+        raise ValueError("Tyrion payee names are derived from the selected payee")
+    if body.tyrion_payee_ref is not None:
+        legacy_database, deployment_id = _legacy_database(request)
+        service = PayeeReviewService(legacy_database, deployment_id)
+        try:
+            connector_ref = request.app.state.hub_settings.tyrion_payee_connector_ref
+            name = dict(service.list_active_payees(connector_ref)).get(body.tyrion_payee_ref)
+        finally:
+            service.close()
+        if name is None:
+            raise ValueError("Tyrion payee is unavailable or inactive")
+    return DocumentSeriesUpdate.model_validate(
+        {**body.model_dump(exclude_unset=True), "tyrion_payee_name": name}
+    )
+
+
 @router.patch("/series/{series_id}", response_model=DocumentSeries)
 async def update_document_series(
     request: Request, series_id: str, body: DocumentSeriesUpdate
@@ -2882,6 +2983,7 @@ async def update_document_series(
                         raise ValueError("Paid From account is unavailable or inactive")
                 finally:
                     legacy_database.close()
+            body = _with_tyrion_payee_name(request, body)
             return database.update_series(series_id, body)
         except (KeyError, ValueError) as exc:
             _domain_error(exc)

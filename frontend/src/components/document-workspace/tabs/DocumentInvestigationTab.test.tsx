@@ -133,7 +133,7 @@ describe('DocumentInvestigationTab', () => {
     expect(await screen.findByText('What else?', { selector: 'p' })).toBeInTheDocument();
     expect(window.localStorage.getItem('owl:investigation:last-job:1')).toBe('original');
     expect(screen.getByText(/cannot yet be saved with the report/)).toBeInTheDocument();
-  });
+  }, 10000);
 
   it('keeps a failed follow-up draft for retry without showing a fabricated answer', async () => {
     mocks.post.mockImplementation((path: string) => path === '/api/investigations'

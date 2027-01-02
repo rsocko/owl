@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { BrowseDocument } from '../../../pages/BrowseDocumentDetail';
 import { Button, EmptyState, ErrorState, SkeletonLoader, Toast } from '../../ui';
 import {
   DocumentWorkspaceFrame,
@@ -412,7 +413,9 @@ export default function ActionsWorkflow() {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [actionEditorDirty, setActionPanelDirty] = useState(false);
   const [noteDirty, setNoteDirty] = useState(false);
-  const actionPanelDirty = actionEditorDirty || noteDirty;
+  const [quickTarget, setQuickTarget] = useState<number | null>(null);
+  const [quickDirty, setQuickDirty] = useState(false);
+  const actionPanelDirty = actionEditorDirty || noteDirty || quickDirty;
   const [detailsDirty, setDetailsDirty] = useState(false);
   useUnsavedWorkspaceWarning(actionPanelDirty || detailsDirty);
   const [confirmNotAction, setConfirmNotAction] = useState<number | null>(null);
@@ -701,6 +704,9 @@ export default function ActionsWorkflow() {
     : -1;
   const selectedDocumentId = selectedGroup?.documentId;
   const activeDocumentId = selectedTodo?.id ?? selectedDocumentId ?? null;
+  useEffect(() => {
+    if (quickTarget !== null && quickTarget !== activeDocumentId) setQuickTarget(null);
+  }, [activeDocumentId, quickTarget]);
   const refreshDocumentMetadata = useCallback(async (documentId: number) => {
     const requestId = ++metadataRequest.current;
     setMetadataRefresh((current) => ({
@@ -1587,7 +1593,13 @@ export default function ActionsWorkflow() {
         </>
       )}
     >
-        {view === 'list' ? null : selectedTodo ? (
+        {view === 'list' ? null : quickTarget !== null && quickTarget === (selectedTodo?.id ?? selectedGroup?.documentId) ? (
+          <div>
+            <Button disabled={quickDirty} onClick={() => { setQuickTarget(null); void loadData(true); }}>Back to action review</Button>
+            <BrowseDocument key={quickTarget} documentId={quickTarget} embedded initialTab="quick"
+              parentGuardsNavigation onDirtyChange={setQuickDirty} />
+          </div>
+        ) : selectedTodo ? (
           <DocumentWorkspaceDocumentView
             document={{
               id: selectedTodo.id,
@@ -1613,7 +1625,8 @@ export default function ActionsWorkflow() {
               }
               setTab(value as WorkspaceTab);
             }}
-            headerActions={metadataControls}
+            headerActions={<>{metadataControls}<Button disabled={actionPanelDirty || detailsDirty || busy !== null}
+              onClick={() => setQuickTarget(selectedTodo.id)}>Quick triage</Button></>}
             previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&view=FitH`}
             preview={<DocumentPreviewPane title={(liveDocument ? liveDocument.title : selectedTodo.title) || `Document #${selectedTodo.id}`} previewUrl={`${endpoints.documents.previewUrl(selectedTodo.id)}#page=1&view=FitH`} />}
             tabs={[{
@@ -1773,6 +1786,7 @@ export default function ActionsWorkflow() {
               headerActions={(
                 <>
                   {metadataControls}
+                  <Button disabled={actionPanelDirty || detailsDirty || busy !== null} onClick={() => setQuickTarget(selectedGroup.documentId)}>Quick triage</Button>
                   <a className="btn ghost" href={selectedAction.preview_url || previewUrl} target="_blank" rel="noopener noreferrer">
                     <ExternalLink size={16} /> Paperless
                   </a>

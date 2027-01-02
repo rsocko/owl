@@ -2,6 +2,7 @@ import { parseApiDate } from '../../../lib/dateTime';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Link, useSearchParams } from 'react-router-dom';
+import { BrowseDocument } from '../../../pages/BrowseDocumentDetail';
 import { ChevronLeft, ChevronRight, List, PanelLeft } from 'lucide-react';
 import {
   Badge,
@@ -26,6 +27,7 @@ import DuplicateDetail from '../../../pages/DuplicateDetail';
 import OcrFocusInspector from '../../OcrFocusInspector';
 import { DocumentWorkspaceFrame } from '../../DocumentWorkspace';
 import DocumentWorkspaceDocumentView from '../DocumentWorkspaceDocumentView';
+import ProposalPaymentEvidence from '../ProposalPaymentEvidence';
 import DocumentDetailsEditor from '../DocumentDetailsEditor';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import DocumentOcrTab from '../tabs/DocumentOcrTab';
@@ -79,7 +81,7 @@ interface StatsResponse {
   pending: number;
 }
 
-type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review' | 'source_coverage' | 'paperless_import';
+type ItemTypeFilter = 'all' | 'action_classification' | 'eob_match_review' | 'grouping_anomaly' | 'orphan_document' | 'duplicate_document' | 'ocr_quality_review' | 'naming_review' | 'source_coverage' | 'paperless_import' | 'quick_triage';
 type StatusFilter = 'pending' | 'deferred' | 'resolved';
 type OcrReviewStatusFilter = '' | 'UNCERTAIN' | 'REVIEW_RECOMMENDED' | 'FAILED';
 type ActionTypeFilter = '' | typeof ACTION_TYPES[number];
@@ -118,6 +120,7 @@ const ITEM_TYPE_FILTERS: ReadonlySet<ItemTypeFilter> = new Set([
   'naming_review',
   'source_coverage',
   'paperless_import',
+  'quick_triage',
 ]);
 
 function itemTypeFilterFromQuery(value: string | null): ItemTypeFilter {
@@ -196,6 +199,7 @@ function typeLabel(itemType: string): string {
     case 'naming_review': return 'TITLES';
     case 'source_coverage': return 'SERIES';
     case 'paperless_import': return 'IMPORT';
+    case 'quick_triage': return 'QUICK TRIAGE';
     default: return itemType.toUpperCase();
   }
 }
@@ -211,6 +215,7 @@ function typeBadgeTone(itemType: string) {
     case 'naming_review': return 'info' as const;
     case 'source_coverage': return 'info' as const;
     case 'paperless_import': return 'warning' as const;
+    case 'quick_triage': return 'info' as const;
     default: return 'muted' as const;
   }
 }
@@ -218,6 +223,7 @@ function typeBadgeTone(itemType: string) {
 function itemTitle(item: TriageItem): string {
   if (item.contextReview) return item.contextReview.title;
   const meta = item.metadata || {};
+  if (item.item_type === 'quick_triage') return `Document #${String(meta.document_id ?? item.target_id)} · ${item.reason ?? 'Quick triage'}`;
   if (item.item_type === 'paperless_import') return String(meta.latest_filename || item.reason || 'Paperless import');
   if (item.item_type === 'naming_review') return `Titles: ${String(meta.name || item.target_id)}`;
   if (item.item_type === 'action_classification') {
@@ -246,6 +252,41 @@ function itemTitle(item: TriageItem): string {
     return String(meta.document_title || `Document #${meta.document_id ?? item.target_id}`);
   }
   return `${typeLabel(item.item_type)}: ${item.target_id}`;
+}
+
+type QuickReviewDecision = {
+  decision: string;
+  label: string;
+  triage_revision: number;
+  suggested_labels?: string[];
+  suggestion_signature?: string;
+  outcome?: string;
+};
+
+function quickReviewDecisions(item: TriageItem): QuickReviewDecision[] {
+  const metadata = item.metadata ?? {};
+  const values: unknown[] = Array.isArray(metadata.decisions) ? metadata.decisions : [{
+    decision: metadata.decision, label: item.reason, triage_revision: metadata.triage_revision,
+    suggested_labels: metadata.suggested_labels,
+    suggestion_signature: metadata.suggestion_signature, outcome: metadata.outcome,
+  }];
+  return values.flatMap((value) => {
+    if (!value || typeof value !== 'object') return [];
+    const entry = value as Record<string, unknown>;
+    if (typeof entry.decision !== 'string' || typeof entry.label !== 'string'
+      || typeof entry.triage_revision !== 'number' || !Number.isSafeInteger(entry.triage_revision)) return [];
+    const suggestedLabels = Array.isArray(entry.suggested_labels)
+      ? entry.suggested_labels.filter((label): label is string => typeof label === 'string')
+      : [];
+    return [{
+      decision: entry.decision,
+      label: entry.label,
+      triage_revision: entry.triage_revision,
+      ...(suggestedLabels.length ? { suggested_labels: suggestedLabels } : {}),
+      ...(typeof entry.suggestion_signature === 'string' ? { suggestion_signature: entry.suggestion_signature } : {}),
+      ...(typeof entry.outcome === 'string' ? { outcome: entry.outcome } : {}),
+    }];
+  });
 }
 
 function itemDocumentId(item: TriageItem): number | null {
@@ -500,6 +541,8 @@ export default function ReviewWorkflow() {
 
   // Filters
   const typeFilter = queryTypeFilter;
+  const quickView = typeFilter === 'quick_triage' && searchParams.get('quick_view') === 'document'
+    ? 'document' : 'decision';
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(
     queryStatus === 'deferred' || queryStatus === 'resolved' ? queryStatus : 'pending',
   );
@@ -522,12 +565,19 @@ export default function ReviewWorkflow() {
   const lastCheckedRef = useRef<string | null>(null);
   const [actionCorrection, setActionCorrection] = useState<ActionCorrectionDraft | null>(null);
   const [additionalActionCorrections, setAdditionalActionCorrections] = useState<ActionCorrectionDraft[]>([]);
+  const actionCorrectionItem = useRef<string | null>(null);
   const [documentTab, setDocumentTab] = useState<ReviewDocumentTab>('actions');
-  const [detailsDirty, setDetailsDirty] = useState(false);
+  const [reviewDetailsDirty, setDetailsDirty] = useState(false);
+  const [quickTarget, setQuickTarget] = useState<{ itemId: string; documentId: number } | null>(null);
+  const [quickDirty, setQuickDirty] = useState(false);
+  const detailsDirty = reviewDetailsDirty || quickDirty;
   const selectedItem = useMemo(
     () => items.find((item) => item.id === selectedId) ?? null,
     [items, selectedId],
   );
+  useEffect(() => {
+    if (quickTarget && quickTarget.itemId !== selectedId) setQuickTarget(null);
+  }, [quickTarget, selectedId]);
   const ocrSummary = useOcrSummary(selectedItem && ['action_classification', 'ocr_quality_review'].includes(selectedItem.item_type)
     ? itemDocumentId(selectedItem) : null);
   const reloadOcrSummary = ocrSummary.reload;
@@ -535,9 +585,9 @@ export default function ReviewWorkflow() {
     () => actionCorrectionDraft(selectedItem),
     [selectedItem],
   );
-  const actionCorrectionIsDirty = (actionCorrection !== null
-    && !actionDraftsMatch(actionCorrection, detectedActionCorrection))
-    || additionalActionCorrections.length > 0;
+  const actionCorrectionIsDirty = selectedItem !== null && actionCorrectionItem.current === selectedItem.id
+    && ((actionCorrection !== null && !actionDraftsMatch(actionCorrection, detectedActionCorrection))
+      || additionalActionCorrections.length > 0);
   useUnsavedWorkspaceWarning(detailsDirty || actionCorrectionIsDirty);
 
   // UI state
@@ -548,6 +598,7 @@ export default function ReviewWorkflow() {
   const lastAnchor = useRef<string | null>(queryItemId);
   const [toast, setToast] = useState<ToastState>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [quickReviewUncertain, setQuickReviewUncertain] = useState(false);
   const [importDetailBusy, setImportDetailBusy] = useState(false);
   const [populating, setPopulating] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -580,10 +631,27 @@ export default function ReviewWorkflow() {
     }
     if (nextTypes.length !== 1 || nextTypes[0] !== 'ocr_quality_review') nextParams.delete('ocr_review_status');
     if (nextTypes.length !== 1 || nextTypes[0] !== 'action_classification') nextParams.delete('action_type');
+    if (nextTypes.length !== 1 || nextTypes[0] !== 'quick_triage') nextParams.delete('quick_view');
     nextParams.delete('item');
     anchor.current = null;
     setPage(0);
+    setCheckedIds(new Set());
     setSearchParams(nextParams, { replace: true });
+  };
+
+  const changeQuickView = (value: 'decision' | 'document') => {
+    if (detailsDirty || actionCorrectionIsDirty) {
+      setToast({ message: 'Save or discard edits before changing the queue.', tone: 'error' });
+      return;
+    }
+    const next = new URLSearchParams(searchParams);
+    if (value === 'document') next.set('quick_view', value);
+    else next.delete('quick_view');
+    next.delete('item');
+    anchor.current = null;
+    setPage(0);
+    setCheckedIds(new Set());
+    setSearchParams(next, { replace: true });
   };
 
   const toggleExtraFilter = (key: keyof typeof extraFilters, value: string) => {
@@ -770,6 +838,7 @@ export default function ReviewWorkflow() {
       if (typeFilter === 'action_classification' && actionType) {
         params.set('action_type', actionType);
       }
+      if (quickView === 'document') params.set('quick_view', 'document');
       for (const [key, values] of Object.entries(extraFilters)) {
         for (const value of values) params.append(key, value);
       }
@@ -804,7 +873,7 @@ export default function ReviewWorkflow() {
       setCorrespondents(queueRes.correspondents);
       setSourceErrors(queueRes.errors);
       setPage(queueRes.page);
-      return true;
+      return !queueRes.errors.quick_triage;
     } catch (err) {
       if (requestId === dataRequest.current) {
         if (!background) {
@@ -820,7 +889,7 @@ export default function ReviewWorkflow() {
     } finally {
       if (requestId === dataRequest.current) setLoading(false);
     }
-  }, [actionType, extraFilters, loadStats, ocrReviewStatus, page, query, reviewSort, selectedTypes, statusFilter, typeFilter]);
+  }, [actionType, extraFilters, loadStats, ocrReviewStatus, page, query, quickView, reviewSort, selectedTypes, statusFilter, typeFilter]);
 
   const initialLoad = useRef<Promise<boolean> | null>(null);
   const loadDataRef = useRef(loadData);
@@ -891,7 +960,7 @@ export default function ReviewWorkflow() {
   }, [loading, queryItemId, selectedId, visibleItems]);
   const bulkEligibleItems = useMemo(
     () => visibleItems.filter(
-      (item) => !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(item.item_type),
+      (item) => !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import', 'quick_triage'].includes(item.item_type),
     ),
     [visibleItems],
   );
@@ -927,9 +996,10 @@ export default function ReviewWorkflow() {
     : null;
 
   useEffect(() => {
+    actionCorrectionItem.current = selectedItem?.id ?? null;
     setActionCorrection(detectedActionCorrection);
     setAdditionalActionCorrections([]);
-  }, [detectedActionCorrection]);
+  }, [detectedActionCorrection, selectedItem?.id]);
 
   // Keep selectedId valid when items change
   useEffect(() => {
@@ -968,7 +1038,7 @@ export default function ReviewWorkflow() {
         if (startIdx >= 0 && endIdx >= 0) {
           const [lo, hi] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
           for (let i = lo; i <= hi; i++) {
-            if (!visibleItems[i].contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(visibleItems[i].item_type)) {
+            if (!visibleItems[i].contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import', 'quick_triage'].includes(visibleItems[i].item_type)) {
               next.add(visibleItems[i].id);
             }
           }
@@ -1007,6 +1077,30 @@ export default function ReviewWorkflow() {
   // ------------------------------------------------------------------
   // Actions
   // ------------------------------------------------------------------
+
+  const handleQuickReview = async (item: TriageItem, decision: QuickReviewDecision) => {
+    const documentId = itemDocumentId(item);
+    if (documentId === null || quickReviewUncertain) return;
+    setBusyAction(`${item.id}-${decision.decision}`);
+    try {
+      if (decision.decision !== 'suggestions') {
+        await endpoints.intake.reviewQuickTriageDecision(documentId, decision.decision, decision.triage_revision);
+      } else if (item.status === 'resolved') {
+        await endpoints.intake.reopenQuickTriageSuggestions(documentId, decision.suggestion_signature!);
+      } else {
+        await endpoints.intake.reviewQuickTriageSuggestions(documentId, decision.suggestion_signature!, 'set_aside');
+      }
+      if (!await loadData()) {
+        setQuickReviewUncertain(true);
+        setToast({ message: 'Review saved, but the queue could not be refreshed. Refresh before continuing.', tone: 'error' });
+      }
+    } catch (reason) {
+      setQuickReviewUncertain(true);
+      setToast({ message: `${reason instanceof Error ? reason.message : 'Review could not be saved.'} Refresh the queue before trying again.`, tone: 'error' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handleResolve = useCallback(async (itemId: string, action: string) => {
     setBusyAction(`${itemId}-${action}`);
@@ -1203,11 +1297,12 @@ export default function ReviewWorkflow() {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+      if (quickTarget?.itemId === selectedId) return;
       // An open dialog (such as the document comparison) owns its own keys
       if (target?.closest?.('dialog, [role="dialog"]')) return;
 
       // EobMatchDetail owns Y/N/S/R; duplicates are decided in the comparison view
-      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review', 'duplicate_document', 'paperless_import'].includes(
+      const itemOwnsDecisionShortcuts = Boolean(selectedItem?.contextReview) || ['eob_match_review', 'ocr_quality_review', 'naming_review', 'duplicate_document', 'paperless_import', 'quick_triage'].includes(
         selectedItem?.item_type ?? '',
       );
 
@@ -1247,7 +1342,7 @@ export default function ReviewWorkflow() {
         e.preventDefault();
         // Skip — move to next
         moveSelection(1);
-      } else if (e.key.toLowerCase() === 'd' && selectedId && !selectedItem?.contextReview && selectedItem?.item_type !== 'paperless_import') {
+      } else if (e.key.toLowerCase() === 'd' && selectedId && !selectedItem?.contextReview && !['paperless_import', 'quick_triage'].includes(selectedItem?.item_type ?? '')) {
         e.preventDefault();
         void handleDefer(selectedId);
       } else if (e.key.toLowerCase() === 'f') {
@@ -1264,6 +1359,7 @@ export default function ReviewWorkflow() {
     moveSelection,
     pendingBulkAction,
     pendingThreshold,
+    quickTarget,
     selectedId,
     selectedItem,
     selectItem,
@@ -1366,6 +1462,7 @@ export default function ReviewWorkflow() {
                           { value: 'orphan_document', label: 'Orphans', count: stats && !countsUpdating ? currentTypeCounts.orphan_document ?? 0 : undefined },
                           { value: 'duplicate_document', label: 'Duplicates', count: stats && !countsUpdating ? currentTypeCounts.duplicate_document ?? 0 : undefined },
                           { value: 'paperless_import', label: 'Imports', count: stats && !countsUpdating ? currentTypeCounts.paperless_import ?? 0 : undefined },
+                          { value: 'quick_triage', label: 'Quick triage', count: stats && !countsUpdating ? currentTypeCounts.quick_triage ?? 0 : undefined },
                           { value: 'source_coverage', label: 'Series & coverage', count: contextUnavailable || countsUpdating ? undefined : currentContextCount },
                         ],
                       },
@@ -1450,6 +1547,7 @@ export default function ReviewWorkflow() {
                           orphan_document: 'Orphans',
                           duplicate_document: 'Duplicates',
                           paperless_import: 'Imports',
+                          quick_triage: 'Quick triage',
                           source_coverage: 'Series & coverage',
                         }[selectedType],
                         count: selectedType === 'source_coverage' ? (contextUnavailable ? undefined : currentContextCount) : stats ? currentTypeCounts[selectedType] ?? 0 : undefined,
@@ -1516,6 +1614,12 @@ export default function ReviewWorkflow() {
                     }}
                   />
                 ) : null}
+                {!collapsed && typeFilter === 'quick_triage' && (
+                  <div className="action-view-toggle" role="group" aria-label="Quick triage grouping">
+                    <button type="button" aria-pressed={quickView === 'decision'} onClick={() => changeQuickView('decision')}>By decision</button>
+                    <button type="button" aria-pressed={quickView === 'document'} onClick={() => changeQuickView('document')}>By document</button>
+                  </div>
+                )}
                 {!collapsed && <div className="workspace-active-filters review-quick-filters" aria-label="Quick filters">
                   {[
                     ['act-now', 'Act now · inferred'],
@@ -1568,6 +1672,14 @@ export default function ReviewWorkflow() {
                 {sourceErrors.triage ? <div className="triage-context-notice" role="alert">
                   Document reviews could not be loaded: {sourceErrors.triage}
                   {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
+                </div> : null}
+                {sourceErrors.quick_triage ? <div className="triage-context-notice" role="alert">
+                  {sourceErrors.quick_triage}
+                  {' '}<Button size="sm" onClick={() => void loadData()}>Retry reviews</Button>
+                </div> : null}
+                {quickReviewUncertain ? <div className="triage-context-notice" role="alert">
+                  Refresh the queue to check the review before continuing.
+                  {' '}<Button size="sm" onClick={() => void loadData().then((loaded) => { if (loaded) setQuickReviewUncertain(false); })}>Refresh reviews</Button>
                 </div> : null}
                 {sourceErrors.triage_metadata ? <div className="triage-context-notice" role="alert">
                   {sourceErrors.triage_metadata}
@@ -1719,7 +1831,7 @@ export default function ReviewWorkflow() {
                         ) : <div className="triage-item-thumbnail-placeholder">{typeLabel(item.item_type).slice(0, 1)}</div>}
                         <div className="triage-item-content">
                           <div className="triage-item-top">
-                            {statusFilter === 'pending' && !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import'].includes(item.item_type) && (
+                            {statusFilter === 'pending' && !item.contextReview && !['action_classification', 'ocr_quality_review', 'naming_review', 'paperless_import', 'quick_triage'].includes(item.item_type) && (
                               <input
                                 type="checkbox"
                                 checked={checkedIds.has(item.id)}
@@ -1788,7 +1900,19 @@ export default function ReviewWorkflow() {
               ? 'document-workspace-detail-host'
               : '',
           ].filter(Boolean).join(' ')}>
-            {selectedItem ? (
+            {selectedItem && itemDocumentId(selectedItem) !== null && quickTarget?.itemId !== selectedItem.id ? (
+              <Button disabled={detailsDirty || actionCorrectionIsDirty || busyAction !== null}
+                onClick={() => setQuickTarget({ itemId: selectedItem.id, documentId: itemDocumentId(selectedItem) as number })}>
+                Open quick triage
+              </Button>
+            ) : null}
+            {selectedItem && quickTarget?.itemId === selectedItem.id ? (
+              <div>
+                <Button disabled={quickDirty} onClick={() => setQuickTarget(null)}>Back to review</Button>
+                <BrowseDocument key={quickTarget.documentId} documentId={quickTarget.documentId} embedded initialTab="quick"
+                  parentGuardsNavigation onDirtyChange={setQuickDirty} />
+              </div>
+            ) : selectedItem ? (
               selectedItem.contextReview ? (
                 <div className="triage-context-detail">
                   <Badge tone="info">Series &amp; coverage</Badge>
@@ -1800,6 +1924,41 @@ export default function ReviewWorkflow() {
                     <Link to={selectedItem.contextReview.href}>{selectedItem.contextReview.action}</Link>
                     {selectedItem.contextReview.seriesHref ? <Link to={selectedItem.contextReview.seriesHref}>Open series timeline</Link> : null}
                   </div>
+                </div>
+              ) : selectedItem.item_type === 'quick_triage' ? (
+                <div className="triage-context-detail">
+                  <Badge tone="info">Quick triage</Badge>
+                  <h2>{itemTitle(selectedItem)}</h2>
+                  <p>Review the relevant details in the document before marking each decision reviewed.</p>
+                  <p>Marking a decision reviewed does not confirm a match or complete a payment.</p>
+                  {itemDocumentId(selectedItem) === null ? <p role="alert">This review has no valid document ID.</p> : null}
+                  {quickReviewDecisions(selectedItem).length === 0
+                    ? <p role="alert">These review details are incomplete. Refresh the queue.</p>
+                    : quickReviewDecisions(selectedItem).map((decision) => (
+                      <div className="triage-detail-row" key={decision.decision}>
+                        <div><strong>{decision.label}</strong>
+                          {decision.suggested_labels?.length
+                            ? <p>AI suggestions: {decision.suggested_labels.join(', ')}. They remain unaccepted until you choose them in quick triage.</p>
+                            : null}
+                          {decision.decision === 'suggestions' && selectedItem.status !== 'resolved'
+                            ? <p>Freshness unverified: the document may have changed since this analysis. Open quick triage to check it and mark it reviewed, or set it aside without accepting these suggestions. It returns if the suggestions or analyzed document change.</p>
+                            : null}
+                        </div>
+                        {selectedItem.status === 'resolved'
+                          ? <span>{decision.outcome === 'set_aside' ? 'Set aside, not accepted' : 'Reviewed'}</span>
+                          : null}
+                        {decision.decision === 'suggestions' ? (decision.suggestion_signature
+                          && (selectedItem.status !== 'resolved' || decision.outcome === 'set_aside') ? (
+                            <Button size="sm" disabled={busyAction !== null || quickReviewUncertain || itemDocumentId(selectedItem) === null}
+                              onClick={() => void handleQuickReview(selectedItem, decision)}>
+                              {selectedItem.status === 'resolved' ? 'Reopen' : 'Set aside'}
+                            </Button>
+                          ) : null) : selectedItem.status === 'resolved' ? null : (
+                          <Button size="sm" disabled={busyAction !== null || quickReviewUncertain || itemDocumentId(selectedItem) === null}
+                            onClick={() => void handleQuickReview(selectedItem, decision)}>Mark reviewed</Button>
+                        )}
+                      </div>
+                    ))}
                 </div>
               ) : selectedItem.item_type === 'paperless_import' ? (
                 <PaperlessImportDetail key={selectedItem.id} id={selectedItem.id}
@@ -2001,6 +2160,18 @@ export default function ReviewWorkflow() {
                       </div>
                     )}
                   </Card>
+                  {selectedReviewCanResolve && itemDocumentId(selectedItem) !== null ? (
+                    <ProposalPaymentEvidence
+                      key={selectedItem.id}
+                      documentId={itemDocumentId(selectedItem) as number}
+                      actions={[{
+                        id: Number(selectedItem.metadata?.action_id ?? selectedItem.target_id),
+                        title: itemTitle(selectedItem),
+                        action_type: String(selectedItem.metadata?.action_type ?? 'REVIEW'),
+                        origin: 'analysis_proposal',
+                      }]}
+                    />
+                  ) : null}
                   </>
                   ) : null}
                   {documentTab === 'metadata' ? (

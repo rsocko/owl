@@ -2,13 +2,20 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DocumentWorkspace from './DocumentWorkspace';
+vi.mock('./BrowseDocumentDetail', () => ({
+  BrowseDocument: ({ documentId, onDirtyChange }: { documentId: number; onDirtyChange: (dirty: boolean) => void }) =>
+    <div>Quick document {documentId}
+      <button onClick={() => onDirtyChange(true)}>Start quick save</button>
+      <button onClick={() => onDirtyChange(false)}>Finish quick save</button>
+    </div>,
+}));
 import { endpoints } from '../lib/api';
 import { importOperations } from '../lib/importOperations';
 import { buildContextReviews, incompleteAssignmentHistory } from '../lib/contextReviews';
 import type { CorrespondentData } from '../lib/correspondentWorkspace';
 import type { SeriesAssignmentHistory } from '../lib/documentSources';
 
-const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock } = vi.hoisted(() => ({
+const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMock, bulkMock, undoMock, coreMock, suggestionsMock, saveMock, seriesSuggestionsMock, relationshipsMock, sourcesMock, seriesMock, allAssignmentsMock, expectationsMock, coverageMock, importDetailMock, importStatusMock, importDismissMock, importSyncMock, reviewQuickMock, reviewQuickSuggestionsMock } = vi.hoisted(() => ({
   queueMock: vi.fn(),
   reviewQueueMock: vi.fn(),
   statsMock: vi.fn(),
@@ -31,6 +38,8 @@ const { queueMock, reviewQueueMock, statsMock, resolveMock, deferMock, dismissMo
   importStatusMock: vi.fn(),
   importDismissMock: vi.fn(),
   importSyncMock: vi.fn(),
+  reviewQuickMock: vi.fn(),
+  reviewQuickSuggestionsMock: vi.fn(),
 }));
 
 vi.mock('../lib/api', () => ({
@@ -56,6 +65,8 @@ vi.mock('../lib/api', () => ({
       scanNaming: vi.fn().mockResolvedValue({ items_created: 0, incomplete_groups: 0 }),
     },
     intake: {
+      reviewQuickTriageDecision: reviewQuickMock,
+      reviewQuickTriageSuggestions: reviewQuickSuggestionsMock,
       documentCore: coreMock,
       documentOcr: vi.fn().mockResolvedValue({ text: '' }),
       documentSuggestions: suggestionsMock,
@@ -120,6 +131,8 @@ beforeEach(() => {
   importStatusMock.mockReset().mockResolvedValue({ configured: true, available: true, last_synced_at: null });
   importDismissMock.mockReset().mockResolvedValue({});
   importSyncMock.mockReset().mockResolvedValue({});
+  reviewQuickMock.mockReset();
+  reviewQuickSuggestionsMock.mockReset().mockResolvedValue({});
   seriesSuggestionsMock.mockResolvedValue({ candidates: [], limited: false });
   relationshipsMock.mockResolvedValue({ relationships: [] });
   coreMock.mockResolvedValue({
@@ -227,6 +240,81 @@ beforeEach(() => {
 });
 
 describe('Needs Review actions', () => {
+  it('lists late AI suggestions as unverified and routes review to quick triage', async () => {
+    reviewQueueMock.mockResolvedValue({
+      items: [{
+        id: 'quick:42:suggestions',
+        item_type: 'quick_triage',
+        priority: 0,
+        status: 'pending',
+        source: 'quick_triage',
+        target_type: 'document',
+        target_id: '42',
+        reason: 'Review AI suggestions',
+        metadata: {
+          document_id: 42,
+          decision: 'suggestions',
+          triage_revision: 0,
+          suggestion_signature: 'a'.repeat(64),
+          suggested_answers: ['pay'],
+          suggested_labels: ['Pay'],
+        },
+        created_at: null,
+      }],
+      total: 1,
+      page: 0,
+      limit: 50,
+      context_count: 0,
+      correspondents: [],
+      errors: {},
+    });
+    render(
+      <MemoryRouter initialEntries={['/needs-review?type=quick_triage&item=quick:42:suggestions']}>
+        <DocumentWorkspace mode="review" />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/AI suggestions: Pay/)).toBeInTheDocument();
+    expect(screen.getByText(/Freshness unverified/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark reviewed' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open quick triage' }));
+    expect(screen.getByText('Quick document 42')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Start quick save'));
+    expect(screen.getByRole('button', { name: 'Back to review' })).toBeDisabled();
+    fireEvent.click(screen.getByText('Finish quick save'));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to review' }));
+    expect(screen.getByText(/Freshness unverified/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Set aside' }));
+    await waitFor(() => expect(reviewQuickSuggestionsMock).toHaveBeenCalledWith(42, 'a'.repeat(64), 'set_aside'));
+  });
+
+  it('keeps grouped quick-triage decisions independent and out of generic shortcuts', async () => {
+    const item = {
+      id: 'quick:42', item_type: 'quick_triage', priority: 0, status: 'pending', source: 'quick_triage',
+      target_type: 'document', target_id: '42', reason: 'Quick-triage decisions',
+      metadata: { document_id: 42, decisions: [
+        { decision: 'series', label: 'Review series', triage_revision: 4 },
+        { decision: 'payment', label: 'Review payment evidence', triage_revision: 4 },
+      ] }, created_at: null,
+    };
+    reviewQueueMock.mockResolvedValue({
+      items: [item], total: 1, page: 0, limit: 50, context_count: 0, correspondents: [], errors: {},
+    });
+    reviewQuickMock.mockRejectedValue(new Error('Quick triage changed'));
+    render(<MemoryRouter initialEntries={['/needs-review?type=quick_triage&quick_view=document']}><DocumentWorkspace mode="review" /></MemoryRouter>);
+    expect(await screen.findByText('Review series')).toBeInTheDocument();
+    expect(screen.getByText('Review payment evidence')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open quick triage' })).toBeInTheDocument();
+    expect(reviewQueueMock.mock.calls.some(([raw]) => new URLSearchParams(raw).get('quick_view') === 'document')).toBe(true);
+    fireEvent.keyDown(window, { key: 'y' });
+    fireEvent.keyDown(window, { key: 'd' });
+    expect(resolveMock).not.toHaveBeenCalled();
+    expect(deferMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Mark reviewed' })[0]);
+    await screen.findByText(/Refresh the queue before trying again/);
+    expect(reviewQuickMock).toHaveBeenCalledWith(42, 'series', 4);
+    expect(screen.getAllByRole('button', { name: 'Mark reviewed' })[1]).toBeDisabled();
+  });
+
   it('uses the server order and requests the next server page', async () => {
     vi.mocked(endpoints.triage.scanNaming).mockReturnValue(new Promise(() => {}));
     const row = (id: string) => ({
@@ -372,14 +460,19 @@ describe('Needs Review actions', () => {
     queueMock.mockResolvedValue({ items: rows, count: 206, total: 206, offset: 0, limit: 206 });
     render(<MemoryRouter><DocumentWorkspace mode="review" /></MemoryRouter>);
     expect(await screen.findByText('Page 1 of 5 · 206 matching')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('.triage-queue-list .triage-item')).toHaveTextContent('Urgent notice'));
     const first = document.querySelector('.triage-queue-list .triage-item');
-    expect(first).toHaveTextContent('Urgent notice');
     expect(first).toHaveTextContent('Inferred overdue · unconfirmed');
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByText('Page 2 of 5 · 206 matching')).toBeInTheDocument();
+    await waitFor(() => {
+      const pageItem = document.querySelector('.triage-queue-list .triage-item');
+      expect(pageItem).toBeInTheDocument();
+      expect(pageItem).not.toHaveTextContent('Urgent notice');
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Inferred overdue' }));
-    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Review pages' })).not.toBeInTheDocument());
     expect((await screen.findAllByText('Urgent notice')).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Review pages' })).not.toBeInTheDocument());
   });
 
   it('combines review types and filters inferred urgency without treating missing dates as overdue', async () => {

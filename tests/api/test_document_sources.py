@@ -621,6 +621,12 @@ def test_series_payment_settings_validate_discovered_accounts(
         client.patch(url, json={"paid_from_account_id": None}).json()["paid_from_account_id"]
         is None
     )
+    assert client.patch(url, json={"tyrion_payee_ref": "unknown"}).status_code == 409
+    assert client.patch(url, json={"tyrion_payee_name": "Typed"}).status_code == 409
+    category = {"monarch_category_id": "c1", "monarch_category_name": "Power"}
+    assert client.patch(url, json=category).status_code == 200
+    saved = client.get("/api/series").json()[0]
+    assert (saved["monarch_category_id"], saved["monarch_category_name"]) == ("c1", "Power")
 
 
 def test_paid_from_suggestion_uses_only_recorded_posted_payments(
@@ -3255,6 +3261,57 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     account_match = next(item for item in candidates if item["series_id"] == series_ids[0])
     assert account_match["reasons"] == ["Matching masked account identifier"]
     assert account_match["possible_overlap"] is True
+    decision = client.get(
+        "/api/documents/1/series-suggestions", params={"include_decision": True}
+    ).json()
+    fingerprint = decision["decision_fingerprint"]
+    assert decision["not_series"] is False
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance", json={"fingerprint": fingerprint}
+        ).status_code
+        == 204
+    )
+    assert client.get("/api/documents/1/series-suggestions").json()["candidates"] == []
+    assert (
+        client.get("/api/documents/1/series-suggestions", params={"include_decision": True}).json()[
+            "not_series"
+        ]
+        is True
+    )
+    documents[2]["modified"] = "new evidence"
+    changed = client.get(
+        "/api/documents/1/series-suggestions", params={"include_decision": True}
+    ).json()
+    assert changed["not_series"] is False
+    assert len(changed["candidates"]) == 2
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance", json={"fingerprint": fingerprint}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance",
+            json={"fingerprint": changed["decision_fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert (
+        client.patch(
+            f"/api/series/{series_ids[1]}", json={"discriminator": "updated account rule"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get("/api/documents/1/series-suggestions", params={"include_decision": True}).json()[
+            "not_series"
+        ]
+        is False
+    )
+    assert client.delete("/api/documents/1/series-relevance").status_code == 204
+    documents[2].pop("modified")
     assert (
         client.post(
             f"/api/documents/1/series-suggestions/{series_ids[0]}/dismiss",
@@ -3282,7 +3339,49 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     )
     assert confirmed.status_code == 200
     assert confirmed.json()["document_ids"] == [1, 2]
+    member_decision = client.get(
+        "/api/documents/1/series-suggestions",
+        params={"include_alternatives": True, "include_decision": True},
+    ).json()
+    assert member_decision["current_member"] is True
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance",
+            json={"fingerprint": member_decision["decision_fingerprint"]},
+        ).status_code
+        == 409
+    )
     assert client.get("/api/documents/2/series-suggestions").json()["candidates"] == []
+    alternatives = client.get(
+        "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+    ).json()["candidates"]
+    assert [candidate["series_id"] for candidate in alternatives] == [series_ids[2]]
+    alternative = alternatives[0]
+    attempt = client.post(
+        f"/api/documents/1/series-suggestions/{series_ids[2]}/confirm",
+        json={"fingerprint": alternative["fingerprint"]},
+    )
+    assert attempt.status_code == 409
+    assert (
+        client.post(
+            f"/api/documents/1/series-suggestions/{series_ids[2]}/dismiss",
+            json={"fingerprint": alternative["fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert (
+        client.get(
+            "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+        ).json()["candidates"]
+        == []
+    )
+    documents[4]["modified"] = "v2"
+    assert (
+        client.get(
+            "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+        ).json()["candidates"][0]["series_id"]
+        == series_ids[2]
+    )
 
 
 def test_document_series_suggestions_match_invoice_number_without_account_evidence(

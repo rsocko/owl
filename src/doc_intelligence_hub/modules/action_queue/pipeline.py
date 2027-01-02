@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import logging
+import re
 import time
 from datetime import date, datetime
 from typing import Any
@@ -40,6 +41,7 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
     paperless_deployment_identity,
 )
 
+from .action_values import apply_inferred_values, propose_action_value
 from .analyzer import (
     ANALYSIS_PROMPT,
     COVERED_PERIOD_FIELD,
@@ -57,8 +59,6 @@ from .lifecycle import (
     action_has_critical_details,
     action_has_human_classification,
     mark_action_ready,
-    recalculate_action_risk,
-    refresh_recommended_cta,
     route_action_to_review,
     transition_action_status,
 )
@@ -69,6 +69,7 @@ from .obligation_projection import (
 from .obligations import (
     associate_pay_action,
     reconcile_deleted_source_documents,
+    refresh_payment_obligation,
     suggest_receipt_match,
 )
 from .risk_scoring import compute_risk_score
@@ -83,7 +84,7 @@ console = Console(file=io.StringIO(), force_terminal=False, highlight=False)
 # analyzer/fallback-analyzer logic should make previously-computed actions
 # be treated as stale even if the document content hasn't changed.
 ACTION_QUEUE_ANALYSIS_MODULE_NAME = "action_queue"
-ACTION_QUEUE_ANALYSIS_MODULE_VERSION = "action-queue-analyzer-v4"
+ACTION_QUEUE_ANALYSIS_MODULE_VERSION = "action-queue-analyzer-v5"
 ACTION_QUEUE_RULES_VERSION = "action-queue-rules-v1"
 
 
@@ -132,8 +133,13 @@ def _action_analysis_identity(action_data: dict[str, Any]) -> str:
     """Return the model-owned identity used to match an inferred action across runs."""
     payload = {
         "action_type": str(action_data.get("action_type") or "").strip().upper(),
-        "title": " ".join(str(action_data.get("title") or "").lower().split()),
     }
+    if action_data.get("item_identifier"):
+        payload["item_identifier"] = re.sub(
+            r"[^a-z0-9]", "", str(action_data["item_identifier"]).lower()
+        )
+    else:
+        payload["title"] = " ".join(str(action_data.get("title") or "").lower().split())
     return stable_digest(payload)
 
 
@@ -860,11 +866,17 @@ class Pipeline:
                 extracted_data = assessment.get("extracted_data")
                 if not isinstance(extracted_data, dict):
                     extracted_data = {}
-                account_identifier = pick_best_account_identifier(
-                    extract_account_numbers(content),
-                    text=content,
-                    anchor=self._get_account_hint_anchor(doc.get("correspondent_name")),
+                account_identifier = (
+                    None
+                    if any(a.get("item_type") for a in actions)
+                    else pick_best_account_identifier(
+                        extract_account_numbers(content),
+                        text=content,
+                        anchor=self._get_account_hint_anchor(doc.get("correspondent_name")),
+                    )
                 )
+                if any(a.get("item_type") for a in actions):
+                    extracted_data.pop("account_identifier", None)
                 if account_identifier:
                     extracted_data["account_identifier"] = account_identifier
                 extracted_data.pop("account_number", None)
@@ -884,6 +896,40 @@ class Pipeline:
                     )
                     stats["no_action"] += 1
                     stats["_unreadable"] += 1
+                    continue
+
+                existing_actions = (
+                    db.query(Action)
+                    .filter(
+                        Action.document_id == doc_id,
+                        Action.superseded_by_action_id.is_(None),
+                    )
+                    .order_by(Action.is_primary.desc(), Action.id.asc())
+                    .all()
+                )
+                in_inbox = any(str(tag).strip().casefold() == "inbox" for tag in doc["tag_names"])
+                proposal_only = not in_inbox or any(
+                    action.origin in {"user", "analysis_proposal"}
+                    or action_has_human_classification(action)
+                    for action in existing_actions
+                )
+                if proposal_only:
+                    self._store_proposals(db, doc, assessment, actions, existing_actions)
+                    has_actions = bool(existing_actions or actions)
+                    self._record_history(
+                        db,
+                        doc_id,
+                        success=True,
+                        disposition="action_created" if has_actions else "no_action_needed",
+                        text_metrics=text_metrics,
+                        doc=doc,
+                    )
+                    db.commit()
+                    if not assessment.get("requires_action", True) or not actions:
+                        stats["no_action"] += 1
+                        stats["_no_action_determined"] += 1
+                    else:
+                        stats["processed"] += 1
                     continue
 
                 # Handle "no action needed" documents
@@ -1041,15 +1087,19 @@ class Pipeline:
                         str(item.get("summary") or ""),
                     ),
                 )
-                (
+                for prior_action in (
                     db.query(Action)
                     .filter(
                         Action.document_id == doc["id"],
                         Action.parent_action_id.is_(None),
                         Action.superseded_by_action_id.is_(None),
                     )
-                    .update({"is_primary": False}, synchronize_session=False)
-                )
+                    .all()
+                ):
+                    if not action_has_human_classification(prior_action) and not (
+                        prior_action.item_type and prior_action.status != "pending"
+                    ):
+                        prior_action.is_primary = False
                 stored_actions = []
                 active_existing_actions = (
                     db.query(Action)
@@ -1066,6 +1116,15 @@ class Pipeline:
                     and action_has_human_classification(active_existing_actions[0])
                 )
                 for i, action_data in enumerate(actions):
+                    if action_data.get("item_type") and any(
+                        existing.action_type == "PAY"
+                        and not existing.item_type
+                        and action_has_human_classification(existing)
+                        for existing in active_existing_actions
+                    ):
+                        action_data.setdefault("item_review_reasons", []).append(
+                            "A reviewed document-wide payment exists; confirm item-level replacement"
+                        )
                     action = self._store_action(
                         db,
                         doc,
@@ -1097,9 +1156,25 @@ class Pipeline:
                 for existing_action in active_existing_actions:
                     if (
                         action_has_human_classification(existing_action)
-                        and existing_action not in stored_actions
-                    ):
+                        or (existing_action.item_type and existing_action.status != "pending")
+                    ) and existing_action not in stored_actions:
                         stored_actions.append(existing_action)
+                if any(a.get("item_type") for a in actions):
+                    for existing_action in active_existing_actions:
+                        if (
+                            existing_action in stored_actions
+                            or existing_action.action_type != "PAY"
+                        ):
+                            continue
+                        if (
+                            action_has_human_classification(existing_action)
+                            or existing_action.status != "pending"
+                        ):
+                            continue
+                        transition_action_status(existing_action, "not_an_action")
+                        existing_action.action_ready = False
+                        existing_action.review_state = "resolved_no_action"
+                        existing_action.version = (existing_action.version or 1) + 1
                 document_amount_overridden = bool(
                     existing_document_action and existing_document_action.document_amount_overridden
                 )
@@ -1110,12 +1185,20 @@ class Pipeline:
                 document_amount = (
                     existing_document_action.document_amount
                     if document_amount_overridden
-                    else primary_action_data.get("amount")
+                    else (
+                        None
+                        if any(a.get("item_type") for a in actions)
+                        else primary_action_data.get("amount")
+                    )
                 )
                 document_due_date = (
                     existing_document_action.document_due_date
                     if document_due_date_overridden
-                    else self._parse_date(primary_action_data.get("due_date"))
+                    else (
+                        None
+                        if any(a.get("item_type") for a in actions)
+                        else self._parse_date(primary_action_data.get("due_date"))
+                    )
                 )
                 document_actions = (
                     db.query(Action)
@@ -1126,11 +1209,12 @@ class Pipeline:
                     .all()
                 )
                 for document_action in document_actions:
+                    if document_action.item_type and (
+                        action_has_human_classification(document_action)
+                        or document_action.status != "pending"
+                    ):
+                        continue
                     document_action.document_amount = document_amount
-                    if document_amount_overridden and document_action.amount != document_amount:
-                        document_action.amount = document_amount
-                        recalculate_action_risk(document_action)
-                        refresh_recommended_cta(document_action)
                     document_action.document_due_date = document_due_date
                     document_action.document_amount_overridden = document_amount_overridden
                     document_action.document_due_date_overridden = document_due_date_overridden
@@ -1138,7 +1222,16 @@ class Pipeline:
 
                 all_review_reasons: list[str] = []
                 for stored_action in stored_actions:
+                    if stored_action.item_type and (
+                        action_has_human_classification(stored_action)
+                        or stored_action.status != "pending"
+                    ):
+                        continue
                     review_reasons: list[str] = []
+                    if not action_has_human_classification(stored_action):
+                        review_reasons.extend(
+                            (stored_action.extracted_data or {}).get("item_review_reasons", [])
+                        )
                     if (
                         not action_has_human_classification(stored_action)
                         and overall_confidence < settings.confidence_threshold
@@ -1170,6 +1263,12 @@ class Pipeline:
                 actions_requiring_review = [
                     action for action in stored_actions if action.review_state == "needs_review"
                 ]
+                for stored_action in stored_actions:
+                    if stored_action.review_state != "needs_review":
+                        if not action_has_human_classification(stored_action):
+                            mark_action_ready(stored_action)
+                        associate_pay_action(db, stored_action, doc)
+                        refresh_payment_obligation(db, stored_action)
                 if actions_requiring_review:
                     reason = "; ".join(dict.fromkeys(all_review_reasons))
                     db.commit()
@@ -1179,7 +1278,14 @@ class Pipeline:
                         )
                         await self.enricher.enrich_document(
                             doc_id,
-                            {**primary_action, **assessment},
+                            {
+                                **primary_action,
+                                **assessment,
+                                "amount": document_amount,
+                                "document_due_date": (
+                                    document_due_date.isoformat() if document_due_date else None
+                                ),
+                            },
                             action_status=None,
                             clear_action_inference=True,
                         )
@@ -1195,10 +1301,6 @@ class Pipeline:
                     stats["no_action"] += 1
                     stats["_needs_review"] += 1
                     continue
-                for stored_action in stored_actions:
-                    mark_action_ready(stored_action)
-                    associate_pay_action(db, stored_action, doc)
-
                 # Emit alerts inline for high-risk actions (best-effort)
                 # Flush to ensure action IDs are assigned before emitting
                 db.flush()
@@ -1413,6 +1515,110 @@ class Pipeline:
         console.print(f"[dim]Fetching documents tagged: {tags}[/dim]")
         return await self.paperless.list_documents(tags=tags, limit=fetch_limit)
 
+    def _store_proposals(
+        self,
+        db,
+        document: dict,
+        assessment: dict,
+        actions: list[dict],
+        existing_actions: list[Action],
+    ) -> None:
+        """Record reviewable inference without changing authoritative actions or projections."""
+        reason = assessment.get("reasoning") or "Later analysis of this document."
+        if not assessment.get("requires_action", True) or not actions:
+            from doc_intelligence_hub.modules.triage.database import (
+                create_action_classification_review,
+            )
+            from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+
+            if existing_actions:
+                init_triage_db()
+            for action in existing_actions:
+                if action.status == "not_an_action":
+                    continue
+                create_action_classification_review(
+                    action_id=action.id,
+                    document_id=action.document_id,
+                    confidence=assessment.get("overall_confidence", 0) or 0,
+                    reason="Later analysis suggests no action is needed. Review before changing this action.",
+                    metadata={
+                        "document_title": action.document_title,
+                        "title": action.title,
+                        "summary": action.summary,
+                        "action_type": action.action_type,
+                        "due_date": action.due_date.isoformat() if action.due_date else None,
+                        "amount": action.amount,
+                        "analysis_reasoning": reason,
+                        "proposed_no_action": True,
+                    },
+                )
+            return
+
+        unmatched = list(existing_actions)
+        seen_identities: set[str] = set()
+        for index, proposed in enumerate(actions):
+            identity = _action_analysis_identity(proposed)
+            if identity in seen_identities:
+                continue
+            seen_identities.add(identity)
+            existing = next(
+                (action for action in unmatched if action.analysis_identity == identity), None
+            )
+            if existing is None and not proposed.get("item_type"):
+                candidates = [
+                    action
+                    for action in unmatched
+                    if not action.item_type and action.title == proposed.get("title")
+                ]
+                if len(candidates) == 1:
+                    existing = candidates[0]
+            if (
+                existing is None
+                and len(actions) == 1
+                and len(unmatched) == 1
+                and not proposed.get("item_type")
+                and not unmatched[0].item_type
+                and unmatched[0].action_type == proposed.get("action_type")
+            ):
+                existing = unmatched[0]
+            if existing is None:
+                candidate = self._store_action(
+                    db,
+                    document,
+                    proposed,
+                    assessment,
+                    action_index=index,
+                    is_primary=False,
+                    force_new=True,
+                )
+                candidate.origin = "analysis_proposal"
+                route_action_to_review(
+                    db,
+                    candidate,
+                    reason="Later analysis suggested a new action. Review it before adding it to the queue.",
+                )
+                continue
+            unmatched.remove(existing)
+            fields = (
+                "action_type",
+                "title",
+                "summary",
+                "due_date",
+                "amount",
+                "urgency",
+                "payee_or_owner",
+                "reference",
+                "currency",
+                "paid_date",
+            )
+            for field in fields:
+                if field not in proposed:
+                    continue
+                value = proposed[field]
+                if field in {"due_date", "paid_date"}:
+                    value = self._parse_date(value)
+                propose_action_value(existing, field, value, source="analysis", reason=reason)
+
     def _store_action(
         self,
         db,
@@ -1422,14 +1628,13 @@ class Pipeline:
         action_index: int = 0,
         is_primary: bool = True,
         allow_protected_index_match: bool = False,
+        force_new: bool = False,
     ) -> Action:
         """Store or update an action in the internal database.
 
-        Deduplication strategy:
-        1. Exact match on document_id + title → update in place
-        2. Match on document_id + action_type (pending only) → update existing
-           (handles LLM producing slightly different titles on re-runs)
-        3. No match → create new
+        Match item actions by document, item identifier, and inferred type.
+        Never use title or position to match different items. Legacy document-wide
+        actions retain their compatibility fallbacks.
         """
         doc_id = document["id"]
 
@@ -1466,24 +1671,38 @@ class Pipeline:
         document_date = self._parse_date(document.get("created"))
 
         analysis_identity = _action_analysis_identity(action_data)
+        is_item = bool(action_data.get("item_type"))
+        extracted_data = dict(assessment.get("extracted_data") or {})
+        if is_item:
+            extracted_data.pop("account_number", None)
+            extracted_data.pop("account_identifier", None)
+            if action_data.get("item_identifier"):
+                extracted_data["account_identifier"] = action_data["item_identifier"]
+            for field in ("payment_schedule", "item_evidence", "item_review_reasons"):
+                extracted_data[field] = action_data.get(field)
         existing = (
-            db.query(Action)
-            .filter_by(document_id=doc_id, analysis_identity=analysis_identity)
-            .filter(
-                Action.parent_action_id.is_(None),
-                Action.superseded_by_action_id.is_(None),
+            None
+            if force_new
+            else (
+                db.query(Action)
+                .filter_by(document_id=doc_id, analysis_identity=analysis_identity)
+                .filter(
+                    Action.parent_action_id.is_(None),
+                    Action.superseded_by_action_id.is_(None),
+                )
+                .first()
             )
-            .first()
         )
 
         # Compatibility fallback for rows created before semantic identities existed.
-        if not existing:
+        if not force_new and not existing and not is_item:
             indexed = (
                 db.query(Action)
                 .filter_by(document_id=doc_id, action_index=action_index)
                 .filter(
                     Action.parent_action_id.is_(None),
                     Action.superseded_by_action_id.is_(None),
+                    Action.item_type.is_(None),
                 )
                 .first()
             )
@@ -1497,23 +1716,25 @@ class Pipeline:
             ):
                 existing = indexed
 
-        if not existing:
+        if not force_new and not existing and not is_item:
             existing = (
                 db.query(Action)
                 .filter_by(document_id=doc_id, title=action_data["title"])
                 .filter(
                     Action.parent_action_id.is_(None),
                     Action.superseded_by_action_id.is_(None),
+                    Action.item_type.is_(None),
                 )
                 .first()
             )
 
         # Re-evaluation may legitimately change both title and type. Reuse a
         # single pending review action so its deep link and audit trail survive.
-        if not existing:
+        if not force_new and not existing and not is_item:
             review_candidates = (
                 db.query(Action)
                 .filter_by(document_id=doc_id, status="pending", review_state="needs_review")
+                .filter(Action.item_type.is_(None))
                 .all()
             )
             if len(review_candidates) == 1:
@@ -1529,13 +1750,22 @@ class Pipeline:
         )
 
         if existing:
+            if is_item and (
+                action_has_human_classification(existing) or existing.status != "pending"
+            ):
+                for field in ("title", "summary", "amount", "currency", "due_date", "paid_date"):
+                    propose_action_value(
+                        existing,
+                        field,
+                        self._parse_date(action_data.get(field))
+                        if field in {"due_date", "paid_date"}
+                        else action_data.get(field),
+                        source="analysis",
+                        reason=assessment.get("reasoning") or "Later analysis of this item.",
+                    )
+                return existing
             if document.get("title") is not None:
                 existing.document_title = str(document["title"])
-            corrected_fields = {
-                str(field)
-                for field in (existing.human_corrected_fields or [])
-                if isinstance(field, str)
-            }
             if existing.status == "source_deleted":
                 existing.status = "pending"
                 existing.action_ready = True
@@ -1549,11 +1779,22 @@ class Pipeline:
                 "amount": action_data.get("amount"),
                 "urgency": action_data["urgency"],
             }
-            for field, value in inferred_values.items():
-                if field == "amount" and existing.document_amount_overridden:
-                    existing.amount = existing.document_amount
-                elif field not in corrected_fields:
-                    setattr(existing, field, value)
+            for field in ("payee_or_owner", "reference", "currency"):
+                if field in action_data:
+                    inferred_values[field] = action_data[field]
+            if is_item:
+                inferred_values.update(
+                    item_type=action_data.get("item_type"),
+                    item_identifier=action_data.get("item_identifier"),
+                    currency=action_data.get("currency"),
+                    paid_date=self._parse_date(action_data.get("paid_date")),
+                )
+            apply_inferred_values(
+                existing,
+                inferred_values,
+                source="analysis",
+                reason=assessment.get("reasoning") or "Later analysis of this document.",
+            )
             existing.severity = urgency_to_severity(existing.urgency)
             existing.confidence = action_data.get("confidence", 0)
             existing.risk_score = compute_risk_score(
@@ -1563,16 +1804,19 @@ class Pipeline:
                 confidence=action_data.get("confidence", 0),
                 action_type=existing.action_type,
             )
-            if "correspondent" not in corrected_fields:
+            if "correspondent" not in (existing.human_corrected_fields or []):
                 existing.correspondent = correspondent_name
             existing.document_date = document_date
             existing.document_type = document_type_name
             existing.tags = tag_names or None
-            existing.extracted_data = assessment.get("extracted_data")
+            existing.extracted_data = extracted_data
             existing.ai_reasoning = assessment.get("reasoning")
             existing.recommended_cta = _serialize_cta(action_data.get("recommended_cta"))
-            existing.action_index = action_index
-            if existing.analysis_identity is None:
+            if not is_item and existing.origin != "user":
+                existing.action_index = action_index
+            else:
+                existing.version = (existing.version or 1) + 1
+            if existing.origin != "user" and (existing.analysis_identity is None or is_item):
                 existing.analysis_identity = analysis_identity
             existing.is_primary = is_primary
             existing.updated_at = datetime.utcnow()
@@ -1608,6 +1852,10 @@ class Pipeline:
                 summary=action_data.get("summary"),
                 due_date=self._parse_date(action_data.get("due_date")),
                 amount=action_data.get("amount"),
+                item_type=action_data.get("item_type"),
+                item_identifier=action_data.get("item_identifier"),
+                currency=action_data.get("currency"),
+                paid_date=self._parse_date(action_data.get("paid_date")),
                 urgency=action_data["urgency"],
                 severity=urgency_to_severity(action_data["urgency"]),
                 confidence=action_data.get("confidence", 0),
@@ -1616,7 +1864,7 @@ class Pipeline:
                 document_date=document_date,
                 document_type=document_type_name,
                 tags=tag_names or None,
-                extracted_data=assessment.get("extracted_data"),
+                extracted_data=extracted_data,
                 ai_reasoning=assessment.get("reasoning"),
                 recommended_cta=_serialize_cta(action_data.get("recommended_cta")),
                 action_index=action_index,
@@ -1653,7 +1901,10 @@ class Pipeline:
             document["document_type_name"] = str(document_type)
 
         resolved_tags = []
-        for tag in document.get("tag_names", document.get("tags", [])):
+        tags = document.get("tag_names")
+        if not isinstance(tags, list):
+            tags = document.get("tags")
+        for tag in tags if isinstance(tags, list) else []:
             if isinstance(tag, int):
                 resolved_tags.append(self._tag_cache.get(tag, str(tag)))
             elif str(tag).isdigit():

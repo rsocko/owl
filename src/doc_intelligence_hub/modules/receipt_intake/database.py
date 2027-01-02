@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from doc_intelligence_hub.core.performance import connect_observed
+
 from .config import settings
 
 SCHEMA_VERSION = 1
@@ -114,7 +116,7 @@ def _path_from_url(database_url: str) -> Path:
 def connect() -> sqlite3.Connection:
     path = _path_from_url(settings.database_url)
     path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path, timeout=30)
+    connection = connect_observed(path, database_id="receipt_intake", timeout=30)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
