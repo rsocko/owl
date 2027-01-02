@@ -56,6 +56,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     init_db,
 )
 from doc_intelligence_hub.modules.action_queue.lifecycle import (
+    CLASSIFICATION_FIELDS,
     action_has_critical_details,
     document_action_status,
     file_action_in_paperless,
@@ -270,6 +271,7 @@ def _configured_added_after(
 
 
 class ActionUpdateRequest(BaseModel):
+    confirm_action: bool = False
     status: str | None = Field(
         default=None,
         pattern=r"^(completed|dismissed|pending|acknowledged|snoozed|not_an_action)$",
@@ -657,6 +659,7 @@ def _serialize_action(a: Action, corrections: list[dict[str, Any]] | None = None
         "status": a.status,
         "recommended_cta": cta,
         "action_ready": bool(a.action_ready),
+        "action_confirmed": a.is_confirmed,
         "review_state": a.review_state or ("ready" if a.action_ready else "needs_review"),
         "needs_review_url": (
             f"#/needs-review?type=action_classification&item={a.review_item_id}"
@@ -1702,6 +1705,8 @@ async def update_action(
 
     Also syncs the status change to Paperless custom fields (best-effort).
     """
+    from fastapi import HTTPException
+
     _sync_action_queue_settings(request)
     from doc_intelligence_hub.api.arrival_payment_evidence import (
         check_payment_evidence_after_review,
@@ -1731,8 +1736,32 @@ async def update_action(
                     "current_version": action.version,
                 },
             )
+        if body.confirm_action and body.version is None:
+            raise HTTPException(
+                status_code=422, detail="A version is required to confirm an action."
+            )
+        claimed_version = None
+        if body.version is not None:
+            claimed = db.execute(
+                update(Action)
+                .where(Action.id == action_id, Action.version == body.version)
+                .values(version=Action.version + 1)
+                .execution_options(synchronize_session=False)
+            ).rowcount
+            if not claimed:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "version_conflict",
+                        "message": "Action was modified by another request",
+                    },
+                )
+            claimed_version = body.version + 1
+            db.refresh(action)
 
         supplied_fields = body.model_fields_set
+        was_confirmed = action.is_confirmed
+        review_item_id = action.review_item_id if body.confirm_action else None
         risk_inputs_changed = False
         status_changed = False
         paperless_correspondent_id: int | None = None
@@ -1867,6 +1896,18 @@ async def update_action(
 
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+        if body.confirm_action:
+            if not action_has_critical_details(action):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Action requires a title and, for payments, an amount before confirmation.",
+                )
+            if action.origin == "analysis_proposal":
+                action.origin = "inferred"
+            action.action_confirmed = True
+            mark_human_corrections(action, CLASSIFICATION_FIELDS, classification_reviewed=True)
+            mark_action_ready(action)
+
         previous_status_for_event = action.status
         if "status" in supplied_fields or "snoozed_until" in supplied_fields:
             effective_status = body.status or action.status
@@ -1962,7 +2003,9 @@ async def update_action(
                     detail=f"Paperless rejected the document metadata change: {exc}",
                 ) from exc
 
-        if not feedback_changed:
+        if claimed_version is not None:
+            action.version = claimed_version
+        elif not feedback_changed:
             action.version = (action.version or 1) + 1
         if status_changed:
             event_type = (
@@ -1983,14 +2026,54 @@ async def update_action(
                     },
                 )
             )
-        if supplied_fields.intersection({"action_type", "amount", "currency", "item_identifier"}):
+        if body.confirm_action and not was_confirmed:
+            db.add(
+                ActionLifecycleEvent(
+                    action_id=action.id,
+                    event_type="confirmed",
+                    previous_status=previous_status_for_event,
+                    new_status=action.status,
+                    action_version=action.version or 1,
+                    details={},
+                )
+            )
+        if body.confirm_action or supplied_fields.intersection(
+            {"action_type", "amount", "currency", "item_identifier"}
+        ):
             refresh_payment_obligation(db, action)
         if status_changed or "action_type" in supplied_fields:
             sync_obligation_status(db, action)
         payment_action_ids = prepare_review_payment_checks(
-            db, [action] if not was_ready and action.action_ready else []
+            db, [action] if (body.confirm_action or not was_ready) and action.action_ready else []
         )
+        if body.confirm_action and review_item_id:
+            try:
+                await project_action_metadata(
+                    action,
+                    action_status=action.status or "pending",
+                    include_action_amount=(action.action_type or "").upper() != "PAY",
+                )
+            except Exception as exc:
+                logger.exception("Failed to project metadata during action confirmation")
+                raise HTTPException(
+                    status_code=502,
+                    detail="Paperless metadata update failed; action confirmation was not saved.",
+                ) from exc
         db.commit()
+        confirmation_warning = None
+        if body.confirm_action and review_item_id:
+            from doc_intelligence_hub.modules.triage.database import resolve_queue_item
+
+            try:
+                if not resolve_queue_item(review_item_id, "confirm"):
+                    confirmation_warning = (
+                        "Action was confirmed, but its review item could not be found."
+                    )
+            except Exception:
+                logger.exception("Failed to resolve review item after action confirmation")
+                confirmation_warning = (
+                    "Action was confirmed, but its review item could not be resolved."
+                )
         if routed_to_review:
             try:
                 await project_action_metadata(action, action_status=None)
@@ -2022,7 +2105,10 @@ async def update_action(
             background_tasks.add_task(
                 check_payment_evidence_after_review, request, payment_action_ids
             )
-        return _serialize_action_with_siblings(db, action)
+        result = _serialize_action_with_siblings(db, action)
+        if confirmation_warning:
+            result["confirmation_warning"] = confirmation_warning
+        return result
     finally:
         db.close()
 

@@ -36,7 +36,7 @@ it('marks period evidence for review without treating repeated IDs as multiple d
   expect(multiple.closest('label')).toHaveClass('fulfilled', 'has-review');
   const single = screen.getByRole('radio', { name: /2026-11.*Covered by #9/ });
   expect(single.closest('label')).not.toHaveClass('has-review');
-  expect(screen.getByText(/Hatched line: possible match or multiple documents/)).toHaveTextContent('not a duplicate finding');
+  expect(screen.getByText(/Possible matches and multiple documents/)).toHaveTextContent('not necessarily duplicates');
 });
 
 it('dismisses only the date suggestion and permits manual assignment after reload', async () => {
@@ -304,10 +304,23 @@ it('navigates periods without selecting one or offering a schedule selector', as
   render(<SeriesPeriodReview documentId={1} documentDate="2026-01-10" seriesId="s1"
     onCheckDuplicates={() => {}} onCompare={() => {}} />);
   expect(await screen.findByRole('radio', { name: /2026-01.*missing/i })).not.toBeChecked();
+  expect(screen.getAllByRole('radio')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
+  expect(screen.getByRole('radio', { name: /2026-04.*missing/i })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
   expect(screen.getByRole('radio', { name: /2026-08.*missing/i })).toBeInTheDocument();
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm period match' })).not.toBeInTheDocument();
+});
+
+it('keeps document context available without expanding it by default', async () => {
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-10-14" seriesId="s1" onCompare={() => {}} />);
+  const summary = await screen.findByText('Document context');
+  const context = summary.closest('details');
+  expect(context).not.toHaveAttribute('open');
+  fireEvent.click(summary);
+  expect(context).toHaveAttribute('open');
+  expect(screen.getByText(/Account unresolved/).closest('details')).toBe(context);
 });
 
 it('reports when the requested period is unavailable without selecting a different period', async () => {
@@ -737,29 +750,19 @@ it('shows identifying details for the existing primary choice', async () => {
   await waitFor(() => expect(choice).toHaveAccessibleDescription(/Statement 7.*Statement.*Account ending 1234.*#7/));
 });
 
-it('shows three periods on a narrow container and keeps the selected period in view', async () => {
-  let resize!: ResizeObserverCallback;
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: ResizeObserverCallback) { resize = callback; }
-    observe() {}
-    disconnect() {}
-  });
-  try {
-    periods.mockResolvedValue(Array.from({ length: 8 }, (_, index) => ({
-      id: `p${index}`, period_key: `2026-0${index + 1}`, series_name: 'Monthly', due_end: `2026-0${index + 1}-28`,
-      state: 'missing', fulfilled_document_id: null, period_document_ids: [],
-    })));
-    render(<SeriesPeriodReview documentId={1} documentDate="2026-05-10" seriesId="s1" initialPeriodId="p4" onCompare={() => {}} />);
-    expect(await screen.findByRole('radio', { name: /2026-05/ })).toBeChecked();
-    act(() => resize([{ contentRect: { width: 360 } } as ResizeObserverEntry], {} as ResizeObserver));
-    expect(screen.getAllByRole('radio')).toHaveLength(3);
-    const selected = screen.getByRole('radio', { name: /2026-05/ });
-    expect(selected).toBeChecked();
-    expect(selected).toHaveAccessibleDescription('Date suggestion');
-    expect(document.querySelectorAll('.intake-period-hint')).toHaveLength(3);
-    fireEvent.click(screen.getByRole('button', { name: 'Earlier periods' }));
-    expect(screen.getByRole('radio', { name: /2026-03/ })).toBeInTheDocument();
-  } finally {
-    vi.unstubAllGlobals();
-  }
+it('shows three nearby periods with the selected period in view', async () => {
+  periods.mockResolvedValue(Array.from({ length: 8 }, (_, index) => ({
+    id: `p${index}`, period_key: `2026-0${index + 1}`, series_name: 'Monthly', due_end: `2026-0${index + 1}-28`,
+    state: 'missing', fulfilled_document_id: null, period_document_ids: [],
+  })));
+  render(<SeriesPeriodReview documentId={1} documentDate="2026-05-10" seriesId="s1" initialPeriodId="p4" onCompare={() => {}} />);
+  const selected = await screen.findByRole('radio', { name: /2026-05/ });
+  expect(selected).toBeChecked();
+  expect(selected).toHaveAccessibleDescription('Date suggestion');
+  expect(screen.getAllByRole('radio')).toHaveLength(3);
+  expect(document.querySelectorAll('.intake-period-hint')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Earlier periods' }));
+  expect(screen.getByRole('radio', { name: /2026-03/ })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
+  expect(screen.getByRole('radio', { name: /2026-05/ })).toBeChecked();
 });

@@ -303,6 +303,7 @@ export default function DocumentActionsPanel({
   selectedActionId,
   onSelectAction,
   onSave,
+  onConfirm,
   onCreate,
   onStatus,
   onRefresh,
@@ -315,6 +316,7 @@ export default function DocumentActionsPanel({
   documentId,
   relatedDocuments,
   triageMode = false,
+  inlineActionEditor = false,
   allowChecks = true,
   onBusyChange,
   onPaymentDecision,
@@ -327,7 +329,8 @@ export default function DocumentActionsPanel({
   actions: DocumentAction[];
   selectedActionId: number | null;
   onSelectAction: (actionId: number) => void;
-  onSave: (action: DocumentAction, draft: DocumentActionDraft) => Promise<void>;
+  onSave: (action: DocumentAction, draft: DocumentActionDraft) => Promise<DocumentAction | void>;
+  onConfirm?: (action: DocumentAction, draft: DocumentActionDraft, markDone: boolean) => Promise<DocumentAction | void>;
   onCreate: (draft: DocumentActionDraft) => Promise<void>;
   onStatus: (action: DocumentAction, status: DocumentActionStatus, snoozedUntil?: string) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -341,6 +344,7 @@ export default function DocumentActionsPanel({
   documentTitle?: string | null;
   relatedDocuments?: RelatedDocument[];
   triageMode?: boolean;
+  inlineActionEditor?: boolean;
   allowChecks?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onPaymentDecision?: () => void;
@@ -350,6 +354,7 @@ export default function DocumentActionsPanel({
   hideDocumentPayment?: boolean;
 }) {
   const [sortByUrgency, setSortByUrgency] = useState(false);
+  const [editingActionId, setEditingActionId] = useState<number | null>(null);
   const attemptedPaymentSearches = useRef(new Map<number, PaymentDiscoverySearch | undefined>());
   const orderedActions = useMemo(
     () => sortByUrgency ? sortDocumentActionsByUrgency(actions) : actions,
@@ -360,6 +365,7 @@ export default function DocumentActionsPanel({
     [orderedActions, selectedActionId],
   );
   const [draft, setDraft] = useState<DocumentActionDraft>(() => documentActionDraft(selectedAction));
+  const draftBase = useRef(selectedAction);
   const [newActionOpen, setNewActionOpen] = useState(false);
   const [newAction, setNewAction] = useState<DocumentActionDraft>(() => documentActionDraft());
   const newActionEditedFields = useRef(new Set<keyof DocumentActionDraft>());
@@ -465,6 +471,11 @@ export default function DocumentActionsPanel({
   }, [onBusyChange, paymentBusy, tagLoading]);
 
   useEffect(() => {
+    const previous = draftBase.current;
+    const hasDraft = previous && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(previous));
+    if (previous?.id === selectedAction?.id && hasDraft
+      && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(selectedAction))) return;
+    draftBase.current = selectedAction;
     setDraft(documentActionDraft(selectedAction));
     setReceiptMessage(null);
   }, [selectedAction]);
@@ -523,9 +534,25 @@ export default function DocumentActionsPanel({
     };
   }, [selectedAction]);
 
-  const dirty = Boolean(selectedAction && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(selectedAction)));
+  const dirty = Boolean(selectedAction && JSON.stringify(draft) !== JSON.stringify(documentActionDraft(draftBase.current)));
   const newActionDirty = newActionOpen && JSON.stringify(newAction) !== JSON.stringify(documentActionDraft());
   const valid = validActionDraft(draft);
+
+  const confirmSuggestedAction = (action: DocumentAction, markDone: boolean) => {
+    if (!onConfirm) return;
+    const currentDraft = selectedAction?.id === action.id ? draft : documentActionDraft(action);
+    const base = selectedAction?.id === action.id ? (draftBase.current ?? action) : action;
+    setSaveError('');
+    void onConfirm(base, currentDraft, markDone).then((updated) => {
+      if (updated && updated.id === selectedActionIdRef.current) {
+        draftBase.current = updated;
+        setDraft((current) => JSON.stringify(current) === JSON.stringify(currentDraft)
+          ? documentActionDraft(updated) : current);
+      }
+    }).catch((error: unknown) => {
+      setSaveError(error instanceof Error ? error.message : 'Could not confirm action.');
+    });
+  };
 
   useEffect(() => {
     onDirtyChange?.(dirty || newActionDirty || noteDirty);
@@ -710,6 +737,64 @@ export default function DocumentActionsPanel({
     }
   };
 
+  const actionEditor = selectedAction ? (
+    <ActionForm
+      key={selectedAction.id}
+      compact
+      draft={draft}
+      onChange={(next) => {
+        if (next.action_type === 'PAY' && draft.action_type !== 'PAY'
+          && !next.amount && !selectedAction.human_corrected_fields?.includes('amount')
+          && selectedAction.document_amount != null) {
+          next = { ...next, amount: String(selectedAction.document_amount) };
+        }
+        setDraft(next);
+      }}
+      suggestions={selectedAction.field_suggestions}
+      suggestionDisabled={busy || dirty || newActionDirty || suggestionBusy}
+      onApplySuggestion={(suggestion) => {
+        if (suggestion.field === 'paid_date') return;
+        setDraft((current) => ({ ...current, [suggestion.field]: suggestion.value == null ? '' : String(suggestion.value) }));
+      }}
+      onDismissSuggestion={(suggestion) => void dismissSuggestion(suggestion)}
+      footer={(
+        <div className="action-save-row">
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={!dirty || !valid || busy}
+            onClick={() => {
+              setSaveError('');
+              void onSave(draftBase.current ?? selectedAction, draft).then((updated) => {
+                if (updated && updated.id === selectedActionIdRef.current) {
+                  draftBase.current = updated;
+                  setDraft((current) => JSON.stringify(current) === JSON.stringify(draft)
+                    ? documentActionDraft(updated) : current);
+                }
+              }).catch((error: unknown) => {
+                setSaveError(error instanceof Error ? error.message : 'Could not save action.');
+              });
+            }}
+          >
+            Save action
+          </Button>
+          <Button
+            size="sm"
+            disabled={!dirty || busy}
+            onClick={() => {
+              draftBase.current = selectedAction;
+              setDraft(documentActionDraft(selectedAction));
+              setSaveError('');
+            }}
+          >
+            Discard action edits
+          </Button>
+          <span>{dirty ? 'Unsaved changes' : 'Saved'}</span>
+        </div>
+      )}
+    />
+  ) : null;
+
   return (
     <div className="action-workspace-tab">
       <div className="action-set-header">
@@ -790,7 +875,7 @@ export default function DocumentActionsPanel({
             </label>
           </div>
           {orderedActions.map((action) => (
-            <div className="action-set-row" key={action.id}>
+            <div className={`action-set-row${triageMode || inlineActionEditor ? ' triage-action-row' : ''}`} key={action.id}>
               <button
                 type="button"
                 className={action.id === selectedAction?.id ? 'active' : ''}
@@ -800,6 +885,7 @@ export default function DocumentActionsPanel({
                     return;
                   }
                   setSelectionWarning('');
+                  if (action.id !== selectedAction?.id) setEditingActionId(null);
                   onSelectAction(action.id);
                 }}
               >
@@ -812,9 +898,27 @@ export default function DocumentActionsPanel({
                 </span>
                 <em>{action.status === 'not_an_action' ? 'Not an action' : action.status || 'pending'}</em>
               </button>
-              {!triageMode ? <ActionOutcomeMenu
+              <div className="action-set-row-outcomes">
+              {inlineActionEditor && !RESOLVED_STATUSES.has((action.status || 'pending').toLowerCase()) ? (
+                <Button size="sm" disabled={busy || newActionDirty || (dirty && action.id !== selectedAction?.id)}
+                  onClick={() => {
+                    if (action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal')) {
+                      onSelectAction(action.id);
+                      setEditingActionId(action.id);
+                    } else if (dirty || newActionDirty) {
+                      setSelectionWarning('Save or discard action edits before choosing an outcome.');
+                    } else {
+                      void onStatus(action, 'completed');
+                    }
+                  }}>
+                  {action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal') ? 'Review' : 'Mark done'}
+                </Button>
+              ) : null}
+              <ActionOutcomeMenu
                 action={action}
                 disabled={busy}
+                hideMarkDone={Boolean(inlineActionEditor && (action.action_confirmed === false
+                  || (action.action_confirmed == null && action.origin === 'analysis_proposal')))}
                 onStatus={(status, until) => {
                   if (dirty || newActionDirty) {
                     setSelectionWarning('Save or discard action edits before choosing an outcome.');
@@ -831,7 +935,66 @@ export default function DocumentActionsPanel({
                   onSelectAction(action.id);
                   document.querySelector<HTMLDetailsElement>('#selected-action-history')?.setAttribute('open', '');
                 }}
-              /> : null}
+              />
+              </div>
+              {triageMode || inlineActionEditor ? (
+                <Button
+                  size="sm"
+                  aria-label={`${editingActionId === action.id ? 'Close editor for' : 'Edit'} ${action.title || `action ${action.id}`}`}
+                  aria-expanded={editingActionId === action.id}
+                  aria-controls={`action-editor-${action.id}`}
+                  disabled={busy || newActionDirty || (dirty && editingActionId !== action.id)}
+                  onClick={() => {
+                    if (editingActionId === action.id) {
+                      if (dirty) {
+                        setSelectionWarning('Save or discard action edits before closing.');
+                        return;
+                      }
+                      setEditingActionId(null);
+                    } else {
+                      onSelectAction(action.id);
+                      setEditingActionId(action.id);
+                    }
+                    setSelectionWarning('');
+                  }}
+                >
+                  {editingActionId === action.id ? 'Close editor' : 'Edit action'}
+                </Button>
+              ) : null}
+              {(triageMode || inlineActionEditor) && editingActionId === action.id && selectedAction?.id === action.id ? (
+                <div className="action-set-row-editor" id={`action-editor-${action.id}`}>{actionEditor}</div>
+              ) : null}
+              {inlineActionEditor && onConfirm
+                && (action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal')) ? (
+                  <div className="action-set-row-confirm">
+                    <span>Suggested action</span>
+                    <div className="action-confirm-split">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={busy || newActionDirty || (dirty && selectedAction?.id !== action.id)
+                          || !validActionDraft(selectedAction?.id === action.id ? draft : documentActionDraft(action))}
+                        onClick={() => confirmSuggestedAction(action, false)}
+                      >
+                        Confirm action
+                      </Button>
+                      <Popover.Root>
+                        <Popover.Trigger asChild>
+                          <Button size="sm" variant="primary" aria-label={`More confirmation options for ${action.title || `action ${action.id}`}`}
+                            disabled={busy || newActionDirty || (dirty && selectedAction?.id !== action.id)
+                              || !validActionDraft(selectedAction?.id === action.id ? draft : documentActionDraft(action))}>
+                            <ChevronDown size={15} aria-hidden="true" />
+                          </Button>
+                        </Popover.Trigger>
+                        <Popover.Portal>
+                          <Popover.Content className="workspace-popover" sideOffset={5} align="end">
+                            <Popover.Close asChild><button type="button" onClick={() => confirmSuggestedAction(action, true)}>Confirm &amp; mark done</button></Popover.Close>
+                          </Popover.Content>
+                        </Popover.Portal>
+                      </Popover.Root>
+                    </div>
+                  </div>
+                ) : null}
             </div>
           ))}
         </div>
@@ -863,54 +1026,7 @@ export default function DocumentActionsPanel({
             </div>
             <strong>{Math.round(selectedAction.confidence ?? 0)}% confidence</strong>
           </div>
-          <ActionForm
-            key={selectedAction.id}
-            compact
-            draft={draft}
-            onChange={(next) => {
-              if (next.action_type === 'PAY' && draft.action_type !== 'PAY'
-                && !next.amount && !selectedAction.human_corrected_fields?.includes('amount')
-                && selectedAction.document_amount != null) {
-                next = { ...next, amount: String(selectedAction.document_amount) };
-              }
-              setDraft(next);
-            }}
-            suggestions={selectedAction.field_suggestions}
-            suggestionDisabled={busy || dirty || newActionDirty || suggestionBusy}
-            onApplySuggestion={(suggestion) => {
-              if (suggestion.field === 'paid_date') return;
-              setDraft((current) => ({ ...current, [suggestion.field]: suggestion.value == null ? '' : String(suggestion.value) }));
-            }}
-            onDismissSuggestion={(suggestion) => void dismissSuggestion(suggestion)}
-            footer={(
-              <div className="action-save-row">
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!dirty || !valid || busy}
-                  onClick={() => {
-                    setSaveError('');
-                    void onSave(selectedAction, draft).catch((error: unknown) => {
-                      setSaveError(error instanceof Error ? error.message : 'Could not save action.');
-                    });
-                  }}
-                >
-                  Save action
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={!dirty || busy}
-                  onClick={() => {
-                    setDraft(documentActionDraft(selectedAction));
-                    setSaveError('');
-                  }}
-                >
-                  Discard action edits
-                </Button>
-                <span>{dirty ? 'Unsaved changes' : 'Saved'}</span>
-              </div>
-            )}
-          />
+          {!triageMode && !inlineActionEditor ? actionEditor : null}
           {normalizeDocumentActionType(selectedAction.action_type) !== 'PAY' && duplicateEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
             <section className="payment-check-card" aria-label="Possible duplicate evidence">
               <div className="payment-check-heading">
@@ -951,9 +1067,9 @@ export default function DocumentActionsPanel({
                   <h3>Payment evidence</h3>
                   <div className="payment-evidence-summary" role="group" aria-label="Evidence summary">
                     <PaymentEvidenceBadge label="Paperless" hideLabel icon={<Tag size={15} aria-hidden="true" />} badge={tagBadge(paymentTag, tagLoading, tagError)} />
-                    <PaymentEvidenceBadge label="Receipts" icon={<ReceiptText size={15} aria-hidden="true" />} badge={receiptBadge(
+                    {!inlineActionEditor ? <PaymentEvidenceBadge label="Receipts" icon={<ReceiptText size={15} aria-hidden="true" />} badge={receiptBadge(
                       allowChecks && receiptSummary?.documentId === (documentId ?? selectedAction.document_id) ? receiptSummary : null,
-                    )} />
+                    )} /> : null}
                     <PaymentEvidenceBadge label="TRX" icon={<CircleDollarSign size={15} aria-hidden="true" />} badge={transactionBadge(
                       paymentCheck, paymentLoading, paymentError, Boolean(selectedAction.obligation_id),
                     )} />
@@ -988,7 +1104,7 @@ export default function DocumentActionsPanel({
                   </div>
                 ) : null}
                 </> : null}
-                {allowChecks && (documentId ?? selectedAction.document_id) ? (
+                {allowChecks && !inlineActionEditor && (documentId ?? selectedAction.document_id) ? (
                   <div className="payment-evidence-source payment-evidence-documents">
                     <span className="payment-evidence-label"><ReceiptText size={16} /> Receipts</span>
                     {dirty || newActionDirty ? <p>Save or discard action edits before changing receipt links.</p> : null}
@@ -1290,11 +1406,13 @@ function ActionForm({
 function ActionOutcomeMenu({
   action,
   disabled,
+  hideMarkDone = false,
   onStatus,
   onHistory,
 }: {
   action: DocumentAction;
   disabled: boolean;
+  hideMarkDone?: boolean;
   onStatus: (status: DocumentActionStatus, snoozedUntil?: string) => void;
   onHistory: () => void;
 }) {
@@ -1310,7 +1428,7 @@ function ActionOutcomeMenu({
         <Popover.Content className="workspace-popover" sideOffset={5} align="end">
           {resolved ? <button type="button" onClick={() => onStatus('pending')}>Move back to Pending</button> : (
             <>
-              <button type="button" onClick={() => onStatus('completed')}>Mark done</button>
+              {!hideMarkDone ? <button type="button" onClick={() => onStatus('completed')}>Mark done</button> : null}
               <button type="button" onClick={() => onStatus('snoozed', nextMondayAtNine())}>Remind later</button>
               <button type="button" onClick={() => onStatus('not_an_action')}>Not an action</button>
               <button type="button" onClick={() => onStatus('dismissed')}>Won't do</button>
@@ -1686,7 +1804,7 @@ function PaymentCheckPanel({
                   {item.category_name ? <div><dt>Category</dt><dd>{item.category_name}</dd></div> : null}
                 </dl>
                   <details className={`payment-score ${['high', 'medium', 'low'].includes(item.confidence || '') ? item.confidence : 'unscored'}`}>
-                    <summary aria-label={`Match reasons for ${item.payee || `candidate ${index + 1}`}: ${item.confidence || 'unscored'}${item.score == null ? '' : `, ${item.score.toFixed(0)}% score`}`}>{item.confidence ? item.confidence.slice(0, 1).toUpperCase() : '—'}{item.score == null ? '' : ` · ${item.score.toFixed(0)}%`}</summary>
+                    <summary aria-label={`Match reasons for ${item.payee || `candidate ${index + 1}`}: ${item.score == null ? 'unscored' : `${item.score.toFixed(0)}% score`}`}>{item.score == null ? 'Unscored' : `${item.score.toFixed(0)}%`}</summary>
                     <ul className="payment-match-reasons" aria-label={`Match signals for ${item.payee || `candidate ${index + 1}`}`}>
                       {(item.match_reasons || []).length ? (item.match_reasons || []).map((reason) => (
                         <li key={reason}>{formatMatchReason(reason)}</li>
@@ -1754,7 +1872,7 @@ function PaymentCheckPanel({
           <span>Choose the transaction that belongs to this obligation.</span>
         </div>
       ) : null}
-      {candidates.length > 1 ? (
+      {candidates.length > 0 ? (
         <div className="payment-check-confirm">
           <span>{rejectableCount ? 'Review each transaction, or dismiss all reviewable suggestions.' : 'No reviewable suggestions to dismiss.'}</span>
           <div className="payment-review-actions">
@@ -1764,7 +1882,7 @@ function PaymentCheckPanel({
               disabled={busy || rejectableCount === 0}
               onClick={() => onReviewCandidate('reject_all')}
             >
-              None of these
+              Dismiss all
             </Button>
           </div>
         </div>

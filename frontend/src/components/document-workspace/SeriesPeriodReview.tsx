@@ -122,7 +122,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const [selectedId, setSelectedId] = useState('');
   const [primaryId, setPrimaryId] = useState<number | null>(null);
   const [windowStart, setWindowStart] = useState(0);
-  const [windowSize, setWindowSize] = useState(6);
+  const windowSize = 3;
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadedDismissals, setLoadedDismissals] = useState<string[] | null>(null);
@@ -151,9 +151,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   const recoveredSelection = useRef<{ periodKey: string; primaryId: number } | null>(null);
   const attemptedRecovery = useRef(false);
   const suggestionSelectionHandled = useRef(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const sizeRef = useRef(6);
-  const positionRef = useRef({ periods: [] as CoveragePeriodReview[], selectedId: '', documentDate: '' });
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -178,23 +175,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
     });
     return () => { active = false; };
   }, [seriesId, documentId, isMember, dismissalRevision]);
-  useEffect(() => {
-    const element = containerRef.current;
-    if (!element || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      const next = entry.contentRect.width <= 520 ? 3 : 6;
-      if (next === sizeRef.current) return;
-      sizeRef.current = next;
-      setWindowSize(next);
-      const { periods: current, selectedId: id, documentDate: date } = positionRef.current;
-      const index = current.findIndex((period) => period.id === id);
-      const anchor = index >= 0 ? index : indexNearDocument(current, date, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
-      setWindowStart(next === 3 ? Math.max(0, Math.min(current.length - next, anchor - 1)) : Math.floor(anchor / next) * next);
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [dateSuggestionFrequency, dateSuggestionCadence, priorMonthOnFirst, annualStartMonth]);
-
   const loadPeriods = useCallback(async () => {
     const request = ++requestId.current;
     const today = localToday();
@@ -229,9 +209,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         const resolvedIndex = resolved ? result.findIndex((period) => period.id === resolved.id) : -1;
         const suggestedIndex = suggestedPeriodKey ? result.findIndex((period) => period.period_key === suggestedPeriodKey) : -1;
         const index = resolvedIndex >= 0 ? resolvedIndex : suggestedIndex >= 0 ? suggestedIndex : indexNearDocument(result, date ?? reference, dateSuggestionFrequency, priorMonthOnFirst, annualStartMonth, dateSuggestionCadence);
-        setWindowStart(sizeRef.current === 3
-          ? Math.max(0, Math.min(result.length - 3, index - 1))
-          : Math.floor(index / 6) * 6);
+        setWindowStart(Math.max(0, Math.min(result.length - windowSize, index - 1)));
       }
     } catch (reason) {
       if (mounted.current && request === requestId.current) setError(reason instanceof Error ? reason.message : 'Coverage periods could not be loaded.');
@@ -246,7 +224,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
 
   const selected = periods?.find((period) => period.id === selectedId);
   const timeline = periods ?? [];
-  positionRef.current = { periods: timeline, selectedId, documentDate: validDocumentDate(documentDate) ?? localToday() };
   const visiblePeriods = timeline.slice(windowStart, windowStart + windowSize);
   const assignedPeriod = timeline.find((period) => period.period_document_ids.includes(documentId));
   const activeAssignment = [...(assignment?.confirmed ?? []), ...(assignment?.candidates ?? [])]
@@ -489,8 +466,9 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
 
   const showActions = Boolean(periods?.length && ((selected && currentReviews) || (isMember && suggestedPeriod)));
 
-  return <div ref={containerRef} className="intake-series-period">
-    {isMember ? <div className="period-source">
+  return <div className="intake-series-period">
+    {isMember ? <details className="period-source">
+      <summary>Document context</summary>
       <div className="period-source-heading">
         {onPreview ? <button type="button" className="period-source-thumbnail"
           aria-label={`Preview ${sourceDocument?.title ?? `document #${documentId}`}`} onClick={onPreview}>
@@ -508,7 +486,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           {accountDisplay ? `Account ${accountDisplay}${accountSource}` : sourceDocument || sourceCore ? 'Account unresolved' : 'Account unavailable'}
         </span>
       </div>
-    </div> : <p>{onConfirmMembership ? 'Optionally choose a period to confirm with membership.' : 'Confirm series membership before assigning a coverage period.'}</p>}
+    </details> : <p>{onConfirmMembership ? 'Optionally choose a period to confirm with membership.' : 'Confirm series membership before assigning a coverage period.'}</p>}
     {error && !showActions ? <p role="alert">{error}</p> : null}
     {dismissalError ? <p role="alert">Could not load period assignments and suggestion decisions: {dismissalError} <Button size="sm" onClick={() => setDismissalRevision((value) => value + 1)}>Retry</Button></p> : null}
     {message ? <p role="status">{message}</p> : null}
@@ -571,7 +549,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
             </div>;
           })}
         </div>
-        <p className="intake-series-note">Hatched line: possible match or multiple documents to review, not a duplicate finding.</p>
+        <p className="intake-series-note">Possible matches and multiple documents are not necessarily duplicates.</p>
         {timeline.length > windowSize ? <div className="intake-period-navigation">
           <Button size="sm" disabled={windowStart === 0 || saving} onClick={() => setWindowStart((value) => Math.max(0, value - windowSize))}><ChevronLeft size={16} /> Earlier periods</Button>
           <span>{windowStart + 1}–{Math.min(windowStart + windowSize, timeline.length)} of {timeline.length}</span>

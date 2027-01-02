@@ -1654,8 +1654,9 @@ export default function ActionsWorkflow() {
                     busy={busy !== null}
                     onRefresh={loadData}
                     onSave={async (action, draft) => {
-                      await endpoints.actionQueue.updateAction(String(action.id), { version: actionVersion(action.id, action.version), ...documentActionMutation(draft, action) });
+                      const updated = await endpoints.actionQueue.updateAction(String(action.id), { version: actionVersion(action.id, action.version), ...documentActionMutation(draft, action) });
                       await loadData();
+                      return updated;
                     }}
                     onCreate={async (draft) => {
                       setBusy('new-action');
@@ -1834,11 +1835,12 @@ export default function ActionsWorkflow() {
                       onSave={async (action, nextDraft) => {
                         setBusy(`action-${action.id}`);
                         try {
-                          await endpoints.actionQueue.updateAction(String(action.id), {
+                          const updated = await endpoints.actionQueue.updateAction(String(action.id), {
                             version: actionVersion(action.id, action.version),
                             ...documentActionMutation(nextDraft, action),
                           });
                           await loadData();
+                          return updated;
                         } finally {
                           setBusy(null);
                         }

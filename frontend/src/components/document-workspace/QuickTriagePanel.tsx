@@ -4,7 +4,7 @@ import {
   PlusCircle, Receipt, RefreshCw, Repeat2, Search, ShieldCheck, Signature,
   Sparkles, Trash2, Wallet, type LucideIcon,
 } from 'lucide-react';
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
 import type { DocumentSeries, SeriesSuggestions } from '../../lib/documentSources';
 import { toggleQuickAnswer, type QuickTriageAnswer } from '../../lib/quickTriage';
@@ -45,14 +45,15 @@ type MovePreview = {
   can_apply: boolean;
 };
 
-function QuickReviewProgress({ documentId, quick, blocked }: {
-  documentId: number; quick: QuickState; blocked: boolean;
+function QuickReviewProgress({ documentId, quick, blocked, reviewAreas, onOpenReview }: {
+  documentId: number; quick: QuickState; blocked: boolean; reviewAreas: string[]; onOpenReview: (decision: string) => void;
 }) {
   const [reviews, setReviews] = useState<Awaited<ReturnType<typeof endpoints.intake.quickTriageReviews>>>([]);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const reviewId = useId();
   const active = useRef(documentId);
   active.current = documentId;
   const answerKey = quick.draft.answers.join('|');
@@ -119,18 +120,20 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
   if (!quick.loaded) return null;
   return <section className="quick-triage-suggestion" aria-label="Review progress">
     <h4>Review progress</h4>
-    <p>Mark each area reviewed when you are ready. This does not confirm a match or complete a payment.</p>
+    <p>Review the relevant area above, then mark it reviewed. This does not confirm a match or complete a payment.</p>
     {error ? <div role="alert">{error} <button type="button" className="btn" onClick={() => setRefresh((value) => value + 1)}>Check review status</button></div> : null}
     {loading || quick.unsaved ? <p role="status">Checking saved review status…</p>
       : !error && !pending.length ? <p>No quick-triage follow-ups need review.</p> : null}
-    {!loading && pending.map((review) => {
+    {!loading && !quick.unsaved && pending.map((review) => {
       const unverified = review.metadata.decision === 'suggestions' && review.metadata.freshness !== 'fresh';
       return <div className="quick-triage-row" key={review.metadata.decision}>
-        <span>{review.reason}{review.metadata.suggested_labels?.length
+        <span id={`${reviewId}-${review.metadata.decision}`}>{review.reason}{review.metadata.suggested_labels?.length
           ? ` · ${review.metadata.suggested_labels.join(', ')}` : ''}
           {unverified ? <><br />{review.metadata.freshness === 'stale'
             ? 'The document changed or has not been analyzed since. Re-evaluate it before marking these reviewed, or set them aside without accepting them.'
             : 'The analysis could not be checked. Try again before marking these reviewed, or set them aside without accepting them.'}</> : null}</span>
+        {reviewAreas.includes(review.metadata.decision) ? <button type="button" className="btn ghost"
+          aria-label={`View ${review.reason}`} onClick={() => onOpenReview(review.metadata.decision)}>View area</button> : null}
         {unverified ? <>
           <button type="button" className="btn" disabled={busy}
             onClick={() => setRefresh((value) => value + 1)}>Check again</button>
@@ -138,11 +141,11 @@ function QuickReviewProgress({ documentId, quick, blocked }: {
             onClick={() => void saveReview(() => endpoints.intake.reviewQuickTriageSuggestions(
               documentId, review.metadata.suggestion_signature!, 'set_aside'))}>Set aside</button>
         </> : null}
-        <button type="button" className="btn" disabled={busy || blocked || quick.unsaved || Boolean(error) || unverified}
+        <button type="button" className="btn" aria-describedby={`${reviewId}-${review.metadata.decision}`} disabled={busy || blocked || quick.unsaved || Boolean(error) || unverified}
           onClick={() => void markReviewed(review)}>Mark reviewed</button>
       </div>;
     })}
-    {!loading && setAside.map((review) => <div className="quick-triage-row" key={review.metadata.decision}>
+    {!loading && !quick.unsaved && setAside.map((review) => <div className="quick-triage-row" key={review.metadata.decision}>
       <span>AI suggestions set aside, not accepted · {review.metadata.suggested_labels?.join(', ')}</span>
       <button type="button" className="btn" disabled={busy || quick.unsaved || Boolean(error)}
         onClick={() => void saveReview(() => endpoints.intake.reopenQuickTriageSuggestions(
@@ -160,7 +163,7 @@ function ChoiceGroup({ title, choices, tone, quick, shortcuts = false }: {
       {choices.map(({ id, label, icon: Icon }, index) => {
         const selected = quick.draft.answers.includes(id);
         const suggested = quick.suggested.includes(id);
-        return <button key={id} type="button" className="quick-triage-choice" aria-pressed={selected}
+        return <button key={id} type="button" className="quick-triage-choice" data-choice-id={id} aria-pressed={selected}
           disabled={!quick.loaded} onClick={() => quick.changeAnswers((values) => toggleQuickAnswer(values, id))}>
           <span><Icon size={15} aria-hidden="true" />{label}{suggested ? <Sparkles size={14} aria-label="Suggested by OWL" /> : selected ? <Check size={14} aria-hidden="true" /> : null}</span>
           {shortcuts ? <kbd>{index + 1}</kbd> : null}
@@ -390,12 +393,12 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   </section>;
 }
 
-export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, invoiceReview, proposalEvidence }: {
+export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, paymentDocuments, invoiceReview, proposalEvidence }: {
   documentId: number; sourceRevision: string; quick: QuickState;
   onRelated: () => void; onSeriesChanged: () => void;
   actionReview: ReactNode; actionReviewDirty: boolean; relatedReview: ReactNode;
   groupReview: ReactNode; groupPending: boolean;
-  paymentEvidence: ReactNode; invoiceReview: ReactNode; proposalEvidence?: ReactNode;
+  paymentEvidence: ReactNode; paymentDocuments?: ReactNode; invoiceReview: ReactNode; proposalEvidence?: ReactNode;
 }) {
   const answers = quick.draft.answers;
   const showSeries = answers.includes('series') || answers.includes('statement');
@@ -403,10 +406,38 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
   const showRelated = answers.some((answer) => ['proof_of_payment', 'payment_notice', 'eob_claim', 'related_document'].includes(answer));
   const showPayment = answers.some((answer) => ['pay', 'bill_invoice', 'statement', 'proof_of_payment', 'payment_notice'].includes(answer));
   const showInvoice = answers.some((answer) => ['proof_of_payment', 'payment_notice'].includes(answer));
-  return <div className="quick-triage">
-    <div className="quick-triage-heading"><div><h3>Quick triage</h3><p>Choose all that apply. Answers do not confirm a match or complete an action.</p>
+  const showPaymentDocuments = answers.some((answer) => ['pay', 'bill_invoice', 'statement'].includes(answer));
+  const reviewAreas = ['suggestions', 'tax',
+    ...(showSeries ? ['series'] : []), ...(showPayment ? ['payment'] : []),
+    ...(showActions || actionReviewDirty ? ['actions'] : []), ...(showRelated ? ['related'] : []),
+    ...(answers.includes('group') || groupPending ? ['group'] : []), ...(answers.includes('other') ? ['other'] : [])];
+  const panel = useRef<HTMLDivElement>(null);
+  const choicesId = useId();
+  const [choicesExpanded, setChoicesExpanded] = useState(true);
+  useEffect(() => { setChoicesExpanded(true); }, [documentId]);
+  const openReview = (decision: string) => {
+    const focusReview = () => {
+      const target = panel.current?.querySelector<HTMLElement>(`[data-review-area="${decision}"]`);
+      if (!target) return;
+      if (target instanceof HTMLDetailsElement) target.open = true;
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      target.focus({ preventScroll: true });
+    };
+    if (decision === 'tax' && !choicesExpanded) {
+      setChoicesExpanded(true);
+      window.requestAnimationFrame(focusReview);
+    } else focusReview();
+  };
+  const choiceGroups = [
+    { choices: actions, tone: 'actions', title: 'What I need to do' },
+    { choices: money, tone: 'money', title: 'Money' },
+    { choices: belongs, tone: 'belongs', title: 'Belongs with' },
+    { choices: keep, tone: 'keep', title: 'Keep' },
+  ];
+  return <div className="quick-triage" ref={panel}>
+    <div className="quick-triage-heading" data-review-area="suggestions" tabIndex={-1}><div><h3>Quick triage</h3><p>Choose all that apply. Answers do not confirm a match or complete an action.</p>
       {quick.suggested.length ? <p><Sparkles size={14} aria-hidden="true" /> Suggested from existing actions. <button type="button" className="btn ghost" onClick={quick.acceptSuggested}>Accept suggested answers</button></p>
-        : <p>Suggestions from existing actions appear when available.</p>}</div>
+        : null}</div>
       <span role="status">{quick.status === 'saving' ? 'Saving…' : quick.status === 'ready' ? 'Saved' : quick.status === 'loading' ? 'Loading…' : 'Not saved'}</span>
     </div>
     {quick.status === 'error' || quick.status === 'conflict' ? <div className="quick-triage-error" role="alert">
@@ -415,31 +446,53 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
         ? <button type="button" className="btn" onClick={() => { if (window.confirm('Discard these unsaved answers and reload the saved version?')) quick.reloadSaved(); }}>Reload saved answers</button>
         : <button type="button" className="btn" onClick={quick.retry}>Retry</button>}
     </div> : null}
+    <button type="button" className="btn ghost quick-triage-choice-toggle" aria-expanded={choicesExpanded} aria-controls={choicesId}
+      onClick={() => setChoicesExpanded((value) => !value)}>{choicesExpanded ? 'Collapse triage choices' : 'Edit triage choices'}</button>
+    {!choicesExpanded ? <div className="quick-triage-summary" aria-label="Selected triage choices">
+      {choiceGroups.flatMap(({ choices, tone, title }) => choices.filter((choice) => answers.includes(choice.id)).map(({ id, label, icon: Icon }) =>
+        <button type="button" className={`quick-triage-summary-choice quick-triage-${tone}`} key={id}
+          aria-label={`Edit triage choices: ${title}, ${label}`} onClick={() => {
+            setChoicesExpanded(true);
+            window.requestAnimationFrame(() => {
+              const choice = document.getElementById(choicesId)?.querySelector<HTMLButtonElement>(`[data-choice-id="${id}"]`);
+              const keepDetails = choice?.closest('details');
+              if (keepDetails) keepDetails.open = true;
+              choice?.focus();
+            });
+          }}><Icon size={15} aria-hidden="true" />{label}</button>))}
+      {!answers.length ? <span>No choices yet</span> : null}
+    </div> : null}
+    <div id={choicesId} hidden={!choicesExpanded}>
     <ChoiceGroup title="What I need to do" choices={actions} tone="actions" quick={quick} />
     <ChoiceGroup title="Money" choices={money} tone="money" quick={quick} shortcuts />
     <ChoiceGroup title="Belongs with" choices={belongs} tone="belongs" quick={quick} />
-    <details className="quick-triage-keep"><summary>Keep{keep.some((choice) => answers.includes(choice.id)) ? ' · selected' : ' · optional'}</summary>
+    <details className="quick-triage-keep" data-review-area="tax" tabIndex={-1}><summary>Keep{keep.some((choice) => answers.includes(choice.id)) ? ' · selected' : ' · optional'}</summary>
       <ChoiceGroup title="Keep" choices={keep} tone="keep" quick={quick} />
     </details>
-    {answers.includes('other') ? <label className="quick-triage-note">What else should OWL know?
+    </div>
+    {answers.includes('other') ? <label className="quick-triage-note" data-review-area="other" tabIndex={-1}>What else should OWL know?
       <textarea maxLength={500} rows={2} value={quick.draft.note} onChange={(event) => quick.changeNote(event.target.value)} />
     </label> : null}
-    <QuickReviewProgress key={documentId} documentId={documentId} quick={quick} blocked={actionReviewDirty || groupPending} />
     {proposalEvidence}
     {(showSeries || showActions || showRelated || showPayment || actionReviewDirty || answers.includes('group') || groupPending) ? <section className="quick-triage-next">
       <h3><ListChecks size={16} aria-hidden="true" /> Next steps</h3>
-      {showSeries ? <SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /> : null}
+      {showSeries ? <div data-review-area="series" tabIndex={-1}><SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /></div> : null}
       {showInvoice ? invoiceReview : null}
-      {showPayment ? <section className="quick-triage-suggestion" aria-label="Tyrion transaction evidence"><h4>Tyrion transaction evidence</h4>{paymentEvidence}</section> : null}
-      {showActions || actionReviewDirty ? <div className="quick-triage-suggestion"><details>
+      {showPaymentDocuments && paymentDocuments ? <section className="quick-triage-suggestion" aria-label="Payment documents">
+        {actionReviewDirty ? <p>Save or discard action edits before changing payment documents.</p> : null}
+        <fieldset className="quick-triage-payment-documents" disabled={actionReviewDirty}>{paymentDocuments}</fieldset>
+      </section> : null}
+      {showPayment ? <section className="quick-triage-suggestion" aria-label="Tyrion transaction evidence" data-review-area="payment" tabIndex={-1}>{paymentEvidence}</section> : null}
+      {showActions || actionReviewDirty ? <div className="quick-triage-suggestion"><details data-review-area="actions" tabIndex={-1}>
         <summary>Actions{actionReviewDirty ? ' · unsaved edits' : ''}</summary>
         <p>Review proposed actions and amounts before confirming.</p>{actionReview}
       </details></div> : null}
-      {showRelated ? <div className="quick-triage-suggestion"><details>
+      {showRelated ? <div className="quick-triage-suggestion"><details data-review-area="related" tabIndex={-1}>
         <summary>Related documents and payments</summary>
         <p>Review possible links without confirming them automatically.</p>{relatedReview}
       </details></div> : null}
-      {answers.includes('group') || groupPending ? groupReview : null}
+      {answers.includes('group') || groupPending ? <div data-review-area="group" tabIndex={-1}>{groupReview}</div> : null}
     </section> : null}
+    <QuickReviewProgress key={`review-${documentId}`} documentId={documentId} quick={quick} blocked={actionReviewDirty || groupPending} reviewAreas={reviewAreas} onOpenReview={openReview} />
   </div>;
 }

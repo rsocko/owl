@@ -1,3 +1,24 @@
+import type { DocumentSummaryModel } from './api';
+
+export interface LinkedActionDocument {
+  document_id: number;
+  role: string;
+  title?: string | null;
+  correspondent?: string | null;
+  source?: string | null;
+  payment_evidence_id?: string | null;
+  payment_evidence_state?: 'active' | 'proposed' | 'rejected' | 'removed' | 'replaced' | null;
+  payment_evidence_manual_precedence?: boolean;
+  payment_evidence_case_id?: string | null;
+  payment_evidence_case_revision?: number | null;
+  amount?: number | string | null;
+  document_date?: string | null;
+  document_type?: string | null;
+  thumbnail_url?: string | null;
+  preview_url?: string | null;
+  document_summary?: DocumentSummaryModel;
+}
+
 export type DocumentActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'CANCEL' | 'RENEW' | 'DISPUTE' | 'TASK';
 export type DocumentActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
@@ -66,6 +87,8 @@ export interface DocumentAction {
   field_suggestions?: ActionFieldSuggestion[];
   relationship_rules?: string[] | null;
   confidence?: number | null;
+  action_confirmed?: boolean;
+  confirmation_warning?: string;
   status?: string | null;
   correspondent?: string | null;
   document_date?: string | null;
@@ -88,11 +111,7 @@ export interface DocumentAction {
   is_primary?: boolean;
   origin?: 'inferred' | 'user' | 'analysis_proposal';
   obligation_id?: string | null;
-  linked_documents?: Array<{
-    document_id: number;
-    role: string;
-    title?: string | null;
-  }>;
+  linked_documents?: LinkedActionDocument[];
   payment_tag?: PaymentTagEvidence | null;
   related_duplicate_evidence?: RelatedDuplicateEvidence[];
   related_payment_evidence?: RelatedPaymentEvidence[];

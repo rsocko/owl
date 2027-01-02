@@ -74,6 +74,7 @@ const {
   dismissRelationshipMock,
   restoreRelationshipMock,
   createPaymentEvidenceMock,
+  paymentLinksMock,
   createRelationshipMock,
   refreshPaymentTagMock,
   dismissPaymentTagMock,
@@ -118,6 +119,7 @@ const {
   dismissRelationshipMock: vi.fn(),
   restoreRelationshipMock: vi.fn(),
   createPaymentEvidenceMock: vi.fn(),
+  paymentLinksMock: vi.fn(),
   createRelationshipMock: vi.fn(),
   refreshPaymentTagMock: vi.fn(),
   dismissPaymentTagMock: vi.fn(),
@@ -169,7 +171,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
       dismissRelationship: dismissRelationshipMock,
       restoreRelationship: restoreRelationshipMock,
     },
-    relationships: { createPaymentEvidence: createPaymentEvidenceMock, create: createRelationshipMock },
+    relationships: { createPaymentEvidence: createPaymentEvidenceMock, create: createRelationshipMock, paymentLinks: paymentLinksMock },
     duplicates: { checkSingle: checkDuplicatesMock },
     ocrQuality: {
       documentDetail: ocrDocumentDetailMock,
@@ -782,6 +784,7 @@ describe('DocumentWorkspace actions mode', () => {
     dismissRelationshipMock.mockResolvedValue({});
     restoreRelationshipMock.mockResolvedValue({});
     createPaymentEvidenceMock.mockResolvedValue({ completion_offer: null });
+    paymentLinksMock.mockResolvedValue({ document_id: 101, count: 0, links: [], pay_actions: [] });
     createRelationshipMock.mockResolvedValue({ projection: null });
     documentOcrMock.mockResolvedValue({ text: 'Extracted document text', quality_score: 86 });
     ocrDocumentDetailMock.mockImplementation((documentId: number) => Promise.resolve({
@@ -955,7 +958,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await within(summary).findByLabelText('Paperless: PAID tag')).toHaveClass('present');
     expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('present');
     expect((await within(summary).findByText('TRX: 1 matched · 1 possible')).parentElement).toHaveClass('review');
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 suggested)'));
+    await screen.findByText('Review documents (1 linked, 1 suggested)');
     fireEvent.click(screen.getByRole('button', { name: 'Not payment evidence' }));
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
     expect(updateActionMock).not.toHaveBeenCalled();
@@ -1041,7 +1044,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
     expect((await within(summary).findByText('Receipts: Unavailable')).parentElement).toHaveClass('unavailable');
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 suggested)'));
+    await screen.findByText('Review documents (1 linked, 1 suggested)');
     expect(screen.getByText(/Linked document #303 was not found/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View Possible receipt' })).toBeInTheDocument();
   });
@@ -1338,7 +1341,7 @@ describe('DocumentWorkspace actions mode', () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404), receipt(405)] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [405] });
     renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 suggested)'));
+    await screen.findByText('Review documents (1 linked, 1 suggested)');
     expect(seriesContextMock).not.toHaveBeenCalled();
     expect(screen.getByText('Linked receipt')).toBeInTheDocument();
     expect(screen.getByText('Receipt 404')).toBeInTheDocument();
@@ -1375,7 +1378,7 @@ describe('DocumentWorkspace actions mode', () => {
     });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404, '24.50'), receipt(405, 0), receipt(406, null)] });
     renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 3 suggested)'));
+    await screen.findByText('Review documents (1 linked, 3 suggested)');
     const card = (title: string) => screen.getByText(title).closest('article')!;
     expect(within(card('Receipt 404')).getByText('Invoice: INV-42')).toBeInTheDocument();
     expect(within(card('Receipt 406')).queryByText(/Invoice:/)).not.toBeInTheDocument();
@@ -1391,11 +1394,11 @@ describe('DocumentWorkspace actions mode', () => {
       related_document: { id: 303, title: 'Linked receipt', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
     }] });
     const workspace = renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect((await screen.findByText('Linked receipt')).closest('article')).toHaveClass('payment-receipt-linked');
     workspace.unmount();
     renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    await screen.findByText('Review documents (1 linked, 0 suggested)');
     const card = (await screen.findByText('Linked receipt')).closest('article')!;
     expect(card).toHaveClass('payment-receipt-linked');
     expect(within(card).getByText('Linked')).toBeInTheDocument();
@@ -1412,7 +1415,7 @@ describe('DocumentWorkspace actions mode', () => {
       candidates: options.stage === 'quick' ? [receipt(404, 5, '2025-01-01')] : [receipt(405, 100, '2025-12-20')],
     }));
     renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 2 suggested)'));
+    await screen.findByText('Review documents (1 linked, 2 suggested)');
     const cards = screen.getAllByRole('button', { name: /View Receipt 40/ }).map((button) => button.closest('article')!);
     expect(within(cards[0]).getByText('Receipt 405')).toBeInTheDocument();
     expect(within(cards[0]).getByText('Date: 12/20/2025')).toBeInTheDocument();
@@ -1428,7 +1431,7 @@ describe('DocumentWorkspace actions mode', () => {
         confidence: 0.9, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
     }] });
     renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 suggested)'));
+    await screen.findByText('Review documents (1 linked, 1 suggested)');
     expect(screen.getByText('Payment receipt')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
@@ -1503,7 +1506,7 @@ describe('DocumentWorkspace actions mode', () => {
         confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
     }] : [] }));
     renderWorkspace();
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 1 suggested)'));
+    await screen.findByText('Review documents (1 linked, 1 suggested)');
     expect(screen.getByText('Possible check')).toBeInTheDocument();
     expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Link check' }));
@@ -1534,7 +1537,7 @@ describe('DocumentWorkspace actions mode', () => {
       101, '1978', {}, expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh receipts' })).toBeEnabled());
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect(screen.queryByText('Possible check')).not.toBeInTheDocument();
     expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
   });
@@ -1692,7 +1695,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(candidates.getByText(/Match score: L <70%, M 70–<90%, H ≥90%/)).toBeInTheDocument();
     fireEvent.click(candidates.getByLabelText(/Match reasons for Lima Brothers Irrigat/));
     expect(candidates.getByText(explanation)).toBeVisible();
-    expect(candidates.getByText('M · 83%')).toBeInTheDocument();
+    expect(candidates.getByText('83%')).toBeInTheDocument();
     expect(bulkMock).not.toHaveBeenCalled();
   });
 
@@ -1735,7 +1738,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(within(results).getByText(/Other invoice/)).toBeInTheDocument();
     expect(within(results).getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(within(results).getAllByRole('button', { name: 'Confirm match' })).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss all' })).toBeInTheDocument();
     reviewPaymentCandidateMock.mockResolvedValue({
       payment_check: { state: 'conflict', revision: 'v2', candidates: [] },
     });
@@ -1962,7 +1965,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('Possible duplicate', { selector: '.related-relationship-badge' })).toBeInTheDocument();
     expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'PAY: Pay electric bill' })).toHaveAttribute('href', '/actions/8');
-    expect(screen.getByLabelText('Relationship type for Bill copy').closest('.related-relationship-select')).toHaveTextContent('Possible duplicate');
+    expect(screen.getByLabelText('Relationship type for Bill copy').closest('.related-relationship-split')).toHaveTextContent('Duplicate');
     expect(checkDuplicatesMock).toHaveBeenCalledWith({ document_id: 101 });
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -2022,9 +2025,9 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByText('correspondent match')).toBeInTheDocument();
     expect(screen.getByText('Same correspondent and reference')).toBeInTheDocument();
     const relationshipType = screen.getByLabelText('Relationship type for Bill copy');
-    expect(relationshipType.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate');
-    fireEvent.keyDown(relationshipType, { key: 'ArrowDown', code: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: 'Related document' }));
+    expect(relationshipType.closest('.related-relationship-split')).toHaveTextContent('Duplicate');
+    fireEvent.click(relationshipType);
+    fireEvent.click(screen.getByRole('button', { name: 'Related document' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
       relationship_type: 'related',
@@ -2048,15 +2051,15 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
 
     const relationshipType = await screen.findByLabelText('Relationship type for Later notice');
-    expect(relationshipType.closest('.related-relationship-select')).toHaveTextContent('Related document');
-    fireEvent.keyDown(relationshipType, { key: 'ArrowDown', code: 'ArrowDown' });
-    expect(within(relationshipType.closest('.related-relationship-select') as HTMLElement).getAllByRole('option').map((option) => option.textContent)).toEqual([
+    expect(relationshipType.closest('.related-relationship-split')).toHaveTextContent('Related');
+    fireEvent.click(relationshipType);
+    expect(within(screen.getByRole('group', { name: 'Choose relationship for Later notice' })).getAllByRole('button').map((option) => option.textContent)).toEqual([
       'Payment receipt / evidence',
       'Add to recurring series',
       'Possible duplicate',
       'Related document',
     ]);
-    fireEvent.keyDown(relationshipType, { key: 'Escape', code: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('group', { name: 'Choose relationship for Later notice' }), { key: 'Escape', code: 'Escape' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -2089,9 +2092,9 @@ describe('DocumentWorkspace actions mode', () => {
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     await runDuplicateScan();
     const type = await screen.findByLabelText('Relationship type for Prior bill');
-    await waitFor(() => expect(type.closest('.related-relationship-select')).toHaveTextContent('Possible duplicate'));
-    fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
+    await waitFor(() => expect(type.closest('.related-relationship-split')).toHaveTextContent('Duplicate'));
+    fireEvent.click(type);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to recurring series' }));
     fireEvent.change(screen.getByLabelText('Recurring series for Prior bill'), { target: { value: 's1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('s1', [101, 202]));
@@ -2229,7 +2232,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect(await screen.findByText('In Inbox · review metadata')).toBeInTheDocument();
     expect(screen.queryByText('No known payment evidence · Review in Related')).not.toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
@@ -2283,7 +2286,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(101, '404', {
       correspondentId: '', documentTypeId: '', seriesId: '', amount: '', createdAfter: '', createdBefore: '',
     }, { signal: expect.any(AbortSignal) });
-    expect(screen.getByRole('combobox', { name: 'Relationship type for Receipt 404' }).closest('.related-relationship-select')).toHaveTextContent('Payment receipt / evidence');
+    expect(screen.getByRole('button', { name: 'Relationship type for Receipt 404' }).closest('.related-relationship-split')).toHaveTextContent('Payment');
     fireEvent.click(screen.getAllByRole('button', { name: 'Add link' })[0]);
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
       left_document_id: 101, right_document_id: 404,
@@ -3094,6 +3097,33 @@ describe('DocumentWorkspace actions mode', () => {
     }));
   });
 
+  it('dismisses and restores all suggestions when there is only one', async () => {
+    actionsMock.mockResolvedValue({
+      actions: actions.map((action) => (
+        action.id === 1 ? { ...action, obligation_id: 'obligation-1' } : { ...action }
+      )),
+      total: actions.length,
+    });
+    renderWorkspace();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
+    fireEvent.click(await screen.findByText('Review 1 transaction'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss all' }));
+
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
+      action: 'reject_all',
+      revision: 'v1:2:3',
+      idempotency_key: 'owl-review-payment:reject_all:1:v1:2:3:all',
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
+      action: 'undo_reject',
+      revision: 'v1:2:3',
+      idempotency_key: 'owl-review-payment:undo_reject:1:v1:2:3:all',
+      rejection_key: 'owl-review-payment:reject_all:1:v1:2:3:all',
+    }));
+  });
+
   it('offers a confirmation action for each ranked posted transaction', async () => {
     actionsMock.mockResolvedValue({
       actions: actions.map((action) => (
@@ -3145,7 +3175,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('2 ranked results')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Review 2 transactions'));
     expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss all' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm payment and complete' })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Confirm match' })[1]);
@@ -3437,7 +3467,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByLabelText(/Match reasons for Utility Payment Processor/).closest('details')).not.toHaveAttribute('open');
     expect(screen.getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'None of these' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss all' })).toBeInTheDocument();
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Not a match' })[0]);
 
@@ -3549,7 +3579,7 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     fireEvent.click(await screen.findByText('Review 2 transactions'));
-    fireEvent.click(await screen.findByRole('button', { name: 'None of these' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss all' }));
 
     await waitFor(() => expect(reviewPaymentCandidateMock).toHaveBeenCalledWith('1', {
       action: 'reject_all',

@@ -899,6 +899,25 @@ def test_mobile_triage_reads_cached_suggestions_without_discovery_or_linking(
     with get_triage_session() as db:
         assert db.query(DocumentRelationship).count() == 0
 
+    batches = "/api/intake/documents/42/relationship-dismissal-batches"
+    assert (
+        client.post(
+            batches,
+            json={"operation_id": "mobile-payment-123", "scope": "payment", "document_ids": [77]},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/intake/mobile-triage").json()["related"]
+    assert (
+        client.post(
+            batches,
+            json={"operation_id": "mobile-related-123", "scope": "related", "document_ids": [77]},
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/intake/mobile-triage").json()["related"] == []
+    assert client.delete(f"{batches}/mobile-related-123").status_code == 200
+    assert client.get("/api/intake/mobile-triage").json()["related"]
     assert client.put("/api/intake/documents/42/relationship-dismissals/77").status_code == 200
     assert client.get("/api/intake/mobile-triage").json()["related"] == []
 
@@ -1169,6 +1188,7 @@ def test_dismissed_suggestions_are_symmetric_persistent_and_manual_search_can_fi
     assert client.put(url).status_code == 200
     assert client.get("/api/intake/documents/77/relationship-dismissals").json() == {
         "document_ids": [42],
+        "related_only_document_ids": [],
         "payment_document_ids": [],
     }
     assert (
@@ -1186,6 +1206,7 @@ def test_dismissed_suggestions_are_symmetric_persistent_and_manual_search_can_fi
     assert client.delete("/api/intake/documents/77/relationship-dismissals/42").status_code == 200
     assert client.get("/api/intake/documents/42/relationship-dismissals").json() == {
         "document_ids": [],
+        "related_only_document_ids": [],
         "payment_document_ids": [],
     }
     assert client.put("/api/intake/documents/42/relationship-dismissals/42").status_code == 400
@@ -1198,6 +1219,7 @@ def test_payment_dismissal_does_not_hide_related_suggestions(client, mock_paperl
     assert client.put(url).status_code == 200
     assert client.get("/api/intake/documents/77/relationship-dismissals").json() == {
         "document_ids": [],
+        "related_only_document_ids": [],
         "payment_document_ids": [42],
     }
     candidates = client.get("/api/intake/documents/42/relationship-candidates?stage=quick").json()
@@ -1206,8 +1228,62 @@ def test_payment_dismissal_does_not_hide_related_suggestions(client, mock_paperl
     assert client.delete(url).status_code == 200
     assert client.get("/api/intake/documents/42/relationship-dismissals").json() == {
         "document_ids": [77],
+        "related_only_document_ids": [],
         "payment_document_ids": [],
     }
+
+
+def test_scoped_bulk_dismissal_is_atomic_idempotent_and_undo_preserves_later_decisions(
+    client, mock_paperless
+):
+    mock_paperless.get_document.side_effect = lambda doc_id: _document(id=doc_id)
+    mock_paperless.list_documents.return_value = [_document(id=77), _document(id=78)]
+    base = "/api/intake/documents/42"
+    assert client.put(f"{base}/relationship-dismissals/77").status_code == 200
+    body = {"operation_id": "bulk-related-123", "scope": "related", "document_ids": [77, 78]}
+    response = client.post(f"{base}/relationship-dismissal-batches", json=body)
+    assert response.status_code == 200
+    assert response.json()["added_ids"] == [78]
+    assert (
+        client.post(f"{base}/relationship-dismissal-batches", json=body).json() == response.json()
+    )
+    assert (
+        client.post(
+            f"{base}/relationship-dismissal-batches", json={**body, "document_ids": [78]}
+        ).status_code
+        == 409
+    )
+    state = client.get(f"{base}/relationship-dismissals").json()
+    assert state["document_ids"] == [77]
+    assert state["related_only_document_ids"] == [78]
+    assert state["payment_document_ids"] == []
+    assert client.get(f"{base}/relationship-candidates?stage=quick").json()["candidates"] == []
+
+    # A later broad decision is independent of the batch and survives its undo.
+    assert client.put(f"{base}/relationship-dismissals/78").status_code == 200
+    operation = f"{base}/relationship-dismissal-batches/bulk-related-123"
+    assert client.delete(operation).json()["undone"] is True
+    assert client.delete(operation).json()["undone"] is True
+    assert client.get(operation).json()["undone"] is True
+    state = client.get(f"{base}/relationship-dismissals").json()
+    assert state["document_ids"] == [77, 78]
+    assert state["related_only_document_ids"] == []
+
+
+def test_payment_bulk_dismissal_does_not_hide_related_and_undo_preserves_existing(client):
+    base = "/api/intake/documents/42"
+    assert client.put(f"{base}/relationship-dismissals/77?scope=payment").status_code == 200
+    body = {"operation_id": "bulk-payment-123", "scope": "payment", "document_ids": [77, 78]}
+    result = client.post(f"{base}/relationship-dismissal-batches", json=body)
+    assert result.status_code == 200
+    assert result.json()["added_ids"] == [78]
+    state = client.get(f"{base}/relationship-dismissals").json()
+    assert state["document_ids"] == state["related_only_document_ids"] == []
+    assert state["payment_document_ids"] == [77, 78]
+    assert (
+        client.delete(f"{base}/relationship-dismissal-batches/bulk-payment-123").status_code == 200
+    )
+    assert client.get(f"{base}/relationship-dismissals").json()["payment_document_ids"] == [77]
 
 
 def test_relationship_search_filters_receipts_and_keeps_unknown_metadata(client, mock_paperless):
@@ -3358,6 +3434,54 @@ def test_confirm_and_file_checks_action_revision_before_paperless_write(client, 
     assert response.status_code == 409
     assert response.json()["error"]["code"] == "action_version_conflict"
     mock_paperless.update_document.assert_not_awaited()
+
+
+def test_confirm_and_file_accepts_proposal_without_completing_it(
+    client, mock_paperless, monkeypatch
+):
+    from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+    mock_paperless.get_document.return_value = _document()
+    resolved = []
+    monkeypatch.setattr(
+        "doc_intelligence_hub.modules.triage.database.resolve_queue_item",
+        lambda item_id, decision: resolved.append((item_id, decision)) or True,
+    )
+    db = get_session()
+    action = Action(
+        document_id=42,
+        document_title="Utility bill",
+        action_type="PAY",
+        title="Pay bill",
+        amount=84.2,
+        status="pending",
+        origin="analysis_proposal",
+        action_confirmed=False,
+        action_ready=False,
+        review_state="needs_review",
+        review_item_id="review-42",
+        version=1,
+    )
+    db.add(action)
+    db.commit()
+    action_id = action.id
+    db.close()
+    response = client.put(
+        "/api/intake/documents/42",
+        json={
+            "expected_modified": "2026-10-16T12:00:00Z",
+            "metadata": {"title": "Filed utility bill", "tags": [1, 2]},
+            "disposition": "confirm_and_file",
+            "action_versions": {str(action_id): 1},
+        },
+    )
+    assert response.status_code == 200, response.text
+    db = get_session()
+    action = db.get(Action, action_id)
+    assert action.is_confirmed and action.status == "pending"
+    assert action.action_ready and action.version > 1
+    db.close()
+    assert resolved == [("review-42", "confirm")]
 
 
 def test_taxonomy_creation_prevents_case_insensitive_duplicates(client, mock_paperless):

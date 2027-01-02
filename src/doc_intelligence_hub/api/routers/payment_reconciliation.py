@@ -55,6 +55,7 @@ from doc_intelligence_hub.modules.action_queue.match_policy import (
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     DEFAULT_CHECK_CANDIDATE_LIMIT,
     TYRION_BILL_MATCH_TIMEOUT_SECONDS,
+    DocumentPaymentBatchDecisionRequest,
     DocumentPaymentCheckRequest,
     DocumentPaymentDecisionRequest,
     DocumentPaymentReconciliationService,
@@ -958,6 +959,30 @@ async def review_document_payment_candidate(
                 document_id,
                 body,
                 actor="owl",
+            )
+            idempotent = projection.pop("idempotent", False)
+            return {
+                "contract_version": "1.0",
+                "document_payment_check": _public_payment_projection(projection),
+                "idempotent": idempotent,
+            }
+        except (KeyError, ValueError) as exc:
+            _raise_service_error(exc)
+    finally:
+        db.close()
+
+
+@router.post("/api/payment-reconciliation/v2/documents/{document_id}/review-batch")
+async def review_document_payment_batch(
+    document_id: int,
+    body: DocumentPaymentBatchDecisionRequest,
+) -> dict:
+    init_db()
+    db = get_session()
+    try:
+        try:
+            projection = DocumentPaymentReconciliationService(db).decide_batch(
+                document_id, body, actor="owl"
             )
             idempotent = projection.pop("idempotent", False)
             return {

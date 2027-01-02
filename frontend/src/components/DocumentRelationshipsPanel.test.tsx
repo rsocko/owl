@@ -4,15 +4,16 @@ import DocumentRelationshipsPanel from './DocumentRelationshipsPanel';
 import RelationshipOperationNotices from './RelationshipOperationNotices';
 import { relationshipOperations } from '../lib/relationshipOperations';
 
-const { linked, candidates, create, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions, seriesContext, searchOptions } = vi.hoisted(() => ({
-  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(), seriesContext: vi.fn(), searchOptions: vi.fn(),
+const { linked, candidates, create, createPaymentEvidence, paymentLinks, reviewLegacyReceipt, relationshipMetadata, duplicateSuggestions, seriesContext, searchOptions, dismissals, dismissBatch, getBatch, undoBatch } = vi.hoisted(() => ({
+  linked: vi.fn(), candidates: vi.fn(), create: vi.fn(), createPaymentEvidence: vi.fn(), paymentLinks: vi.fn(), reviewLegacyReceipt: vi.fn(), relationshipMetadata: vi.fn(), duplicateSuggestions: vi.fn(), seriesContext: vi.fn(), searchOptions: vi.fn(), dismissals: vi.fn(), dismissBatch: vi.fn(), getBatch: vi.fn(), undoBatch: vi.fn(),
 }));
 vi.mock('../lib/api', () => ({ endpoints: {
   intake: { documentRelationships: linked, relationshipCandidates: candidates,
-    relationshipMetadata, relationshipDismissals: vi.fn().mockResolvedValue({ document_ids: [] }), duplicateSuggestions,
+    relationshipMetadata, relationshipDismissals: dismissals, duplicateSuggestions,
+    dismissRelationshipBatch: dismissBatch, relationshipDismissalBatch: getBatch, undoRelationshipDismissalBatch: undoBatch,
     relationshipSearchOptions: searchOptions },
   documentSources: { seriesContext },
-  relationships: { create },
+  relationships: { create, createPaymentEvidence, paymentLinks },
   actionQueue: { reviewLegacyReceipt },
   documents: { thumbnailUrl: (id: number) => `/thumb/${id}`, previewUrl: (id: number) => `/preview/${id}` },
 } }));
@@ -27,6 +28,8 @@ const relationship = (id: number, type = 'Receipt') => ({ id: `r${id}`, source_d
   relationship_type: 'related', provenance: 'user', reason_codes: [], direction: 'outgoing', related_document: other(id, type) });
 
 beforeEach(() => {
+  sessionStorage.clear();
+  dismissals.mockResolvedValue({ document_ids: [], related_only_document_ids: [], payment_document_ids: [] });
   linked.mockResolvedValue({ relationships: [] });
   candidates.mockResolvedValue({ candidates: [] });
   relationshipMetadata.mockResolvedValue({ amount: null });
@@ -34,6 +37,8 @@ beforeEach(() => {
   seriesContext.mockResolvedValue({ correspondent_id: null, series: [] });
   searchOptions.mockResolvedValue({ correspondents: [], document_types: [], series: [] });
   create.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
+  createPaymentEvidence.mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true }, counted: true });
+  paymentLinks.mockResolvedValue({ document_id: 101, count: 0, links: [], pay_actions: [] });
 });
 afterEach(() => {
   for (const operation of relationshipOperations.snapshot()) relationshipOperations.dismiss(operation.id);
@@ -41,6 +46,148 @@ afterEach(() => {
 });
 
 describe('document relationship UX', () => {
+  it('dismisses only visible related suggestions and restores the batch', async () => {
+    let active = false;
+    candidates.mockResolvedValue({ candidates: [candidate(301), { ...candidate(302), document: other(302, 'Invoice') }] });
+    dismissals.mockImplementation(async () => ({ document_ids: [], related_only_document_ids: active ? [301] : [], payment_document_ids: [] }));
+    dismissBatch.mockImplementation(async () => { active = true; return {}; });
+    getBatch.mockImplementation(async (_id: number, operationId: string) => ({
+      operation_id: operationId, document_id: 101, scope: 'related', added_ids: [301], undone: !active,
+    }));
+    undoBatch.mockImplementation(async (_id: number, operationId: string) => {
+      active = false;
+      return { operation_id: operationId, document_id: 101, scope: 'related', added_ids: [301], undone: true };
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View Receipt 301' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter and sort suggestions' }));
+    fireEvent.change(screen.getByLabelText('Filter suggestions by document type'), { target: { value: 'Receipt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss visible' }));
+    await screen.findByText(/Dismissed 1 related suggestion/);
+    expect(dismissBatch).toHaveBeenCalledWith(101, { operation_id: expect.any(String), scope: 'related', document_ids: [301] });
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'View Receipt 301' })).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+    expect(sessionStorage.getItem('owl:related-dismissal:101')).toBeNull();
+  });
+
+  it('recovers an uncertain save without repeating it', async () => {
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    dismissBatch.mockRejectedValueOnce(new Error('Connection lost'));
+    getBatch.mockResolvedValue({ operation_id: 'unused', document_id: 101, scope: 'related', added_ids: [301], undone: false });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View Receipt 301' });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss visible' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Check saved status' }));
+    expect(await screen.findByText(/Dismissed 1 related suggestion/)).toBeInTheDocument();
+    expect(dismissBatch).toHaveBeenCalledTimes(1);
+    expect(getBatch).toHaveBeenCalledWith(101, sessionStorage.getItem('owl:related-dismissal:101'));
+  });
+
+  it('filters visible suggestions by correspondent and date before bulk dismissal', async () => {
+    candidates.mockResolvedValue({ candidates: [
+      { ...candidate(301), document: { ...other(301), correspondent_name: 'Acme', document_date: '2026-02-01' } },
+      { ...candidate(302), document: { ...other(302), correspondent_name: 'Acme', document_date: '2025-01-01' } },
+      { ...candidate(303), document: { ...other(303), correspondent_name: 'Other', document_date: '2026-02-01' } },
+    ] });
+    dismissBatch.mockResolvedValue({});
+    getBatch.mockResolvedValue({ document_id: 101, scope: 'related', added_ids: [301], undone: false });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View Receipt 301' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter and sort suggestions' }));
+    fireEvent.change(screen.getByLabelText('Filter suggestions by correspondent'), { target: { value: 'Acme' } });
+    fireEvent.change(screen.getByLabelText('Filter suggestions on or after'), { target: { value: '2026-01-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss visible' }));
+    await waitFor(() => expect(dismissBatch).toHaveBeenCalledWith(101,
+      { operation_id: expect.any(String), scope: 'related', document_ids: [301] }));
+  });
+
+  it('recovers the stored operation when returning to the document', async () => {
+    sessionStorage.setItem('owl:related-dismissal:101', 'stored-operation');
+    getBatch.mockResolvedValue({ document_id: 101, scope: 'related', added_ids: [301], undone: false });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(await screen.findByText(/Dismissed 1 related suggestion/)).toBeInTheDocument();
+    expect(getBatch).toHaveBeenCalledWith(101, 'stored-operation');
+    expect(dismissBatch).not.toHaveBeenCalled();
+  });
+
+  it('bulk dismisses payment document suggestions without touching confirmed links', async () => {
+    const paymentCandidate = {
+      ...candidate(301),
+      recommendation: { ...candidate(301).recommendation, relationship_type: 'supports', reason_codes: ['payment_evidence'] },
+    };
+    candidates.mockResolvedValue({ candidates: [paymentCandidate] });
+    linked.mockResolvedValue({ relationships: [{ ...relationship(302), relationship_type: 'supports', reason_codes: ['payment_evidence'] }] });
+    dismissBatch.mockResolvedValue({});
+    getBatch.mockResolvedValue({ document_id: 101, scope: 'payment', added_ids: [301], undone: false });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss document suggestions (1)' }));
+    expect(await screen.findByText(/Dismissed 1 payment document suggestion/)).toBeInTheDocument();
+    expect(dismissBatch).toHaveBeenCalledWith(101, {
+      operation_id: expect.any(String), scope: 'payment', document_ids: [301],
+    });
+
+    expect(screen.getByText('Receipt 302')).toBeInTheDocument();
+  });
+  it('lets the operator select an eligible payment for a suggested receipt', async () => {
+    candidates.mockResolvedValue({ candidates: [{
+      ...candidate(301),
+      recommendation: { ...candidate(301).recommendation, relationship_type: 'supports', reason_codes: ['payment_evidence'] },
+    }] });
+    paymentLinks.mockResolvedValue({ document_id: 101, count: 0, links: [], pay_actions: [
+      { id: 11, title: 'First payment', status: 'pending', amount: 25, currency: 'USD', due_date: null },
+      { id: 12, title: 'Second payment', status: 'pending', amount: 25, currency: 'USD', due_date: null },
+    ] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly />);
+    fireEvent.change(await screen.findByLabelText('Payment action for Receipt 301'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Link receipt' }));
+    await waitFor(() => expect(createPaymentEvidence).toHaveBeenCalledWith({
+      left_document_id: 101, right_document_id: 301, action_id: 12,
+    }));
+  });
+  it('searches for and links another payment document', async () => {
+    candidates.mockImplementation(async (_id: number, query?: string) => ({
+      candidates: query ? [candidate(303)] : [],
+      results_truncated: Boolean(query),
+    }));
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Find more payment documents' }));
+    fireEvent.change(screen.getByLabelText('Search payment documents'), { target: { value: 'Receipt 303' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(await screen.findByRole('heading', { name: /Search results/ })).toBeInTheDocument();
+    expect(screen.getByText(/Only the top matches are shown/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Link receipt' }));
+    await waitFor(() => expect(createPaymentEvidence).toHaveBeenCalledWith({
+      left_document_id: 101, right_document_id: 303,
+    }));
+  });
+
+  it('reviews separately scoped legacy cases for the same receipt', async () => {
+    reviewLegacyReceipt.mockResolvedValue({});
+    const receipt = {
+      document_id: 202, role: 'receipt', source: 'receipt_match', title: 'Shared receipt',
+      payment_evidence_state: 'proposed' as const, payment_evidence_case_revision: 3,
+    };
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly
+      onChanged={vi.fn().mockResolvedValue(undefined)} additionalEvidence={[
+        { ...receipt, action_id: 11, action_title: 'First payment', payment_evidence_case_id: 'case-11' },
+        { ...receipt, action_id: 12, action_title: 'Second payment', payment_evidence_case_id: 'case-12' },
+      ]} />);
+    const second = (await screen.findByText('Payment: Second payment')).closest('article');
+    expect(second).not.toBeNull();
+    fireEvent.click(within(second!).getByRole('button', { name: 'Confirm receipt evidence' }));
+    await waitFor(() => expect(reviewLegacyReceipt).toHaveBeenCalledWith(12, 202, {
+      action: 'confirm', expected_revision: 3, idempotency_key: 'owl-legacy-receipt-confirm:12:202:3',
+    }));
+  });
+
+  it('opens and focuses the full search from the suggestions section', async () => {
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Find more' }));
+    expect(await screen.findByRole('textbox', { name: 'Search Paperless documents' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Close search' })).toBeInTheDocument();
+  });
+
   it('searches by selected series, document type, correspondent and date range', async () => {
     searchOptions.mockResolvedValue({
       correspondents: [{ id: 3, name: 'Acme' }],
@@ -141,7 +288,7 @@ describe('document relationship UX', () => {
     };
     render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly
       additionalEvidence={[receipt]} />);
-    fireEvent.click(await screen.findByText('Review documents (1 linked, 0 suggested)'));
+    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect(await screen.findByText('Amount: $0.00')).toBeInTheDocument();
     expect(screen.queryByText('Amount: $99.00')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh receipts' }));
@@ -157,20 +304,22 @@ describe('document relationship UX', () => {
     expect(await screen.findByText('Same document content')).toBeInTheDocument();
     expect(screen.getByText(/Background duplicate check may be out of date.*Search was limited/)).toBeInTheDocument();
   });
-  it('filters linked items and suggestions independently above three items, preserves badges and groups layouts', async () => {
+  it('filters linked items and suggestions independently, preserving groups and layouts', async () => {
     linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203, 'Invoice'), relationship(204),
       { ...relationship(205), related_document: null }] });
     candidates.mockResolvedValue({ candidates: [candidate(301), candidate(302), candidate(303), candidate(304)] });
     render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
     await screen.findByRole('button', { name: 'View Receipt 201' });
     expect(screen.getByText(/Linked document #205 was not found/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Filter and sort linked documents' }));
     fireEvent.change(screen.getByLabelText('Filter linked documents by document type'), { target: { value: 'Invoice' } });
     expect(screen.queryByRole('button', { name: 'View Receipt 201' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Linked document #205 was not found/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View Invoice 203' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('heading', { name: 'Suggested' }));
     expect(screen.getByRole('button', { name: 'View Receipt 301' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Filter and sort suggestions' }));
     expect(screen.getByLabelText('Filter suggestions by document type')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Filter and sort linked documents, 1 active' }));
     fireEvent.change(screen.getByLabelText('Group linked documents'), { target: { value: 'document_type' } });
     expect(screen.getByRole('heading', { name: 'Invoice 1' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
@@ -186,7 +335,7 @@ describe('document relationship UX', () => {
     expect(screen.queryByLabelText('Filter suggestions by document type')).not.toBeInTheDocument();
     expect(within(card).getByText('Receipt', { selector: '.related-document-type' })).toBeInTheDocument();
     expect(within(card).getByLabelText('Amount matches current document')).toBeInTheDocument();
-    expect(within(card).getByLabelText('Match confidence 90 percent')).toHaveTextContent('H · 90%');
+    expect(within(card).getByLabelText('Match confidence 90 percent')).toHaveTextContent('90%');
     expect(within(card).getByText('Before invoice:')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'About document suggestions' })).toBeInTheDocument();
   });
@@ -231,6 +380,7 @@ describe('document relationship UX', () => {
     linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(203), relationship(204, 'Invoice')] });
     const { rerender } = render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
     await screen.findByRole('button', { name: 'View Receipt 201' });
+    fireEvent.click(screen.getByRole('button', { name: 'Filter and sort linked documents' }));
     fireEvent.change(screen.getByLabelText('Filter linked documents by document type'), { target: { value: 'Invoice' } });
     linked.mockResolvedValue({ relationships: [relationship(201), relationship(202), relationship(204, 'Invoice')] });
     rerender(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} refreshKey={1} />);
@@ -239,7 +389,7 @@ describe('document relationship UX', () => {
     expect(screen.queryByRole('button', { name: 'View Receipt 201' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(screen.getByRole('button', { name: 'View Receipt 201' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Filter linked documents by document type')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Filter linked documents by document type')).toHaveValue('');
   });
 
   it('shows historical automatic receipts as review suggestions, not linked evidence', async () => {
@@ -269,7 +419,7 @@ describe('document relationship UX', () => {
         additionalEvidence={[receipt]}
       />,
     );
-    expect(await screen.findByText('Existing automatic links to review')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /Suggestions/ })).toBeInTheDocument();
     expect(screen.getByText('This existing receipt association is preserved but is not confirmed payment evidence.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm receipt evidence' }));
     await waitFor(() => expect(reviewLegacyReceipt).toHaveBeenCalledWith(17, 202, {
@@ -279,6 +429,37 @@ describe('document relationship UX', () => {
     }));
     expect(toast).toHaveBeenCalledWith('Automatic receipt suggestion confirmed as payment evidence.', 'success');
     expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('dismisses and restores historical receipt suggestions with other payment documents', async () => {
+    let active = false;
+    const receipt = {
+      document_id: 202, role: 'receipt', source: 'receipt_match', title: 'Matched receipt',
+      payment_evidence_state: 'proposed' as const, payment_evidence_case_id: 'review-case',
+      payment_evidence_case_revision: 3,
+    };
+    dismissals.mockImplementation(async () => ({
+      document_ids: [], related_only_document_ids: [], payment_document_ids: active ? [202] : [],
+    }));
+    dismissBatch.mockImplementation(async () => { active = true; return {}; });
+    getBatch.mockImplementation(async (_id: number, operationId: string) => ({
+      operation_id: operationId, document_id: 101, scope: 'payment', added_ids: [202], undone: !active,
+    }));
+    undoBatch.mockImplementation(async (_id: number, operationId: string) => {
+      active = false;
+      return { operation_id: operationId, document_id: 101, scope: 'payment', added_ids: [202], undone: true };
+    });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly
+      paymentActionId={17} additionalEvidence={[receipt]} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss document suggestions (1)' }));
+    await screen.findByText(/Dismissed 1 payment document suggestion/);
+    expect(dismissBatch).toHaveBeenCalledWith(101, {
+      operation_id: expect.any(String), scope: 'payment', document_ids: [202],
+    });
+    await waitFor(() => expect(screen.queryByText('Matched receipt')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Matched receipt')).toBeInTheDocument();
+    expect(reviewLegacyReceipt).not.toHaveBeenCalled();
   });
 
   it('waits for server acknowledgement and does not apply an old save or completion offer to a new document', async () => {

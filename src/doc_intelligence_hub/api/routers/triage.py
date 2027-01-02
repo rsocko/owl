@@ -694,6 +694,7 @@ async def _resolve_action_classification(
                     )
 
                     refresh_payment_obligation(db, action)
+            action.action_confirmed = True
             mark_human_corrections(
                 action,
                 CLASSIFICATION_FIELDS,
@@ -761,6 +762,7 @@ async def _resolve_action_classification(
             if held_proposal:
                 action.origin = "inferred"
                 refresh_payment_obligation(db, action)
+            action.action_confirmed = True
             mark_action_ready(action)
             if normalized_proposals is not None:
                 max_index = max(

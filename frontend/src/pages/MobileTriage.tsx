@@ -375,15 +375,16 @@ export default function MobileTriage() {
     finally { setBusy(false); }
   };
   const saveAction = async (action: DocumentAction, draft: DocumentActionDraft) => {
-    if (action.version == null) { setError('Action version is unavailable. Reload before saving.'); return; }
+    if (action.version == null) throw new Error('Action version is unavailable. Reload before saving.');
     setBusy(true);
     setError('');
     try {
-      await endpoints.actionQueue.updateAction(String(action.id), { version: action.version, ...documentActionMutation(draft, action) });
+      const updated = await endpoints.actionQueue.updateAction(String(action.id), { version: action.version, ...documentActionMutation(draft, action) });
       setTitleReviewSeriesId(null);
       setNotice('Action details saved.');
       await loadQueue();
-    } catch (reason) { setError(`Action could not be saved: ${message(reason)}`); }
+      return updated;
+    } catch (reason) { setError(`Action could not be saved: ${message(reason)}`); throw reason; }
     finally { setBusy(false); }
   };
   const setActionStatus = async (action: DocumentAction, status: DocumentActionStatus, snoozedUntil?: string) => {
@@ -795,7 +796,7 @@ function ActionCard({ item, priority, busy, dirty, skip, allowChecks, onBusyChan
   onPaymentDismissal: (undo: PaymentDismissalUndo | null) => void;
   onDirtyChange: (dirty: boolean) => void;
   onPreview: (document: Preview) => void;
-  onSave: (action: DocumentAction, draft: DocumentActionDraft) => Promise<void>;
+  onSave: (action: DocumentAction, draft: DocumentActionDraft) => Promise<DocumentAction | void>;
   onStatus: (action: DocumentAction, status: DocumentActionStatus, snoozedUntil?: string) => Promise<void>;
   onRefresh: () => Promise<void>;
 }) {

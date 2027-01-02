@@ -11,7 +11,7 @@ from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
@@ -761,6 +761,28 @@ class DocumentPaymentDecisionRequest(BaseModel):
     idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
     action: Literal["confirm", "reject"]
     transaction_ref: str = Field(min_length=1, max_length=160, pattern=_SOURCE_REFERENCE_PATTERN)
+
+
+class DocumentPaymentBatchDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    revision: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[A-Za-z0-9._:-]+$")
+    action: Literal["reject_all", "undo_reject"]
+    transaction_refs: list[str] = Field(default_factory=list, max_length=25)
+    rejection_key: str | None = Field(default=None, min_length=8, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_batch(self) -> DocumentPaymentBatchDecisionRequest:
+        if self.action == "reject_all" and (
+            not self.transaction_refs
+            or len(set(self.transaction_refs)) != len(self.transaction_refs)
+            or self.rejection_key is not None
+        ):
+            raise ValueError("reject_all requires distinct transaction references")
+        if self.action == "undo_reject" and (not self.rejection_key or self.transaction_refs):
+            raise ValueError("undo_reject requires only a rejection key")
+        return self
 
 
 class TyrionBillCheckRequestV2(BaseModel):
@@ -1653,14 +1675,18 @@ class DocumentPaymentReconciliationService:
             ),
             None,
         )
-        if candidate is None:
-            raise ValueError("document_payment_candidate_not_found")
-
+        self._claim_review_revision(document_id, request.revision)
+        self.db.refresh(check)
         link = (
             self.db.query(DocumentPaymentEvidenceLink)
             .filter_by(document_id=document_id, transaction_ref=request.transaction_ref)
             .first()
         )
+        if candidate is None:
+            if request.action != "reject" or not link or link.state != "confirmed":
+                self.db.rollback()
+                raise ValueError("document_payment_candidate_not_found")
+            candidate = link.candidate
         previous_state = {"state": link.state} if link else {}
         new_state = {
             "state": "confirmed" if request.action == "confirm" else "rejected",
@@ -1679,7 +1705,6 @@ class DocumentPaymentReconciliationService:
             link.state = new_state["state"]
             link.candidate = candidate
             link.revision += 1
-        check.revision += 1
         self.db.add(
             DocumentPaymentEvidenceEvent(
                 id=_stable_id("document_payment_event", str(document_id), request.idempotency_key),
@@ -1690,6 +1715,147 @@ class DocumentPaymentReconciliationService:
                 idempotency_key=request.idempotency_key,
                 previous_state=previous_state,
                 new_state=new_state,
+                revision=check.revision,
+            )
+        )
+        self.db.commit()
+        return {**self.projection(document_id), "idempotent": False}
+
+    def _claim_review_revision(self, document_id: int, revision: int) -> None:
+        claimed = self.db.execute(
+            update(DocumentPaymentCheck)
+            .where(
+                DocumentPaymentCheck.document_id == document_id,
+                DocumentPaymentCheck.status == "completed",
+                DocumentPaymentCheck.revision == revision,
+            )
+            .values(revision=DocumentPaymentCheck.revision + 1)
+            .execution_options(synchronize_session=False)
+        ).rowcount
+        if claimed != 1:
+            self.db.rollback()
+            raise RevisionConflictError("document_payment_check_revision_conflict")
+
+    def decide_batch(
+        self, document_id: int, request: DocumentPaymentBatchDecisionRequest, *, actor: str
+    ) -> dict:
+        digest = _digest(request.model_dump(mode="json"))
+        prior = (
+            self.db.query(DocumentPaymentEvidenceEvent)
+            .filter_by(document_id=document_id, idempotency_key=request.idempotency_key)
+            .first()
+        )
+        if prior:
+            if prior.new_state.get("payload_digest") != digest:
+                raise IdempotencyConflictError("idempotency_key_payload_conflict")
+            return {**self.projection(document_id), "idempotent": True}
+        check = self.db.get(DocumentPaymentCheck, document_id)
+        if not check or check.status != "completed":
+            raise ValueError("document_payment_candidates_unavailable")
+        self._claim_review_revision(document_id, request.revision)
+        self.db.refresh(check)
+        snapshots = []
+        if request.action == "reject_all":
+            candidates = {
+                item["transactionRef"]: item
+                for item in (check.response_payload or {}).get("candidates", [])
+            }
+            for ref in request.transaction_refs:
+                candidate = candidates.get(ref)
+                if candidate is None:
+                    self.db.rollback()
+                    raise ValueError("document_payment_candidate_not_found")
+                link = (
+                    self.db.query(DocumentPaymentEvidenceLink)
+                    .filter_by(document_id=document_id, transaction_ref=ref)
+                    .first()
+                )
+                if link and link.state in {"confirmed", "rejected"}:
+                    self.db.rollback()
+                    raise ValueError("document_payment_candidate_not_reviewable")
+                if link is None:
+                    link = DocumentPaymentEvidenceLink(
+                        id=_stable_id("document_payment_link", str(document_id), ref),
+                        document_id=document_id,
+                        transaction_ref=ref,
+                        state="rejected",
+                        candidate=candidate,
+                        revision=1,
+                    )
+                    self.db.add(link)
+                    snapshots.append({"ref": ref, "created": True, "revision": 1})
+                else:
+                    snapshots.append(
+                        {
+                            "ref": ref,
+                            "created": False,
+                            "state": link.state,
+                            "candidate": link.candidate,
+                            "revision": link.revision + 1,
+                        }
+                    )
+                    link.state = "rejected"
+                    link.candidate = candidate
+                    link.revision += 1
+        else:
+            rejection = (
+                self.db.query(DocumentPaymentEvidenceEvent)
+                .filter_by(
+                    document_id=document_id,
+                    idempotency_key=request.rejection_key,
+                    action="reject_all",
+                )
+                .first()
+            )
+            if not rejection:
+                self.db.rollback()
+                raise ValueError("document_payment_rejection_not_undoable")
+            later_events = (
+                self.db.query(DocumentPaymentEvidenceEvent)
+                .filter(
+                    DocumentPaymentEvidenceEvent.document_id == document_id,
+                    DocumentPaymentEvidenceEvent.revision > rejection.revision,
+                )
+                .all()
+            )
+            changed_refs = {
+                event.transaction_ref
+                for event in later_events
+                if event.action in {"confirm", "reject"}
+            }
+            changed_refs.update(
+                item["ref"]
+                for event in later_events
+                if event.action in {"reject_all", "undo_reject"}
+                for item in event.new_state.get("snapshots", [])
+            )
+            for snapshot in rejection.new_state.get("snapshots", []):
+                if snapshot["ref"] in changed_refs:
+                    continue
+                link = (
+                    self.db.query(DocumentPaymentEvidenceLink)
+                    .filter_by(document_id=document_id, transaction_ref=snapshot["ref"])
+                    .first()
+                )
+                if not link or link.state != "rejected" or link.revision != snapshot["revision"]:
+                    continue
+                if snapshot["created"]:
+                    self.db.delete(link)
+                else:
+                    link.state = snapshot["state"]
+                    link.candidate = snapshot["candidate"]
+                    link.revision += 1
+                snapshots.append({"ref": snapshot["ref"]})
+        self.db.add(
+            DocumentPaymentEvidenceEvent(
+                id=_stable_id("document_payment_event", str(document_id), request.idempotency_key),
+                document_id=document_id,
+                transaction_ref="bulk",
+                action=request.action,
+                actor=actor,
+                idempotency_key=request.idempotency_key,
+                previous_state={},
+                new_state={"payload_digest": digest, "snapshots": snapshots},
                 revision=check.revision,
             )
         )
@@ -1814,6 +1980,7 @@ class PaymentReconciliationService:
                 func.upper(Action.action_type) == "PAY",
                 Action.status.in_(("pending", "acknowledged", "snoozed")),
                 Action.action_ready.is_(True),
+                Action.is_confirmed,
                 Action.superseded_by_action_id.is_(None),
                 or_(
                     Obligation.primary_action_id == Action.id,

@@ -40,9 +40,10 @@ so.
 Agreed while reviewing the prototype
 (`docs\mockups\inbox-quick-triage\index.html`).
 
-- A compact quick-triage panel, with no required popup or OK step. Core metadata
-  expands on demand, Keep answers are optional disclosure, and the primary
-  choices and filing controls stay visible without scrolling.
+- A compact quick-triage panel, with no required popup or OK step. Keep answers
+  are optional disclosure, and the primary choices and filing controls stay
+  visible without scrolling. Keep the full metadata editor in Details rather
+  than duplicating it in triage.
 - Choices save automatically. A failed save is shown, with retry.
 - Suggestions appear in one consolidated list, not spread across tabs. Each
   selected answer can trigger its suggestions on its own, including an
@@ -208,6 +209,109 @@ wording.
 - The same form adds or corrects the ID on an existing action.
 - Each payment saves and completes independently.
 
+### Approved Actions design
+
+The Actions section in the [evidence review mockup](../../mockups/evidence-review/index.html)
+is the agreed design direction, not a claim that the prototype is implemented.
+The other evidence flows described below are also approved as design direction.
+
+- Keep each action's selection, status, edit control, and outcome split button
+  together on its row. Edit expands that row as an accordion; it does not place
+  the editor below the list. Omit the Priority factors disclosure.
+- A suggested action requires an explicit **Confirm action** after review. It
+  remains open; confirming the action is distinct from confirming evidence or
+  marking work done. Its confirmation split button also offers **Confirm &
+  mark done** for an explicit one-step decision. Both choices save any edits.
+  Until confirmed, the row's primary action is Review; after confirmation it is
+  Mark done. Evidence never automatically confirms or completes an action.
+- Retain existing action outcomes, history, sorting, action-type-specific
+  fields and field suggestions. Protect unsaved edits when switching actions or
+  choosing other outcomes. Validate before confirmation; if saving or
+  confirming fails, preserve edits and report what actually succeeded.
+
+Implementation must define how confirmation persists independently of the
+action lifecycle and proposal origin, including safe handling of partial
+failure for the combined decision. The current mockup uses synthetic,
+non-persistent state and does not implement these production semantics.
+
+### Payment documents: scope and assignment
+
+The agreed direction is to show payment-document evidence once per document,
+including receipts, paid checks, and other relevant documents. Transactions
+remain payment-specific in Actions. With one eligible payment, a linked
+document is associated automatically; with multiple eligible payments, the
+operator selects a payment or leaves it unassigned. Show that assignment on
+the linked document, and do not treat an unconfirmed action proposal as an
+eligible payment. Linking evidence does not confirm a transaction or complete
+an action; multiple documents may describe the same payment.
+
+Evidence helps the operator track payments; it is not an accounting gate.
+Missing or partial coverage, conflicting evidence, and possible duplicate
+payments must not prevent the operator from marking an action done or choosing
+another outcome. Such signals are advisory, and linking evidence never
+completes an action automatically. Do not silently add multiple proofs as
+separate payments or assume an allocation across bills.
+
+The [mockup](../../mockups/evidence-review/index.html) records the approved
+design direction as of January 2027. It is a synthetic, non-persistent study,
+not a description of completed production behavior; implement the real
+interactions without replacing functional flows with illustrative placeholders.
+The Details tab shows an indicator for metadata suggestions and a red
+indicator when key information, such as correspondent or document date, is
+missing. Metadata review and editing remain in Details; the mockup's indicator
+states are illustrative and do not change document data.
+Dismiss all transaction or document suggestions immediately, with Undo rather
+than a confirmation dialog; confirmed matches and linked documents remain.
+For related-document suggestions, retain document-type and relationship
+filters and sorting. Bulk dismissal applies only to
+visible suggestions, with correspondent/date options and Undo; this must not
+dismiss the separate payment-evidence suggestions.
+Today document relationships are largely document-level, and a link with
+multiple payment actions may remain unassigned without clearly showing that
+distinction. Production work must make the association and its effect explicit.
+Document suggestions carry relationship confidence; the example score in the
+mockup is synthetic and is not a probability that payment occurred. Payment
+suggestion ranking is a separate value, not that percentage. Show the percentage
+without H/M/L labels, consistently with transaction suggestions.
+
+The series mockup uses the series icon and compact match indicators. Current
+series suggestions return reasons and an evidence document, not a numeric
+confidence, so no percentage is shown. For related documents, the labeled
+split-button exposes the proposed relationship before
+linking and lets the operator choose another type.
+The mockup keeps linked documents visible above suggestions, with existing
+automatic links marked separately as needing review rather than confirmed
+payment evidence. Suggestion filters and bulk dismissal do not affect linked
+items. Use brief repositioning motion for related documents,
+payment documents, and transactions, disabled when reduced motion is requested.
+Linked documents and suggestions have separate filter-and-sort pickers, opened
+from icons beside their counts without shifting the lists.
+Find more opens a Paperless-search design with the current text/ID/URL and
+metadata criteria; its results are synthetic.
+
+The study carries triage colors into section headings: violet for actions,
+teal for payment evidence, and blue for series and relationships. These are
+wayfinding cues, not one-to-one classifications or status indicators; review
+and confirmed states retain their existing colors.
+
+The series study shows multiple possible matches and manual selection, with a
+compact period review after membership confirmation rather than displaying the
+full timeline by default. An occupied period still needs an explicit
+primary-document choice; multiple documents are not automatically duplicates.
+Preserve comparison for every existing document, optional duplicate checking,
+period navigation and dismissal, expected-window and covered-date evidence,
+recognition conflicts and explicit overrides, and acknowledgement of moves that
+affect an existing period. Preserve series switching safeguards, title-rule
+effects, and honest loading, limited, error, and partial-success states.
+The current implementation also offers optional combined membership-and-period
+confirmation; whether and how to expose that shortcut in the compact flow
+remains a follow-up decision tracked in #945.
+
+The Inbox Details indicator uses correspondent and document date as key fields,
+counts unapplied, undismissed suggestions, and identifies stale or unavailable
+checks. An unchecked or failed review must not look like a clean result. Do not
+duplicate metadata editing in Quick Triage.
+
 ### Tyrion transaction evidence
 
 Transactions are evidence alongside invoices and receipts. Analysis on arrival
@@ -219,6 +323,53 @@ A candidate never records or confirms a payment, creates an action, or completes
 one. "Not checked" (Tyrion unconfigured or unavailable) looks different from "no
 match found". Today arrival analysis does not search Tyrion, and the optional
 scheduled refresh covers only existing Pay actions.
+
+#### Approved transaction review design
+
+The transaction flow in the [evidence review mockup](../../mockups/evidence-review/index.html)
+is the agreed design direction, not a claim that the prototype's interactions
+are implemented.
+
+- Show suggested transactions together, with aligned payee, amount, date,
+  account, score, and icon-only reject/confirm controls. Do not separate
+  pending and posted candidates visually; source status may appear in details.
+  Confirmed matches remain visible through searches, even when absent from the
+  latest results, without an extra explanation on the row. Show confidence as a
+  colored percentage without H/M/L labels.
+- A green check identifies a confirmed match, not a completed action. Clicking
+  it opens a **Remove match / Keep match** dialog. Removing the match affects
+  only that evidence decision, not the Tyrion transaction or action status.
+  Document-level and action-level decisions remain independent.
+- Offer bulk rejection of suggestions, including remaining suggestions after a
+  match, with Undo.
+  Never reject confirmed matches in bulk: remove a confirmation first.
+  Rejected transactions are excluded from later searches until restored.
+- Keep the compact transaction summary green when a match exists, even with
+  suggestions remaining. An amber indicator in the Actions TRX badge signals
+  partial posted coverage, with the amount available on hover; omit a separate
+  coverage line. Multiple matches are allowed. Confirming evidence never marks
+  the PAY action done.
+- Use checks or a distinct similarity indicator by field values, with
+  explanations available without relying on color alone. A smaller transaction
+  amount may be a partial payment, not proof of one. The account indicator is
+  a Paid From details hint, not proof of account identity. Score details explain
+  the signals; scores are not payment probabilities.
+- Place search details and the search action in the transaction header. The
+  details and editable criteria form one flow; distinguish the last search
+  from a new custom search. Preserve the different criteria and decision scope
+  of document-level and action-level search.
+- Show concise, actionable status and recovery controls for unavailable or
+  incomplete sources, stale results, currency mismatches, and potential
+  duplicate payments. A failed or truncated search is not proof of no payment,
+  and confirmed evidence survives it. Review of a transaction already linked
+  to another action includes that action's context and a scoped removal path.
+
+The mockup's date-offset colors are examples, not approved thresholds. Define
+the production cutoffs and behavior for missing due dates before implementing
+them; an absent due date must not produce a misleading offset. Implementing
+match removal, the compact warnings and actions, and partial-coverage
+indication requires preserving existing reconciliation and source-failure
+semantics; the mockup's searches and edits do not persist data.
 
 ### Analyze on arrival
 

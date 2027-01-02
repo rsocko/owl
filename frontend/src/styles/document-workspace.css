@@ -931,6 +931,7 @@
   margin-top: .7rem;
   padding: .55rem;
   display: grid;
+  container-type: inline-size;
   gap: .3rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -972,6 +973,75 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: .4rem;
+}
+
+.triage-action-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.action-set-row-outcomes {
+  display: flex;
+  gap: .25rem;
+  align-items: center;
+}
+
+.action-set-row-editor {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.action-set-row-confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+
+.action-confirm-split {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.action-confirm-split > button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.action-confirm-split > button:last-child {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.payment-assignment-select {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .25rem;
+  max-width: 28rem;
+}
+
+.payment-assignment-select select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.payment-distinct-check {
+  display: flex;
+  align-items: flex-start;
+  gap: .4rem;
+  margin: .5rem 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+@container (max-width: 460px) {
+  .triage-action-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .triage-action-row > button:first-child {
+    grid-column: 1 / -1;
+  }
 }
 
 .action-set-row > button:first-child {
@@ -2528,6 +2598,11 @@
 .document-workspace-tab-count.is-open {
   background: var(--warning-bg);
   color: color-mix(in srgb, var(--warning) 60%, var(--text));
+}
+
+.document-workspace-tab-count.is-missing {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .document-workspace-tab-count.is-resolved {

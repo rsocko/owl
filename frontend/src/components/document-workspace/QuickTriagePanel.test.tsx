@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { endpoints } from '../../lib/api';
 import QuickTriagePanel from './QuickTriagePanel';
@@ -24,7 +24,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
   };
 });
 
-function Panel({ review, onRelated = vi.fn() }: { review?: SeriesReview; onRelated?: () => void }) {
+function Panel({ review, onRelated = vi.fn(), proposal = false }: { review?: SeriesReview; onRelated?: () => void; proposal?: boolean }) {
   const quick = useQuickTriage(42);
   return <SeriesReviewContext.Provider value={review ?? {
     status: 'ready', result: { candidates: [], limited: false }, error: '', refresh: vi.fn(),
@@ -32,7 +32,7 @@ function Panel({ review, onRelated = vi.fn() }: { review?: SeriesReview; onRelat
     <QuickTriagePanel documentId={42} sourceRevision="" quick={quick}
       onRelated={onRelated} onSeriesChanged={vi.fn()}
       actionReview={null} actionReviewDirty={false} relatedReview={null} groupReview={null} groupPending={false} paymentEvidence={null}
-      invoiceReview={<div>Invoice review</div>} />
+      invoiceReview={<div>Invoice review</div>} proposalEvidence={proposal ? <div key={42}>Proposal evidence</div> : null} />
   </SeriesReviewContext.Provider>;
 }
 
@@ -50,6 +50,21 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.addSeriesMembers).mockReset();
   vi.mocked(endpoints.documentSources.markNotSeries).mockReset();
   vi.mocked(endpoints.documentSources.clearNotSeries).mockReset();
+});
+
+it('collapses choices without changing decisions and reopens the selected choice', async () => {
+  vi.mocked(endpoints.documentSources.seriesContext).mockResolvedValue({ correspondent_id: 1, series: [] });
+  render(<Panel />);
+  const choice = await screen.findByRole('button', { name: 'Series' });
+  expect(choice).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse triage choices' }));
+  expect(choice).not.toBeVisible();
+  const summary = screen.getByRole('button', { name: 'Edit triage choices: Belongs with, Series' });
+  expect(summary).toBeVisible();
+  fireEvent.click(summary);
+  expect(choice).toBeVisible();
+  expect(choice).toHaveAttribute('aria-pressed', 'true');
+  expect(endpoints.intake.saveQuickTriage).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -119,6 +134,36 @@ it.each(['proof_of_payment', 'payment_notice'] as const)('shows invoice review f
   vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: [answer], note: '', revision: 1 });
   render(<Panel />);
   expect(await screen.findByText('Invoice review')).toBeInTheDocument();
+});
+
+it('places one review checklist after the evidence and opens the relevant area', async () => {
+  vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: ['related_document'], note: '', revision: 1 });
+  vi.mocked(endpoints.intake.quickTriageReviews).mockResolvedValue([{
+    status: 'pending', reason: 'Review related documents', metadata: { decision: 'related', triage_revision: 1 },
+  }]);
+  render(<Panel />);
+  const checklist = await screen.findByRole('region', { name: 'Review progress' });
+  await within(checklist).findByText('Review related documents');
+  expect(screen.getAllByRole('region', { name: 'Review progress' })).toHaveLength(1);
+  const related = screen.getByText('Related documents and payments').closest('details')!;
+  expect(related).not.toHaveAttribute('open');
+  expect(related.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(within(checklist).getByRole('button', { name: 'View Review related documents' }));
+  expect(related).toHaveAttribute('open');
+  expect(within(checklist).getByRole('button', { name: 'Mark reviewed' })).toBeEnabled();
+});
+
+it('keeps the review checklist distinct from keyed proposal evidence', async () => {
+  const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: [], note: '', revision: 0 });
+    render(<Panel proposal />);
+    await screen.findByText('No quick-triage follow-ups need review.');
+    expect(screen.getAllByRole('region', { name: 'Review progress' })).toHaveLength(1);
+    expect(errors.mock.calls.flat().join(' ')).not.toContain('same key');
+  } finally {
+    errors.mockRestore();
+  }
 });
 
 it('marks a saved decision reviewed and checks status after an uncertain write', async () => {

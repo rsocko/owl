@@ -124,8 +124,10 @@ from doc_intelligence_hub.modules.triage.database import (
     DismissedPaymentEvidenceSuggestion,
     DismissedRelationshipSuggestion,
     DocumentRelationship,
+    RelationshipDismissalBatch,
     RelationshipPrefetchState,
     RelationshipSuggestionSnapshot,
+    ScopedRelationshipDismissal,
     TriageSetting,
 )
 from doc_intelligence_hub.modules.triage.database import (
@@ -2338,14 +2340,136 @@ def _dismissed_relationship_ids(
     return {high if low == document_id else low for low, high in rows}
 
 
+def _scoped_dismissed_relationship_ids(document_id: int, scope: str) -> set[int]:
+    with get_triage_session() as session:
+        rows = session.execute(
+            select(
+                ScopedRelationshipDismissal.document_low_id,
+                ScopedRelationshipDismissal.document_high_id,
+            ).where(
+                ScopedRelationshipDismissal.scope == scope,
+                or_(
+                    ScopedRelationshipDismissal.document_low_id == document_id,
+                    ScopedRelationshipDismissal.document_high_id == document_id,
+                ),
+            )
+        ).all()
+    return {high if low == document_id else low for low, high in rows}
+
+
+class RelationshipDismissalBatchRequest(BaseModel):
+    operation_id: str = Field(min_length=8, max_length=100, pattern=r"^[A-Za-z0-9_-]+$")
+    scope: Literal["related", "payment"]
+    document_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+def _batch_result(batch: RelationshipDismissalBatch) -> dict[str, Any]:
+    return {
+        "operation_id": batch.id,
+        "document_id": batch.document_id,
+        "scope": batch.scope,
+        "added_ids": json.loads(batch.added_json),
+        "undone": bool(batch.undone),
+    }
+
+
+@router.post("/documents/{document_id}/relationship-dismissal-batches")
+async def dismiss_relationship_batch(
+    document_id: int, body: RelationshipDismissalBatchRequest
+) -> dict[str, Any]:
+    requested = sorted(set(body.document_ids))
+    if document_id <= 0 or any(item <= 0 or item == document_id for item in requested):
+        raise HTTPException(status_code=400, detail="Choose different positive document IDs.")
+    requested_json = json.dumps(requested)
+    with get_triage_session() as session:
+        inserted_batch = session.execute(
+            sqlite_insert(RelationshipDismissalBatch)
+            .values(
+                id=body.operation_id,
+                document_id=document_id,
+                scope=body.scope,
+                requested_json=requested_json,
+                added_json="[]",
+                undone=0,
+            )
+            .on_conflict_do_nothing(index_elements=["id"])
+            .returning(RelationshipDismissalBatch.id)
+        ).scalar_one_or_none()
+        batch = session.get(RelationshipDismissalBatch, body.operation_id)
+        if inserted_batch is None:
+            if (
+                batch.document_id != document_id
+                or batch.scope != body.scope
+                or batch.requested_json != requested_json
+            ):
+                raise HTTPException(status_code=409, detail="Dismissal operation ID already used.")
+            return _batch_result(batch)
+        legacy_model = (
+            DismissedPaymentEvidenceSuggestion
+            if body.scope == "payment"
+            else DismissedRelationshipSuggestion
+        )
+        added = []
+        for other_id in requested:
+            low, high = sorted((document_id, other_id))
+            if session.get(legacy_model, (low, high)):
+                continue
+            inserted = session.execute(
+                sqlite_insert(ScopedRelationshipDismissal)
+                .values(
+                    document_low_id=low,
+                    document_high_id=high,
+                    scope=body.scope,
+                    batch_id=body.operation_id,
+                )
+                .on_conflict_do_nothing()
+                .returning(ScopedRelationshipDismissal.document_low_id)
+            ).scalar_one_or_none()
+            if inserted is not None:
+                added.append(other_id)
+        batch.added_json = json.dumps(added)
+        session.commit()
+        return _batch_result(batch)
+
+
+@router.get("/documents/{document_id}/relationship-dismissal-batches/{operation_id}")
+async def get_relationship_dismissal_batch(document_id: int, operation_id: str) -> dict[str, Any]:
+    with get_triage_session() as session:
+        batch = session.get(RelationshipDismissalBatch, operation_id)
+        if not batch or batch.document_id != document_id:
+            raise HTTPException(status_code=404, detail="Dismissal operation not found.")
+        return _batch_result(batch)
+
+
+@router.delete("/documents/{document_id}/relationship-dismissal-batches/{operation_id}")
+async def undo_relationship_dismissal_batch(document_id: int, operation_id: str) -> dict[str, Any]:
+    with get_triage_session() as session:
+        batch = session.get(RelationshipDismissalBatch, operation_id)
+        if not batch or batch.document_id != document_id:
+            raise HTTPException(status_code=404, detail="Dismissal operation not found.")
+        if not batch.undone:
+            session.execute(
+                delete(ScopedRelationshipDismissal).where(
+                    ScopedRelationshipDismissal.batch_id == operation_id
+                )
+            )
+            batch.undone = 1
+            session.commit()
+        return _batch_result(batch)
+
+
 @router.get("/documents/{document_id}/relationship-dismissals")
 async def get_relationship_dismissals(document_id: int) -> dict[str, Any]:
     if document_id <= 0:
         raise HTTPException(status_code=400, detail="Document ID must be positive.")
     return {
         "document_ids": sorted(_dismissed_relationship_ids(document_id)),
+        "related_only_document_ids": sorted(
+            _scoped_dismissed_relationship_ids(document_id, "related")
+        ),
         "payment_document_ids": sorted(
             _dismissed_relationship_ids(document_id, DismissedPaymentEvidenceSuggestion)
+            | _scoped_dismissed_relationship_ids(document_id, "payment")
         ),
     }
 
@@ -2374,7 +2498,9 @@ async def dismiss_relationship_suggestion(
 
 @router.delete("/documents/{document_id}/relationship-dismissals/{other_id}")
 async def restore_relationship_suggestion(
-    document_id: int, other_id: int, scope: Literal["related", "payment"] = "related"
+    document_id: int,
+    other_id: int,
+    scope: Literal["related", "related_only", "payment"] = "related",
 ) -> dict[str, Any]:
     if min(document_id, other_id) <= 0 or document_id == other_id:
         raise HTTPException(status_code=400, detail="Choose two different positive document IDs.")
@@ -2385,10 +2511,19 @@ async def restore_relationship_suggestion(
         else DismissedRelationshipSuggestion
     )
     with get_triage_session() as session:
+        if scope != "related_only":
+            session.execute(
+                delete(model).where(
+                    model.document_low_id == low,
+                    model.document_high_id == high,
+                )
+            )
         session.execute(
-            delete(model).where(
-                model.document_low_id == low,
-                model.document_high_id == high,
+            delete(ScopedRelationshipDismissal).where(
+                ScopedRelationshipDismissal.document_low_id == low,
+                ScopedRelationshipDismissal.document_high_id == high,
+                ScopedRelationshipDismissal.scope
+                == ("payment" if scope == "payment" else "related"),
             )
         )
         session.commit()
@@ -2848,6 +2983,11 @@ async def get_intake_relationship_candidates(
             if not query and not search
             else set()
         )
+        if not query and not search:
+            if purpose == "related":
+                dismissed_ids |= _scoped_dismissed_relationship_ids(document_id, "related")
+            elif for_invoice:
+                dismissed_ids |= _scoped_dismissed_relationship_ids(document_id, "payment")
         pay_actions: dict[int, list[dict[str, Any]]] = {}
         pay_actions_unavailable = False
         if for_invoice:
@@ -3624,6 +3764,10 @@ async def mobile_triage_queue() -> dict[str, Any]:
             (row.document_low_id, row.document_high_id)
             for row in session.query(DismissedRelationshipSuggestion).all()
         }
+        dismissed.update(
+            (row.document_low_id, row.document_high_id)
+            for row in session.query(ScopedRelationshipDismissal).filter_by(scope="related").all()
+        )
         failed_prefetch = (
             session.query(RelationshipPrefetchState)
             .filter(
@@ -4402,8 +4546,14 @@ async def save_intake_document(
                     )
 
         if body.disposition == "confirm_and_file" and action_db is not None:
+            review_item_ids = [
+                action.review_item_id for action in actions_to_confirm if action.review_item_id
+            ]
             try:
                 for action in actions_to_confirm:
+                    if action.origin == "analysis_proposal":
+                        action.origin = "inferred"
+                    action.action_confirmed = True
                     mark_action_ready(action)
                     action.human_reviewed = True
                     action.version = (action.version or 1) + 1
@@ -4440,6 +4590,25 @@ async def save_intake_document(
                         "current_modified": updated.get("modified"),
                     },
                 ) from exc
+            from doc_intelligence_hub.modules.triage.database import resolve_queue_item
+
+            for item_id in review_item_ids:
+                try:
+                    if not resolve_queue_item(item_id, "confirm"):
+                        warnings.append(
+                            {
+                                "code": "action_review_item_missing",
+                                "message": f"Action confirmed, but review item {item_id} was not found.",
+                            }
+                        )
+                except Exception:
+                    logger.exception("Could not resolve review item %s after confirmation", item_id)
+                    warnings.append(
+                        {
+                            "code": "action_review_resolution_failed",
+                            "message": f"Action confirmed, but review item {item_id} could not be resolved.",
+                        }
+                    )
 
         if patch or replayed:
             try:

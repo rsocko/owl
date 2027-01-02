@@ -8,7 +8,7 @@ import { useCurrencySettings } from '../CurrencySettings';
 import '../../styles/document-workspace-inbox.css';
 
 import type { DetailLayoutSettings, IntakeCore, MetadataDraft, ReviewField, Suggestion, TaxonomyKind, TaxonomyValue } from './documentDetailsModel';
-import { suggestionKey } from './documentDetailsModel';
+import { isUnappliedSuggestion, suggestionKey } from './documentDetailsModel';
 import { TagList } from '../tags/TagPill';
 import TagSelect from '../tags/TagSelect';
 
@@ -331,23 +331,7 @@ export default function DocumentDetailsFields({
       ...(checkTitle && checkTitle !== metadata.title
         ? [{ field: 'title' as const, source: 'check_extraction' as const, name: checkTitle, value: checkTitle }] : [])]
     : suggestions;
-  const isUnapplied = (suggestion: Suggestion) => {
-    if (dismissedSuggestions.includes(suggestionKey(suggestion))) return false;
-    if (suggestion.field === 'custom_fields') {
-      return suggestion.id == null || suggestion.value == null
-        || metadata.customFields[String(suggestion.id)] !== suggestion.value;
-    }
-    if (suggestion.field === 'title' || suggestion.field === 'created') {
-      return metadata[suggestion.field] !== (suggestion.value || suggestion.name);
-    }
-    const catalog = suggestion.field === 'tags' ? core.taxonomies.tags
-      : suggestion.field === 'correspondent' ? core.taxonomies.correspondents
-        : suggestion.field === 'document_type' ? core.taxonomies.document_types : core.taxonomies.storage_paths;
-    const selected = suggestion.field === 'tags' ? metadata.tags : [metadata[suggestion.field]];
-    if (suggestion.id != null) return !selected.includes(String(suggestion.id));
-    return !selected.some((id) => catalog.some((item) => String(item.id) === id
-      && item.name.trim().toLowerCase() === suggestion.name.trim().toLowerCase()));
-  };
+  const isUnapplied = (suggestion: Suggestion) => isUnappliedSuggestion(suggestion, core, metadata, dismissedSuggestions);
   const visibleSuggestions = suggestions.filter(isUnapplied);
   const visibleTitleSuggestions = titleSuggestions.filter(isUnapplied);
   const historicalTags = tagHistory?.key === historyKey && metadata.correspondent

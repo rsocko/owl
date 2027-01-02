@@ -129,6 +129,29 @@ export interface MetadataDraft {
   customFields: Record<string, string>;
 }
 
+export function isUnappliedSuggestion(
+  suggestion: Suggestion,
+  core: IntakeCore,
+  metadata: MetadataDraft,
+  dismissedSuggestions: readonly string[],
+): boolean {
+  if (dismissedSuggestions.includes(suggestionKey(suggestion))) return false;
+  if (suggestion.field === 'custom_fields') {
+    return suggestion.id == null || suggestion.value == null
+      || metadata.customFields[String(suggestion.id)] !== suggestion.value;
+  }
+  if (suggestion.field === 'title' || suggestion.field === 'created') {
+    return metadata[suggestion.field] !== (suggestion.value || suggestion.name);
+  }
+  const catalog = suggestion.field === 'tags' ? core.taxonomies.tags
+    : suggestion.field === 'correspondent' ? core.taxonomies.correspondents
+      : suggestion.field === 'document_type' ? core.taxonomies.document_types : core.taxonomies.storage_paths;
+  const selected = suggestion.field === 'tags' ? metadata.tags : [metadata[suggestion.field]];
+  if (suggestion.id != null) return !selected.includes(String(suggestion.id));
+  return !selected.some((id) => catalog.some((item) => String(item.id) === id
+    && item.name.trim().toLowerCase() === suggestion.name.trim().toLowerCase()));
+}
+
 export function namingCustomFields(core: IntakeCore, metadata: MetadataDraft): Array<{ field: number; value: unknown }> | null {
   if (!core.document.custom_fields) return null;
   const values = new Map(core.document.custom_fields.map(item => [item.field, item.value]));

@@ -135,7 +135,7 @@ def _document_role(title: str, document_type: str | None = None) -> str:
 
 def ensure_obligation(db: Session, action: Action) -> Obligation:
     """Return the action's obligation, creating one when needed."""
-    if action.origin == "analysis_proposal":
+    if not action.is_confirmed:
         raise ValueError("Review and accept the suggested action before creating an obligation.")
     obligation = (
         db.query(Obligation).filter_by(id=action.obligation_id).first()
@@ -379,7 +379,7 @@ def reconcile_relationship_obligations(
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
-            Action.origin != "analysis_proposal",
+            Action.is_confirmed,
         )
         .all()
     )
@@ -411,7 +411,7 @@ def reconcile_relationship_obligations(
             Action.document_id.in_(expanded),
             Action.item_type.is_(None),
             Action.origin != "user",
-            Action.origin != "analysis_proposal",
+            Action.is_confirmed,
         )
         .order_by(Action.created_at.asc(), Action.id.asc())
         .all()
@@ -425,7 +425,7 @@ def reconcile_relationship_obligations(
                 Action.obligation_id.in_(obligation_ids),
                 Action.item_type.is_(None),
                 Action.origin != "user",
-                Action.origin != "analysis_proposal",
+                Action.is_confirmed,
             )
             .all()
         )
@@ -908,7 +908,7 @@ def suggest_related_actions(
             Action.document_id != action.document_id,
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
-            Action.origin != "analysis_proposal",
+            Action.is_confirmed,
             Action.superseded_by_action_id.is_(None),
         )
         .all()
@@ -1277,7 +1277,7 @@ def associate_pay_action(db: Session, action: Action, document: dict[str, Any]) 
 
 def refresh_payment_obligation(db: Session, action: Action) -> None:
     """Synchronize accepted payment facts without rebuilding document relationships."""
-    if action.action_type != "PAY" or action.origin == "analysis_proposal":
+    if action.action_type != "PAY" or not action.is_confirmed:
         return
     obligation = ensure_obligation(db, action)
     _add_action_document(db, obligation, action, {})
@@ -1307,7 +1307,7 @@ def backfill_obligations(db: Session) -> int:
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
             Action.action_ready.is_(True),
-            Action.origin != "analysis_proposal",
+            Action.is_confirmed,
             Action.superseded_by_action_id.is_(None),
             Action.obligation_id.is_(None),
         )
@@ -1331,7 +1331,7 @@ def backfill_obligations(db: Session) -> int:
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
             Action.action_ready.is_(True),
-            Action.origin != "analysis_proposal",
+            Action.is_confirmed,
             Action.superseded_by_action_id.is_(None),
         )
         .all()
@@ -1506,7 +1506,7 @@ def suggest_receipt_match(
         .filter(
             Action.action_type == "PAY",
             Action.status.in_(ACTIVE_ACTION_STATUSES),
-            Action.origin != "analysis_proposal",
+            Action.is_confirmed,
             Action.superseded_by_action_id.is_(None),
         )
         .all()
