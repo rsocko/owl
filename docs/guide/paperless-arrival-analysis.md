@@ -119,28 +119,60 @@ optional scheduled payment evidence refresh. Keep this database on persistent
 storage.
 
 Each work item uses a conditional database claim with a 15-minute lease.
-Interrupted work can be reclaimed after that lease expires, including interrupted
-proposal or document searches. Failed/unconfigured work is retried after
-30 minutes; accepted-action searches still respect their existing six-hour
-source-failure backoff. One source failure does not prevent the other proposals
-or document from being searched.
+Interrupted payment searches can be reclaimed after that lease expires.
+Failed/unconfigured payment searches are retried after 30 minutes;
+accepted-action searches still respect their existing six-hour source-failure
+backoff. One source failure does not prevent other payment searches.
 
-This is restart-recoverable **at-least-once search**, not exactly-once execution:
+An expired or replaced lease cannot mark its work complete. If foreground
+analysis loses its lease before recording completion, the webhook returns 503;
+the analysis may already have produced side effects, so inspect its outcome
+before retrying. Lease checks fence the recovery record, not Paperless writes or
+other effects already in flight. Existing process-local pipeline locks do not
+serialize API, worker and CLI runs across processes.
+
+Payment search is restart-recoverable **at-least-once search**, not exactly-once execution:
 a crash after Tyrion answers but before the snapshot commits may repeat the
 read-only query. Completed snapshots prevent ordinary replay. Recovery still
 requires a running OWL process, its persisted database, and eventual source
-availability. Interrupted arrival analysis is rerun through the existing
-Action Queue rule after lease expiry, including a crash after analysis commits
-but before payment-search enqueue. Fresh processing history normally skips
-repeat AI analysis while still queuing payment searches. Analysis failures and
-already-pending fast-path runs remain retryable, never successful no-match results.
-Recovery respects the current rule configuration and Inbox filter: disabling the
-rule or removing a document from its filter blocks resumed analysis without
-discarding accepted intent. The recovery item remains pending with
-`arrival_analysis_incomplete`, logs the rule/filter blockage, and retries every
-30 minutes. Restore rule/filter eligibility to resume it; OWL does not override
-operator changes. There is no dedicated recovery-job management UI.
-Turning off arrival stops new arrival work, not previously persisted work.
+availability.
+
+Interrupted or failed **arrival analysis** is different: its effects may be
+unknown. OWL retains the intent as `needs_reconciliation` instead of replaying
+it automatically. Existing pending arrival-analysis records from older builds
+are also held for review because their execution history is unknown. Repeated
+webhooks for an unresolved document return 503 and do not clear it. Turning off
+arrival stops new work, not already persisted payment searches.
+
+There is no reconciliation UI. From the trusted administration network, use
+the same bearer token to list uncertain arrivals:
+
+```http
+GET /api/analysis/arrival-reconciliation?after=0&limit=100
+Authorization: Bearer <OWL_PAPERLESS_WEBHOOK_TOKEN>
+```
+
+The response contains document IDs, status and generation only. For more than
+100 results, repeat with `after` set to the last document ID returned. Before
+acknowledging one, **stop any old executor that could still be running**, inspect
+Paperless and OWL for effects, and reconcile or manually complete any missing
+analysis and payment search. A lease does not stop an already-running process.
+Then acknowledge the reviewed generation (this does not run or retry anything):
+
+```http
+POST /api/analysis/arrival-reconciliation/42/acknowledge
+Authorization: Bearer <OWL_PAPERLESS_WEBHOOK_TOKEN>
+Content-Type: application/json
+
+{"generation": 1, "reviewed": true}
+```
+
+Use the returned document ID and generation, not these example values. A stale
+generation or already acknowledged item returns 409. A later webhook can start
+new analysis, so do not redeliver until review confirms it is appropriate.
+Before relying on this protection, stop older OWL processes and deploy the
+updated build to every process sharing the database: an older worker can still
+replay an uncertain item. This is not a shared cross-process execution lock.
 
 ## Paperless Workflow setup
 
@@ -251,7 +283,8 @@ redelivering. Paperless retry behavior depends on its version: inspect failed
 tasks/logs rather than assuming delivery is retried. Do not increase import
 throughput expecting an unbounded queue.
 
-An OWL restart reclaims persisted arrival recovery after its lease expires.
+An OWL restart preserves interrupted arrival intent for reconciliation after
+its lease expires; it does not automatically replay analysis.
 Requests interrupted before the initial recovery commit still require delivery
 retry; no HTTP success is returned in that gap. Events never delivered to OWL
 still need redelivery or the existing manual/scheduled Action Queue run. For scheduled catch-up,
