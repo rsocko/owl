@@ -1819,6 +1819,7 @@ export default function ActionsWorkflow() {
                     ) : null}
                     <DocumentActionsTab
                       documentId={selectedGroup.documentId}
+                      inlineActionEditor
                       documentTitle={liveDocument ? liveDocument.title : selectedAction.document_title}
                       relatedDocuments={relatedDocuments}
                       actions={selectedGroup.actions}

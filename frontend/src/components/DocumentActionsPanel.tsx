@@ -162,7 +162,7 @@ export type PaymentDismissalUndo = { actionId: number; rejectionKey: string; rev
 const RESOLVED_STATUSES = new Set(['completed', 'dismissed', 'not_an_action']);
 const OPEN_STATUSES = new Set(['pending', 'acknowledged', 'snoozed']);
 
-type EvidenceBadge = { text: string; tone: 'neutral' | 'present' | 'review' | 'unavailable' };
+type EvidenceBadge = { text: string; tone: 'neutral' | 'present' | 'review' | 'unavailable'; title?: string };
 
 function tagBadge(tag: PaymentTagEvidence | null, loading: boolean, error: string): EvidenceBadge {
   if (loading) return { text: 'Checking', tone: 'neutral' };
@@ -206,7 +206,16 @@ function transactionBadge(check: PaymentCheck | null, loading: boolean, error: s
   if (check.state === 'stale') return { text: [...counts, 'Stale'].join(' · '), tone: 'review' };
   if (check.state === 'conflict') return { text: [...counts, 'Conflict'].join(' · '), tone: 'review' };
   if (check.state === 'possible_double_payment') return { text: [...counts, 'Possible double payment'].join(' · '), tone: 'review' };
-  if (check.state === 'partial_payment' && hasRecordedPartialPayment(check)) return { text: [...counts, 'Partial payment recorded'].join(' · '), tone: 'review' };
+  if (check.state === 'partial_payment' && hasRecordedPartialPayment(check)) return {
+    text: [...counts, 'Partial'].join(' · '),
+    tone: 'review',
+    title: `Recorded posted payments: ${formatCurrency(check.coverage!.recorded_amount, check.coverage!.currency)} of ${formatCurrency(check.coverage!.expected_amount, check.coverage!.currency)}.`,
+  };
+  if (check.coverage?.covers_total && check.coverage.recorded_amount > 0) return {
+    text: 'Coverage',
+    tone: 'present',
+    title: `Recorded posted payments: ${formatCurrency(check.coverage.recorded_amount, check.coverage.currency)} of ${formatCurrency(check.coverage.expected_amount, check.coverage.currency)}.`,
+  };
   if (possible) return { text: counts.join(' · '), tone: 'review' };
   if (check.state === 'no_match') return { text: recorded ? `${recorded} matched · no new matches` : 'No matches', tone: recorded ? 'present' : 'neutral' };
   if (check.state === 'confirmed') return { text: recorded ? `${recorded} matched` : 'Confirmed', tone: 'present' };
@@ -215,7 +224,7 @@ function transactionBadge(check: PaymentCheck | null, loading: boolean, error: s
 }
 
 function PaymentEvidenceBadge({ label, badge, icon, hideLabel = false }: { label: string; badge: EvidenceBadge; icon: ReactNode; hideLabel?: boolean }) {
-  return <span className={`payment-evidence-badge ${badge.tone}`} aria-label={`${label}${badge.text ? `: ${badge.text}` : ''}`}>{icon}<span>{hideLabel ? badge.text : `${label}${badge.text ? `: ${badge.text}` : ''}`}</span></span>;
+  return <span className={`payment-evidence-badge ${badge.tone}`} aria-label={`${label}${badge.text ? `: ${badge.text}` : ''}`} title={badge.title}>{icon}<span>{hideLabel ? badge.text : `${label}${badge.text ? `: ${badge.text}` : ''}`}</span></span>;
 }
 
 function isPaymentRevisionConflict(error: unknown): boolean {
@@ -355,6 +364,7 @@ export default function DocumentActionsPanel({
 }) {
   const [sortByUrgency, setSortByUrgency] = useState(false);
   const [editingActionId, setEditingActionId] = useState<number | null>(null);
+  const [historyActionId, setHistoryActionId] = useState<number | null>(null);
   const attemptedPaymentSearches = useRef(new Map<number, PaymentDiscoverySearch | undefined>());
   const orderedActions = useMemo(
     () => sortByUrgency ? sortDocumentActionsByUrgency(actions) : actions,
@@ -400,6 +410,14 @@ export default function DocumentActionsPanel({
   const tagRequest = useRef(0);
   const selectedActionIdRef = useRef(selectedAction?.id);
   selectedActionIdRef.current = selectedAction?.id;
+
+  useEffect(() => {
+    if (historyActionId == null || selectedAction?.id !== historyActionId || editingActionId !== historyActionId) return;
+    const history = document.querySelector<HTMLDetailsElement>('#selected-action-history');
+    if (!history) return;
+    history.open = true;
+    setHistoryActionId(null);
+  }, [editingActionId, historyActionId, selectedAction?.id]);
 
   useEffect(() => {
     if (!newActionOpen || !documentId) return;
@@ -794,6 +812,16 @@ export default function DocumentActionsPanel({
       )}
     />
   ) : null;
+  const selectedActionContext = selectedAction ? (
+    <div className="selected-action-context">
+      <div>
+        <span>{selectedAction.status === 'not_an_action' ? 'Not an action' : selectedAction.status || 'pending'}</span>
+        <span>{selectedAction.origin === 'analysis_proposal' ? 'Suggested · review required' : selectedAction.is_primary === false || selectedAction.origin === 'user' ? 'Manual or split action' : 'Inferred'}</span>
+        <span>{formatDate(selectedAction.due_date)}</span>
+      </div>
+      <strong>{Math.round(selectedAction.confidence ?? 0)}% confidence</strong>
+    </div>
+  ) : null;
 
   return (
     <div className="action-workspace-tab">
@@ -896,47 +924,11 @@ export default function DocumentActionsPanel({
                     <small>{formatDate(action.due_date)}</small>
                   </span>
                 </span>
-                <em>{action.status === 'not_an_action' ? 'Not an action' : action.status || 'pending'}</em>
               </button>
-              <div className="action-set-row-outcomes">
-              {inlineActionEditor && !RESOLVED_STATUSES.has((action.status || 'pending').toLowerCase()) ? (
-                <Button size="sm" disabled={busy || newActionDirty || (dirty && action.id !== selectedAction?.id)}
-                  onClick={() => {
-                    if (action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal')) {
-                      onSelectAction(action.id);
-                      setEditingActionId(action.id);
-                    } else if (dirty || newActionDirty) {
-                      setSelectionWarning('Save or discard action edits before choosing an outcome.');
-                    } else {
-                      void onStatus(action, 'completed');
-                    }
-                  }}>
-                  {action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal') ? 'Review' : 'Mark done'}
-                </Button>
-              ) : null}
-              <ActionOutcomeMenu
-                action={action}
-                disabled={busy}
-                hideMarkDone={Boolean(inlineActionEditor && (action.action_confirmed === false
-                  || (action.action_confirmed == null && action.origin === 'analysis_proposal')))}
-                onStatus={(status, until) => {
-                  if (dirty || newActionDirty) {
-                    setSelectionWarning('Save or discard action edits before choosing an outcome.');
-                    return;
-                  }
-                  if (status === 'not_an_action') setConfirmNotAction(action);
-                  else void onStatus(action, status, until);
-                }}
-                onHistory={() => {
-                  if ((dirty || newActionDirty) && action.id !== selectedAction?.id) {
-                    setSelectionWarning('Save or discard the selected action before switching.');
-                    return;
-                  }
-                  onSelectAction(action.id);
-                  document.querySelector<HTMLDetailsElement>('#selected-action-history')?.setAttribute('open', '');
-                }}
-              />
-              </div>
+              <span className="action-set-row-status">
+                <span>{action.status === 'not_an_action' ? 'Not an action' : action.status || 'pending'}</span>
+                {action.confidence != null ? <small>{Math.round(action.confidence)}% confidence</small> : null}
+              </span>
               {triageMode || inlineActionEditor ? (
                 <Button
                   size="sm"
@@ -958,11 +950,57 @@ export default function DocumentActionsPanel({
                     setSelectionWarning('');
                   }}
                 >
-                  {editingActionId === action.id ? 'Close editor' : 'Edit action'}
+                  {editingActionId === action.id ? 'Close editor' : 'Edit'}
                 </Button>
               ) : null}
+              <div className="action-set-row-outcomes">
+              {inlineActionEditor && !RESOLVED_STATUSES.has((action.status || 'pending').toLowerCase()) ? (
+                <Button size="sm" disabled={busy || newActionDirty || (dirty && action.id !== selectedAction?.id)}
+                  onClick={() => {
+                    if (action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal')) {
+                      onSelectAction(action.id);
+                      setEditingActionId(action.id);
+                    } else if (dirty || newActionDirty) {
+                      setSelectionWarning('Save or discard action edits before choosing an outcome.');
+                    } else {
+                      void onStatus(action, 'completed');
+                    }
+                  }}>
+                  {action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal') ? 'Review' : 'Mark done'}
+                </Button>
+              ) : null}
+              <ActionOutcomeMenu
+                action={action}
+                disabled={busy}
+                hideMarkDone={Boolean(inlineActionEditor)}
+                onStatus={(status, until) => {
+                  if (dirty || newActionDirty) {
+                    setSelectionWarning('Save or discard action edits before choosing an outcome.');
+                    return;
+                  }
+                  if (status === 'not_an_action') setConfirmNotAction(action);
+                  else void onStatus(action, status, until);
+                }}
+                onHistory={() => {
+                  if ((dirty || newActionDirty) && action.id !== selectedAction?.id) {
+                    setSelectionWarning('Save or discard the selected action before switching.');
+                    return;
+                  }
+                  onSelectAction(action.id);
+                  if (inlineActionEditor) {
+                    setEditingActionId(action.id);
+                    setHistoryActionId(action.id);
+                  } else {
+                    document.querySelector<HTMLDetailsElement>('#selected-action-history')?.setAttribute('open', '');
+                  }
+                }}
+              />
+              </div>
               {(triageMode || inlineActionEditor) && editingActionId === action.id && selectedAction?.id === action.id ? (
-                <div className="action-set-row-editor" id={`action-editor-${action.id}`}>{actionEditor}</div>
+                <div className="action-set-row-editor" id={`action-editor-${action.id}`}>
+                  {inlineActionEditor ? selectedActionContext : null}
+                  {actionEditor}
+                </div>
               ) : null}
               {inlineActionEditor && onConfirm
                 && (action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal')) ? (
@@ -1006,6 +1044,7 @@ export default function DocumentActionsPanel({
         <DocumentPaymentEvidencePanel
           key={`${documentId}:${selectedAction?.id ?? 'document'}`}
           documentId={documentId}
+          compact={inlineActionEditor || triageMode}
           seed={selectedAction ? {
             payee: selectedAction.payee_or_owner || selectedAction.correspondent || '',
             amount: selectedAction.amount == null ? '' : String(selectedAction.amount),
@@ -1018,14 +1057,7 @@ export default function DocumentActionsPanel({
 
       {selectedAction ? (
         <>
-          <div className="selected-action-context">
-            <div>
-              <span>{selectedAction.status === 'not_an_action' ? 'Not an action' : selectedAction.status || 'pending'}</span>
-              <span>{selectedAction.origin === 'analysis_proposal' ? 'Suggested · review required' : selectedAction.is_primary === false || selectedAction.origin === 'user' ? 'Manual or split action' : 'Inferred'}</span>
-              <span>{formatDate(selectedAction.due_date)}</span>
-            </div>
-            <strong>{Math.round(selectedAction.confidence ?? 0)}% confidence</strong>
-          </div>
+          {!inlineActionEditor ? selectedActionContext : null}
           {!triageMode && !inlineActionEditor ? actionEditor : null}
           {normalizeDocumentActionType(selectedAction.action_type) !== 'PAY' && duplicateEvidence.length > 0 && OPEN_STATUSES.has((selectedAction.status || 'pending').toLowerCase()) ? (
             <section className="payment-check-card" aria-label="Possible duplicate evidence">
@@ -1067,7 +1099,7 @@ export default function DocumentActionsPanel({
                   <h3>Payment evidence</h3>
                   <div className="payment-evidence-summary" role="group" aria-label="Evidence summary">
                     <PaymentEvidenceBadge label="Paperless" hideLabel icon={<Tag size={15} aria-hidden="true" />} badge={tagBadge(paymentTag, tagLoading, tagError)} />
-                    {!inlineActionEditor ? <PaymentEvidenceBadge label="Receipts" icon={<ReceiptText size={15} aria-hidden="true" />} badge={receiptBadge(
+                    {!(inlineActionEditor && hideDocumentPayment) ? <PaymentEvidenceBadge label="Receipts" icon={<ReceiptText size={15} aria-hidden="true" />} badge={receiptBadge(
                       allowChecks && receiptSummary?.documentId === (documentId ?? selectedAction.document_id) ? receiptSummary : null,
                     )} /> : null}
                     <PaymentEvidenceBadge label="TRX" icon={<CircleDollarSign size={15} aria-hidden="true" />} badge={transactionBadge(
@@ -1104,7 +1136,7 @@ export default function DocumentActionsPanel({
                   </div>
                 ) : null}
                 </> : null}
-                {allowChecks && !inlineActionEditor && (documentId ?? selectedAction.document_id) ? (
+                {allowChecks && !(inlineActionEditor && hideDocumentPayment) && (documentId ?? selectedAction.document_id) ? (
                   <div className="payment-evidence-source payment-evidence-documents">
                     <span className="payment-evidence-label"><ReceiptText size={16} /> Receipts</span>
                     {dirty || newActionDirty ? <p>Save or discard action edits before changing receipt links.</p> : null}
@@ -1202,27 +1234,29 @@ export default function DocumentActionsPanel({
             ) : null}
           {relatedPreview ? <DocumentViewerModal documentId={relatedPreview.documentId} title={relatedPreview.title} onClose={() => setRelatedPreview(null)} /> : null}
           <QuickWorkLinks action={selectedAction} />
-          <details className="action-disclosure">
-            <summary>Why OWL suggested this <ChevronDown size={16} /></summary>
-            <p>{selectedAction.ai_reasoning || 'No classifier explanation was recorded.'}</p>
-          </details>
-          <details className="action-disclosure" id="selected-action-history">
-            <summary><span><History size={15} /> Action history</span><ChevronDown size={16} /></summary>
-            {selectedAction.history?.length ? (
-              <ol>
-                {selectedAction.history.map((event) => (
-                  <li key={event.id}>
-                    <time>{formatDate(event.created_at)}</time>
-                    <span>{event.event_type || `${event.previous_status || 'unknown'} → ${event.new_status || 'unknown'}`}</span>
-                    {event.details?.reason ? <span>{event.details.reason}</span> : null}
-                    {event.event_type === 'source_replaced' && event.details ? (
-                      <span>Source replaced: Paperless #{event.details.previous_document_id} to #{event.details.document_id}</span>
-                    ) : null}
-                  </li>
-                ))}
-              </ol>
-            ) : <p>No lifecycle changes have been recorded.</p>}
-          </details>
+          {!inlineActionEditor || editingActionId === selectedAction.id ? <>
+            <details className="action-disclosure">
+              <summary>Why OWL suggested this <ChevronDown size={16} /></summary>
+              <p>{selectedAction.ai_reasoning || 'No classifier explanation was recorded.'}</p>
+            </details>
+            <details className="action-disclosure" id="selected-action-history">
+              <summary><span><History size={15} /> Action history</span><ChevronDown size={16} /></summary>
+              {selectedAction.history?.length ? (
+                <ol>
+                  {selectedAction.history.map((event) => (
+                    <li key={event.id}>
+                      <time>{formatDate(event.created_at)}</time>
+                      <span>{event.event_type || `${event.previous_status || 'unknown'} → ${event.new_status || 'unknown'}`}</span>
+                      {event.details?.reason ? <span>{event.details.reason}</span> : null}
+                      {event.event_type === 'source_replaced' && event.details ? (
+                        <span>Source replaced: Paperless #{event.details.previous_document_id} to #{event.details.document_id}</span>
+                      ) : null}
+                    </li>
+                  ))}
+                </ol>
+              ) : <p>No lifecycle changes have been recorded.</p>}
+            </details>
+          </> : null}
           {primaryAction}
         </>
       ) : null}
@@ -1479,8 +1513,8 @@ function PaymentCheckPanel({
   const [advancedTolerance, setAdvancedTolerance] = useState('');
   const [advancedLimit, setAdvancedLimit] = useState('50');
   const [advancedError, setAdvancedError] = useState('');
-  const [resultsOpen, setResultsOpen] = useState(false);
-  const { priority, priorityError } = useSeriesPaymentPriority(resultsOpen && paymentCheck?.candidates.length ? documentId : undefined);
+  const [searchDetailsOpen, setSearchDetailsOpen] = useState(false);
+  const { priority, priorityError } = useSeriesPaymentPriority(paymentCheck?.candidates.length ? documentId : undefined);
   const candidates = paymentCheck && !['unchecked', 'checking', 'source_unavailable'].includes(paymentCheck.state)
     ? paymentCheck.candidates
     : [];
@@ -1496,6 +1530,10 @@ function PaymentCheckPanel({
     return number !== null && linkedCheckNumbers.has(number);
   };
   const candidate = candidates[0];
+  const linkedTransactions = (paymentCheck?.linked_evidence ?? [])
+    .filter((item) => item.kind === 'transaction' && !candidates.some((current) => current.id === item.id));
+  const otherLinkedEvidence = (paymentCheck?.linked_evidence ?? [])
+    .filter((item) => item.kind !== 'transaction');
   const displayCandidates = priority
     ? [...candidates].sort((a, b) => Number(priority(b)) - Number(priority(a)))
     : candidates;
@@ -1515,6 +1553,9 @@ function PaymentCheckPanel({
     paymentCheck.search_error_code === 'tyrion_bill_match_query_too_broad'
     || paymentCheck.search_error_code === 'tyrion_bill_match_search_limit_exceeded'
   );
+  useEffect(() => {
+    if (searchLimitFailure) setSearchDetailsOpen(true);
+  }, [searchLimitFailure]);
   const searchFailed = Boolean(error) || paymentCheck?.state === 'source_unavailable';
   const hasSearched = Boolean(
     paymentCheck?.checked_at || searchContext || paymentCheck?.discovery_available
@@ -1527,15 +1568,6 @@ function PaymentCheckPanel({
   const rejectableCount = candidates.filter((item) => item.can_reject ?? (
     closestResults || postedResults || paymentCheck?.state === 'multiple_matches'
   )).length;
-  const candidateHeading = advisoryCandidate
-    ? 'Leading transaction suggestion'
-    : paymentCheck?.state === 'multiple_matches'
-    ? 'Candidates requiring review'
-    : closestResults
-      ? 'Closest transactions'
-      : postedResults || paymentCheck?.state === 'confirmed'
-        ? 'Transaction candidate'
-        : 'Transactions';
   const stateLabel: Record<PaymentCheckState, string> = {
     unchecked: allowChecks ? 'Ready to check' : 'No transaction evidence yet',
     checking: 'Checking accounts',
@@ -1597,8 +1629,13 @@ function PaymentCheckPanel({
     <section className={`payment-transactions state-${paymentCheck?.state || 'unchecked'}`} aria-label="Payment check" tabIndex={-1}>
       <div className="payment-check-heading">
         <span className="payment-evidence-label"><CircleDollarSign size={16} /> Transactions</span>
+        {candidates.length ? <small className="payment-candidate-count">Review {candidates.length} {candidates.length === 1 ? 'transaction' : 'transactions'}</small> : null}
         <div className="payment-transaction-status" aria-live="polite">{loading ? 'Loading payment status…' : unavailable ? 'Payment status unavailable' : stateLabel[paymentCheck?.state || 'unchecked']}</div>
         <div className="payment-check-controls">
+          <Button size="sm" variant="ghost" aria-expanded={searchDetailsOpen} aria-controls="action-payment-search-details"
+            onClick={() => setSearchDetailsOpen((open) => !open)}>
+            Search details <ChevronDown size={15} />
+          </Button>
           {allowChecks ? <Button
             size="sm" disabled={!eligible || loading || checking}
             onClick={searchFailed ? onRetry
@@ -1610,97 +1647,62 @@ function PaymentCheckPanel({
           {paymentCheck?.checked_at ? <small>Last checked {formatApiDateTime(paymentCheck.checked_at)}</small> : null}
         </div>
       </div>
-      {error || paymentCheck?.state !== 'partial_payment' ? (
-        <p role={error ? 'alert' : undefined}>{error || paymentCheck?.message || (allowChecks ? 'Search eligible financial accounts for a matching transaction.' : 'Showing previously discovered payment evidence.')}</p>
+      {searchDetailsOpen ? (
+        <div className="payment-search-details" id="action-payment-search-details">
+          {searchContext ? (
+            <dl className="payment-search-context" aria-label="Payment search scope">
+                {searchContext.mode ? <div><dt>Last search</dt><dd>{searchContext.mode === 'discovery' ? 'Find more' : 'Payment check'}</dd></div> : null}
+                {searchContext.eligible_account_count != null ? <div><dt>Accounts searched</dt><dd>{searchContext.eligible_account_count}</dd></div> : null}
+                {searchContext.candidate_pool_size != null ? <div><dt>Transactions evaluated</dt><dd>{searchContext.candidate_pool_size}</dd></div> : null}
+                {searchContext.window_start && searchContext.window_end ? <div><dt>Search period</dt><dd>{formatDate(searchContext.window_start)}–{formatDate(searchContext.window_end)}</dd></div> : null}
+                {searchContext.search_amount != null ? (
+                  <div><dt>Search amount</dt><dd>{formatDocumentCurrency(searchContext.search_amount, candidate?.currency, defaultCurrency) || 'Currency unavailable'}{searchContext.search_amount_tolerance != null ? ` ± ${formatDocumentCurrency(searchContext.search_amount_tolerance, candidate?.currency, defaultCurrency) || 'Currency unavailable'}` : ''}</dd></div>
+                ) : null}
+                {searchContext.scoring_amount != null ? <div><dt>Scored against bill</dt><dd>{formatDocumentCurrency(searchContext.scoring_amount, candidate?.currency, defaultCurrency) || 'Currency unavailable'}</dd></div> : null}
+                {searchContext.amount_tolerance != null ? <div><dt>Amount tolerance</dt><dd>{formatDocumentCurrency(searchContext.amount_tolerance, candidate?.currency, defaultCurrency) || 'Currency unavailable'}</dd></div> : null}
+                {searchContext.result_limit != null ? <div><dt>Maximum results</dt><dd>{searchContext.result_limit}{searchContext.results_truncated ? ' · more available' : ''}</dd></div> : null}
+            </dl>
+          ) : null}
+          {paymentCheck?.mapping_notice ? <p className="payment-mapping-notice" role="note">{paymentCheck.mapping_notice}</p> : null}
+          {paymentCheck?.dismissed_edits_notice ? <p className="payment-mapping-notice" role="note">{paymentCheck.dismissed_edits_notice}</p> : null}
+          {priorityError ? <p role="status">Series payment settings unavailable; transactions retain their search order.</p> : null}
+          {prioritized ? <p>Paid From details prioritize these accounts, but do not verify account identity.</p> : null}
+          <p>Search criteria affect retrieval only; matching evidence leaves the action open.</p>
+          {canFindMore ? <form onSubmit={submitAdvancedSearch}>
+              <div className="payment-document-criteria">
+                <label>
+                  Start date
+                  <input type="date" value={advancedStartDate} onChange={(event) => setAdvancedStartDate(event.target.value)} max={new Date().toISOString().slice(0, 10)} />
+                </label>
+                <label>
+                  End date
+                  <input type="date" value={advancedEndDate} onChange={(event) => setAdvancedEndDate(event.target.value)} max={new Date().toISOString().slice(0, 10)} />
+                </label>
+                <label>
+                  Search amount (optional)
+                  <input type="number" min="0.01" max="1000000000" step="0.01" value={advancedAmount} onChange={(event) => setAdvancedAmount(event.target.value)} placeholder="Use bill amount" />
+                </label>
+                <label>
+                  Search tolerance (optional)
+                  <input type="number" min="0" max="10000" step="0.01" value={advancedTolerance} onChange={(event) => setAdvancedTolerance(event.target.value)} placeholder="Use default" />
+                </label>
+                <label>
+                  Maximum results
+                  <input type="number" min="1" max="50" step="1" value={advancedLimit} onChange={(event) => setAdvancedLimit(event.target.value)} />
+                </label>
+              </div>
+              {advancedError ? <p role="alert">{advancedError}</p> : null}
+              <Button size="sm" type="submit" disabled={!eligible || loading || checking}>Search with these criteria</Button>
+          </form> : null}
+        </div>
       ) : null}
-      {paymentCheck?.mapping_notice ? (
-        <p className="payment-mapping-notice" role="note">{paymentCheck.mapping_notice}</p>
-      ) : null}
-      {paymentCheck?.dismissed_edits_notice ? (
-        <p className="payment-mapping-notice" role="note">{paymentCheck.dismissed_edits_notice}</p>
-      ) : null}
-      {canFindMore ? (
-        <details className="payment-find-more" open={searchLimitFailure || undefined}>
-          <summary>Advanced search</summary>
-          <p>
-            Set a transaction search period, amount, and tolerance. Search amount changes affect retrieval only;
-            scoring remains based on the bill amount and date.
-          </p>
-          <form onSubmit={submitAdvancedSearch}>
-            <div className="payment-document-criteria">
-              <label>
-                Start date
-                <input
-                  type="date"
-                  value={advancedStartDate}
-                  onChange={(event) => setAdvancedStartDate(event.target.value)}
-                  max={new Date().toISOString().slice(0, 10)}
-                />
-              </label>
-              <label>
-                End date
-                <input
-                  type="date"
-                  value={advancedEndDate}
-                  onChange={(event) => setAdvancedEndDate(event.target.value)}
-                  max={new Date().toISOString().slice(0, 10)}
-                />
-              </label>
-              <label>
-                Search amount (optional)
-                <input
-                  type="number"
-                  min="0.01"
-                  max="1000000000"
-                  step="0.01"
-                  value={advancedAmount}
-                  onChange={(event) => setAdvancedAmount(event.target.value)}
-                  placeholder="Use bill amount"
-                />
-              </label>
-              <label>
-                Search tolerance (optional)
-                <input
-                  type="number"
-                  min="0"
-                  max="10000"
-                  step="0.01"
-                  value={advancedTolerance}
-                  onChange={(event) => setAdvancedTolerance(event.target.value)}
-                  placeholder="Use default"
-                />
-              </label>
-              <label>
-                Maximum results
-                <input
-                  type="number"
-                  min="1"
-                  max="50"
-                  step="1"
-                  value={advancedLimit}
-                  onChange={(event) => setAdvancedLimit(event.target.value)}
-                />
-              </label>
-            </div>
-            {advancedError ? <p role="alert">{advancedError}</p> : null}
-            <Button size="sm" type="submit" disabled={!eligible || loading || checking}>
-              Search with these criteria
-            </Button>
-          </form>
-        </details>
-      ) : null}
-      {paymentCheck?.coverage ? (
-        <p role="status">
-          Recorded posted payments: {formatCurrency(paymentCheck.coverage.recorded_amount, paymentCheck.coverage.currency)} of {formatCurrency(paymentCheck.coverage.expected_amount, paymentCheck.coverage.currency)}.
-          {paymentCheck.state === 'confirmed' ? '' : paymentCheck.coverage.covers_total ? ' The amount is covered; mark the action done when ready.' : ' The action remains open.'}
-        </p>
-      ) : null}
-      {paymentCheck?.linked_evidence?.length ? (
+      {error || paymentCheck?.message ? <p role={error ? 'alert' : 'status'}>{error || paymentCheck?.message}</p> : null}
+      {otherLinkedEvidence.length ? (
         <section className="payment-linked-evidence" aria-label="Linked payment evidence">
           <strong>Linked evidence</strong>
           <p>Links are evidence, not proof of payment.</p>
           <ul>
-            {paymentCheck.linked_evidence.map((item) => {
+            {otherLinkedEvidence.map((item) => {
               const documentId = item.document_id;
               const documentTitle = item.document_title || (documentId != null ? `Document #${documentId}` : null);
               const origin = { user: 'User-linked', automatic: 'Automatically linked', imported: 'Imported link' }[item.link_origin];
@@ -1731,61 +1733,13 @@ function PaymentCheckPanel({
           </ul>
         </section>
       ) : null}
-      <details className="payment-review-disclosure" onToggle={(event) => setResultsOpen(event.currentTarget.open)}>
-        <summary>Review {candidates.length ? `${candidates.length} ${candidates.length === 1 ? 'transaction' : 'transactions'}` : 'results'} <ChevronDown size={15} /></summary>
-      {searchContext ? (
-        <details className="payment-diagnostics">
-          <summary>Search details <ChevronDown size={15} /></summary>
-          <dl className="payment-search-context" aria-label="Payment search scope">
-            {searchContext.eligible_account_count != null ? (
-              <div><dt>Accounts searched</dt><dd>{searchContext.eligible_account_count}</dd></div>
-            ) : null}
-            {searchContext.candidate_pool_size != null ? (
-              <div><dt>Transactions evaluated</dt><dd>{searchContext.candidate_pool_size}</dd></div>
-            ) : null}
-            {searchContext.window_start && searchContext.window_end ? (
-              <div><dt>Search period</dt><dd>{formatDate(searchContext.window_start)}–{formatDate(searchContext.window_end)}</dd></div>
-            ) : null}
-            {searchContext.mode ? (
-              <div><dt>Search mode</dt><dd>{searchContext.mode === 'discovery' ? 'Find more' : 'Payment check'}</dd></div>
-            ) : null}
-            {searchContext.search_amount != null ? (
-              <div><dt>Search amount</dt><dd>{formatDocumentCurrency(searchContext.search_amount, candidate?.currency, defaultCurrency) || 'Currency unavailable'}{searchContext.search_amount_tolerance != null ? ` ± ${formatDocumentCurrency(searchContext.search_amount_tolerance, candidate?.currency, defaultCurrency) || 'Currency unavailable'}` : ''}</dd></div>
-            ) : null}
-            {searchContext.scoring_amount != null ? (
-              <div><dt>Scored against bill</dt><dd>{formatDocumentCurrency(searchContext.scoring_amount, candidate?.currency, defaultCurrency) || 'Currency unavailable'}</dd></div>
-            ) : null}
-            {searchContext.amount_tolerance != null ? (
-              <div><dt>Amount tolerance</dt><dd>{formatDocumentCurrency(searchContext.amount_tolerance, candidate?.currency, defaultCurrency) || 'Currency unavailable'}</dd></div>
-            ) : null}
-            {searchContext.result_limit != null ? (
-              <div><dt>Maximum results</dt><dd>{searchContext.result_limit}{searchContext.results_truncated ? ' · more available' : ''}</dd></div>
-            ) : null}
-          </dl>
-        </details>
-      ) : null}
-      {candidates.length ? (
-        <section className="payment-candidate-results" aria-label="Payment candidates">
-          <div className="payment-candidate-results-heading">
-            <strong>{candidateHeading}</strong>
-            <span>{candidates.length} {candidates.length === 1 ? 'result' : 'ranked results'}</span>
-          </div>
-          <p>Recording a match leaves the action open.</p>
-          {priorityError ? <p role="status">Series payment settings are unavailable; transactions retain Tyrion&apos;s order.</p> : null}
-          {prioritized ? <p>Paid From account details are shown first as a hint, not proof of account identity. Tyrion&apos;s scores and suggestions are unchanged.</p> : null}
-          <p>Match score: L &lt;70%, M 70–&lt;90%, H ≥90%. A score is not a payment probability. Payee: ✓ exact, ~ similar.</p>
-          {advisoryCandidate ? (
-            <p className="payment-advisory-note">
-              Tyrion&apos;s leading candidate is advisory only. It has not been recorded as a
-              payment; review and confirm it separately if it is correct.
-            </p>
-          ) : null}
-          {paymentCheck?.state === 'no_match' ? (
-            <p>These are the closest results, but none met Tyrion&apos;s match threshold.</p>
-          ) : null}
-          <ol>
+      {candidates.length || linkedTransactions.length ? (
+        <section className="payment-candidate-results payment-candidate-results-compact" aria-label="Payment candidates">
+          <p className="payment-candidate-note">Recording a match leaves the action open.</p>
+          {advisoryCandidate ? <p className="payment-advisory-note">Leading suggestion is advisory; it is not recorded payment evidence.</p> : null}
+          <ol className="payment-candidate-list">
             {displayCandidates.map((item, index) => (
-              <li key={item.id}>
+              <li key={item.id} className={item.recorded ? 'recorded' : ''}>
                 <div className="payment-candidate-heading">
                 <dl className="payment-candidate">
                   <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}{item.match_reasons?.includes('payee_exact') ? <Check className="payment-exact" size={14} aria-label="Exact payee" /> : item.match_reasons?.some((reason) => reason === 'payee_strong' || reason === 'payee_partial') ? <Icon iconNode={[['path', { d: 'M4 14c4-8 12 8 16-4', key: 'similar' }]]} className="payment-similar" size={14} role="img" aria-label={item.match_reasons.includes('payee_strong') ? 'Similar payee (strong)' : 'Similar payee (partial)'} /> : null}{item.reviewed_payee_match ? <span className="payment-mapping-evidence">Reviewed mapping</span> : null}{item.advisory ? <span className="payment-advisory-tag">Suggested · advisory</span> : null}{item.recorded ? <span className="payment-recorded">Recorded</span> : null}</dd></div>
@@ -1810,6 +1764,7 @@ function PaymentCheckPanel({
                         <li key={reason}>{formatMatchReason(reason)}</li>
                       )) : <li>No match reasons provided.</li>}
                     </ul>
+                    <p className="payment-match-explanation">Score ranks a suggestion; it is not proof of payment.</p>
                   </details>
                 </div>
                 {hasLinkedPaidCheck(item) ? (
@@ -1862,6 +1817,23 @@ function PaymentCheckPanel({
                 ) : null}
               </li>
             ))}
+            {linkedTransactions.map((item) => {
+              const formatAmount = (amount: number) => formatDocumentCurrency(amount, item.currency, defaultCurrency)
+                || `${amount.toLocaleString()} (currency unknown)`;
+              return (
+                <li key={`linked-${item.id}`} className="recorded payment-candidate-linked">
+                  <div className="payment-candidate-heading">
+                    <dl className="payment-candidate">
+                      <div><dt>Payee</dt><dd>{item.payee || 'Payee not provided'}</dd></div>
+                      <div><dt>Amount</dt><dd>{item.amount == null ? 'Not provided' : formatAmount(item.amount)}</dd></div>
+                      <div><dt>Date · {item.status || 'status unavailable'}</dt><dd>{item.date ? formatTransactionDate(item.date) : 'Date unavailable'}</dd></div>
+                      <div><dt>Account</dt><dd>{item.account_display_name || 'Account unavailable'}{item.account_last_four ? ` · •••• ${item.account_last_four}` : ''}</dd></div>
+                    </dl>
+                    <span className="payment-linked-source">Linked evidence</span>
+                  </div>
+                </li>
+              );
+            })}
           </ol>
         </section>
       ) : paymentCheck?.state === 'no_match' ? (
@@ -1887,7 +1859,6 @@ function PaymentCheckPanel({
           </div>
         </div>
       ) : null}
-      </details>
     </section>
   );
 }

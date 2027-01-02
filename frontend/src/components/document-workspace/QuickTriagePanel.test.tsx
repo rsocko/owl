@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, expect, it, vi } from 'vitest';
 import { endpoints } from '../../lib/api';
 import QuickTriagePanel from './QuickTriagePanel';
+import type { QuickTriageReviewSummary } from '../../lib/quickTriage';
 import { SeriesReviewContext, type SeriesReview } from './seriesReview';
 import useQuickTriage from './useQuickTriage';
 
@@ -24,7 +25,7 @@ vi.mock('../../lib/api', async (importOriginal) => {
   };
 });
 
-function Panel({ review, onRelated = vi.fn(), proposal = false }: { review?: SeriesReview; onRelated?: () => void; proposal?: boolean }) {
+function Panel({ review, onRelated = vi.fn(), proposal = false, reviewSummary }: { review?: SeriesReview; onRelated?: () => void; proposal?: boolean; reviewSummary?: Partial<Record<'payment' | 'related' | 'invoice' | 'actions', QuickTriageReviewSummary>> }) {
   const quick = useQuickTriage(42);
   return <SeriesReviewContext.Provider value={review ?? {
     status: 'ready', result: { candidates: [], limited: false }, error: '', refresh: vi.fn(),
@@ -32,7 +33,8 @@ function Panel({ review, onRelated = vi.fn(), proposal = false }: { review?: Ser
     <QuickTriagePanel documentId={42} sourceRevision="" quick={quick}
       onRelated={onRelated} onSeriesChanged={vi.fn()}
       actionReview={null} actionReviewDirty={false} relatedReview={null} groupReview={null} groupPending={false} paymentEvidence={null}
-      invoiceReview={<div>Invoice review</div>} proposalEvidence={proposal ? <div key={42}>Proposal evidence</div> : null} />
+      invoiceReview={<div>Invoice review</div>} proposalEvidence={proposal ? <div key={42}>Proposal evidence</div> : null}
+      reviewSummary={reviewSummary} />
   </SeriesReviewContext.Provider>;
 }
 
@@ -145,12 +147,26 @@ it('places one review checklist after the evidence and opens the relevant area',
   const checklist = await screen.findByRole('region', { name: 'Review progress' });
   await within(checklist).findByText('Review related documents');
   expect(screen.getAllByRole('region', { name: 'Review progress' })).toHaveLength(1);
-  const related = screen.getByText('Related documents and payments').closest('details')!;
-  expect(related).not.toHaveAttribute('open');
+  const related = screen.getByRole('heading', { name: 'Related documents' }).closest('section')!;
   expect(related.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(within(checklist).getByRole('button', { name: 'View Review related documents' }));
-  expect(related).toHaveAttribute('open');
+  expect(related).toHaveFocus();
   expect(within(checklist).getByRole('button', { name: 'Mark reviewed' })).toBeEnabled();
+});
+
+it('shows actual evidence counts and focuses the review area without saving choices', async () => {
+  vi.mocked(endpoints.intake.quickTriage).mockResolvedValue({ answers: ['proof_of_payment'], note: '', revision: 1 });
+  render(<Panel reviewSummary={{
+    payment: { linked: 1, suggested: 2, state: 'ready' },
+    invoice: { linked: 0, suggested: 3, state: 'limited' },
+    related: { linked: 0, suggested: 0, state: 'unavailable' },
+  }} />);
+  const nav = await screen.findByRole('navigation', { name: 'Jump to review' });
+  expect(within(nav).getByRole('button', { name: 'Transactions: 1 linked · 2 suggested' })).toHaveAttribute('data-state', 'linked');
+  expect(within(nav).getByRole('button', { name: 'Related documents: Unavailable' })).toBeVisible();
+  fireEvent.click(within(nav).getByRole('button', { name: 'Invoice links: 3 suggested · limited' }));
+  expect(screen.getByText('Invoice review').parentElement).toHaveFocus();
+  expect(endpoints.intake.saveQuickTriage).not.toHaveBeenCalled();
 });
 
 it('keeps the review checklist distinct from keyed proposal evidence', async () => {

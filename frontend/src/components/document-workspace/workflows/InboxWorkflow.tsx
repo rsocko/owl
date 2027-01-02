@@ -24,7 +24,7 @@ import SaveSplitButton from '../SaveSplitButton';
 import useUnsavedWorkspaceWarning from '../useUnsavedWorkspaceWarning';
 import useQuickTriage from '../useQuickTriage';
 import useMetadataAutosave, { MANUAL_RECOVERY_CONFIRMATION, MetadataAutosaveRecoveryError, type MetadataAutosaveRecoveryUpdate, type MetadataAutosaveSnapshot } from '../useMetadataAutosave';
-import QuickTriagePanel from '../QuickTriagePanel';
+import QuickTriagePanel, { useQuickTriageReviewSummaries } from '../QuickTriagePanel';
 import QuickTriageGroups from '../QuickTriageGroups';
 import QuickTriageInvoiceLinks from '../QuickTriageInvoiceLinks';
 import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../../lib/quickTriage';
@@ -157,6 +157,7 @@ export default function InboxWorkflow() {
   });
   const [nextQueueCursor, setNextQueueCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<number | null>(requestedDocument ? Number(requestedDocument) : null);
+  const { reviewSummary, updateSummary } = useQuickTriageReviewSummaries(selectedId);
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const [groupPending, setGroupPending] = useState(false);
@@ -1555,11 +1556,17 @@ export default function InboxWorkflow() {
                   ) : null}
                   {tab === 'quick' && !coreError && !metadataWriteLocked && !loadingCore && core?.document.id === selectedId ? (
                     <QuickTriagePanel documentId={selectedId} sourceRevision={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`}
+                      reviewSummary={{ ...reviewSummary, actions: {
+                        linked: actions.filter((action) => action.action_confirmed !== false && (action.action_confirmed != null || action.origin !== 'analysis_proposal')).length,
+                        suggested: actions.filter((action) => action.action_confirmed === false || (action.action_confirmed == null && action.origin === 'analysis_proposal')).length,
+                        state: loadingActions ? 'loading' : actionError ? 'unavailable' : 'ready',
+                      } }}
                       quick={quick} onRelated={() => chooseTab('related')}
                       onSeriesChanged={() => setRelationshipRefreshKey((value) => value + 1)}
                       actionReviewDirty={actionEditorDirty}
                       groupPending={groupPending}
-                      paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} compact />}
+                      paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} compact
+                        onReviewSummary={(summary) => updateSummary('payment', summary)} />}
                       paymentDocuments={<DocumentRelationshipsPanel
                         key={`payment-documents-${selectedId}`}
                         document={{
@@ -1570,6 +1577,9 @@ export default function InboxWorkflow() {
                             : selectedQueueItem?.document_type_name,
                         }}
                         paymentEvidenceOnly
+                        onPaymentEvidenceSummary={(summary) => updateSummary('payment_documents', {
+                          linked: summary.linked, suggested: summary.possible, state: summary.status === 'unavailable' ? 'unavailable' : summary.status === 'limited' ? 'limited' : summary.status === 'loading' ? 'loading' : 'ready',
+                        })}
                         additionalEvidence={paymentActionEvidence}
                         allowAutomaticReceiptLinking={false}
                         refreshKey={relationshipRefreshKey}
@@ -1578,6 +1588,7 @@ export default function InboxWorkflow() {
                       />}
                       proposalEvidence={<ProposalPaymentEvidence key={selectedId} documentId={selectedId} actions={actions} />}
                       invoiceReview={<QuickTriageInvoiceLinks key={selectedId} documentId={selectedId} documentTitle={title}
+                        onReviewSummary={(summary) => updateSummary('invoice', summary)}
                         refreshKey={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`} />}
                       groupReview={<QuickTriageGroups
                         key={selectedId} documentId={selectedId} correspondentId={core?.document.correspondent} tagIds={core?.document.tags ?? []}
@@ -1606,6 +1617,7 @@ export default function InboxWorkflow() {
                       />}
                       relatedReview={<DocumentRelatedTab><DocumentRelationshipsPanel
                         key={selectedId}
+                        compact onReviewSummary={(summary) => updateSummary('related', summary)}
                         document={{
                           id: selectedId,
                           title,
@@ -1666,6 +1678,7 @@ export default function InboxWorkflow() {
                   {tab === 'actions' && !metadataWriteLocked && !loadingCore && core?.document.id === selectedId ? (
                     <DocumentActionsTab
                       documentId={selectedId}
+                      inlineActionEditor
                       actions={actions}
                       selectedActionId={selectedActionId}
                       onSelectAction={(id) => { setPaymentFocus(null); setSelectedActionId(id); }}

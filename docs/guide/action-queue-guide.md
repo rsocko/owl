@@ -303,13 +303,16 @@ same summary links to known payment candidates and conflicts, including the rele
 PAY action or document-level evidence. A separate payment badge is not an action
 count. Payment results that are stale or unavailable are labeled accordingly;
 opening a document does not start a financial search.
-compact series summary shows recent members and links to the full series. Existing
+The Related tab puts linked and suggested documents first. Its compact series
+summary shows recent members and links to the full series; period review starts
+collapsed, with outstanding decisions still visible. Existing
 memberships in another series must be resolved in the Sources membership editor. The Related tab also shows the
 current document's reviewed series and links to its full history. Create and manage
 series in Sources. **Related document** is the general-purpose link; OWL can retain a
 more specific inferred relationship, such as a later notice or supporting evidence.
 
-Membership and coverage are separate. After confirming membership, **Choose period**
+Membership and coverage are separate. Expand **Review periods** after confirming
+membership; **Choose period**
 shows a timeline of periods from confirmed, actively monitored expectations near the
 document date. Select an expectation if needed, navigate earlier or later periods,
 and select a period before confirming it explicitly. Coverage states use the current

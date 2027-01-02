@@ -285,7 +285,49 @@ function renderWorkspace(path = '/actions') {
   );
 }
 
+function openActionEditor(title = 'Pay electric bill') {
+  fireEvent.click(screen.getByRole('button', { name: `Edit ${title}` }));
+}
+
 describe('DocumentWorkspace actions mode', () => {
+  it('uses the approved inline action editor in the Actions workspace', async () => {
+    renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    const edit = await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    const row = edit.closest<HTMLElement>('.action-set-row')!;
+
+    expect(row.querySelector('.action-set-row-status')).toHaveTextContent('pending');
+    expect(row.querySelector('.action-set-row-status')).toHaveTextContent(/\d+% confidence/);
+    expect(within(row).getByRole('button', { name: 'Mark done' })).toBeInTheDocument();
+    expect(screen.queryByText('Manual or split action')).not.toBeInTheDocument();
+    expect(screen.queryByText('Why OWL suggested this')).not.toBeInTheDocument();
+    expect(screen.queryByText('Action history')).not.toBeInTheDocument();
+    fireEvent.click(edit);
+
+    expect(within(row).getByRole('button', { name: 'Save action' })).toBeInTheDocument();
+    expect(row.querySelector('.action-set-row-editor')).toBeInTheDocument();
+    expect(screen.getByText('Inferred')).toBeInTheDocument();
+    expect(screen.getByText('Why OWL suggested this')).toBeInTheDocument();
+    expect(screen.getByText('Action history')).toBeInTheDocument();
+  });
+
+  it('omits the action confidence when no score is available', async () => {
+    actionsMock.mockResolvedValue({ actions: [{ ...actions[0], confidence: null }], total: 1 });
+    renderWorkspace();
+    const edit = await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    const row = edit.closest<HTMLElement>('.action-set-row')!;
+    expect(row.querySelector('.action-set-row-status')).not.toHaveTextContent('0% confidence');
+  });
+
+  it('opens action history inside the inline editor from the outcomes menu', async () => {
+    renderWorkspace();
+    await screen.findByRole('button', { name: 'More outcomes for Pay electric bill' });
+    fireEvent.click(screen.getByRole('button', { name: 'More outcomes for Pay electric bill' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View history' }));
+    await waitFor(() => expect(document.querySelector<HTMLDetailsElement>('#selected-action-history')?.open).toBe(true));
+    expect(screen.getByRole('button', { name: 'Close editor for Pay electric bill' })).toBeInTheDocument();
+  });
+
   it('returns to the selected action after quick triage and blocks return while saving', async () => {
     renderWorkspace();
     await screen.findByRole('heading', { name: 'Utility bill' });
@@ -351,12 +393,15 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace(`/actions?action=3&status=${status}`);
     expect(await screen.findByRole('button', { name: /Insurance renewal/ })).toBeInTheDocument();
+    openActionEditor('Review renewal options');
     expect(screen.getByRole('button', { name: 'Edit Title' })).toHaveTextContent('Review renewal options');
     expect(screen.getByRole('button', { name: 'Action status' })).toHaveTextContent(label);
   });
 
   it('selects the requested sibling action instead of the primary action', async () => {
     renderWorkspace('/actions?action=2&status=pending');
+    await screen.findByRole('button', { name: 'Edit Sign autopay authorization' });
+    openActionEditor('Sign autopay authorization');
     expect(await screen.findByRole('button', { name: 'Edit Title' })).toHaveTextContent('Sign autopay authorization');
   });
 
@@ -366,6 +411,8 @@ describe('DocumentWorkspace actions mode', () => {
       total: 2,
     });
     renderWorkspace('/actions?action=3&status=pending');
+    await screen.findByRole('button', { name: 'Edit Review renewal options' });
+    openActionEditor('Review renewal options');
     expect(await screen.findByRole('button', { name: 'Edit Title' })).toHaveTextContent('Review renewal options');
     expect(screen.getByRole('button', { name: 'Action status' })).toHaveTextContent('Resolved');
   });
@@ -561,10 +608,11 @@ describe('DocumentWorkspace actions mode', () => {
       transaction_ref: 'transaction-document-only',
       revision: 2,
     })));
-    expect(await screen.findByText('Confirmed evidence')).toBeInTheDocument();
-    expect(screen.getByText('$82.45 · 10/18/2026')).toBeInTheDocument();
-    expect(screen.getByText('City Utilities')).toBeInTheDocument();
-    expect(screen.getByText('Posted transaction')).toBeInTheDocument();
+    const evidenceRow = (await screen.findByText('Confirmed evidence')).closest<HTMLLIElement>('li');
+    if (!evidenceRow) throw new Error('Confirmed evidence row not found');
+    expect(within(evidenceRow).getByText('$82.45')).toBeInTheDocument();
+    expect(within(evidenceRow).getByText('City Utilities')).toBeInTheDocument();
+    expect(within(evidenceRow).getByText('Posted transaction')).toBeInTheDocument();
     expect(createActionMock).not.toHaveBeenCalled();
   });
 
@@ -621,9 +669,11 @@ describe('DocumentWorkspace actions mode', () => {
       total: 1,
     });
     todoDocumentsMock.mockResolvedValue({ documents: [{ id: 202, title: 'Insurance renewal', created: null }] });
-    renderWorkspace();
+    renderWorkspace('/actions?action=3&status=completed');
 
-    fireEvent.click(await screen.findByRole('button', { name: /Insurance renewal/ }));
+    await screen.findByRole('heading', { name: 'Insurance renewal' });
+    await screen.findByRole('button', { name: 'Edit Review renewal options' });
+    openActionEditor('Review renewal options');
     fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Review renewal options'), { target: { value: 'Reviewed renewal' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
@@ -641,6 +691,8 @@ describe('DocumentWorkspace actions mode', () => {
     });
     renderWorkspace();
 
+    await screen.findByRole('button', { name: 'Edit Review renewal options' });
+    openActionEditor('Review renewal options');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Urgency' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Urgency' }), { target: { value: 'HIGH' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
@@ -958,7 +1010,6 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await within(summary).findByLabelText('Paperless: PAID tag')).toHaveClass('present');
     expect((await within(summary).findByText('Receipts: 1 linked · 1 possible')).parentElement).toHaveClass('present');
     expect((await within(summary).findByText('TRX: 1 matched · 1 possible')).parentElement).toHaveClass('review');
-    await screen.findByText('Review documents (1 linked, 1 suggested)');
     fireEvent.click(screen.getByRole('button', { name: 'Not payment evidence' }));
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
     expect(updateActionMock).not.toHaveBeenCalled();
@@ -1044,7 +1095,6 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
     expect((await within(summary).findByText('Receipts: Unavailable')).parentElement).toHaveClass('unavailable');
-    await screen.findByText('Review documents (1 linked, 1 suggested)');
     expect(screen.getByText(/Linked document #303 was not found/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'View Possible receipt' })).toBeInTheDocument();
   });
@@ -1162,7 +1212,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     renderWorkspace();
     fireEvent.click(await screen.findByText('Review 1 transaction'));
-    expect(screen.getByText('Tyrion\'s leading candidate is advisory only. It has not been recorded as a payment; review and confirm it separately if it is correct.')).toBeInTheDocument();
+    expect(screen.getByText('Leading suggestion is advisory; it is not recorded payment evidence.')).toBeInTheDocument();
     expect(screen.getByText('Reviewed mapping')).toBeInTheDocument();
     expect(screen.getByText('Suggested · advisory')).toBeInTheDocument();
     expect(screen.getByText('2 days before due date')).toBeInTheDocument();
@@ -1170,7 +1220,6 @@ describe('DocumentWorkspace actions mode', () => {
     const scope = screen.getByLabelText('Payment search scope');
     expect(scope).toHaveTextContent(new Intl.NumberFormat(undefined, { style: 'currency', currency: 'GBP' }).format(125.5));
     expect(scope).toHaveTextContent(new Intl.NumberFormat(undefined, { style: 'currency', currency: 'GBP' }).format(82.45));
-    fireEvent.click(screen.getByText('Advanced search'));
     fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-08-01' } });
     fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-10-20' } });
     fireEvent.change(screen.getByLabelText('Search amount (optional)'), { target: { value: '125.50' } });
@@ -1206,8 +1255,7 @@ describe('DocumentWorkspace actions mode', () => {
       checkPaymentMock.mockResolvedValue({ payment: { ...failedPayment, revision: 'v1:2:2' } });
       renderWorkspace();
       expect(await screen.findByText('Payment search incomplete')).toBeInTheDocument();
-      const disclosure = screen.getByText('Advanced search').closest('details');
-      expect(disclosure).toHaveAttribute('open');
+      expect(screen.getByRole('button', { name: 'Search details' })).toHaveAttribute('aria-expanded', 'true');
       expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
       fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-10-01' } });
       fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-10-20' } });
@@ -1243,7 +1291,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Payment search incomplete')).toBeInTheDocument();
     expect(screen.getByText('Find more requires a Tyrion upgrade.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Find more' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Advanced search')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Start date')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Retry search' })).toBeInTheDocument();
   });
 
@@ -1257,6 +1305,7 @@ describe('DocumentWorkspace actions mode', () => {
       dismissed_edits_notice: 'Dismissed transactions remain hidden. OWL cannot automatically detect changes to them; restore a dismissal to review it again.',
     } });
     renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Search details' }));
     expect(await screen.findByText(/OWL cannot automatically detect changes to them/)).toBeInTheDocument();
   });
 
@@ -1272,6 +1321,7 @@ describe('DocumentWorkspace actions mode', () => {
       mapping_notice: 'Reviewed payee mappings were not used. Payment search and Find more do not require mapping setup.',
     } });
     renderWorkspace();
+    fireEvent.click(await screen.findByRole('button', { name: 'Search details' }));
     expect(await screen.findByText('Reviewed payee mappings were not used. Payment search and Find more do not require mapping setup.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Find transactions' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Find more' })).toBeEnabled();
@@ -1297,7 +1347,8 @@ describe('DocumentWorkspace actions mode', () => {
     } });
     renderWorkspace();
     const button = await screen.findByRole('button', { name: label });
-    expect(within(button.parentElement as HTMLElement).getAllByRole('button')).toHaveLength(1);
+    await screen.findByRole('region', { name: 'Payment check' });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: label })).toHaveLength(1));
     expect(screen.queryByRole('button', { name: 'Check again' })).not.toBeInTheDocument();
     fireEvent.click(button);
     await waitFor(() => expect(checkPaymentMock).toHaveBeenCalled());
@@ -1341,7 +1392,7 @@ describe('DocumentWorkspace actions mode', () => {
     relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404), receipt(405)] });
     relationshipDismissalsMock.mockResolvedValue({ document_ids: [405] });
     renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 1 suggested)');
+    await screen.findByRole('heading', { name: 'Utility bill' });
     expect(seriesContextMock).not.toHaveBeenCalled();
     expect(screen.getByText('Linked receipt')).toBeInTheDocument();
     expect(screen.getByText('Receipt 404')).toBeInTheDocument();
@@ -1350,8 +1401,8 @@ describe('DocumentWorkspace actions mode', () => {
     expect(linkedCard).toHaveClass('payment-receipt-linked');
     expect(suggestedCard).not.toHaveClass('payment-receipt-linked');
     expect(within(linkedCard).getByText('Linked')).toBeInTheDocument();
-    expect(within(linkedCard).getByText('Invoice: 1048')).toBeInTheDocument();
-    expect(within(linkedCard).getByText('Amount: $24.50')).toBeInTheDocument();
+    expect(within(linkedCard).getByText('1048')).toBeInTheDocument();
+    expect(within(linkedCard).getByText('$24.50')).toBeInTheDocument();
     expect(screen.queryByText(/Receipts are supporting evidence/)).not.toBeInTheDocument();
     expect(screen.queryByText('Receipt 405')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View Linked receipt' }));
@@ -1378,12 +1429,12 @@ describe('DocumentWorkspace actions mode', () => {
     });
     relationshipCandidatesMock.mockResolvedValue({ candidates: [receipt(404, '24.50'), receipt(405, 0), receipt(406, null)] });
     renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 3 suggested)');
+    await screen.findByRole('heading', { name: 'Utility bill' });
     const card = (title: string) => screen.getByText(title).closest('article')!;
-    expect(within(card('Receipt 404')).getByText('Invoice: INV-42')).toBeInTheDocument();
+    expect(within(card('Receipt 404')).getByText('INV-42')).toBeInTheDocument();
     expect(within(card('Receipt 406')).queryByText(/Invoice:/)).not.toBeInTheDocument();
-    expect(within(card('Receipt 404')).getByText('Amount: $24.50')).toBeInTheDocument();
-    expect(within(card('Receipt 405')).getByText('Amount: $0.00')).toBeInTheDocument();
+    expect(within(card('Receipt 404')).getByText('$24.50')).toBeInTheDocument();
+    expect(within(card('Receipt 405')).getByText('$0.00')).toBeInTheDocument();
     expect(within(card('Receipt 406')).queryByText(/Amount:/)).not.toBeInTheDocument();
   });
 
@@ -1394,11 +1445,9 @@ describe('DocumentWorkspace actions mode', () => {
       related_document: { id: 303, title: 'Linked receipt', thumbnail_url: '/thumb/303', preview_url: '/preview/303' },
     }] });
     const workspace = renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect((await screen.findByText('Linked receipt')).closest('article')).toHaveClass('payment-receipt-linked');
     workspace.unmount();
     renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 0 suggested)');
     const card = (await screen.findByText('Linked receipt')).closest('article')!;
     expect(card).toHaveClass('payment-receipt-linked');
     expect(within(card).getByText('Linked')).toBeInTheDocument();
@@ -1415,10 +1464,10 @@ describe('DocumentWorkspace actions mode', () => {
       candidates: options.stage === 'quick' ? [receipt(404, 5, '2025-01-01')] : [receipt(405, 100, '2025-12-20')],
     }));
     renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 2 suggested)');
+    await screen.findByRole('heading', { name: 'Utility bill' });
     const cards = screen.getAllByRole('button', { name: /View Receipt 40/ }).map((button) => button.closest('article')!);
     expect(within(cards[0]).getByText('Receipt 405')).toBeInTheDocument();
-    expect(within(cards[0]).getByText('Date: 12/20/2025')).toBeInTheDocument();
+    expect(within(cards[0]).getByText('Date').parentElement).toHaveTextContent('2025');
     expect(relationshipCandidatesMock).toHaveBeenCalledWith(
       101, undefined, undefined, expect.objectContaining({ stage: 'quick', purpose: 'payment' }),
     );
@@ -1431,8 +1480,9 @@ describe('DocumentWorkspace actions mode', () => {
         confidence: 0.9, reason_codes: ['possible_payment_receipt'], priority_adjustment: 0, priority_explanation: '' },
     }] });
     renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 1 suggested)');
-    expect(screen.getByText('Payment receipt')).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    await screen.findByRole('button', { name: 'Link receipt' });
+    openActionEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
     expect(screen.getByRole('button', { name: 'Link receipt' })).toBeDisabled();
@@ -1469,10 +1519,11 @@ describe('DocumentWorkspace actions mode', () => {
       return { completion_offer: null };
     });
     renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
       left_document_id: 101, right_document_id: 404, existing_relationship_only: true,
     }));
-    expect(await screen.findByText(/Review documents \(1 linked, 0 suggested\)/)).toBeInTheDocument();
+    expect(await screen.findByText(/Receipts: 1 linked/)).toBeInTheDocument();
     expect(createPaymentEvidenceMock).toHaveBeenCalledTimes(1);
     expect(updateActionMock).not.toHaveBeenCalled();
   });
@@ -1485,7 +1536,7 @@ describe('DocumentWorkspace actions mode', () => {
       related_document: { id: 404, title: 'Payment record', document_type_name: 'Receipt', thumbnail_url: '/thumb/404', preview_url: '/preview/404' },
     }] });
     renderWorkspace();
-    expect(await screen.findByText(/Review documents/)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Utility bill' });
     await waitFor(() => expect(relationshipDismissalsMock).toHaveBeenCalled());
     expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
   });
@@ -1506,8 +1557,8 @@ describe('DocumentWorkspace actions mode', () => {
         confidence: 0.35, reason_codes: ['check_number_match'], priority_adjustment: 0, priority_explanation: '' },
     }] : [] }));
     renderWorkspace();
-    await screen.findByText('Review documents (1 linked, 1 suggested)');
-    expect(screen.getByText('Possible check')).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    await screen.findByText('Possible check');
     expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Link check' }));
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith({
@@ -1537,7 +1588,6 @@ describe('DocumentWorkspace actions mode', () => {
       101, '1978', {}, expect.objectContaining({ signal: expect.any(AbortSignal) }),
     ));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh receipts' })).toBeEnabled());
-    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect(screen.queryByText('Possible check')).not.toBeInTheDocument();
     expect(createPaymentEvidenceMock).not.toHaveBeenCalled();
   });
@@ -1692,7 +1742,6 @@ describe('DocumentWorkspace actions mode', () => {
       expect(candidates.queryByRole('img', { name: /Similar payee/ })).not.toBeInTheDocument();
     }
     expect(candidates.getByLabelText('Exact amount')).toBeInTheDocument();
-    expect(candidates.getByText(/Match score: L <70%, M 70–<90%, H ≥90%/)).toBeInTheDocument();
     fireEvent.click(candidates.getByLabelText(/Match reasons for Lima Brothers Irrigat/));
     expect(candidates.getByText(explanation)).toBeVisible();
     expect(candidates.getByText('83%')).toBeInTheDocument();
@@ -1758,7 +1807,7 @@ describe('DocumentWorkspace actions mode', () => {
     expect(await screen.findByText('Transactions need review')).toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Find transactions' });
     expect(within(button.parentElement as HTMLElement).getByText(/Last checked/)).toBeInTheDocument();
-    expect(screen.queryByText('Posted evidence covers only part of the obligation.')).not.toBeInTheDocument();
+    expect(screen.getByText('Posted evidence covers only part of the obligation.')).toBeVisible();
   });
 
   it('identifies recorded partial coverage', async () => {
@@ -1769,8 +1818,11 @@ describe('DocumentWorkspace actions mode', () => {
       coverage: { recorded_amount: 40, expected_amount: 100, currency: 'USD', covers_total: false },
     } });
     renderWorkspace();
+    await screen.findByRole('heading', { name: 'Utility bill' });
     expect(await screen.findByText('Partial payment recorded')).toBeInTheDocument();
-    expect(screen.getByText(/Recorded posted payments: \$40\.00 of \$100\.00/)).toBeInTheDocument();
+    expect(screen.getByLabelText('TRX: Partial')).toHaveAttribute(
+      'title', 'Recorded posted payments: $40.00 of $100.00.',
+    );
   });
 
   it.each(['unchecked', 'checking', 'source_unavailable', 'partial_payment'])(
@@ -1786,11 +1838,16 @@ describe('DocumentWorkspace actions mode', () => {
       } });
       renderWorkspace();
       const evidence = await screen.findByRole('region', { name: 'Linked payment evidence' });
+      const results = screen.getByRole('region', { name: 'Payment candidates' });
       expect(within(evidence).getByText('Links are evidence, not proof of payment.')).toBeVisible();
       expect(within(evidence).getByRole('button', { name: 'Utility receipt' })).toBeVisible();
       expect(within(evidence).getByText(/\$95\.00 \(assumed\).*Linked amount: \$50\.00 \(assumed\).*User-linked.*Source status: paid/)).toBeVisible();
-      expect(within(evidence).getByText(/Other merchant/)).toBeVisible();
-      expect(within(evidence).getByText(/\$20\.00.*Automatically linked.*Source status: pending.*Checking.*1234/)).toBeVisible();
+      expect(within(results).getByText(/Other merchant/)).toBeVisible();
+      const linkedTransaction = within(results).getByText('Other merchant').closest('li')!;
+      expect(linkedTransaction).toHaveTextContent('$20.00');
+      expect(linkedTransaction).toHaveTextContent('Date · pending');
+      expect(linkedTransaction).toHaveTextContent('Checking');
+      expect(linkedTransaction).toHaveTextContent('1234');
       if (state === 'partial_payment') {
         fireEvent.click(within(evidence).getByRole('button', { name: 'Utility receipt' }));
         expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/987');
@@ -1857,7 +1914,11 @@ describe('DocumentWorkspace actions mode', () => {
       coverage: { recorded_amount: 82.45, expected_amount: 82.45, currency: 'USD', covers_total: true },
     } });
     renderWorkspace();
-    expect(await screen.findByText(/The amount is covered; mark the action done when ready/)).toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'Utility bill' });
+    expect(await screen.findByLabelText('TRX: Coverage')).toHaveAttribute(
+      'title',
+      'Recorded posted payments: $82.45 of $82.45.',
+    );
     expect(updateActionMock).not.toHaveBeenCalled();
   });
 
@@ -2232,7 +2293,6 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
     const summary = await screen.findByRole('group', { name: 'Evidence summary' });
     expect((await within(summary).findByText('Receipts: 1 linked')).parentElement).toHaveClass('present');
-    await screen.findByText('Review documents (1 linked, 0 suggested)');
     expect(await screen.findByText('In Inbox · review metadata')).toBeInTheDocument();
     expect(screen.queryByText('No known payment evidence · Review in Related')).not.toBeInTheDocument();
     expect(updateActionMock).not.toHaveBeenCalled();
@@ -2491,6 +2551,8 @@ describe('DocumentWorkspace actions mode', () => {
       actionsMock.mockResolvedValue({ actions: [special], total: 1 });
       renderWorkspace();
 
+      await screen.findByRole('button', { name: 'Edit Original special action' });
+      openActionEditor('Original special action');
       fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
       fireEvent.change(screen.getByDisplayValue('Original special action'), {
         target: { value: 'Updated special action' },
@@ -2512,6 +2574,8 @@ describe('DocumentWorkspace actions mode', () => {
     actionsMock.mockResolvedValue({ actions: [renewal], total: 1 });
     renderWorkspace();
 
+    await screen.findByRole('button', { name: 'Edit Renew policy' });
+    openActionEditor('Renew policy');
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Amount' }));
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '.' } });
     expect(screen.getByRole('button', { name: 'Save action' })).toBeDisabled();
@@ -2520,6 +2584,8 @@ describe('DocumentWorkspace actions mode', () => {
   it('requires an explicit save for action edits', async () => {
     renderWorkspace();
 
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
     const title = screen.getByDisplayValue('Pay electric bill');
     expect(screen.getByRole('button', { name: 'Edit Amount' })).toHaveTextContent('82.45');
@@ -2561,6 +2627,9 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('link', { name: /Call 555-123-4567/ })).toHaveAttribute('href', 'tel:5551234567');
     expect(screen.getByRole('link', { name: /Email billing@example.com/ })).toHaveAttribute('href', 'mailto:billing@example.com');
     expect(screen.getByRole('link', { name: /More information/ })).toHaveAttribute('href', 'https://example.com/info');
+    expect(screen.queryByText('created')).not.toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
     expect(screen.getByText('A payment is due.')).toBeInTheDocument();
     expect(screen.getByText('created')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
@@ -2612,7 +2681,9 @@ describe('DocumentWorkspace actions mode', () => {
 
   it('keeps unsaved action edits when another tab is selected', async () => {
     renderWorkspace();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
     fireEvent.click(screen.getByRole('tab', { name: /^Related(?:,|$)/ }));
     expect(screen.getByText('Save or discard action edits before switching tabs.')).toBeInTheDocument();
@@ -2661,7 +2732,9 @@ describe('DocumentWorkspace actions mode', () => {
 
   it('retains the selected draft when filtering the queue', async () => {
     renderWorkspace();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Search action documents' }), {
       target: { value: 'Insurance' },
@@ -2673,10 +2746,13 @@ describe('DocumentWorkspace actions mode', () => {
 
   it('protects the selected draft from a sibling action outcome', async () => {
     renderWorkspace();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
     fireEvent.click(screen.getByRole('button', { name: 'More outcomes for Sign autopay authorization' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Mark done' }));
+    const notActionButtons = await screen.findAllByRole('button', { name: 'Not an action' });
+    fireEvent.click(notActionButtons[notActionButtons.length - 1]);
     expect(screen.getByText('Save or discard action edits before choosing an outcome.')).toBeInTheDocument();
     expect(screen.getByLabelText('Details')).toHaveValue('Unsaved details');
     expect(updateActionMock).not.toHaveBeenCalled();
@@ -2686,6 +2762,8 @@ describe('DocumentWorkspace actions mode', () => {
     let finish!: (value: unknown) => void;
     documentCoreMock.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     renderWorkspace();
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
     const title = screen.getByDisplayValue('Pay electric bill');
     fireEvent.change(title, { target: { value: 'My unsaved action' } });
@@ -2752,6 +2830,8 @@ describe('DocumentWorkspace actions mode', () => {
     expect(screen.getByRole('button', { name: 'Edit Document date: 2025-01-08' })).toBeInTheDocument();
     expect(documentCoreMock.mock.calls).toEqual([[101, true], [202, true], [101, true], [101]]);
     fireEvent.click(screen.getByRole('tab', { name: /^Actions, 2 actions/ }));
+    await screen.findByRole('button', { name: 'Edit Pay electric bill' });
+    openActionEditor();
     fireEvent.click(screen.getByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Pay electric bill'), { target: { value: 'Updated action' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
@@ -3172,9 +3252,7 @@ describe('DocumentWorkspace actions mode', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Find transactions' }));
 
-    expect(await screen.findByText('2 ranked results')).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Review 2 transactions'));
-    expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(2);
+    expect(await screen.findAllByRole('button', { name: 'Confirm match' })).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Dismiss all' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirm payment and complete' })).not.toBeInTheDocument();
 
@@ -3452,18 +3530,17 @@ describe('DocumentWorkspace actions mode', () => {
     renderWorkspace();
 
     fireEvent.click(await screen.findByText('Review 2 transactions'));
+    fireEvent.click(screen.getByRole('button', { name: 'Search details' }));
     expect(screen.getByText('3', { selector: '.payment-search-context dd' })).toBeInTheDocument();
     expect(screen.getByText('18', { selector: '.payment-search-context dd' })).toBeInTheDocument();
-    expect(screen.getByText('Closest transactions')).toBeInTheDocument();
-    expect(screen.getByText('2 ranked results')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Search details' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('Utility Payment Processor')).toBeInTheDocument();
     expect(screen.getByText('City Services')).toBeInTheDocument();
     expect(screen.getByText('Amount: exact')).toBeInTheDocument();
     expect(screen.getByText('Vendor: no match')).toBeInTheDocument();
     expect(screen.getByText('Date: strong')).toBeInTheDocument();
     expect(screen.getAllByText('Account: not used')).toHaveLength(2);
-    expect(screen.getByText("These are the closest results, but none met Tyrion's match threshold.")).toBeInTheDocument();
-    expect(screen.getByText('Search details').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByRole('button', { name: 'Search details' })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText(/Match reasons for Utility Payment Processor/).closest('details')).not.toHaveAttribute('open');
     expect(screen.getAllByRole('button', { name: 'Not a match' })).toHaveLength(2);
     expect(screen.getAllByRole('button', { name: 'Confirm match' })).toHaveLength(1);

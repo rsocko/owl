@@ -46,6 +46,31 @@ describe('DocumentActionsPanel urgency', () => {
 
     expect(firstAction()).toContain('Action 2');
   });
+  it('uses compact action rows and edits the selected action inline when enabled', () => {
+    const selected = action(1, 'LOW');
+    const { container, getByRole } = render(
+      <MemoryRouter>
+        <DocumentActionsPanel
+          actions={[selected]}
+          selectedActionId={1}
+          onSelectAction={vi.fn()}
+          onSave={vi.fn(async () => undefined)}
+          onCreate={vi.fn(async () => undefined)}
+          onStatus={vi.fn(async () => undefined)}
+          onRefresh={vi.fn(async () => undefined)}
+          inlineActionEditor
+        />
+      </MemoryRouter>,
+    );
+    const row = container.querySelector('.action-set-row')!;
+    expect(row.querySelector('.action-set-row-status')).toHaveTextContent('pending');
+    expect(row.querySelectorAll(':scope > button')).toHaveLength(2);
+    expect(getByRole('button', { name: 'Mark done' })).toBeInTheDocument();
+
+    fireEvent.click(getByRole('button', { name: 'Edit Action 1' }));
+    expect(row.querySelector('.action-set-row-editor')).toBeInTheDocument();
+    expect(row.querySelector('.action-set-row-editor')).toContainElement(getByRole('button', { name: 'Save action' }));
+  });
   it('lets the operator edit or discard urgency before saving', () => {
     const selected = action(1, 'LOW');
     const onSave = vi.fn(async () => undefined);

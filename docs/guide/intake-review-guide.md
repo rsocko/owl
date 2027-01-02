@@ -49,6 +49,13 @@ unsaved local edits. Navigation and filing are blocked while a save is pending.
 OWL checks Paperless access using its configured account before reading or
 writing these answers.
 
+**Jump to review** shows the counts for relevant transactions, invoice links,
+payment documents, series, related documents, and actions. Select a summary to
+focus that review area without changing your answers or confirming evidence.
+Unchecked, unavailable, and limited searches remain distinguishable from an
+empty result. Collapse triage choices to keep the selected answers visible while
+reviewing evidence.
+
 OWL can preselect answers suggested by fresh, high-confidence inferred actions.
 They remain suggestions until accepted, but still reveal the relevant next
 steps. Deselecting a suggestion saves that choice so the same answer does not
@@ -87,8 +94,8 @@ To change an existing membership, review and confirm the proposed switch. If it
 affects period assignments, use the membership editor to resolve them instead.
 If the switch result is uncertain, check membership before trying again.
 Choosing a series may apply its automatic title rule; use **Review series
-period** to continue in Related. Relevant action and related-document reviewers can be
-expanded in quick triage. The Tyrion evidence panel distinguishes a search in
+period** to continue in Related. Related documents are visible directly in quick
+triage; expand Actions to review each action's row. The Tyrion evidence panel distinguishes a search in
 progress, no matches, and unavailable or unchecked evidence. Recording evidence
 does not complete a Pay action. Pending transactions are not posted payments.
 If saving an evidence decision is unconfirmed, retry the same decision; OWL
@@ -97,7 +104,10 @@ decision while the first may still be running.
 
 For **Proof of payment** or **Payment notice**, review the suggested invoices
 under **Link payment to an invoice**, or search by title, document ID, or
-Paperless URL. Suggestions include invoices without a Pay action. Choose whether
+Paperless URL using the search above the candidates. Suggestions include invoices
+without a Pay action. **Link invoice** opens the inline payment decision;
+**Not a match** dismisses only that payment suggestion, with **Undo** available.
+Choose whether
 the evidence is posted, pending, or scheduled before linking; pending and
 scheduled notices are not counted as paid. A notice can be confirmed as posted
 later. When an invoice has several payment actions, choose the action for this
