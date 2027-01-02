@@ -1129,6 +1129,16 @@ def _naming_rule(row: sqlite3.Row) -> NamingRule:
     )
 
 
+def _naming_rule_rank(rule: NamingRule) -> int:
+    if rule.mode == "manual":
+        return -1
+    if rule.correspondent_id is not None:
+        return 4 if rule.document_type_id is not None else 3
+    if rule.document_type_id is not None:
+        return 2
+    return 1 if rule.match_tag_id is not None else 0
+
+
 @router.get("/title-rules", response_model=list[NamingRule])
 def list_naming_rules(request: Request) -> list[NamingRule]:
     database = _database(request)
@@ -1141,7 +1151,15 @@ def list_naming_rules(request: Request) -> list[NamingRule]:
             )
             .fetchall()
         )
-        return [_naming_rule(row) for row in rows]
+        return sorted(
+            (_naming_rule(row) for row in rows),
+            key=lambda rule: (
+                -_naming_rule_rank(rule),
+                rule.match_tag_id is None,
+                rule.name,
+                rule.id,
+            ),
+        )
     finally:
         database.close()
 
@@ -1246,6 +1264,8 @@ async def _preview_naming_rule(
                         matches.append(candidate)
             if not matches:
                 return {"status": "none"}
+            rank = max(_naming_rule_rank(candidate) for candidate in matches)
+            matches = [candidate for candidate in matches if _naming_rule_rank(candidate) == rank]
 
             def implies(a: NamingRule, b: NamingRule) -> bool:
                 if b.correspondent_id is not None and a.correspondent_id != b.correspondent_id:
@@ -1259,7 +1279,7 @@ async def _preview_naming_rule(
                 if b.match_tag_mode == "exact":
                     return a.match_tag_mode == "exact" and a.match_tag_id == b.match_tag_id
                 if a.match_tag_id == b.match_tag_id:
-                    return a.match_tag_mode == "descendant"
+                    return True
                 return b.match_tag_id in tag_ancestors(metadata[1], a.match_tag_id)
 
             winners = [

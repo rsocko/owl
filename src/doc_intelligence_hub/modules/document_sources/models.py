@@ -103,10 +103,12 @@ class NamingRuleInput(ContractModel):
 
     @model_validator(mode="after")
     def validate_scope_and_fields(self) -> NamingRuleInput:
-        if self.mode == "matching" and not any(
-            (self.correspondent_id, self.document_type_id, self.match_tag_id)
+        if (
+            self.mode == "matching"
+            and not any((self.correspondent_id, self.document_type_id, self.match_tag_id))
+            and "queue_enabled" not in self.convention.model_fields_set
         ):
-            raise ValueError("Choose a correspondent, document type, or tag")
+            self.convention = self.convention.model_copy(update={"queue_enabled": False})
         if self.mode == "manual" and any(
             (self.correspondent_id, self.document_type_id, self.match_tag_id)
         ):

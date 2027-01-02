@@ -281,8 +281,7 @@ CREATE TABLE IF NOT EXISTS document_title_rules (
     match_tag_mode TEXT NOT NULL DEFAULT 'exact',
     convention_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    CHECK (mode = 'manual' OR correspondent_id IS NOT NULL OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS document_title_rule_exceptions (
@@ -1786,30 +1785,34 @@ class SourceDatabase:
     def _migrate_naming_rules(self) -> None:
         assert self._connection is not None
         conn = self._connection
-        if "mode" in {
-            row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")
-        }:
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")]
+        schema = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'document_title_rules'"
+        ).fetchone()["sql"]
+        if "mode" in columns and "CHECK" not in schema.upper():
             return
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
-            if "mode" not in {
+            columns = [
                 row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")
-            }:
+            ]
+            schema = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE name = 'document_title_rules'"
+            ).fetchone()["sql"]
+            if "mode" not in columns or "CHECK" in schema.upper():
                 conn.execute("""CREATE TABLE document_title_rules_new (
                     id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
                     correspondent_id INTEGER, document_type_id INTEGER,
                     mode TEXT NOT NULL DEFAULT 'matching', match_tag_id INTEGER,
                     match_tag_mode TEXT NOT NULL DEFAULT 'exact',
-                    convention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    CHECK (mode = 'manual' OR correspondent_id IS NOT NULL
-                           OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+                    convention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
                 )""")
-                conn.execute("""INSERT INTO document_title_rules_new
-                    (id, deployment_id, name, correspondent_id, document_type_id,
-                     convention_json, created_at, updated_at)
-                    SELECT id, deployment_id, name, correspondent_id, document_type_id,
-                           convention_json, created_at, updated_at FROM document_title_rules""")
+                column_names = ", ".join(f'"{column}"' for column in columns)
+                conn.execute(
+                    f"INSERT INTO document_title_rules_new ({column_names}) "
+                    f"SELECT {column_names} FROM document_title_rules"
+                )
                 conn.execute("DROP TABLE document_title_rules")
                 conn.execute("ALTER TABLE document_title_rules_new RENAME TO document_title_rules")
                 if conn.execute("PRAGMA foreign_key_check").fetchone():

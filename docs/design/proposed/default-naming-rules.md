@@ -4,7 +4,7 @@ title: "Default Naming Rules"
 
 # Default Naming Rules
 
-*Status: Proposed*
+*Status: Phase 1 implemented; later phases proposed*
 
 Tracks [#903](https://github.com/rsocko/owl/issues/903). Related:
 [#81](https://github.com/rsocko/owl/issues/81),
@@ -34,10 +34,9 @@ or tags, even when it is not in a series. The operator can always override it.
 
 ## Gaps
 
-1. A rule outranks another only if its conditions are a superset. A
-   correspondent rule and a document type rule that both match therefore
-   conflict, which makes broad defaults unusable together.
-2. Every rule needs a condition, so there is no global fallback.
+1. Resolved in phase 1: correspondent rules now outrank document type rules.
+2. Resolved in phase 1: one global fallback is supported, with Needs Review
+   checks off by default.
 3. The Inbox suggestion is separate from the Title field, and for series members
    it is only a link to the series.
 4. Other document editors (Browse detail, Needs Review, Actions) show no rule
@@ -161,7 +160,7 @@ uses the title.
 
 | Phase | Work | Size |
 |---|---|---|
-| 1 | Precedence ranking and global fallback | S–M |
+| 1 (implemented) | Precedence ranking and global fallback | S–M |
 | 2 | Suggestion chip in all editors, series titles included, **Use as default for…** | M |
 | 3 | Opt-in auto-fill, **Keep**, accepted variations from the editor | M |
 | 4 | Auto-write on arrival, after #81, #933, and #938 | M |

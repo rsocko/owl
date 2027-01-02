@@ -20,6 +20,33 @@ beforeEach(() => {
 });
 
 describe('naming rule settings', () => {
+  it('saves a global fallback with archive checks off by default', async () => {
+    vi.mocked(namingRules.create).mockImplementation(async body => ({ ...body, id: 'r', created_at: 'now', updated_at: 'now' }));
+    render(<NamingRulesSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add naming rule' }));
+    expect(screen.getByLabelText('Show title findings in Needs Review')).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Everything else' } });
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: '2026-07-03 - Statement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    await waitFor(() => expect(namingRules.create).toHaveBeenCalledWith(expect.objectContaining({
+      correspondent_id: null, document_type_id: null,
+      convention: expect.objectContaining({ queue_enabled: false }),
+    })));
+  });
+
+  it('allows opting a global fallback into archive checks', async () => {
+    vi.mocked(namingRules.create).mockImplementation(async body => ({ ...body, id: 'r', created_at: 'now', updated_at: 'now' }));
+    render(<NamingRulesSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add naming rule' }));
+    fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Everything else' } });
+    fireEvent.change(screen.getByLabelText('Example title'), { target: { value: 'Example' } });
+    fireEvent.click(screen.getByLabelText('Show title findings in Needs Review'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+    await waitFor(() => expect(namingRules.create).toHaveBeenCalledWith(expect.objectContaining({
+      convention: expect.objectContaining({ queue_enabled: true }),
+    })));
+  });
+
   it('binds a Paperless custom field to an optional title placeholder', async () => {
     vi.spyOn(api, 'get').mockResolvedValue({ custom_fields: [{ id: 12, name: 'Invoice number' }] });
     vi.mocked(namingRules.create).mockImplementation(async body => ({ ...body, id: 'r', created_at: 'now', updated_at: 'now' }));
