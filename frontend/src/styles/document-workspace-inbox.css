@@ -888,6 +888,10 @@
 .auto-analyze-info:hover [role="tooltip"],
 .auto-analyze-info:focus [role="tooltip"] { visibility: visible; }
 
+.document-comparison-sync { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin: .5rem 0; }
+.document-comparison-sync label { display: inline-flex; align-items: center; gap: .35rem; }
+.document-comparison-sync input { width: auto; margin: 0; }
+
 .document-comparison-previews {
   display: grid;
   flex: 1 0 auto;
@@ -1954,6 +1958,23 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.intake-footer-left {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.intake-footer-left > span[role="status"],
+.intake-footer-left > span[role="alert"] {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.intake-footer-left > span[role="alert"] {
+  flex-basis: 100%;
+  color: var(--danger);
 }
 
 .intake-footer-left > span {

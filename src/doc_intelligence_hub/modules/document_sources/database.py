@@ -130,6 +130,10 @@ CREATE TABLE IF NOT EXISTS document_series_v2 (
     icon_image BLOB,
     paid_from_account_id TEXT,
     expected_payment_mode TEXT,
+    tyrion_payee_ref TEXT,
+    tyrion_payee_name TEXT,
+    monarch_category_id TEXT,
+    monarch_category_name TEXT,
     schedule_json TEXT,
     membership_revision INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
@@ -420,6 +424,14 @@ CREATE TABLE IF NOT EXISTS document_series_suggestion_dismissals (
     fingerprint TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (deployment_id, document_id, series_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_series_relevance_decisions (
+    deployment_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, document_id)
 );
 
 CREATE TABLE IF NOT EXISTS source_series_analysis (
@@ -786,13 +798,18 @@ class SourceDatabase:
                     "PRAGMA table_info(document_series_v2)"
                 ).fetchall()
             }
-            if not {
+            added_series_columns = (
                 "paid_from_account_id",
                 "expected_payment_mode",
+                "tyrion_payee_ref",
+                "tyrion_payee_name",
+                "monarch_category_id",
+                "monarch_category_name",
                 "schedule_json",
                 "icon",
                 "icon_image",
-            }.issubset(series_columns):
+            )
+            if not set(added_series_columns).issubset(series_columns):
                 if not self._connection.in_transaction:
                     self._connection.execute("BEGIN IMMEDIATE")
                 series_columns = {
@@ -801,13 +818,7 @@ class SourceDatabase:
                         "PRAGMA table_info(document_series_v2)"
                     ).fetchall()
                 }
-                for column in (
-                    "paid_from_account_id",
-                    "expected_payment_mode",
-                    "schedule_json",
-                    "icon",
-                    "icon_image",
-                ):
+                for column in added_series_columns:
                     if column not in series_columns:
                         self._connection.execute(
                             f"ALTER TABLE document_series_v2 ADD COLUMN {column} {'BLOB' if column == 'icon_image' else 'TEXT'}"
@@ -2287,6 +2298,37 @@ class SourceDatabase:
                 (self.deployment_id, document_id, series_id, fingerprint, _now()),
             )
 
+    def series_relevance_fingerprint(self, document_id: int) -> str | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT fingerprint FROM document_series_relevance_decisions
+               WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
+            )
+            .fetchone()
+        )
+        return row["fingerprint"] if row else None
+
+    def set_series_relevance_fingerprint(self, document_id: int, fingerprint: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO document_series_relevance_decisions
+                       (deployment_id, document_id, fingerprint, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, document_id) DO UPDATE SET
+                       fingerprint = excluded.fingerprint, updated_at = excluded.updated_at""",
+                (self.deployment_id, document_id, fingerprint, _now()),
+            )
+
+    def clear_series_relevance_fingerprint(self, document_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """DELETE FROM document_series_relevance_decisions
+                   WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
+            )
+
     @staticmethod
     def _source(row: sqlite3.Row) -> DocumentSource:
         return DocumentSource(
@@ -2913,6 +2955,10 @@ class SourceDatabase:
             icon=row["icon"],
             paid_from_account_id=row["paid_from_account_id"],
             expected_payment_mode=row["expected_payment_mode"],
+            tyrion_payee_ref=row["tyrion_payee_ref"],
+            tyrion_payee_name=row["tyrion_payee_name"],
+            monarch_category_id=row["monarch_category_id"],
+            monarch_category_name=row["monarch_category_name"],
             schedule=schedule,
             schedule_updated_at=policy.updated_at if policy_row else None,
             schedule_review_required=policy.schedule_review_required if policy_row else False,
@@ -3014,6 +3060,15 @@ class SourceDatabase:
             if "expected_payment_mode" in update.model_fields_set
             else current.expected_payment_mode
         )
+        tyrion_links = [
+            getattr(update if name in update.model_fields_set else current, name)
+            for name in (
+                "tyrion_payee_ref",
+                "tyrion_payee_name",
+                "monarch_category_id",
+                "monarch_category_name",
+            )
+        ]
         icon_changed = "icon" in update.model_fields_set
         membership_changed = (
             update.document_ids is not None and update.document_ids != current.document_ids
@@ -3031,7 +3086,9 @@ class SourceDatabase:
             conn.execute(
                 """UPDATE document_series_v2
                    SET name = ?, kind = ?, discriminator = ?, paid_from_account_id = ?,
-                       expected_payment_mode = ?, icon = CASE WHEN ? THEN ? ELSE icon END,
+                       expected_payment_mode = ?, tyrion_payee_ref = ?, tyrion_payee_name = ?,
+                       monarch_category_id = ?, monarch_category_name = ?,
+                       icon = CASE WHEN ? THEN ? ELSE icon END,
                        icon_image = CASE WHEN ? AND (? IS NULL OR ? != 'upload') THEN NULL ELSE icon_image END,
                        membership_revision = membership_revision + ?,
                        updated_at = ?
@@ -3042,6 +3099,7 @@ class SourceDatabase:
                     discriminator,
                     paid_from_account_id,
                     expected_payment_mode,
+                    *tyrion_links,
                     icon_changed,
                     update.icon,
                     icon_changed,

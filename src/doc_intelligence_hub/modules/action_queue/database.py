@@ -1,7 +1,7 @@
 """Database models and connection management."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
@@ -92,6 +92,10 @@ class Action(Base):
     summary = Column(Text)
     due_date = Column(Date, nullable=True)
     amount = Column(Float, nullable=True)
+    item_type = Column(String, nullable=True)
+    item_identifier = Column(String, nullable=True)
+    currency = Column(String, nullable=True)
+    paid_date = Column(Date, nullable=True)
     document_amount = Column(Float, nullable=True)
     document_due_date = Column(Date, nullable=True)
     document_amount_overridden = Column(Boolean, nullable=False, default=False)
@@ -121,6 +125,7 @@ class Action(Base):
     review_item_id = Column(String, nullable=True, index=True)
     human_reviewed = Column(Boolean, nullable=False, default=False, index=True)
     human_corrected_fields = Column(JSON, nullable=False, default=list)
+    field_suggestions = Column(JSON, nullable=False, default=list)
     analysis_identity = Column(String, nullable=True, index=True)
     action_index = Column(Integer, nullable=True)
     is_primary = Column(Boolean, nullable=False, default=True)
@@ -211,6 +216,46 @@ class IntakeSuggestionDismissal(Base):
 
     document_id = Column(Integer, primary_key=True)
     suggestion_key = Column(Text, primary_key=True)
+
+
+class IntakeQuickTriage(Base):
+    """Operator-selected triage answers, independent of Paperless metadata."""
+
+    __tablename__ = "intake_quick_triage"
+
+    document_id = Column(Integer, primary_key=True)
+    answers = Column(JSON, nullable=False, default=list)
+    touched_answers = Column(JSON, nullable=False, default=list)
+    note = Column(Text, nullable=False, default="")
+    revision = Column(Integer, nullable=False, default=1)
+    updated_at = Column(
+        DateTime,
+        nullable=False,
+        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        onupdate=lambda: datetime.now(UTC).replace(tzinfo=None),
+    )
+
+
+class IntakeQuickTriageReview(Base):
+    """A reviewed quick-triage decision for a specific set of answers."""
+
+    __tablename__ = "intake_quick_triage_reviews"
+
+    document_id = Column(Integer, primary_key=True)
+    decision = Column(String, primary_key=True)
+    answer_signature = Column(Text, nullable=False)
+    reviewed_at = Column(DateTime, nullable=False)
+
+
+class IntakeQuickTriageSuggestionReview(Base):
+    """A reviewed or set-aside AI quick-triage suggestion set for one document."""
+
+    __tablename__ = "intake_quick_triage_suggestion_reviews"
+
+    document_id = Column(Integer, primary_key=True)
+    suggestion_signature = Column(Text, nullable=False)
+    outcome = Column(String, nullable=False, default="reviewed")  # reviewed, set_aside
+    reviewed_at = Column(DateTime, nullable=False)
 
 
 class CheckExtractionSnapshot(Base):
@@ -604,6 +649,63 @@ class DocumentPaymentCheck(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
+class ProposalPaymentCheck(Base):
+    """Read-only transaction evidence for one unaccepted PAY proposal."""
+
+    __tablename__ = "proposal_payment_checks"
+
+    action_id = Column(Integer, primary_key=True)
+    document_id = Column(Integer, nullable=False, index=True)
+    input_digest = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="unchecked")
+    run_id = Column(String, nullable=True)
+    request_payload = Column(JSON, nullable=True)
+    response_payload = Column(JSON, nullable=True)
+    error_code = Column(String, nullable=True)
+    checked_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class AutomaticPaymentWork(Base):
+    """Restart-recoverable automatic search intent; never a payment command."""
+
+    __tablename__ = "automatic_payment_work"
+
+    id = Column(String, primary_key=True)
+    document_id = Column(Integer, nullable=True)
+    action_ids = Column(JSON, nullable=True)
+    generation = Column(Integer, nullable=False, default=1)
+    status = Column(String, nullable=False, default="pending", index=True)
+    available_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    lease_until = Column(DateTime, nullable=True)
+    lease_token = Column(String, nullable=True)
+    error_code = Column(String, nullable=True)
+
+
+class TyrionTransactionFact(Base):
+    """Cached Monarch category of a TYRION transaction, used only to rank candidates."""
+
+    __tablename__ = "tyrion_transaction_facts"
+
+    connector_ref = Column(String, primary_key=True)
+    transaction_ref = Column(String, primary_key=True)
+    category_id = Column(String, nullable=True)
+    category_name = Column(String, nullable=True)
+    fetched_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class MonarchCategoryMapping(Base):
+    """Operator rule linking a Paperless tag or document type to a Monarch category."""
+
+    __tablename__ = "monarch_category_mappings"
+
+    source_kind = Column(String, primary_key=True)  # tag | document_type
+    source_id = Column(Integer, primary_key=True)
+    category_id = Column(String, primary_key=True)
+    category_name = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class DocumentPaymentEvidenceLink(Base):
     """User-confirmed or rejected transaction association for a standalone document."""
 
@@ -786,6 +888,12 @@ def _migrate_missing_columns(engine):
     inspector = sa_inspect(engine)
 
     _expected_additions: dict[str, list[tuple[str, str]]] = {
+        "intake_quick_triage": [
+            ("touched_answers", "JSON DEFAULT '[]' NOT NULL"),
+        ],
+        "intake_quick_triage_suggestion_reviews": [
+            ("outcome", "TEXT DEFAULT 'reviewed' NOT NULL"),
+        ],
         "check_writeback_operations": [
             ("authority_digest", "TEXT"),
         ],
@@ -808,6 +916,7 @@ def _migrate_missing_columns(engine):
             ("review_item_id", "TEXT"),
             ("human_reviewed", "BOOLEAN DEFAULT 0 NOT NULL"),
             ("human_corrected_fields", "TEXT DEFAULT '[]' NOT NULL"),
+            ("field_suggestions", "TEXT DEFAULT '[]' NOT NULL"),
             ("analysis_identity", "TEXT"),
             ("acknowledged_at", "TIMESTAMP"),
             ("snoozed_until", "TIMESTAMP"),
@@ -826,6 +935,10 @@ def _migrate_missing_columns(engine):
             ("relationship_base_snapshot", "TEXT"),
             ("payee_or_owner", "TEXT"),
             ("reference", "TEXT"),
+            ("item_type", "TEXT"),
+            ("item_identifier", "TEXT"),
+            ("currency", "TEXT"),
+            ("paid_date", "DATE"),
             ("origin", "TEXT DEFAULT 'inferred' NOT NULL"),
         ],
         "action_feedback": [

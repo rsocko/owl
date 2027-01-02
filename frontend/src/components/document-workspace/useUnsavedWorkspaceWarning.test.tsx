@@ -66,6 +66,39 @@ it('blocks Back to another document within the same workspace', async () => {
   expect(router.state.location.search).toBe('?document=2');
 });
 
+it('keeps navigation blocked until every dirty workspace is removed or saved', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  function Draft({ dirty }: { dirty: boolean }) {
+    useUnsavedWorkspaceWarning(dirty);
+    return null;
+  }
+  function Workspaces() {
+    const [first, setFirst] = useState(true);
+    const [second, setSecond] = useState(true);
+    const [showFirst, setShowFirst] = useState(true);
+    return <>
+      {showFirst && <Draft dirty={first} />}
+      <Draft dirty={second} />
+      <button onClick={() => setFirst(false)}>Save first</button>
+      <button onClick={() => setSecond(false)}>Save second</button>
+      <button onClick={() => setShowFirst(false)}>Remove first</button>
+    </>;
+  }
+  const router = createMemoryRouter([{
+    path: '/', element: <WorkspaceNavigationProvider><Outlet /></WorkspaceNavigationProvider>,
+    children: [{ path: 'actions', element: <Workspaces /> }, { path: 'settings', element: <p>Settings</p> }],
+  }], { initialEntries: ['/actions'] });
+  render(<RouterProvider router={router} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Save first' }));
+  await router.navigate('/settings');
+  await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+  expect(router.state.location.pathname).toBe('/actions');
+  fireEvent.click(screen.getByRole('button', { name: 'Remove first' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save second' }));
+  await router.navigate('/settings');
+  expect(await screen.findByText('Settings')).toBeInTheDocument();
+});
+
 it('routes plain hash links through the data router after one confirmation', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   function Draft() {

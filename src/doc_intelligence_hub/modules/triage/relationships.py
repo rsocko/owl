@@ -522,7 +522,13 @@ def create_document_relationship(
     source_duplicate_pair_id: str | None = None,
     project_to_paperless: bool = True,
     reconcile_action_queue: bool = True,
+    reclassify_same_sequence: bool = True,
 ) -> tuple[dict[str, Any], bool]:
+    """Create a typed relationship, returning an identical active one unchanged.
+
+    ``reclassify_same_sequence=False`` adds a ``supports`` link beside a series link
+    instead of replacing it.
+    """
     if source_document_id == target_document_id:
         raise ValueError("A document cannot be related to itself")
     if relationship_type not in RELATIONSHIP_TYPES:
@@ -555,7 +561,11 @@ def create_document_relationship(
             .all()
         )
         for existing in active:
-            if relationship_type == "supports" and existing.relationship_type == "same_sequence":
+            if (
+                reclassify_same_sequence
+                and relationship_type == "supports"
+                and existing.relationship_type == "same_sequence"
+            ):
                 existing.source_document_id = source_document_id
                 existing.target_document_id = target_document_id
                 existing.relationship_type = relationship_type

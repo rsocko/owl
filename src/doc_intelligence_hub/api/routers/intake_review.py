@@ -17,12 +17,13 @@ from typing import Annotated, Any, Awaitable, Literal, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
 
 from doc_intelligence_hub.api.document_summary import build_document_summary
 from doc_intelligence_hub.api.routers import make_paperless_client
@@ -64,6 +65,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
     VALID_ACTION_TYPES,
     Action,
     ActionLifecycleEvent,
+    IntakeQuickTriage,
     IntakeSuggestionDismissal,
     IntakeSuggestionSnapshot,
     Obligation,
@@ -73,13 +75,23 @@ from doc_intelligence_hub.modules.action_queue.database import (
     get_session,
     init_db,
 )
-from doc_intelligence_hub.modules.action_queue.lifecycle import mark_action_ready
+from doc_intelligence_hub.modules.action_queue.lifecycle import (
+    mark_action_ready,
+    mark_human_corrections,
+    recalculate_action_risk,
+    refresh_recommended_cta,
+)
+from doc_intelligence_hub.modules.action_queue.obligations import (
+    associate_pay_action,
+    refresh_payment_obligation,
+)
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     recorded_posted_coverage,
 )
 from doc_intelligence_hub.modules.action_queue.pipeline import (
     ACTION_QUEUE_ANALYSIS_MODULE_NAME,
     ACTION_QUEUE_ANALYSIS_MODULE_VERSION,
+    _action_analysis_identity,
     _analysis_config_hash,
     run_pipeline,
 )
@@ -120,6 +132,19 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.database import init_db as init_triage_db
+from doc_intelligence_hub.modules.triage.payment_links import (
+    evidence_status,
+    pay_action_summary,
+    pay_actions_by_document,
+)
+from doc_intelligence_hub.modules.triage.quick_triage_reviews import (
+    DECISIONS,
+    close_ai_suggestions,
+    invalidate_changed_reviews,
+    list_quick_triage_reviews,
+    mark_quick_triage_reviewed,
+    reopen_ai_suggestions,
+)
 from doc_intelligence_hub.modules.triage.reference_discovery import (
     extract_explicit_references,
     resolve_references,
@@ -138,6 +163,62 @@ logger = logging.getLogger(__name__)
 _T = TypeVar("_T")
 
 
+QuickTriageAnswer = Literal[
+    "pay",
+    "respond",
+    "sign",
+    "schedule",
+    "renew_cancel",
+    "review",
+    "nothing",
+    "bill_invoice",
+    "statement",
+    "eob_claim",
+    "proof_of_payment",
+    "payment_notice",
+    "money_owed",
+    "series",
+    "group",
+    "related_document",
+    "reference",
+    "tax_record",
+    "warranty",
+    "legal_identity",
+    "duplicate",
+    "junk",
+    "other",
+]
+_QUICK_TRIAGE_ACTIONS = {"pay", "respond", "sign", "schedule", "renew_cancel", "review"}
+
+
+class QuickTriageSave(BaseModel):
+    answers: list[QuickTriageAnswer] = Field(max_length=23)
+    touched_answers: list[QuickTriageAnswer] | None = Field(default=None, max_length=23)
+    note: str = Field(default="", max_length=500)
+    expected_revision: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def validate_answers(self) -> "QuickTriageSave":
+        if len(set(self.answers)) != len(self.answers):
+            raise ValueError("Triage answers must be unique.")
+        if self.touched_answers is not None and len(set(self.touched_answers)) != len(
+            self.touched_answers
+        ):
+            raise ValueError("Touched triage answers must be unique.")
+        if "nothing" in self.answers and _QUICK_TRIAGE_ACTIONS.intersection(self.answers):
+            raise ValueError("Nothing cannot be selected with another action.")
+        return self
+
+
+class QuickTriageReviewSave(BaseModel):
+    expected_revision: int = Field(ge=1)
+
+
+class QuickTriageSuggestionReviewSave(BaseModel):
+    expected_signature: str = Field(pattern=r"^[0-9a-f]{64}$")
+    outcome: Literal["reviewed", "set_aside"] = "reviewed"
+
+
 class SuggestionDismissalChange(BaseModel):
     add: list[str] = Field(default_factory=list, max_length=1000)
     remove: list[str] = Field(default_factory=list, max_length=1000)
@@ -149,6 +230,182 @@ class SuggestionDismissalChange(BaseModel):
         if any(not key or len(key) > 4096 for key in keys):
             raise ValueError("Suggestion keys must be between 1 and 4096 characters.")
         return list(dict.fromkeys(keys))
+
+
+async def _check_quick_triage_document(request: Request, document_id: int) -> None:
+    client = make_paperless_client(request, timeout=30.0)
+    try:
+        try:
+            await client.get_document(document_id)
+        except Exception as exc:
+            _raise_paperless_error(exc, "loading document for quick triage")
+    finally:
+        await client.aclose()
+
+
+@router.get("/documents/{document_id}/quick-triage")
+async def get_quick_triage(request: Request, document_id: int) -> dict[str, Any]:
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        row = db.get(IntakeQuickTriage, document_id)
+        return {
+            "answers": row.answers if row else [],
+            "touched_answers": row.touched_answers if row else [],
+            "note": row.note if row else "",
+            "revision": row.revision if row else 0,
+        }
+
+
+@router.put("/documents/{document_id}/quick-triage")
+async def save_quick_triage(
+    request: Request, document_id: int, body: QuickTriageSave
+) -> dict[str, Any]:
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        previous = db.get(IntakeQuickTriage, document_id)
+        previous_answers = list(previous.answers) if previous else []
+        values = {"answers": body.answers, "note": body.note}
+        if body.touched_answers is not None:
+            values["touched_answers"] = body.touched_answers
+        elif body.expected_revision == 0:
+            values["touched_answers"] = []
+        if body.expected_revision == 0:
+            result = db.execute(
+                sqlite_insert(IntakeQuickTriage)
+                .values(document_id=document_id, revision=1, **values)
+                .on_conflict_do_nothing(index_elements=["document_id"])
+            )
+        else:
+            result = db.execute(
+                update(IntakeQuickTriage)
+                .where(
+                    IntakeQuickTriage.document_id == document_id,
+                    IntakeQuickTriage.revision == body.expected_revision,
+                )
+                .values(
+                    **values,
+                    revision=body.expected_revision + 1,
+                    updated_at=datetime.now(UTC).replace(tzinfo=None),
+                )
+            )
+        if not result.rowcount:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="Quick triage changed elsewhere. Reload before saving your changes.",
+            )
+        invalidate_changed_reviews(db, document_id, previous_answers, body.answers)
+        db.commit()
+        row = db.get(IntakeQuickTriage, document_id)
+        return {
+            "answers": row.answers,
+            "touched_answers": row.touched_answers,
+            "note": row.note,
+            "revision": row.revision,
+        }
+
+
+@router.get("/documents/{document_id}/quick-triage/reviews")
+async def get_quick_triage_reviews(request: Request, document_id: int) -> list[dict[str, Any]]:
+    await _check_quick_triage_document(request, document_id)
+    reviews = await run_in_threadpool(list_quick_triage_reviews, None, document_id)
+    for review in reviews:
+        if "freshness" not in review["metadata"]:
+            continue
+        freshness = await _action_analysis_freshness(request, document_id)
+        review["metadata"]["freshness"] = freshness
+        review["reason"] = {
+            "fresh": "Review AI suggestions",
+            "stale": "Outdated AI suggestions",
+            "unverified": "Unverified AI suggestions",
+        }[freshness]
+    return reviews
+
+
+@router.put("/documents/{document_id}/quick-triage/reviews/{decision}")
+async def review_quick_triage_decision(
+    request: Request, document_id: int, decision: str, body: QuickTriageReviewSave
+) -> dict[str, Any]:
+    if decision not in DECISIONS:
+        raise HTTPException(status_code=404, detail="Quick-triage decision not found.")
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        locked = db.execute(
+            update(IntakeQuickTriage)
+            .where(
+                IntakeQuickTriage.document_id == document_id,
+                IntakeQuickTriage.revision == body.expected_revision,
+            )
+            .values(revision=IntakeQuickTriage.revision)
+        )
+        if not locked.rowcount:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail="Quick triage changed. Reload this review before continuing.",
+            )
+        triage = db.get(IntakeQuickTriage, document_id)
+        if triage is None:
+            db.rollback()
+            raise HTTPException(status_code=404, detail="Quick triage not found.")
+        try:
+            mark_quick_triage_reviewed(db, triage, decision)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        db.commit()
+        return {"decision": decision, "revision": triage.revision}
+
+
+@router.put("/documents/{document_id}/quick-triage/suggestions/review")
+async def review_quick_triage_suggestions(
+    request: Request, document_id: int, body: QuickTriageSuggestionReviewSave
+) -> dict[str, str]:
+    await _check_quick_triage_document(request, document_id)
+    freshness = None
+    if body.outcome == "reviewed":
+        freshness = await _action_analysis_freshness(request, document_id)
+        if freshness == "unverified":
+            raise HTTPException(
+                status_code=503,
+                detail="Action-analysis freshness could not be verified. Retry this review.",
+            )
+    init_db()
+    with get_session() as db:
+        try:
+            close_ai_suggestions(
+                db,
+                document_id,
+                body.expected_signature,
+                body.outcome,
+                analysis_is_fresh=freshness == "fresh",
+            )
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        db.commit()
+        return {"decision": "suggestions", "signature": body.expected_signature}
+
+
+@router.delete("/documents/{document_id}/quick-triage/suggestions/review")
+async def reopen_quick_triage_suggestions(
+    request: Request,
+    document_id: int,
+    expected_signature: Annotated[str, Query(pattern=r"^[0-9a-f]{64}$")],
+) -> dict[str, str]:
+    await _check_quick_triage_document(request, document_id)
+    init_db()
+    with get_session() as db:
+        try:
+            reopen_ai_suggestions(db, document_id, expected_signature)
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        db.commit()
+        return {"decision": "suggestions", "signature": expected_signature}
 
 
 def _dismissed_suggestion_keys(document_id: int) -> list[str]:
@@ -420,6 +677,8 @@ class UserActionCreateRequest(BaseModel):
     amount: float | None = Field(default=None, ge=0)
     due_date: date | None = None
     reference: str | None = None
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+    item_identifier: str | None = Field(default=None, min_length=1, max_length=120)
 
     @field_validator("action_type")
     @classmethod
@@ -443,12 +702,6 @@ class UserActionCreateRequest(BaseModel):
         if value is None:
             return None
         return value.strip() or None
-
-    @model_validator(mode="after")
-    def require_payment_amount(self) -> "UserActionCreateRequest":
-        if self.action_type == "PAY" and self.amount is None:
-            raise ValueError("amount is required for PAY actions")
-        return self
 
 
 def _raise_paperless_error(exc: Exception, operation: str) -> None:
@@ -946,6 +1199,24 @@ def _analysis_freshness_payload(
         "due_at": request["due_at"] if request else None,
         "last_error_code": request["last_error_code"] if request else None,
     }
+
+
+async def _action_analysis_freshness(
+    request: Request, document_id: int
+) -> Literal["fresh", "stale", "unverified"]:
+    """Compare one document's inferred actions with its current Paperless inputs."""
+    try:
+        client = make_paperless_client(request, timeout=15.0)
+        try:
+            document = await client.get_document(document_id)
+            taxonomies = await _load_taxonomies(client)
+            payload = await run_in_threadpool(_analysis_freshness_payload, document, taxonomies)
+        finally:
+            await client.aclose()
+    except Exception:
+        logger.exception("Could not verify action-analysis freshness for document %s", document_id)
+        return "unverified"
+    return "fresh" if payload["status"] == FreshnessStatus.FRESH.value else "stale"
 
 
 async def _run_targeted_analysis(
@@ -2164,7 +2435,7 @@ async def get_intake_relationship_candidates(
     created_after: date | None = None,
     created_before: date | None = None,
     stage: Literal["all", "quick", "references"] = "all",
-    purpose: Literal["related", "payment"] = "related",
+    purpose: Literal["related", "payment", "invoice"] = "related",
 ) -> dict[str, Any]:
     client = make_paperless_client(request, timeout=20.0)
     bounded_limit = max(1, min(limit, 25))
@@ -2355,9 +2626,9 @@ async def get_intake_relationship_candidates(
                     request, client.get_document_content(document_id)
                 )
                 reference_document_ids: set[int] = set()
-                if (
-                    isinstance(current_content, str)
-                    and classify_document_role(current_relationship_metadata) == "receipt"
+                if isinstance(current_content, str) and (
+                    purpose == "invoice"
+                    or classify_document_role(current_relationship_metadata) == "receipt"
                 ):
                     from doc_intelligence_hub.api.routers.document_sources import (
                         _database,
@@ -2557,15 +2828,45 @@ async def get_intake_relationship_candidates(
             logger.exception("Relationship candidate discovery failed")
             _raise_paperless_error(exc, "finding related documents")
 
+        # purpose=invoice: the operator said this document is proof (or notice) of a payment,
+        # whatever its title or type, so only existing payment links hide a candidate.
+        for_invoice = purpose == "invoice"
         linked_ids = {
             relationship["target_document_id"]
             if relationship["source_document_id"] == document_id
             else relationship["source_document_id"]
             for relationship in list_document_relationships(document_id)
+            if not for_invoice or evidence_status(relationship["reason_codes"])
         }
         dismissed_ids = (
-            _dismissed_relationship_ids(document_id) if not query and not search else set()
+            _dismissed_relationship_ids(
+                document_id,
+                DismissedPaymentEvidenceSuggestion
+                if for_invoice
+                else DismissedRelationshipSuggestion,
+            )
+            if not query and not search
+            else set()
         )
+        pay_actions: dict[int, list[dict[str, Any]]] = {}
+        pay_actions_unavailable = False
+        if for_invoice:
+            try:
+                init_db()
+                action_session = get_session()
+                try:
+                    pay_actions = {
+                        key: [pay_action_summary(action) for action in actions]
+                        for key, actions in pay_actions_by_document(
+                            action_session,
+                            {item["id"] for item in documents if isinstance(item.get("id"), int)},
+                        ).items()
+                    }
+                finally:
+                    action_session.close()
+            except (SQLAlchemyError, OSError):
+                logger.exception("Payment actions unavailable for invoice suggestions")
+                pay_actions_unavailable = True
         recorded_coverage: dict[int, dict] = {}
         payment_coverage_unavailable = False
         if not query and not search:
@@ -2643,8 +2944,47 @@ async def get_intake_relationship_candidates(
             )
             medical_score = None
             candidate_role = medical_role(candidate_metadata)
-            current_role = classify_document_role(current_metadata)
+            current_role = "receipt" if for_invoice else classify_document_role(current_metadata)
             candidate_document_role = classify_document_role(candidate_metadata)
+            invoice_like = False
+            if for_invoice:
+                if candidate_document_role == "received_check":
+                    continue
+                invoice_like = candidate_id in pay_actions or (
+                    candidate_document_role != "receipt"
+                    and (
+                        candidate_document_role == "invoice"
+                        or bool(
+                            re.search(
+                                r"\b(invoice|bill|statement)s?\b",
+                                f"{candidate_metadata.get('title') or ''} "
+                                f"{candidate_metadata.get('document_type_name') or ''}",
+                                re.I,
+                            )
+                        )
+                    )
+                )
+                # A manual pick is the operator's call; suggestions need a sign it is a bill.
+                if not query and not search:
+                    suggested_invoice = invoice_like or (
+                        candidate_document_role != "receipt"
+                        and (
+                            bool(reference_matches.get(candidate_id))
+                            or (
+                                current.get("correspondent") is not None
+                                and current.get("correspondent") == document.get("correspondent")
+                                and _relationship_amount(
+                                    current_relationship_metadata.get("amount")
+                                )
+                                is not None
+                                and _relationship_amount(candidate_metadata.get("amount"))
+                                == _relationship_amount(current_relationship_metadata.get("amount"))
+                            )
+                        )
+                    )
+                    if not suggested_invoice:
+                        continue
+                candidate_document_role = "invoice"
             payment_pair = {current_role, candidate_document_role} == {"invoice", "receipt"}
             current_statement = bool(
                 re.search(
@@ -2991,10 +3331,13 @@ async def get_intake_relationship_candidates(
                 )
             else:
                 payment_eligible = False
-            if payment_eligible and (not payment_pair or candidate_document_role == "receipt"):
+            if payment_eligible and (
+                for_invoice or not payment_pair or candidate_document_role == "receipt"
+            ):
                 eligible_payment_ids.add(candidate_id)
             candidates.append(
                 {
+                    **({"pay_actions": pay_actions.get(candidate_id, [])} if for_invoice else {}),
                     "document": candidate_payload,
                     "suggested": not bool(query),
                     "recommendation": recommendation,
@@ -3112,7 +3455,7 @@ async def get_intake_relationship_candidates(
         related_candidates = sorted(
             candidates, key=lambda item: candidate_order(item, payment=False)
         )
-        payment_suggestions = purpose == "payment" and not query and not search
+        payment_suggestions = purpose != "related" and not query and not search
         if payment_suggestions:
             candidates = sorted(
                 (item for item in candidates if item["document"]["id"] in eligible_payment_ids),
@@ -3145,7 +3488,10 @@ async def get_intake_relationship_candidates(
             "ocr_account_hint": ocr_account_hint,
             "results_truncated": len(candidates) > bounded_limit,
         }
-        if not query and not search and stage in {"quick", "references"}:
+        if for_invoice:
+            response["pay_actions_unavailable"] = pay_actions_unavailable
+        # Invoice suggestions must not replace the prefetched related-document snapshot.
+        if not for_invoice and not query and not search and stage in {"quick", "references"}:
             snapshot_response = {
                 **response,
                 "candidates": related_candidates[:bounded_limit],
@@ -3797,8 +4143,13 @@ async def create_taxonomy(
 
 @router.put("/documents/{document_id}")
 async def save_intake_document(
-    request: Request, document_id: int, body: IntakeSaveRequest
+    request: Request, document_id: int, body: IntakeSaveRequest, background_tasks: BackgroundTasks
 ) -> dict[str, Any]:
+    from doc_intelligence_hub.api.arrival_payment_evidence import (
+        check_payment_evidence_after_review,
+        prepare_review_payment_checks,
+    )
+
     if not request.app.state.hub_settings.write_to_paperless:
         raise HTTPException(
             status_code=409,
@@ -3810,6 +4161,7 @@ async def save_intake_document(
     client = make_paperless_client(request, timeout=30.0)
     action_db = None
     actions_to_confirm: list[Action] = []
+    payment_action_ids: list[int] = []
     initiator = sanitize_initiator(body.initiated_by, fallback="owl-intake-review")
     proposed_values = _intake_patch_values(body.metadata)
     loaded_values = _intake_patch_values(body.base_metadata)
@@ -4065,6 +4417,7 @@ async def save_intake_document(
                             details={"document_id": document_id, "disposition": body.disposition},
                         )
                     )
+                payment_action_ids = prepare_review_payment_checks(action_db, actions_to_confirm)
                 action_db.commit()
             except Exception as exc:
                 action_db.rollback()
@@ -4126,6 +4479,10 @@ async def save_intake_document(
             outcome="replayed" if replayed else "succeeded",
         )
 
+        if payment_action_ids:
+            background_tasks.add_task(
+                check_payment_evidence_after_review, request, payment_action_ids
+            )
         return {
             "document": updated,
             "disposition": body.disposition,
@@ -4260,6 +4617,11 @@ async def create_user_action(
     try:
         try:
             document = await client.get_document(document_id)
+            taxonomies = await _load_taxonomies(client)
+            metadata = _relationship_metadata(document, taxonomies)
+            document_details = _relationship_document_payload(
+                document, taxonomies, metadata=metadata
+            )
         except Exception as exc:
             _raise_paperless_error(exc, "loading the action source document")
     finally:
@@ -4271,17 +4633,69 @@ async def create_user_action(
         next_index = (
             db.query(func.max(Action.action_index)).filter_by(document_id=document_id).scalar()
         )
+        amount = body.amount
+        document_amount = _relationship_amount(metadata.get("amount"))
+        has_payments = (
+            db.query(Action.id)
+            .filter(
+                Action.document_id == document_id,
+                Action.action_type == "PAY",
+                Action.superseded_by_action_id.is_(None),
+            )
+            .first()
+        )
+        if body.action_type == "PAY" and "amount" not in body.model_fields_set and not has_payments:
+            amount = float(document_amount) if document_amount is not None else None
+        if body.action_type == "PAY" and amount is None:
+            raise HTTPException(status_code=422, detail="amount is required for PAY actions")
+        due_date = body.due_date
+        raw_due_date = metadata.get("document_due_date")
+        if (
+            body.action_type == "PAY"
+            and "due_date" not in body.model_fields_set
+            and raw_due_date
+            and not has_payments
+        ):
+            due_date = date.fromisoformat(str(raw_due_date)[:10])
         action = Action(
             document_id=document_id,
             document_title=document.get("title") or f"Document {document_id}",
             action_type=body.action_type,
             title=body.title,
             summary=body.summary,
-            payee_or_owner=body.payee_or_owner,
-            amount=body.amount,
-            due_date=body.due_date,
+            payee_or_owner=(
+                body.payee_or_owner
+                if "payee_or_owner" in body.model_fields_set
+                else metadata.get("correspondent")
+            ),
+            amount=amount,
+            due_date=due_date,
             reference=body.reference,
-            correspondent=None,
+            currency=(
+                body.currency
+                if "currency" in body.model_fields_set
+                else document_details.get("currency")
+            ),
+            item_type="account" if body.item_identifier else None,
+            item_identifier=body.item_identifier,
+            analysis_identity=(
+                _action_analysis_identity(
+                    {"action_type": body.action_type, "item_identifier": body.item_identifier}
+                )
+                if body.item_identifier
+                else None
+            ),
+            correspondent=metadata.get("correspondent"),
+            document_type=metadata.get("document_type_name"),
+            tags=[
+                item["name"]
+                for item in taxonomies["tags"]
+                if item.get("id") in (document.get("tags") or [])
+            ],
+            document_amount=float(document_amount) if document_amount is not None else None,
+            document_due_date=date.fromisoformat(str(raw_due_date)[:10]) if raw_due_date else None,
+            document_amount_overridden=True,
+            document_due_date_overridden=True,
             document_date=(
                 date.fromisoformat(document["created"][:10]) if document.get("created") else None
             ),
@@ -4296,6 +4710,30 @@ async def create_user_action(
         )
         db.add(action)
         db.flush()
+        mark_human_corrections(
+            action,
+            {
+                "action_type",
+                "title",
+                "amount",
+                "due_date",
+                "payee_or_owner",
+                "reference",
+                "summary",
+                "item_identifier",
+            }
+            | (
+                {"currency"}
+                if action.currency is not None or "currency" in body.model_fields_set
+                else set()
+            ),
+            classification_reviewed=True,
+        )
+        recalculate_action_risk(action)
+        refresh_recommended_cta(action)
+        if action.action_type == "PAY":
+            associate_pay_action(db, action, document)
+            refresh_payment_obligation(db, action)
         db.add(
             ActionLifecycleEvent(
                 action_id=action.id,

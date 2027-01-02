@@ -3,12 +3,35 @@ import { StrictMode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DocumentComparisonDialog from './DocumentComparisonDialog';
 
+vi.mock('./QuickTriageDialog', () => ({
+  default: ({ documentId, onClose }: { documentId: number; onClose: () => void }) =>
+    <button onClick={onClose}>Return from triage {documentId}</button>,
+}));
+
 const { core, settings, saveSettings, checksums, compareOcr, analyze, pageCount, saved, saveValues, assess, confirm, recognition, impact, remove, restoreDeletion, cleanUp } = vi.hoisted(() => ({
   core: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), checksums: vi.fn(), compareOcr: vi.fn(), analyze: vi.fn(), pageCount: vi.fn(),
   saved: vi.fn(), saveValues: vi.fn(), assess: vi.fn(), confirm: vi.fn(), recognition: vi.fn(),
   impact: vi.fn(), remove: vi.fn(), restoreDeletion: vi.fn(), cleanUp: vi.fn(),
 }));
 const { linkGet, linkSet } = vi.hoisted(() => ({ linkGet: vi.fn(), linkSet: vi.fn() }));
+const { scrollMocks } = vi.hoisted(() => ({ scrollMocks: [0, 1].map(() => ({
+  read: vi.fn(() => ({ page: 1, fraction: 0 })), move: vi.fn(),
+})) }));
+vi.mock('./PdfJsRenderer', async () => {
+  const { useEffect } = await import('react');
+  function MockPdfViewer({ label, scrollSync }: {
+    label: string;
+    scrollSync?: import('./pdfScrollSync').PdfScrollSync;
+  }) {
+    const side = label.includes('#1') ? 0 : 1;
+    useEffect(() => {
+      scrollSync?.register(scrollMocks[side]);
+      return () => scrollSync?.register(null);
+    }, [scrollSync, side]);
+    return <button type="button" title={label} onClick={() => scrollSync?.onScroll({ page: 2, fraction: 0.5 })}>Scroll {side}</button>;
+  }
+  return { default: MockPdfViewer };
+});
 vi.mock('../../lib/api', () => ({
   endpoints: {
     intake: { documentCore: core },
@@ -32,6 +55,9 @@ const analysis = {
 };
 
 beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem('owl_comparison_sync_scroll', 'false');
+  scrollMocks.forEach((mock) => { mock.read.mockClear(); mock.move.mockClear(); });
   core.mockReset().mockImplementation((id: number) => Promise.resolve({
     document: {
       id, title: `Bill ${id}`, created: '2026-10-10', page_count: id === 1 ? 3 : 4,
@@ -61,6 +87,37 @@ beforeEach(() => {
   )));
   Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn().mockReturnValue('blob:preview') });
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+});
+
+it('syncs scrolling by default, remembers the toggle and snaps to the last active pane', async () => {
+  localStorage.removeItem('owl_comparison_sync_scroll');
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  const toggle = screen.getByRole('checkbox', { name: 'Sync scrolling' });
+  expect(toggle).toBeChecked();
+  const left = await screen.findByRole('button', { name: 'Scroll 0' });
+  await screen.findByRole('button', { name: 'Scroll 1' });
+  scrollMocks[1].move.mockClear();
+  fireEvent.click(left);
+  expect(scrollMocks[1].move).toHaveBeenCalledWith({ page: 2, fraction: 0.5 });
+  fireEvent.click(toggle);
+  expect(localStorage.getItem('owl_comparison_sync_scroll')).toBe('false');
+  expect(screen.getByRole('button', { name: 'Scroll 1' })).toBeInTheDocument();
+  scrollMocks[0].move.mockClear();
+  scrollMocks[1].move.mockClear();
+  fireEvent.click(screen.getByRole('button', { name: 'Scroll 1' }));
+  expect(scrollMocks[0].move).not.toHaveBeenCalled();
+  fireEvent.click(toggle);
+  expect(localStorage.getItem('owl_comparison_sync_scroll')).toBe('true');
+  await waitFor(() => expect(scrollMocks[0].move).toHaveBeenCalledWith({ page: 1, fraction: 0 }));
+});
+
+it('turns sync off with an explanation when switching to the browser viewer', async () => {
+  localStorage.removeItem('owl_comparison_sync_scroll');
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} />);
+  const buttons = await screen.findAllByRole('button', { name: 'Use browser viewer' });
+  fireEvent.click(buttons[0]);
+  expect(screen.getByRole('checkbox', { name: 'Sync scrolling' })).not.toBeChecked();
+  expect(screen.getByText('Scroll sync is off because it requires the OWL viewer in both panes.')).toBeInTheDocument();
 });
 
 it('adds nothing until a relationship is chosen, then saves it in the chosen direction', async () => {
@@ -106,6 +163,16 @@ it('renders outside the opening page so its form styles cannot reach the control
   const { container } = render(<main className="series-editor"><DocumentComparisonDialog documentId={1} otherId={2} onClose={() => {}} /></main>);
   expect(container.querySelector('dialog')).toBeNull();
   expect(document.body.querySelector(':scope > dialog')).not.toBeNull();
+});
+
+it('opens either comparison document and returns without closing the comparison', async () => {
+  const close = vi.fn();
+  render(<DocumentComparisonDialog documentId={1} otherId={2} onClose={close} />);
+  const actions = await screen.findByLabelText('Actions for document 2');
+  fireEvent.click(within(actions).getByRole('button', { name: 'Quick triage' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Return from triage 2' }));
+  expect(screen.getByRole('button', { name: 'Close comparison' })).toBeInTheDocument();
+  expect(close).not.toHaveBeenCalled();
 });
 
 it('highlights different page counts and known metadata without AI', async () => {

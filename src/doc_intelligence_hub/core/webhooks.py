@@ -20,6 +20,8 @@ from typing import Any
 
 import httpx
 
+from doc_intelligence_hub.core.performance import connect_observed
+
 logger = logging.getLogger(__name__)
 
 VALID_EVENT_TYPES = {"statement.missing", "statement.overdue", "statement.found"}
@@ -79,7 +81,7 @@ class WebhookDB:
         if self._conn is not None:
             return self._conn
         Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self._db_path)
+        self._conn = connect_observed(self._db_path, database_id="webhooks")
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA foreign_keys=ON")

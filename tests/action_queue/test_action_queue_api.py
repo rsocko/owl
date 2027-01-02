@@ -11,6 +11,7 @@ from doc_intelligence_hub.api.app import HubSettings, create_app
 from doc_intelligence_hub.modules.action_queue.config import settings as aq_settings
 from doc_intelligence_hub.modules.action_queue.database import (
     Action,
+    ObligationPaymentEdge,
     get_session,
     init_db,
 )
@@ -104,6 +105,117 @@ def seeded_client(client):
         db.close()
 
     return client
+
+
+def _add_second_payable() -> None:
+    db = get_session()
+    try:
+        db.add(
+            Action(
+                id=3,
+                document_id=43,
+                document_title="Water bill",
+                action_type="PAY",
+                title="Pay water bill",
+                status="pending",
+            )
+        )
+        db.commit()
+    finally:
+        db.close()
+
+
+def test_item_amount_edit_is_local_and_does_not_change_sibling_or_statement(client, monkeypatch):
+    monkeypatch.setattr(client.app.state.hub_settings, "write_to_paperless", False)
+    db = get_session()
+    try:
+        db.add_all(
+            [
+                Action(
+                    id=index,
+                    document_id=42,
+                    document_title="Synthetic loans",
+                    action_type="PAY",
+                    title=f"Pay TEST-{index}",
+                    item_type="loan",
+                    item_identifier=f"TEST-{index}",
+                    currency="USD",
+                    amount=amount,
+                    document_amount=300,
+                    status="pending",
+                )
+                for index, amount in ((1, 120), (2, 180))
+            ]
+        )
+        db.commit()
+    finally:
+        db.close()
+    response = client.patch("/api/queue/actions/1", json={"amount": 125, "paid_date": "2026-12-09"})
+    assert response.status_code == 200, response.text
+    assert response.json()["amount"] == 125
+    assert response.json()["item_identifier"] == "TEST-1"
+    assert response.json()["paid_date"] == "2026-12-09"
+    feedback = client.post(
+        "/api/queue/actions/1/feedback",
+        json={"feedback_type": "wrong_amount", "corrected_amount": 126},
+    )
+    assert feedback.status_code == 200, feedback.text
+    merge = client.post(
+        "/api/queue/actions/1/merge",
+        json={"absorbed_action_ids": [2]},
+    )
+    assert merge.status_code == 409, merge.text
+    db = get_session()
+    try:
+        assert db.get(Action, 1).document_amount == 300
+        assert db.get(Action, 1).amount == 126
+        assert db.get(Action, 2).amount == 180
+        assert db.get(Action, 2).paid_date is None
+        assert db.get(Action, 1).status == "pending"
+    finally:
+        db.close()
+
+
+def test_paperless_amount_refresh_does_not_replace_item_amount():
+    from doc_intelligence_hub.api.routers.action_queue import _replace_action_metadata
+    from doc_intelligence_hub.core.paperless import resolve_metadata_schema
+
+    schema = resolve_metadata_schema(
+        [
+            {"id": 20, "name": "Document Amount", "data_type": "float"},
+            {"id": 21, "name": "Document Due Date", "data_type": "date"},
+        ]
+    )
+    action = Action(
+        document_id=42,
+        document_title="Synthetic statement",
+        action_type="PAY",
+        title="Pay TEST-A",
+        item_type="loan",
+        item_identifier="TEST-A",
+        amount=120,
+        due_date=date(2026, 12, 10),
+        paid_date=date(2026, 12, 9),
+        document_amount=300,
+    )
+    _replace_action_metadata(
+        action,
+        {
+            "id": 42,
+            "custom_fields": [
+                {"field": 20, "value": 350},
+                {"field": 21, "value": "2026-12-31"},
+            ],
+        },
+        {},
+        {},
+        {},
+        schema,
+    )
+    assert action.amount == 120
+    assert action.document_amount == 350
+    assert action.due_date == date(2026, 12, 10)
+    assert action.paid_date == date(2026, 12, 9)
 
 
 class TestListActions:
@@ -538,6 +650,212 @@ class TestListActions:
         assert receipt["correspondent"] == "Power Co"
         assert receipt["amount"] == 125.5
 
+    def test_second_receipt_needs_distinct_payment_confirmation(self, seeded_client):
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        titles = {77: "Payment receipt", 78: "Second payment receipt"}
+        paperless = MagicMock()
+        paperless.get_document = AsyncMock(
+            side_effect=lambda document_id: {"id": document_id, "title": titles[document_id]}
+        )
+        paperless.fetch_all_metadata = AsyncMock(return_value=({}, {}, {}))
+        paperless.list_custom_fields = AsyncMock(return_value=[])
+
+        def link(document_id, **extra):
+            return seeded_client.post(
+                "/api/queue/actions/1/link",
+                json={"related_document_id": document_id, **extra},
+            )
+
+        def roles(response):
+            return {
+                item["document_id"]: item["role"] for item in response.json()["linked_documents"]
+            }
+
+        with (
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.make_paperless_client",
+                return_value=paperless,
+            ),
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue._project_obligation_documents",
+                new=AsyncMock(return_value={"synced": True}),
+            ),
+        ):
+            assert link(77).status_code == 200
+            titles[77] = "Bank screenshot"
+            retry = link(77)
+            assert retry.status_code == 200
+            assert roles(retry)[77] == "receipt"
+
+            rejected = link(78)
+            assert rejected.status_code == 409
+            detail = rejected.json()["error"]
+            assert detail["code"] == "distinct_payment_confirmation_required"
+            assert detail["existing_payment_document_ids"] == [77]
+            assert 78 not in roles(link(77))
+
+            confirmed = link(78, confirm_distinct_payment=True)
+            assert confirmed.status_code == 200
+            assert roles(confirmed)[78] == "receipt"
+            assert link(78).status_code == 200
+
+            _add_second_payable()
+            elsewhere = seeded_client.post(
+                "/api/queue/actions/3/link", json={"related_document_id": 78}
+            )
+            assert elsewhere.status_code == 409
+            confirmed_elsewhere = seeded_client.post(
+                "/api/queue/actions/3/link",
+                json={"related_document_id": 78, "confirm_distinct_payment": True},
+            )
+            assert confirmed_elsewhere.status_code == 409
+
+        db = get_session()
+        try:
+            assert db.query(ObligationPaymentEdge).filter_by(state="active").count() == 2
+        finally:
+            db.close()
+
+    def test_concurrent_first_receipts_cannot_both_pass_the_guard(self, seeded_client):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from doc_intelligence_hub.modules.triage.payment_links import other_payment_proofs
+
+        paperless = MagicMock()
+        paperless.get_document = AsyncMock(
+            side_effect=lambda document_id: {"id": document_id, "title": "Payment receipt"}
+        )
+        paperless.fetch_all_metadata = AsyncMock(return_value=({}, {}, {}))
+        paperless.list_custom_fields = AsyncMock(return_value=[])
+
+        def slow_check(*args):
+            proofs = other_payment_proofs(*args)
+            time.sleep(0.5)
+            return proofs
+
+        def link(document_id):
+            return TestClient(seeded_client.app).post(
+                "/api/queue/actions/1/link", json={"related_document_id": document_id}
+            )
+
+        # Seed first-run queue settings so only the link itself is concurrent.
+        assert seeded_client.get("/api/queue/actions").status_code == 200
+        router = "doc_intelligence_hub.api.routers.action_queue"
+        with (
+            patch(f"{router}.make_paperless_client", return_value=paperless),
+            patch(f"{router}.other_payment_proofs", side_effect=slow_check),
+            patch(
+                f"{router}._project_obligation_documents",
+                new=AsyncMock(return_value={"synced": True}),
+            ),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            statuses = sorted(response.status_code for response in pool.map(link, (77, 78)))
+
+        assert statuses == [200, 409]
+
+    def test_merging_two_proven_payments_needs_confirmation(self, seeded_client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.obligations import manually_link_document
+
+        _add_second_payable()
+        db = get_session()
+        try:
+            for action_id, document_id in ((1, 77), (3, 78)):
+                manually_link_document(
+                    db,
+                    db.get(Action, action_id),
+                    {"id": document_id, "title": "Payment receipt"},
+                )
+            db.commit()
+        finally:
+            db.close()
+
+        with (
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.sync_action_status",
+                new=AsyncMock(),
+            ),
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue._project_obligation_documents",
+                new=AsyncMock(return_value={"synced": True}),
+            ),
+        ):
+            rejected = seeded_client.post(
+                "/api/queue/actions/1/link", json={"related_action_id": 3}
+            )
+            assert rejected.status_code == 409
+            assert rejected.json()["error"]["existing_payment_document_ids"] == [77, 78]
+            confirmed = seeded_client.post(
+                "/api/queue/actions/1/link",
+                json={"related_action_id": 3, "confirm_distinct_payment": True},
+            )
+            assert confirmed.status_code == 200
+
+        db = get_session()
+        try:
+            obligation_id = db.get(Action, 1).obligation_id
+            assert db.get(Action, 3).obligation_id == obligation_id
+            assert (
+                db.query(ObligationPaymentEdge)
+                .filter_by(obligation_id=obligation_id, state="active")
+                .count()
+                == 2
+            )
+        finally:
+            db.close()
+
+    def test_merge_rejects_duplicate_evidence_without_losing_either_edge(self, seeded_client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.obligations import (
+            ensure_obligation,
+            manually_link_document,
+        )
+
+        _add_second_payable()
+        db = get_session()
+        try:
+            primary = db.get(Action, 1)
+            related = db.get(Action, 3)
+            manually_link_document(db, primary, {"id": 77, "title": "Payment receipt"})
+            ensure_obligation(db, related)
+            db.flush()
+            edge = (
+                db.query(ObligationPaymentEdge).filter_by(obligation_id=primary.obligation_id).one()
+            )
+            db.add(
+                ObligationPaymentEdge(
+                    obligation_id=related.obligation_id,
+                    evidence_id=edge.evidence_id,
+                    state="active",
+                )
+            )
+            db.commit()
+        finally:
+            db.close()
+
+        with patch(
+            "doc_intelligence_hub.api.routers.action_queue.sync_action_status",
+            new=AsyncMock(),
+        ):
+            response = seeded_client.post(
+                "/api/queue/actions/1/link",
+                json={"related_action_id": 3, "confirm_distinct_payment": True},
+            )
+        assert response.status_code == 409
+        assert "share evidence" in response.json()["error"]["message"]
+        db = get_session()
+        try:
+            assert db.get(Action, 1).obligation_id != db.get(Action, 3).obligation_id
+            assert db.query(ObligationPaymentEdge).filter_by(state="active").count() == 2
+        finally:
+            db.close()
+
     def test_returns_paperless_advanced_query_diagnostics(self, seeded_client):
         from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -608,6 +926,10 @@ class TestListActions:
         resp = seeded_client.get("/api/queue/actions?status=pending")
         action = resp.json()["actions"][0]
         expected_fields = {
+            "item_type",
+            "item_identifier",
+            "currency",
+            "paid_date",
             "id",
             "document_id",
             "document_title",
@@ -617,6 +939,8 @@ class TestListActions:
             "due_date",
             "amount",
             "document_amount",
+            "field_suggestions",
+            "human_corrected_fields",
             "document_due_date",
             "corrected_fields",
             "urgency",
@@ -1362,7 +1686,7 @@ class TestUpdateAction:
         assert response.json()["review_state"] == "needs_review"
         projection.assert_awaited_once()
         assert projection.await_args.kwargs["action_status"] is None
-        enricher.sync_document_amount.assert_awaited_once_with(42, None, source="action_queue")
+        enricher.sync_document_amount.assert_not_awaited()
         db = get_session()
         try:
             siblings = db.query(Action).filter_by(document_id=42).all()
@@ -1370,8 +1694,9 @@ class TestUpdateAction:
             untouched = next(action for action in siblings if action.id != 1)
             assert "amount" in corrected.human_corrected_fields
             assert "amount" not in untouched.human_corrected_fields
-            assert all(action.document_amount_overridden for action in siblings)
-            assert untouched.version == 2
+            assert untouched.amount is None
+            assert untouched.document_amount_overridden is False
+            assert untouched.version == 1
         finally:
             db.close()
 
@@ -1953,7 +2278,12 @@ class TestRefreshAction:
         assert action["version"] == 2
         assert latest_resp.status_code == 200
         assert latest_resp.json()["document_amount"] == 200.0
-        assert latest_resp.json()["amount"] == 200.0
+        assert action["amount"] == 125.5
+        assert latest_resp.json()["amount"] == 125.5
+        assert any(
+            item["field"] == "amount" and item["value"] == 200.0
+            for item in latest_resp.json()["field_suggestions"]
+        )
 
     def test_refresh_action_clears_removed_metadata(self, seeded_client):
         from unittest.mock import AsyncMock, patch

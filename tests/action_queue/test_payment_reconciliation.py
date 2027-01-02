@@ -48,7 +48,63 @@ from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
     TyrionBillMatchResponseV4,
     TyrionInvalidResponseError,
     TyrionReceiptEvidenceIngestRequest,
+    recorded_posted_coverage,
 )
+
+
+def test_shared_payment_allocations_cover_each_loan_without_counting_total_twice(db):
+    obligations = [
+        Obligation(id=f"loan-{index}", expected_amount_minor=amount, currency="USD")
+        for index, amount in ((1, 12000), (2, 18000))
+    ]
+    evidence = PaymentEvidence(
+        id="payment-1",
+        source_system="synthetic",
+        connector_ref="synthetic-connector",
+        evidence_ref="synthetic-payment",
+        transaction_ref="synthetic-transaction",
+        kind="posted_transaction",
+        amount_minor=30000,
+        currency="USD",
+        source_state="posted",
+        match_state="matched",
+        payment_status="paid",
+        source_generation="synthetic-generation",
+        source_as_of=datetime(2026, 12, 9),
+        payload_digest="synthetic",
+        active=True,
+    )
+    edges = [
+        ObligationPaymentEdge(
+            id=f"edge-{index}",
+            obligation_id=obligation.id,
+            evidence_id=evidence.id,
+            allocated_amount_minor=obligation.expected_amount_minor,
+            manual_precedence=True,
+        )
+        for index, obligation in enumerate(obligations)
+    ]
+    db.add_all([*obligations, evidence, *edges])
+    db.flush()
+    service = PaymentReconciliationService(db)
+    for edge in edges:
+        service._transition_edge(
+            edge, "active", actor="user", action="confirmed", idempotency_key=edge.id
+        )
+        db.flush()
+    assert [
+        recorded_posted_coverage(obligation, [(evidence, edge)])["recorded_amount"]
+        for obligation, edge in zip(obligations, edges, strict=True)
+    ] == [120, 180]
+    assert all(
+        recorded_posted_coverage(obligation, [(evidence, edge)])["covers_total"]
+        for obligation, edge in zip(obligations, edges, strict=True)
+    )
+    edges[1].allocated_amount_minor = 18001
+    with pytest.raises(ValueError, match="payment_allocation_exceeds_payment_amount"):
+        service._transition_edge(
+            edges[1], "active", actor="user", action="confirmed", idempotency_key="too-much"
+        )
 
 
 @pytest.fixture()

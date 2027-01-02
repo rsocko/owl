@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from typing import Any
 
+from doc_intelligence_hub.core.performance import connect_observed
 from doc_intelligence_hub.modules.analysis_invalidation.fingerprint import stable_digest
 from doc_intelligence_hub.modules.document_sources.covered_dates import CoveredDateResult
 
@@ -70,7 +71,7 @@ def source_revision(document: dict[str, Any], definitions: list[dict[str, Any]])
 class CoveredDatesStore:
     def __init__(self, path: str, deployment_id: str) -> None:
         self.deployment_id = deployment_id
-        self.connection = sqlite3.connect(path)
+        self.connection = connect_observed(path, database_id="statements")
         self.connection.execute(
             """CREATE TABLE IF NOT EXISTS covered_date_evidence (
                 deployment_id TEXT NOT NULL, document_id INTEGER NOT NULL,

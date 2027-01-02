@@ -44,7 +44,7 @@ describe('DocumentPreviewPane', () => {
     expect(await screen.findByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#page=1&view=FitH');
     expect(screen.getByRole('link', { name: 'Open preview' })).toHaveAttribute('href', '/preview/1#page=1&view=FitH');
     expect(fetchMock).toHaveBeenCalledWith('/preview/1', expect.objectContaining({ signal: expect.any(AbortSignal) }));
-    expect(availability).toHaveBeenCalledWith('available');
+    await waitFor(() => expect(availability).toHaveBeenCalledWith('available'));
     unmount();
     expect(revoke).toHaveBeenCalledWith('blob:preview');
   });
@@ -126,6 +126,21 @@ describe('DocumentPreviewPane', () => {
     expect(screen.getByTitle('Preview of Bill')).toHaveAttribute('src', 'blob:preview#view=FitH');
     expect(screen.getByRole('status')).toHaveTextContent('OWL viewer could not open this file');
     fireEvent.click(screen.getByRole('button', { name: 'Retry OWL viewer' }));
+    expect(await screen.findByTestId('owl-viewer')).toBeInTheDocument();
+  });
+
+  it('retries the OWL viewer when sync is re-enabled after a failure', async () => {
+    fetchMock.mockImplementation(async () => pdf());
+    const unavailable = vi.fn();
+    const { rerender } = render(<DocumentPreviewPane title="Bill" previewUrl="/preview/1"
+      requireOwlViewer onSyncUnavailable={unavailable} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Fail viewer' }));
+    expect(unavailable).toHaveBeenCalledOnce();
+    expect(screen.getByTitle('Preview of Bill')).toBeInTheDocument();
+    rerender(<DocumentPreviewPane title="Bill" previewUrl="/preview/1"
+      requireOwlViewer={false} onSyncUnavailable={unavailable} />);
+    rerender(<DocumentPreviewPane title="Bill" previewUrl="/preview/1"
+      requireOwlViewer onSyncUnavailable={unavailable} />);
     expect(await screen.findByTestId('owl-viewer')).toBeInTheDocument();
   });
 

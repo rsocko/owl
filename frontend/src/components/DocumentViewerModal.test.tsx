@@ -20,6 +20,10 @@ vi.mock('../lib/api', () => ({
 }));
 vi.mock('./MonarchDeliveryAction', () => ({ default: () => null }));
 vi.mock('./document-workspace/DocumentPreviewPane', () => ({ default: () => null }));
+vi.mock('./document-workspace/QuickTriageDialog', () => ({
+  default: ({ documentId, onClose }: { documentId: number; onClose: () => void }) =>
+    <button onClick={onClose}>Return from triage {documentId}</button>,
+}));
 
 function renderViewer(paperlessUrl?: string) {
   return render(
@@ -133,6 +137,8 @@ describe('DocumentViewerModal navigation', () => {
     await screen.findByText('Title 42');
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Receipt' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quick triage' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Return from triage 43' }));
     expect(screen.getAllByRole('dialog')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Back to previous document' })).toHaveFocus();
     expect(screen.getByRole('link', { name: 'Open in OWL' })).toHaveAttribute('href', '/document-views/43');

@@ -565,8 +565,9 @@ export default function DocumentDetailsFields({
                               <label className="intake-add-field" onClick={(event) => event.stopPropagation()}>
                                 <span>Add field </span>
                                 <select value="" disabled={!core.write_enabled} onChange={(event) => {
-                                  if (event.target.value) {
-                                    setAddedFields((current) => [...current, event.target.value]);
+                                  const fieldId = event.target.value;
+                                  if (fieldId) {
+                                    setAddedFields((current) => [...current, fieldId]);
                                     const group = event.currentTarget.closest('details');
                                     if (group) group.open = true;
                                   }

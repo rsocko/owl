@@ -12,6 +12,7 @@ import RegionOverlayViewer, {
   type PageRegions,
 } from './RegionOverlayViewer';
 import { Badge, Button, EmptyState, ErrorState, SkeletonLoader, Toast } from './ui';
+import QuickTriageDialog from './document-workspace/QuickTriageDialog';
 import '../styles/ocr-focus-inspector.css';
 
 type InspectorView = 'visual' | 'text' | 'findings';
@@ -106,6 +107,7 @@ export default function OcrFocusInspector({
   const [correctionValue, setCorrectionValue] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [candidateRefreshKey, setCandidateRefreshKey] = useState(0);
+  const [quickOpen, setQuickOpen] = useState(false);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -246,7 +248,10 @@ export default function OcrFocusInspector({
           <h2>OCR focus inspector</h2>
           <p>{detail.correspondent || 'Unknown correspondent'} · {detail.document_type || 'Document type not set'} · {detail.document_created || 'Date not set'}</p>
         </div>
-        <Button variant="ghost" onClick={onReturn}><ArrowLeft size={16} /> Return to review</Button>
+        <div>
+          <Button disabled={busy !== null} onClick={() => setQuickOpen(true)}>Quick triage</Button>
+          <Button variant="ghost" onClick={onReturn}><ArrowLeft size={16} /> Return to review</Button>
+        </div>
       </header>
 
       <div className="ocr-focus-layout">
@@ -437,6 +442,7 @@ export default function OcrFocusInspector({
         {actionError && <span role="alert">{actionError}</span>}
       </footer>
       {toast && <Toast message={toast} tone="success" onDismiss={() => setToast(null)} />}
+      {quickOpen ? <QuickTriageDialog documentId={documentId} onClose={() => setQuickOpen(false)} /> : null}
     </section>
   );
 }

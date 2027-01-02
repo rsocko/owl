@@ -1,9 +1,49 @@
 export type DocumentActionType = 'PAY' | 'RESPOND' | 'REVIEW' | 'SCHEDULE' | 'SHARE' | 'SIGN' | 'CANCEL' | 'RENEW' | 'DISPUTE' | 'TASK';
 export type DocumentActionStatus = 'completed' | 'dismissed' | 'pending' | 'acknowledged' | 'snoozed' | 'not_an_action';
 
+export interface PaymentProposalCandidate {
+  id: string;
+  payee: string;
+  amount: number;
+  currency: string;
+  transaction_date: string;
+  status: 'posted' | 'pending';
+  account_display_name?: string | null;
+  account_last_four?: string | null;
+  match_reasons?: string[];
+  // Proposal candidates are never recorded or reviewable until the action is approved.
+  recorded: false;
+  rejected?: boolean;
+  can_confirm: false;
+  can_reject: false;
+}
+
+export interface PaymentProposalEvidence {
+  action_id: number;
+  title: string;
+  scope: 'proposal';
+  state: 'unchecked' | 'checking' | 'source_unavailable' | 'no_match' | 'multiple_matches' | 'posted_match' | 'pending_match';
+  needs_review: boolean;
+  search_scheduled: boolean;
+  reason: string | null;
+  notice?: string;
+  criteria: {
+    payee: string;
+    amount_minor: number;
+    currency: string;
+    bill_date?: string;
+    due_date?: string;
+    reference?: string;
+  } | null;
+  candidates: PaymentProposalCandidate[];
+  search_context: Record<string, unknown> | null;
+  checked_at: string | null;
+}
+
 export interface PaymentReviewSummary {
   document: { state: string; needs_review: boolean };
   actions: Array<{ action_id: number; title: string; state: string; needs_review: boolean }>;
+  proposals?: PaymentProposalEvidence[];
 }
 
 export interface DocumentAction {
@@ -19,6 +59,11 @@ export interface DocumentAction {
   due_date?: string | null;
   amount?: number | null;
   document_amount?: number | null;
+  document_due_date?: string | null;
+  currency?: string | null;
+  item_identifier?: string | null;
+  human_corrected_fields?: string[];
+  field_suggestions?: ActionFieldSuggestion[];
   relationship_rules?: string[] | null;
   confidence?: number | null;
   status?: string | null;
@@ -41,7 +86,7 @@ export interface DocumentAction {
   } | null;
   version?: number | null;
   is_primary?: boolean;
-  origin?: 'inferred' | 'user';
+  origin?: 'inferred' | 'user' | 'analysis_proposal';
   obligation_id?: string | null;
   linked_documents?: Array<{
     document_id: number;
@@ -98,6 +143,17 @@ export interface DocumentActionDraft {
   amount: string;
   due_date: string;
   reference: string;
+  item_identifier?: string;
+  currency?: string;
+}
+
+export interface ActionFieldSuggestion {
+  id: string;
+  field: keyof DocumentActionDraft | 'paid_date';
+  value: string | number | null;
+  current_value: string | number | null;
+  source: string;
+  reason: string;
 }
 
 export const DOCUMENT_ACTION_TYPES: DocumentActionType[] = ['PAY', 'RESPOND', 'REVIEW', 'SCHEDULE', 'SHARE', 'SIGN', 'CANCEL', 'RENEW', 'DISPUTE', 'TASK'];
@@ -174,10 +230,14 @@ export function documentActionDraft(action?: DocumentAction | null): DocumentAct
     urgency: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'].includes(urgency) ? urgency : '',
     title: action?.title || '',
     summary: action?.summary || '',
-    payee_or_owner: action?.payee_or_owner || action?.correspondent || '',
+    payee_or_owner: action?.human_corrected_fields?.includes('payee_or_owner')
+      ? action.payee_or_owner || '' : action?.payee_or_owner || action?.correspondent || '',
     amount: action?.amount == null ? '' : String(action.amount),
     due_date: action?.due_date?.slice(0, 10) || '',
-    reference: action?.reference || action?.extracted_data?.reference_number || '',
+    reference: action?.human_corrected_fields?.includes('reference')
+      ? action.reference || '' : action?.reference || action?.extracted_data?.reference_number || '',
+    ...(action?.item_identifier ? { item_identifier: action.item_identifier } : {}),
+    ...(action?.currency ? { currency: action.currency } : {}),
   };
 }
 
@@ -206,6 +266,9 @@ export function documentActionMutation(draft: DocumentActionDraft, original?: Do
       && amount === (original.amount ?? null) ? {} : { amount }),
     due_date: draft.due_date || null,
     reference: schema.reference ? draft.reference.trim() || null : null,
+    ...(draft.item_identifier !== undefined
+      ? { item_identifier: draft.item_identifier.trim() || null } : {}),
+    ...(draft.currency !== undefined ? { currency: draft.currency.trim() || null } : {}),
   };
 }
 

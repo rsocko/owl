@@ -9,7 +9,7 @@ import { pickTag } from '../components/tags/testUtils';
 
 vi.mock('../lib/api', () => ({
   api: { get: vi.fn().mockResolvedValue({ custom_fields: [] }) },
-  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), annualPeriodResetPreview: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn() } },
+  endpoints: { documentSources: { series: vi.fn(), documents: vi.fn(), acquisitionSources: vi.fn(), annualPeriodResetPreview: vi.fn(), updateSeriesSchedule: vi.fn(), updateSeriesScheduleGuarded: vi.fn(), createSeriesSchedule: vi.fn(), createAcquisitionSource: vi.fn(), completeSeriesMigrationReview: vi.fn(), discardMigratedSeries: vi.fn(), externalSignals: vi.fn(), updateSeries: vi.fn(), paidFromSuggestion: vi.fn(), matchOptions: vi.fn() } },
 }));
 
 const series: DocumentSeries = {
@@ -55,6 +55,10 @@ beforeEach(() => {
   vi.mocked(endpoints.documentSources.annualPeriodResetPreview).mockResolvedValue({ revision: 'r', schedule_assignments: 0, legacy_assignments: 0, dismissed_suggestions: 0, period_selections: 0, blocked: false });
   vi.mocked(endpoints.documentSources.acquisitionSources).mockResolvedValue([{ id: 'portal', channel: 'portal_manual', delivery_mode: 'pull' }]);
   vi.mocked(endpoints.documentSources.externalSignals).mockResolvedValue([{ id: 'account-1', active: true, kind: 'accountStatementCandidate', account_name: 'Checking', account_last_four: '1234' }]);
+  vi.mocked(endpoints.documentSources.matchOptions).mockResolvedValue({
+    payees: [{ payee_ref: 'payee-1', name: 'City Power' }], categories: [{ id: 'cat-1', name: 'Gas & Electric', group: 'Bills' }],
+    categories_error: null, tags: [], document_types: [], paperless_error: null, mappings: [],
+  });
 });
 
 describe('Series settings', () => {
@@ -297,6 +301,23 @@ describe('Series settings', () => {
     await openSettingsSection('Recognition');
     expect(screen.getByLabelText('How should a covered date range be labeled?')).toHaveValue('end_date');
     expect(screen.getByRole('tab', { name: /Recognition, unsaved changes/i })).toBeInTheDocument();
+  });
+
+  it('links a Tyrion payee and Monarch category to the series', async () => {
+    vi.mocked(endpoints.documentSources.updateSeries).mockResolvedValue({
+      ...series, tyrion_payee_ref: 'payee-1', tyrion_payee_name: 'City Power', monarch_category_id: 'cat-1', monarch_category_name: 'Gas & Electric',
+    });
+    renderPage();
+    await openSettingsSection('Payment');
+    await screen.findByRole('option', { name: 'City Power' });
+    fireEvent.change(screen.getByLabelText('Tyrion payee'), { target: { value: 'payee-1' } });
+    fireEvent.change(screen.getByLabelText('Monarch category'), { target: { value: 'cat-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save payment settings' }));
+    await waitFor(() => expect(endpoints.documentSources.updateSeries).toHaveBeenCalledWith('series-1', {
+      tyrion_payee_ref: 'payee-1', monarch_category_id: 'cat-1', monarch_category_name: 'Gas & Electric',
+    }));
+    expect(await screen.findByText('Payment settings saved.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save payment settings' })).toBeDisabled();
   });
 
   it('saves payment intent separately from schedule settings', async () => {

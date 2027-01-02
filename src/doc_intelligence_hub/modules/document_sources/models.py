@@ -383,6 +383,11 @@ class DocumentSeriesUpdate(ContractModel):
     document_ids: list[int] | None = Field(default=None, max_length=5000)
     paid_from_account_id: str | None = Field(default=None, min_length=1, max_length=200)
     expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
+    tyrion_payee_ref: str | None = Field(default=None, min_length=1, max_length=200)
+    # Derived by the API from the reviewed TYRION payee projection.
+    tyrion_payee_name: str | None = Field(default=None, max_length=200)
+    monarch_category_id: str | None = Field(default=None, min_length=1, max_length=200)
+    monarch_category_name: str | None = Field(default=None, max_length=200)
 
     _validate_icon = field_validator("icon")(SourceMetadataUpdate.validate_icon.__func__)
 
@@ -407,6 +412,10 @@ class DocumentSeries(ContractModel):
     icon: str | None = None
     paid_from_account_id: str | None = None
     expected_payment_mode: Literal["autopay", "manual", "not_applicable"] | None = None
+    tyrion_payee_ref: str | None = None
+    tyrion_payee_name: str | None = None
+    monarch_category_id: str | None = None
+    monarch_category_name: str | None = None
     schedule: DocumentExpectationPolicy | None = None
     schedule_updated_at: datetime | None = None
     schedule_review_required: bool = False

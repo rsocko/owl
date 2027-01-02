@@ -1121,6 +1121,21 @@ describe('Correspondent workspace', () => {
     expect(desk.updateAction).not.toHaveBeenCalled();
   });
 
+  it('passes an explicit separate-payment confirmation when linking a receipt', async () => {
+    mocks.documents.mockResolvedValue([{ id: 206, title: 'Payment receipt', created: '2026-10-01', document_type: 'Receipt', tags: [] }]);
+    mocks.activity.mockResolvedValue({
+      action: null, completed_action: null, possible_payment: null, recorded_payment: null,
+      bills: [{ action_id: 7, document_id: 101, title: 'Pay bill', status: 'pending', due_date: null, amount: 40, currency: 'USD', completed_at: null, receipt_document_ids: [] }],
+    });
+    renderWorkspace();
+    const loose = await screen.findByRole('region', { name: 'Loose documents' });
+    fireEvent.click(await within(loose).findByRole('button', { name: 'Link Payment receipt to a bill' }));
+    fireEvent.click(within(loose).getByRole('checkbox', { name: /separate payment/ }));
+    fireEvent.click(within(loose).getByRole('button', { name: 'Link receipt' }));
+    await waitFor(() => expect(desk.linkDocument).toHaveBeenCalledWith('7', 206, true));
+    expect(desk.updateAction).not.toHaveBeenCalled();
+  });
+
   it('surfaces the latest pending action and does not duplicate its possible payment', async () => {
     const action = { action_id: 7, document_id: 101, title: 'Pay bill', action_type: 'PAY', status: 'pending', observed_at: '2026-11-03T00:00:00' };
     mocks.activity.mockResolvedValue({ action, completed_action: null, possible_payment: null, recorded_payment: null });

@@ -28,6 +28,27 @@ and has its own lifecycle, independent of the document's other actions. Mark it
 done, remind yourself later, or choose **Won't do** as appropriate. OWL does not
 offer a way to detach an action into a standalone task outside OWL.
 
+Choose `PAY` to track a payment before AI has run. Saving immediately enables the
+same receipt and transaction evidence workflow as an inferred payment. The first
+payment can start with Document Amount and Document Due Date; review those defaults.
+The saved payment amount and pay-by date belong to that action. Editing them does
+not change Paperless document facts or other payments on the document.
+
+For another payment, use **Save and add another payment**. Only the payee carries
+over; enter the next amount and pay-by date, and optionally a **Loan/account ID**.
+You can add or correct that ID on an existing payment. Each payment retains its
+own evidence, coverage, and completion control; there is no separate obligation
+management screen.
+
+User-entered values and corrections survive re-analysis and relationship refresh.
+Conflicting later analysis, related-document evidence, or Document Amount changes
+appear as **Suggested** values beside the action field. **Why suggested?** shows
+the supporting explanation. Applying a suggestion changes the draft only; choose
+**Save action** to accept it. Dismissing keeps the saved value and suppresses the
+same proposal when it is seen again; a different proposed value can appear later.
+Payment coverage is recalculated after an amount correction, but evidence never
+automatically completes an action.
+
 Paperless remains the source of document metadata. Inbox saves refresh existing
 Action Queue snapshots immediately; external Paperless edits are picked up by
 the scheduled incremental reconciliation (every 15 minutes by default). This
@@ -166,6 +187,29 @@ instructions. Deposit status is
 unknown, so OWL does not assume a deposit is still needed. If the same document
 also contains outstanding-payment language, OWL routes it for review. Re-analysis
 updates unreviewed inferred actions; human-corrected classifications are preserved.
+
+### Multi-loan and multi-account statements
+
+OWL extracts a separate payment action for each loan or account that has a
+payment due. Each action keeps its own identifier, required installment amount,
+currency, payment schedule (when stated), due date, and supporting quotations.
+Payment due dates are not paid dates; a paid date requires completed-payment
+evidence, and scheduled payments do not count as paid.
+
+The statement total is informational, not another payment action. Editing an
+item's amount changes only that action in OWL; Paperless document amounts and
+metadata refreshes do not replace item amounts. Missing or ambiguous item
+details go to Needs Review.
+When AI analysis is unavailable, a recognized multi-loan statement is sent for
+review instead of treating a statement total as a single payment.
+
+Re-analysis matches items by identifier rather than title or order and preserves
+reviewed actions and their payment links. Payment coverage is tracked separately
+for each action; a shared payment must be allocated without exceeding its amount.
+Coverage never automatically completes an action: the operator completes each
+loan action separately. Internal obligation records remain backend bookkeeping,
+not an additional user-facing workflow. Document-level relationships do not
+automatically consolidate separate loans.
 The optional **Extract check details** feature can suggest an existing directional
 check type when it identifies the direction; suggestions require user review.
 
@@ -286,6 +330,11 @@ different scan of the same document.
 
 - With three or more documents in a period, choose either side from a list. The document
   shown on one side cannot be picked on the other.
+- **Sync scrolling** is on by default and uses the OWL viewer for both previews. It
+  matches the page and position within it; the shorter document stops at its end while
+  you can continue through the longer one. Turn sync off to scroll independently. Turn
+  it back on to align the other preview with the last one scrolled. The choice is
+  remembered in this browser; switching a preview to the browser viewer turns sync off.
 - The **Relationship** row at the top of the table links the two documents, from any place
   the comparison opens. See [Link or deduplicate documents](#link-or-deduplicate-documents).
 - From a series period, the row below it sets the primary document and keeps both (or all)
@@ -610,6 +659,32 @@ can be verified against that mapping. A mapping can improve payee evidence, but 
 not select or record a payment. Tyrion's leading candidate is advisory; the operator
 must review and confirm it, and separately mark the `PAY` action complete.
 
+##### Which transactions are shown, and in what order
+
+These rules apply to on-demand checks, background refreshes, and document-only
+checks:
+
+- Transactions dated before the document date are hidden, and OWL says how many.
+  With no document date, the cutoff is 45 days before the due date. An earlier
+  **Advanced search** start date widens the cutoff, and transactions you already
+  recorded are never hidden.
+- Payments on or before the due date rank ahead of later ones, and closer dates
+  rank ahead of distant ones. Without a due date, closeness to the document date
+  is used.
+- The payee linked to the document's series ranks higher, as does a transaction in
+  the series' Monarch category. Without a series category, OWL uses your tag and
+  document type category mappings.
+- Payees and categories seen on payments already recorded for the same series (or,
+  without a series, the same correspondent) give a smaller boost.
+
+The order can therefore differ from Tyrion's scores, which are shown unchanged. A
+Tyrion suggestion that no longer ranks first is shown as ambiguous.
+
+Set the series **Tyrion payee** and **Monarch category** in the series' payment
+settings, and tag or document type mappings under **Settings → Tyrion**. OWL caches
+each candidate's Monarch category for seven days. If Tyrion cannot supply
+categories, the other rules still apply.
+
 **Find more** runs a discovery search with a wider date range and more results while
 keeping the bill amount and amount tolerance unchanged by default. A single primary
 button shows **Find transactions** before the first search, **Find more** after a
@@ -774,7 +849,7 @@ uniquely match available Tyrion account details, OWL displays transactions with
 matching details first. This is only a hint: account identity is not verified,
 other accounts remain visible, and Tyrion's scores and suggestions do not change.
 Without usable account details or when membership or account details are ambiguous,
-the original order remains. Tyrion's account signals may not include every account.
+the ranked order described above remains. Tyrion's account signals may not include every account.
 Transaction dates show their distance before or after the due date used in the
 check, or the document date when no due date was supplied. Distances of 8–30 days
 are highlighted in amber and those over 30 days in a stronger warning color, in

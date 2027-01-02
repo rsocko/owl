@@ -11,7 +11,7 @@ import PaidFromLookup from '../components/PaidFromLookup';
 import SeriesAcquisitionFields from '../components/SeriesAcquisitionFields';
 import NamingPatternEditor from '../components/NamingPatternEditor';
 import { endpoints } from '../lib/api';
-import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentKind, type DocumentSeries, type ExternalSignal, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
+import { CALENDAR_MONTHS, humanize, type CadenceFrequency, type DocumentExpectation, type DocumentKind, type DocumentSeries, type ExternalSignal, type MatchOptions, type SeriesSchedule, type SourceDocument } from '../lib/documentSources';
 import { quarterlyTimingExample, recurringExpectedMonths, suggestSeriesTiming } from '../lib/seriesTiming';
 import { memberDocumentDates } from '../lib/seriesDocumentDates';
 import { DEFAULT_SERIES_TITLE_TEMPLATE, seriesTitleExample } from '../lib/seriesTitleExample';
@@ -142,7 +142,8 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
   }, [activeSection, loadedSeriesId, hash, loading]);
 
   const updateSaved = useCallback((saved: DocumentSeries, fields: (keyof DocumentSeries)[] = [
-    'name', 'icon', 'paid_from_account_id', 'expected_payment_mode', 'schedule', 'schedule_updated_at',
+    'name', 'icon', 'paid_from_account_id', 'expected_payment_mode', 'tyrion_payee_ref', 'tyrion_payee_name',
+    'monarch_category_id', 'monarch_category_name', 'schedule', 'schedule_updated_at',
     'schedule_review_required', 'migration_review_required', 'updated_at',
   ]) => {
     setData((current) => current && ({
@@ -236,7 +237,7 @@ export function SeriesSettingsPanel({ seriesId, embedded = false, onSeriesChange
                 onReload={reloadSettings} onDraftChange={markIconDirty} />
             </div> : null}
             {section.id === 'payment' ? <PaymentSettings key={data.series.id}
-              series={data.series} documents={history.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(saved) => updateSaved(saved, ['paid_from_account_id', 'expected_payment_mode', 'updated_at'])}
+              series={data.series} documents={history.documents} saving={seriesSaving} setSaving={setSeriesSaving} onSaved={(saved) => updateSaved(saved, ['paid_from_account_id', 'expected_payment_mode', 'tyrion_payee_ref', 'tyrion_payee_name', 'monarch_category_id', 'monarch_category_name', 'updated_at'])}
               onDraftChange={markPaymentDirty}
             /> : null}
           </section>)}
@@ -477,8 +478,23 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
   const [attempt, setAttempt] = useState(0);
   const [paidFrom, setPaidFrom] = useState(series.paid_from_account_id ?? '');
   const [mode, setMode] = useState<'autopay' | 'manual' | 'not_applicable' | ''>(series.expected_payment_mode ?? '');
+  const [payee, setPayee] = useState(series.tyrion_payee_ref ?? '');
+  const [category, setCategory] = useState(series.monarch_category_id ?? '');
+  const [options, setOptions] = useState<MatchOptions | null>(null);
+  const [optionsError, setOptionsError] = useState('');
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setOptionsError('');
+    void endpoints.documentSources.matchOptions().then((result) => {
+      if (active) setOptions(result);
+    }).catch((failure: unknown) => {
+      if (active) setOptionsError(errorMessage(failure));
+    });
+    return () => { active = false; };
+  }, [attempt]);
 
   useEffect(() => {
     let active = true;
@@ -496,15 +512,21 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
   const effectivePaidFrom = paymentNotApplicable ? '' : paidFrom;
   const savedPaidFrom = series.paid_from_account_id ?? '';
   const savedEffectivePaidFrom = series.expected_payment_mode === 'not_applicable' ? '' : savedPaidFrom;
-  const dirty = effectivePaidFrom !== savedEffectivePaidFrom || mode !== (series.expected_payment_mode ?? '');
+  const linksDirty = payee !== (series.tyrion_payee_ref ?? '') || category !== (series.monarch_category_id ?? '');
+  const dirty = effectivePaidFrom !== savedEffectivePaidFrom || mode !== (series.expected_payment_mode ?? '') || linksDirty;
   const needsPaidFromClear = paymentNotApplicable && !!savedPaidFrom;
   useEffect(() => { onDraftChange?.(dirty); }, [dirty, onDraftChange]);
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if ((!dirty && !needsPaidFromClear) || saving) return;
-    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null } = {};
+    const patch: { paid_from_account_id?: string | null; expected_payment_mode?: 'autopay' | 'manual' | 'not_applicable' | null; tyrion_payee_ref?: string | null; monarch_category_id?: string | null; monarch_category_name?: string | null } = {};
     if (effectivePaidFrom !== (series.paid_from_account_id ?? '')) patch.paid_from_account_id = effectivePaidFrom || null;
     if (mode !== (series.expected_payment_mode ?? '')) patch.expected_payment_mode = mode || null;
+    if (payee !== (series.tyrion_payee_ref ?? '')) patch.tyrion_payee_ref = payee || null;
+    if (category !== (series.monarch_category_id ?? '')) {
+      patch.monarch_category_id = category || null;
+      patch.monarch_category_name = options?.categories.find((item) => item.id === category)?.name ?? null;
+    }
     setSaving(true);
     setError('');
     try {
@@ -541,6 +563,25 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
             </select>
           </label>
         </div>
+        <div className="series-settings-fields">
+          <label>Tyrion payee
+            <select value={payee} onChange={(event) => { setPayee(event.target.value); setSaved(false); }}>
+              <option value="">Not linked</option>
+              {series.tyrion_payee_ref && !options?.payees.some((item) => item.payee_ref === series.tyrion_payee_ref) ? <option value={series.tyrion_payee_ref}>{series.tyrion_payee_name || series.tyrion_payee_ref}{options ? ' (unavailable)' : ''}</option> : null}
+              {options?.payees.map((item) => <option key={item.payee_ref} value={item.payee_ref}>{item.name}</option>)}
+            </select>
+          </label>
+          <label>Monarch category
+            <select value={category} onChange={(event) => { setCategory(event.target.value); setSaved(false); }}>
+              <option value="">Use tag and document type mappings</option>
+              {series.monarch_category_id && !options?.categories.some((item) => item.id === series.monarch_category_id) ? <option value={series.monarch_category_id}>{series.monarch_category_name || series.monarch_category_id}</option> : null}
+              {options?.categories.map((item) => <option key={item.id} value={item.id}>{item.group ? `${item.group} · ` : ''}{item.name}</option>)}
+            </select>
+          </label>
+        </div>
+        <p>A linked payee and category move matching transactions higher in payment checks; they do not exclude others or confirm a payment.</p>
+        {optionsError ? <p role="alert">Payee and category choices could not be loaded: {optionsError} <Button type="button" onClick={() => setAttempt((value) => value + 1)}>Retry choices</Button></p> : null}
+        {options?.categories_error ? <p role="alert">{options.categories_error}</p> : null}
         {paymentNotApplicable ? <p id="paid-from-not-applicable">No payment required. Saving clears the Paid From account for this series.</p> : null}
         <PaidFromLookup seriesId={series.id} documents={documents} selectedAccountId={effectivePaidFrom} selectableAccountIds={accounts?.map((account) => account.id) ?? []} disabled={paymentNotApplicable} onUse={(accountId) => { setPaidFrom(accountId); setSaved(false); }} />
         <p>Not set means the payment mode is unknown or unrecorded; Not applicable means this series does not require payment.</p>
@@ -550,7 +591,7 @@ function PaymentSettings({ series, documents, saving, setSaving, onSaved, onDraf
         {saved ? <p role="status">Payment settings saved.</p> : null}
         <div className="series-settings-actions">
           <Button type="submit" variant="primary" disabled={!dirty && !needsPaidFromClear}>Save payment settings</Button>
-          <Button type="button" disabled={!dirty} onClick={() => { setPaidFrom(series.paid_from_account_id ?? ''); setMode(series.expected_payment_mode ?? ''); setError(''); setSaved(false); }}>Discard payment changes</Button>
+          <Button type="button" disabled={!dirty} onClick={() => { setPaidFrom(series.paid_from_account_id ?? ''); setMode(series.expected_payment_mode ?? ''); setPayee(series.tyrion_payee_ref ?? ''); setCategory(series.monarch_category_id ?? ''); setError(''); setSaved(false); }}>Discard payment changes</Button>
         </div>
       </fieldset>
     </form>
