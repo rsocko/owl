@@ -285,8 +285,7 @@ CREATE TABLE IF NOT EXISTS document_title_rules (
     match_tag_mode TEXT NOT NULL DEFAULT 'exact',
     convention_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    CHECK (mode = 'manual' OR correspondent_id IS NOT NULL OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+    updated_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS document_title_rule_exceptions (
@@ -425,6 +424,14 @@ CREATE TABLE IF NOT EXISTS document_series_suggestion_dismissals (
     fingerprint TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (deployment_id, document_id, series_id)
+);
+
+CREATE TABLE IF NOT EXISTS document_series_relevance_decisions (
+    deployment_id TEXT NOT NULL,
+    document_id INTEGER NOT NULL,
+    fingerprint TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (deployment_id, document_id)
 );
 
 CREATE TABLE IF NOT EXISTS source_series_analysis (
@@ -1789,30 +1796,34 @@ class SourceDatabase:
     def _migrate_naming_rules(self) -> None:
         assert self._connection is not None
         conn = self._connection
-        if "mode" in {
-            row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")
-        }:
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")]
+        schema = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'document_title_rules'"
+        ).fetchone()["sql"]
+        if "mode" in columns and "CHECK" not in schema.upper():
             return
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             conn.execute("BEGIN IMMEDIATE")
-            if "mode" not in {
+            columns = [
                 row["name"] for row in conn.execute("PRAGMA table_info(document_title_rules)")
-            }:
+            ]
+            schema = conn.execute(
+                "SELECT sql FROM sqlite_master WHERE name = 'document_title_rules'"
+            ).fetchone()["sql"]
+            if "mode" not in columns or "CHECK" in schema.upper():
                 conn.execute("""CREATE TABLE document_title_rules_new (
                     id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
                     correspondent_id INTEGER, document_type_id INTEGER,
                     mode TEXT NOT NULL DEFAULT 'matching', match_tag_id INTEGER,
                     match_tag_mode TEXT NOT NULL DEFAULT 'exact',
-                    convention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                    CHECK (mode = 'manual' OR correspondent_id IS NOT NULL
-                           OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+                    convention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
                 )""")
-                conn.execute("""INSERT INTO document_title_rules_new
-                    (id, deployment_id, name, correspondent_id, document_type_id,
-                     convention_json, created_at, updated_at)
-                    SELECT id, deployment_id, name, correspondent_id, document_type_id,
-                           convention_json, created_at, updated_at FROM document_title_rules""")
+                column_names = ", ".join(f'"{column}"' for column in columns)
+                conn.execute(
+                    f"INSERT INTO document_title_rules_new ({column_names}) "
+                    f"SELECT {column_names} FROM document_title_rules"
+                )
                 conn.execute("DROP TABLE document_title_rules")
                 conn.execute("ALTER TABLE document_title_rules_new RENAME TO document_title_rules")
                 if conn.execute("PRAGMA foreign_key_check").fetchone():
@@ -2285,6 +2296,37 @@ class SourceDatabase:
                    ON CONFLICT (deployment_id, document_id, series_id) DO UPDATE SET
                        fingerprint = excluded.fingerprint, created_at = excluded.created_at""",
                 (self.deployment_id, document_id, series_id, fingerprint, _now()),
+            )
+
+    def series_relevance_fingerprint(self, document_id: int) -> str | None:
+        row = (
+            self.connect()
+            .execute(
+                """SELECT fingerprint FROM document_series_relevance_decisions
+               WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
+            )
+            .fetchone()
+        )
+        return row["fingerprint"] if row else None
+
+    def set_series_relevance_fingerprint(self, document_id: int, fingerprint: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """INSERT INTO document_series_relevance_decisions
+                       (deployment_id, document_id, fingerprint, updated_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT (deployment_id, document_id) DO UPDATE SET
+                       fingerprint = excluded.fingerprint, updated_at = excluded.updated_at""",
+                (self.deployment_id, document_id, fingerprint, _now()),
+            )
+
+    def clear_series_relevance_fingerprint(self, document_id: int) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """DELETE FROM document_series_relevance_decisions
+                   WHERE deployment_id = ? AND document_id = ?""",
+                (self.deployment_id, document_id),
             )
 
     @staticmethod

@@ -72,14 +72,16 @@ The `owl.performance` meter records HTTP duration, time to first body byte
 (`owl.http.server.response.body.size`) by route template and status
 (excluding `/health`), Paperless attempt duration/status and cache outcomes,
 event-loop lag, and selected SQLite operation and transaction durations. Metrics
-use bounded operation/resource labels and exclude document content, identifiers,
+use bounded operation/resource/database labels and exclude document content, identifiers,
 URLs, SQL and parameters. Latency histograms also provide counts; SQLite
 operation results distinguish busy and locked errors.
 
 The Series page requests correspondent metadata first, then loads complete
-OCR-derived account evidence in the background. Both requests share the same
-route label, so that route's latency histogram combines the lightweight and
-full requests; it does not measure browser rendering or page-load time.
+OCR-derived account evidence in the background. HTTP metrics for
+`/api/sources/{correspondent_id}/documents` have a bounded `mode` label:
+`metadata` for `include_ocr=false` and `full` for the default OCR-enriched
+request. Requests rejected before the route executes have no mode label.
+These metrics do not measure browser rendering or page-load time.
 
 To benchmark chosen documents before and after a change, run the script from a
 repository checkout. It reports sizes and timings, never document content:
@@ -91,13 +93,50 @@ python tools/measure_preview.py --owl-url https://owl.example.com 12 345 678
 Set `PAPERLESS_API_TOKEN` and add `--paperless-url` to compare with Paperless
 directly and check Range support. Add `--json` to keep a baseline.
 
-SQLite coverage is **partial**: SQLAlchemy statement execution and transaction
-lifetimes are observed, as are direct connection operations in the document
-sources database. Other raw SQLite users, direct cursors, and SQL-driven or
-implicit transaction boundaries are not comprehensively instrumented.
-Statement duration can include lock waiting, but it does not separate lock
-wait from execution time or include subsequent cursor fetching; successful
-waits do not increment busy errors.
+SQLite coverage is **partial**. SQLAlchemy cursor execution and logical
+transaction lifetimes are observed. Raw connection and cursor execute,
+executemany, executescript, fetchone, fetchmany, fetchall, commit, rollback and
+context-manager exit are observed for document sources (including covered dates
+and standalone stores), statements, webhooks, receipt intake and Monarch
+delivery. Cursor iteration and custom cursor factories are not timed. Other
+raw connections, including investigations, naming observers, retention and
+metadata migration, are not instrumented. SQLAlchemy fetches and DBAPI
+commit/rollback duration are not timed. Raw transactions are timed only when
+their start and end are observed while telemetry is enabled; SQL-driven and
+context-manager endings are labelled `ended`, not inferred as commit or rollback.
+SQLAlchemy transaction events describe logical boundaries and do not include
+the DBAPI commit itself.
+
+The bounded `database` label is assigned by role for instrumented raw
+connections and by known default filename for SQLAlchemy. Custom SQLAlchemy
+filenames and unrecognized databases are `other`; labels never contain paths.
+Document sources, covered dates and standalone stores share the statement
+tracker database and use the `statements` identity.
+`owl.sqlite.wal.size` reports the sum of existing WAL file sizes in bytes for up
+to eight observed file paths per known identity in this process, sampled at
+export. Missing WAL files count as zero; databases not yet observed, URI and
+in-memory databases, and `other` are omitted. Use changes in this gauge to
+identify sustained growth; a WAL file can remain allocated after checkpointing,
+so its size is not the amount of uncheckpointed data. Metrics do not expose
+checkpoint progress. Even `PRAGMA wal_checkpoint(PASSIVE)` attempts a checkpoint,
+so OWL does not run it for telemetry.
+
+OWL explicitly requests WAL for actions, statement tracking and webhooks;
+other databases use their existing SQLite journal mode, which can persist from
+earlier configuration. No journal modes are changed by telemetry. SQLAlchemy
+databases include actions, EOB matching, analysis, analysis invalidation, OCR
+quality, triage and alerts. Raw stores include document sources, statements,
+webhooks, receipt intake, Monarch delivery, investigations and metadata
+migration; auxiliary connections also access those files. Configurations can
+change paths or share a file.
+
+Operation duration includes execution and potentially lock waiting, not a
+separate lock-wait measurement; successful waits do not increment busy errors.
+Python's standard SQLite interface does not expose a passive per-operation busy
+wait timer. A custom native busy handler/VFS would require separate investigation
+of compatibility, overhead and retry behavior before it could provide finer
+visibility. Correlate these metrics with Paperless duration, event-loop lag and
+HTTP latency rather than treating a slow operation as proof of lock contention.
 Transaction duration includes time spent in application code and SQLAlchemy
 timing ends before the DBAPI commit completes. WAL size, checkpoint behavior,
 and individual database identity are not measured. These signals can help

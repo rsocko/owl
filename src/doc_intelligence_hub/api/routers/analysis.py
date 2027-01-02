@@ -15,8 +15,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field, StrictBool
 
+from doc_intelligence_hub.api.arrival_payment_evidence import check_payment_evidence_on_arrival
+from doc_intelligence_hub.api.automatic_payment_work import (
+    acknowledge_arrival_reconciliation,
+    arrival_needs_payment_search,
+    begin_arrival_analysis,
+    finish_arrival_analysis,
+    list_arrival_reconciliation,
+    queue_arrival_payment_work,
+)
 from doc_intelligence_hub.api.routers import (
     raise_api_error,
     require_paperless_webhook_auth,
@@ -46,6 +56,38 @@ from doc_intelligence_hub.modules.analysis.rule_registry import (
 router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 
 
+class ArrivalReconciliationAcknowledgement(BaseModel):
+    generation: int = Field(gt=0, strict=True)
+    reviewed: StrictBool
+
+
+@router.get(
+    "/arrival-reconciliation",
+    dependencies=[Depends(require_paperless_webhook_auth)],
+)
+async def arrival_reconciliation_list(
+    after: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=100)
+) -> dict[str, Any]:
+    """List uncertain arrivals without exposing document content."""
+    return {"items": list_arrival_reconciliation(after, limit)}
+
+
+@router.post(
+    "/arrival-reconciliation/{document_id}/acknowledge",
+    dependencies=[Depends(require_paperless_webhook_auth)],
+)
+async def acknowledge_arrival(
+    document_id: int,
+    request: ArrivalReconciliationAcknowledgement,
+) -> dict[str, Any]:
+    """Acknowledge an operator-reviewed outcome without starting work."""
+    if document_id <= 0 or not request.reviewed:
+        raise_api_error(422, "reconciliation_review_required", "Review the arrival outcome first.")
+    if not acknowledge_arrival_reconciliation(document_id, request.generation):
+        raise_api_error(409, "reconciliation_conflict", "The arrival state or generation changed.")
+    return {"document_id": document_id, "status": "acknowledged"}
+
+
 @router.post(
     "/execute",
     response_model=ExecuteResponse,
@@ -54,6 +96,7 @@ router = APIRouter(prefix="/api/analysis", tags=["analysis"])
 async def trigger_execution(
     request: ExecuteRequest,
     http_request: Request,
+    background_tasks: BackgroundTasks,
 ) -> dict[str, Any]:
     """Execute rules by trigger type, with optional rule ID filter."""
     arrival = request.trigger_type == TriggerType.DOCUMENT_ADDED
@@ -77,21 +120,54 @@ async def trigger_execution(
                 ],
             }
         rule_ids = ["action-queue-trigger"]
-    result = await execute_trigger(
-        trigger_type=request.trigger_type,
-        document_id=request.document_id,
-        rule_ids=rule_ids,
-        dry_run=request.dry_run,
-    )
-    if arrival and (
-        result.get("errors") or any(not item.get("success", True) for item in result["results"])
-    ):
-        raise_api_error(
-            503,
-            "arrival_analysis_failed",
-            "Arrival analysis failed; retry delivery or use the scheduled Action Queue run.",
-            result,
+    recovery = None
+    if arrival and not request.dry_run:
+        recovery = begin_arrival_analysis(request.document_id)
+        if recovery is None:
+            raise_api_error(
+                503,
+                "arrival_analysis_pending",
+                "Arrival analysis is running or requires reconciliation; check its status.",
+            )
+    try:
+        result = await execute_trigger(
+            trigger_type=request.trigger_type,
+            document_id=request.document_id,
+            rule_ids=rule_ids,
+            dry_run=request.dry_run,
         )
+        if arrival and any(item.get("reason") == "already_pending" for item in result["results"]):
+            raise_api_error(
+                503,
+                "arrival_analysis_pending",
+                "Arrival analysis is still in progress; check the result and retry if necessary.",
+            )
+        if arrival and (
+            result.get("errors") or any(not item.get("success", True) for item in result["results"])
+        ):
+            raise_api_error(
+                503,
+                "arrival_analysis_failed",
+                "Arrival analysis failed; inspect its outcome before retrying.",
+                result,
+            )
+        # Complete recovery only after the payment intent is independently durable.
+        if arrival and not request.dry_run and arrival_needs_payment_search(result):
+            work_id = queue_arrival_payment_work(request.document_id)
+            background_tasks.add_task(
+                check_payment_evidence_on_arrival, http_request, request.document_id, work_id
+            )
+    except Exception:
+        if recovery is not None:
+            finish_arrival_analysis(recovery, False)
+        raise
+    else:
+        if recovery is not None and not finish_arrival_analysis(recovery, True):
+            raise_api_error(
+                503,
+                "arrival_analysis_lease_lost",
+                "Arrival analysis finished but its recovery lease was lost; check its outcome.",
+            )
     return result
 
 

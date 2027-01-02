@@ -3261,6 +3261,57 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     account_match = next(item for item in candidates if item["series_id"] == series_ids[0])
     assert account_match["reasons"] == ["Matching masked account identifier"]
     assert account_match["possible_overlap"] is True
+    decision = client.get(
+        "/api/documents/1/series-suggestions", params={"include_decision": True}
+    ).json()
+    fingerprint = decision["decision_fingerprint"]
+    assert decision["not_series"] is False
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance", json={"fingerprint": fingerprint}
+        ).status_code
+        == 204
+    )
+    assert client.get("/api/documents/1/series-suggestions").json()["candidates"] == []
+    assert (
+        client.get("/api/documents/1/series-suggestions", params={"include_decision": True}).json()[
+            "not_series"
+        ]
+        is True
+    )
+    documents[2]["modified"] = "new evidence"
+    changed = client.get(
+        "/api/documents/1/series-suggestions", params={"include_decision": True}
+    ).json()
+    assert changed["not_series"] is False
+    assert len(changed["candidates"]) == 2
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance", json={"fingerprint": fingerprint}
+        ).status_code
+        == 409
+    )
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance",
+            json={"fingerprint": changed["decision_fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert (
+        client.patch(
+            f"/api/series/{series_ids[1]}", json={"discriminator": "updated account rule"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get("/api/documents/1/series-suggestions", params={"include_decision": True}).json()[
+            "not_series"
+        ]
+        is False
+    )
+    assert client.delete("/api/documents/1/series-relevance").status_code == 204
+    documents[2].pop("modified")
     assert (
         client.post(
             f"/api/documents/1/series-suggestions/{series_ids[0]}/dismiss",
@@ -3288,7 +3339,49 @@ def test_document_series_suggestions_are_reviewable_and_candidate_dismissal_is_s
     )
     assert confirmed.status_code == 200
     assert confirmed.json()["document_ids"] == [1, 2]
+    member_decision = client.get(
+        "/api/documents/1/series-suggestions",
+        params={"include_alternatives": True, "include_decision": True},
+    ).json()
+    assert member_decision["current_member"] is True
+    assert (
+        client.put(
+            "/api/documents/1/series-relevance",
+            json={"fingerprint": member_decision["decision_fingerprint"]},
+        ).status_code
+        == 409
+    )
     assert client.get("/api/documents/2/series-suggestions").json()["candidates"] == []
+    alternatives = client.get(
+        "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+    ).json()["candidates"]
+    assert [candidate["series_id"] for candidate in alternatives] == [series_ids[2]]
+    alternative = alternatives[0]
+    attempt = client.post(
+        f"/api/documents/1/series-suggestions/{series_ids[2]}/confirm",
+        json={"fingerprint": alternative["fingerprint"]},
+    )
+    assert attempt.status_code == 409
+    assert (
+        client.post(
+            f"/api/documents/1/series-suggestions/{series_ids[2]}/dismiss",
+            json={"fingerprint": alternative["fingerprint"]},
+        ).status_code
+        == 204
+    )
+    assert (
+        client.get(
+            "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+        ).json()["candidates"]
+        == []
+    )
+    documents[4]["modified"] = "v2"
+    assert (
+        client.get(
+            "/api/documents/1/series-suggestions", params={"include_alternatives": True}
+        ).json()["candidates"][0]["series_id"]
+        == series_ids[2]
+    )
 
 
 def test_document_series_suggestions_match_invoice_number_without_account_evidence(
@@ -4028,7 +4121,7 @@ def test_reusable_naming_rules_resolve_scope_conflicts_and_draft_metadata(
     ] == ["document_date"]
     correspondent = {**payload, "name": "Bank", "document_type_id": None, "correspondent_id": 42}
     assert client.post("/api/title-rules", json=correspondent).status_code == 201
-    assert client.post("/api/title-rules/preview", json=draft).json()["status"] == "conflict"
+    assert client.post("/api/title-rules/preview", json=draft).json()["rule_name"] == "Bank"
     combined = {
         **payload,
         "name": "Bank statement",
@@ -4072,6 +4165,146 @@ def test_reusable_naming_rules_resolve_scope_conflicts_and_draft_metadata(
         ).status_code
         == 204
     )
+    mock_paperless.update_document.assert_not_awaited()
+
+
+def test_global_naming_fallback_precedence_and_review(client, app, mock_paperless, tmp_path):
+    _configure_database(app, tmp_path)
+    mock_paperless.fetch_all_metadata.return_value = (
+        {42: "Bank"},
+        TagNames({5: "Family", 6: "Avery", 7: "Tax", 8: "Records"}, parents={6: 5, 8: 6}),
+        {3: "Statement"},
+    )
+    convention = {
+        "template": "{document_date}",
+        "date_basis": "document_date",
+        "example": "2026-07-03",
+    }
+    document = {
+        "id": 101,
+        "correspondent": 42,
+        "document_type": 3,
+        "created": "2026-07-03",
+        "title": "Original",
+        "tags": [6, 7, 8],
+    }
+    mock_paperless.list_document_page.return_value = PaperlessPage((document,), None, 1)
+    mock_paperless.get_document.return_value = document
+    draft = {
+        "document_id": 101,
+        "correspondent_id": 42,
+        "document_type_id": 3,
+        "document_date": "2026-07-03",
+        "tag_ids": [6, 7, 8],
+    }
+    payload = {"name": "Everything else", "convention": convention}
+    created = client.post("/api/title-rules", json=payload)
+    assert created.status_code == 201, created.text
+    fallback = created.json()
+    assert fallback["convention"]["queue_enabled"] is False
+    assert client.post("/api/title-rules", json=payload).status_code == 409
+    assert client.post("/api/title-rules/preview", json=draft).json()["rule_id"] == fallback["id"]
+    assert client.post("/api/triage/queue/naming-scan").json()["items_created"] == 0
+    review = client.post(f"/api/title-rules/{fallback['id']}/title-review", json={}).json()
+    assert review["findings"][0]["status"] == "ready"
+    mock_paperless.list_document_page.assert_awaited_with(
+        page_size=100, cursor=None, scope_params={}
+    )
+    scopes = [
+        {"match_tag_id": 6},
+        {"document_type_id": 3},
+        {"document_type_id": 3, "match_tag_id": 6},
+        {"correspondent_id": 42},
+        {"correspondent_id": 42, "match_tag_id": 6},
+        {"correspondent_id": 42, "document_type_id": 3},
+        {
+            "correspondent_id": 42,
+            "document_type_id": 3,
+            "match_tag_id": 5,
+            "match_tag_mode": "descendant",
+        },
+        {
+            "correspondent_id": 42,
+            "document_type_id": 3,
+            "match_tag_id": 6,
+            "match_tag_mode": "descendant",
+        },
+        {"correspondent_id": 42, "document_type_id": 3, "match_tag_id": 6},
+    ]
+    rules = [fallback]
+    for i, scope in enumerate(scopes):
+        result = client.post(
+            "/api/title-rules", json={"name": f"Rule {i}", **scope, "convention": convention}
+        )
+        assert result.status_code == 201, result.text
+        rules.append(result.json())
+        assert (
+            client.post("/api/title-rules/preview", json=draft).json()["rule_id"] == rules[-1]["id"]
+        )
+    assert (
+        client.post(
+            "/api/title-rules/preview",
+            json={
+                **draft,
+                "correspondent_id": None,
+                "document_type_id": None,
+                "tag_ids": [],
+            },
+        ).json()["rule_id"]
+        == fallback["id"]
+    )
+    assert client.get("/api/title-rules").json()[-1]["id"] == fallback["id"]
+    # Required values on the winner cannot be supplied by falling back.
+    missing = client.post("/api/title-rules/preview", json={**draft, "document_date": None}).json()
+    assert missing["status"] == "missing"
+    assert missing["rule_id"] == rules[-1]["id"]
+    unrelated = client.post(
+        "/api/title-rules",
+        json={
+            "name": "Tax statements",
+            "correspondent_id": 42,
+            "document_type_id": 3,
+            "match_tag_id": 7,
+            "convention": convention,
+        },
+    ).json()
+    conflict = client.post("/api/title-rules/preview", json=draft).json()
+    assert conflict["status"] == "conflict"
+    assert set(conflict["rule_ids"]) == {rules[-1]["id"], unrelated["id"]}
+    body = {
+        "expected_updated_at": fallback["updated_at"],
+        "selections": [
+            {
+                "document_id": 101,
+                "preview_id": review["findings"][0]["preview_id"],
+                "title": "2026-07-03",
+            }
+        ],
+    }
+    assert (
+        client.post(f"/api/title-rules/{fallback['id']}/title-apply", json=body).json()["results"][
+            0
+        ]["status"]
+        == "failed"
+    )
+    for rule in reversed([*rules[1:], unrelated]):
+        assert (
+            client.delete(
+                f"/api/title-rules/{rule['id']}",
+                params={"expected_updated_at": rule["updated_at"]},
+            ).status_code
+            == 204
+        )
+    updated = client.put(
+        f"/api/title-rules/{fallback['id']}",
+        json={
+            **payload,
+            "expected_updated_at": fallback["updated_at"],
+            "convention": {**convention, "queue_enabled": True},
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["convention"]["queue_enabled"] is True
     mock_paperless.update_document.assert_not_awaited()
 
 
@@ -4432,11 +4665,16 @@ def test_reusable_naming_review_paginates_and_blocks_competing_rules(
     assert (
         client.post(
             "/api/title-rules",
-            json={"name": "Type", "document_type_id": 3, "convention": convention},
+            json={
+                "name": "Bank statements",
+                "correspondent_id": 42,
+                "document_type_id": 3,
+                "convention": convention,
+            },
         ).status_code
         == 201
     )
-    assert client.post(review_url, json={}).json()["findings"][0]["status"] == "conflict"
+    assert client.post(review_url, json={}).json()["findings"][0]["status"] == "overridden"
     body = {"expected_updated_at": rule["updated_at"], "selections": [selection]}
     assert (
         client.post(f"/api/title-rules/{rule['id']}/title-apply", json=body).json()["results"][0][

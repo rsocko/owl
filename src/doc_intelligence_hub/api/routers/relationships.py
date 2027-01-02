@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -24,6 +24,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
 )
 from doc_intelligence_hub.modules.action_queue.obligations import (
     completion_suggestion,
+    lock_payment_coverage,
     manually_link_document,
     process_manual_relationship_intents,
 )
@@ -38,6 +39,17 @@ from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
 )
 from doc_intelligence_hub.modules.triage.duplicates import get_document_metadata
+from doc_intelligence_hub.modules.triage.payment_links import (
+    EXPECTED_STATUSES,
+    counted_obligations,
+    detect_evidence_status,
+    distinct_payment_detail,
+    evidence_status,
+    other_payment_proofs,
+    pay_action_summary,
+    pay_actions_by_document,
+    set_payment_link,
+)
 from doc_intelligence_hub.modules.triage.relationship_projection import (
     project_relationships_to_paperless,
 )
@@ -91,6 +103,86 @@ class PaymentEvidenceLinkRequest(BaseModel):
     left_document_id: int = Field(gt=0)
     right_document_id: int = Field(gt=0)
     existing_relationship_only: bool = False
+    evidence_status: Literal["posted", "pending", "scheduled"] | None = None
+    payment_document_id: int | None = Field(default=None, gt=0)
+    action_id: int | None = Field(default=None, gt=0)
+    confirm_distinct_payment: bool = False
+
+
+def _payment_link(payment_id: int, invoice_id: int) -> dict[str, Any] | None:
+    return next(
+        (
+            item
+            for item in list_document_relationships(payment_id)
+            if item["relationship_type"] == "supports"
+            and item["source_document_id"] == payment_id
+            and item["target_document_id"] == invoice_id
+        ),
+        None,
+    )
+
+
+def _save_payment_link(payment_id: int, invoice_id: int, status: str) -> dict[str, Any]:
+    if _payment_link(payment_id, invoice_id) is None:
+        try:
+            create_document_relationship(
+                source_document_id=payment_id,
+                target_document_id=invoice_id,
+                relationship_type="supports",
+                provenance="user",
+                reason_codes=["payment_evidence"]
+                if status == "posted"
+                else ["payment_notice", f"payment_{status}"],
+                project_to_paperless=True,
+                reconcile_action_queue=False,
+                reclassify_same_sequence=False,
+            )
+        except RelationshipConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+    set_payment_link(payment_id, invoice_id, status)
+    relationship = _payment_link(payment_id, invoice_id)
+    if relationship is None:
+        raise HTTPException(status_code=500, detail="The payment evidence link was not persisted.")
+    return relationship
+
+
+@router.get("/payment-links/{document_id}")
+async def get_payment_links(document_id: int) -> dict[str, Any]:
+    """List payment links touching a proof, notice, or invoice."""
+    rows = [
+        (item, status)
+        for item in list_document_relationships(document_id)
+        if item["relationship_type"] == "supports"
+        and (status := evidence_status(item["reason_codes"]))
+    ]
+    init_action_queue_db()
+    db = get_action_queue_session()
+    try:
+        actions = pay_actions_by_document(db, {item["target_document_id"] for item, _ in rows})
+        links = []
+        for item, status in rows:
+            payment_id = item["source_document_id"]
+            invoice_id = item["target_document_id"]
+            invoice_actions = actions.get(invoice_id, [])
+            counted = counted_obligations(db, payment_id) if status == "posted" else set()
+            counted_ids = [a.id for a in invoice_actions if a.obligation_id in counted]
+            links.append(
+                {
+                    "relationship_id": item["id"],
+                    "payment_document_id": payment_id,
+                    "invoice_document_id": invoice_id,
+                    "evidence_status": status,
+                    "provenance": item["provenance"],
+                    "needs_review": item["provenance"] == "automatic",
+                    "counted": bool(counted_ids),
+                    "counted_action_ids": counted_ids,
+                    "pay_actions": [pay_action_summary(a) for a in invoice_actions],
+                    "created_at": item["created_at"],
+                }
+            )
+    finally:
+        db.close()
+    return {"document_id": document_id, "links": links, "count": len(links)}
 
 
 @router.get("/graph")
@@ -231,6 +323,13 @@ async def create_payment_evidence_relationship(
     request: Request,
     body: PaymentEvidenceLinkRequest,
 ) -> dict[str, Any]:
+    pair = {body.left_document_id, body.right_document_id}
+    if len(pair) != 2:
+        raise HTTPException(status_code=400, detail="Choose two different documents.")
+    if body.payment_document_id is not None and body.payment_document_id not in pair:
+        raise HTTPException(
+            status_code=400, detail="payment_document_id must be one of the two documents."
+        )
     client = make_paperless_client(request, timeout=30.0)
     try:
         try:
@@ -279,12 +378,38 @@ async def create_payment_evidence_relationship(
     right_is_statement = bool(
         re.search(r"\bstatement\b", str(right.get("document_type_name") or ""), re.I)
     )
+    existing = [
+        item
+        for item in list_document_relationships(body.left_document_id)
+        if {item["source_document_id"], item["target_document_id"]} == pair
+    ]
+    current_link, current_status = next(
+        (
+            (item, status)
+            for item in existing
+            if item["relationship_type"] == "supports"
+            and (status := evidence_status(item["reason_codes"]))
+        ),
+        (None, None),
+    )
+
+    def skipped(status: str | None) -> dict[str, Any]:
+        return {
+            "created": False,
+            "skipped": True,
+            "completion_offer": None,
+            "projection": None,
+            "evidence_status": status,
+            "counted": False,
+        }
+
+    explicit_payment_id = body.payment_document_id
     if body.existing_relationship_only:
-        existing = list_document_relationships(body.left_document_id)
+        # Automatic promotion never turns an expected payment into a posted one.
+        if current_status in EXPECTED_STATUSES or body.evidence_status in EXPECTED_STATUSES:
+            return skipped(current_status or body.evidence_status)
         if not any(
-            item["provenance"] == "user"
-            and item["relationship_type"] != "possible_duplicate"
-            and body.right_document_id in (item["source_document_id"], item["target_document_id"])
+            item["provenance"] == "user" and item["relationship_type"] != "possible_duplicate"
             for item in existing
         ):
             raise HTTPException(
@@ -297,16 +422,39 @@ async def create_payment_evidence_relationship(
             raise HTTPException(
                 status_code=409, detail="The linked document is not a receipt or paid check type."
             )
-        low, high = sorted((body.left_document_id, body.right_document_id))
+        low, high = sorted(pair)
         with get_triage_session() as triage:
             if triage.get(DismissedPaymentEvidenceSuggestion, (low, high)):
-                return {
-                    "created": False,
-                    "skipped": True,
-                    "completion_offer": None,
-                    "projection": None,
-                }
+                return skipped(current_status)
+        if detect_evidence_status(right.get("title"), right.get("content")) != "posted":
+            return skipped(current_status)
+        status = "posted"
+        explicit_payment_id = None
+    else:
+        if current_status in EXPECTED_STATUSES and body.evidence_status is None:
+            raise HTTPException(
+                status_code=409,
+                detail="This is a pending or scheduled notice. Confirm that it posted first.",
+            )
+        if current_status == "posted" and body.evidence_status in EXPECTED_STATUSES:
+            raise HTTPException(
+                status_code=409,
+                detail="Remove the posted payment link before recording it as expected.",
+            )
+        status = body.evidence_status or "posted"
+        if explicit_payment_id is None and current_status in EXPECTED_STATUSES:
+            explicit_payment_id = current_link["source_document_id"]
+
+    if body.existing_relationship_only:
         receipt, payment_document = right, left
+    elif explicit_payment_id is not None:
+        receipt, payment_document = (
+            (left, right) if explicit_payment_id == body.left_document_id else (right, left)
+        )
+        if classify_document_role(receipt) == "received_check":
+            raise HTTPException(
+                status_code=409, detail="A received check is not evidence that you paid."
+            )
     elif str(
         left.get("document_type_name") or ""
     ).strip().casefold() == "check - paid" and right_role not in {"receipt", "received_check"}:
@@ -332,42 +480,63 @@ async def create_payment_evidence_relationship(
         payment_document = right if left_role == "receipt" else left
     receipt_id = int(receipt["id"])
     payment_document_id = int(payment_document["id"])
+    reverse = _payment_link(payment_document_id, receipt_id)
+    if reverse and evidence_status(reverse["reason_codes"]):
+        raise HTTPException(
+            status_code=409,
+            detail="These documents are already linked as payment in the opposite direction.",
+        )
+    created = _payment_link(receipt_id, payment_document_id) is None
 
     init_action_queue_db()
     db = get_action_queue_session()
-    fallback_relationship = None
-    fallback_created = False
+    completion_offer = None
+    counted = False
+    count_reason: str | None = None
+    payables: list[Action] = []
     try:
-        action = (
-            db.query(Action)
-            .filter(
-                Action.document_id == payment_document_id,
-                Action.action_type == "PAY",
-                Action.status != "source_deleted",
-            )
-            .order_by(Action.is_primary.desc(), Action.id.asc())
-            .first()
-        )
-        if action is None:
-            linked = (
-                db.query(ObligationDocument)
-                .filter_by(document_id=payment_document_id, excluded=False)
-                .order_by(ObligationDocument.created_at.asc())
-                .first()
-            )
-            obligation = db.get(Obligation, linked.obligation_id) if linked else None
-            action = db.get(Action, obligation.primary_action_id) if obligation else None
-        if action is None or action.action_type != "PAY":
-            fallback_relationship, fallback_created = create_document_relationship(
-                source_document_id=receipt_id,
-                target_document_id=payment_document_id,
-                relationship_type="supports",
-                provenance="user",
-                reason_codes=["payment_evidence"],
-                project_to_paperless=True,
-                reconcile_action_queue=False,
-            )
+        lock_payment_coverage(db)
+        payables = pay_actions_by_document(db, {payment_document_id}).get(payment_document_id, [])
+        summaries = [pay_action_summary(item) for item in payables]
+        action = None
+        if status in EXPECTED_STATUSES:
+            count_reason = "expected_payment"
         else:
+            if body.action_id is not None:
+                requested = db.get(Action, body.action_id)
+                action = next(
+                    (
+                        item
+                        for item in payables
+                        if requested is not None
+                        and (
+                            item.id == requested.id
+                            or (
+                                requested.action_type == "PAY"
+                                and item.obligation_id is not None
+                                and item.obligation_id == requested.obligation_id
+                            )
+                        )
+                    ),
+                    None,
+                )
+                if action is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="That action is not a payment action for this invoice.",
+                    )
+            elif len(payables) == 1:
+                action = payables[0]
+            else:
+                count_reason = "multiple_payment_actions" if payables else "no_payment_action"
+        if action is not None and action.document_id == receipt_id:
+            action, count_reason = None, "payment_document_has_action"
+        if action is not None:
+            # Each legacy receipt edge carries the full amount, so count a proof only once.
+            if counted_obligations(db, receipt_id) - {action.obligation_id}:
+                action, count_reason = None, "already_counted_elsewhere"
+
+        if action is not None:
             if body.existing_relationship_only and action.obligation_id:
                 existing_document = (
                     db.query(ObligationDocument)
@@ -377,14 +546,25 @@ async def create_payment_evidence_relationship(
                 if existing_document and (
                     existing_document.excluded or existing_document.role == "receipt"
                 ):
-                    return {
-                        "created": False,
-                        "skipped": True,
-                        "completion_offer": None,
-                        "projection": None,
-                    }
+                    return skipped(current_status)
 
-            manually_link_document(db, action, receipt)
+            obligation_id = action.obligation_id
+            if obligation_id and obligation_id not in counted_obligations(db, receipt_id):
+                others = other_payment_proofs(db, obligation_id, receipt_id)
+                if others and (
+                    body.existing_relationship_only or not body.confirm_distinct_payment
+                ):
+                    if body.existing_relationship_only:
+                        return {
+                            **skipped(current_status),
+                            "count_reason": "distinct_payment_confirmation_required",
+                        }
+                    raise HTTPException(
+                        status_code=409,
+                        detail=distinct_payment_detail(action.id, others),
+                    )
+
+            manually_link_document(db, action, receipt, role="receipt")
             obligation = db.get(Obligation, action.obligation_id) if action.obligation_id else None
             primary = (
                 db.get(Action, obligation.primary_action_id)
@@ -402,41 +582,31 @@ async def create_payment_evidence_relationship(
                     detail="Payment evidence saved, but relationship synchronization is pending.",
                 ) from exc
             db.refresh(primary)
+            counted = action.obligation_id in counted_obligations(db, receipt_id)
+            count_reason = None if counted else "not_counted"
             suggestion = completion_suggestion(db, primary)
-            completion_offer = (
-                {
+            if counted and suggestion and primary.status != "completed":
+                completion_offer = {
                     "action_id": primary.id,
                     "action_title": primary.title,
                     "action_version": primary.version,
                     "reason": suggestion["reason"],
                 }
-                if suggestion and primary.status != "completed"
-                else None
-            )
     finally:
         db.close()
 
-    if fallback_relationship is not None:
-        result = await _project_and_record(request, fallback_relationship)
-        return {
-            **result,
-            "created": fallback_created,
-            "completion_offer": None,
-        }
-
-    relationship = next(
-        (
-            item
-            for item in list_document_relationships(receipt_id, direction="outgoing")
-            if item["relationship_type"] == "supports"
-            and item["target_document_id"] == payment_document_id
-        ),
-        None,
+    result = await _project_and_record(
+        request, _save_payment_link(receipt_id, payment_document_id, status)
     )
-    if relationship is None:
-        raise HTTPException(status_code=500, detail="The payment evidence link was not persisted.")
-    result = await _project_and_record(request, relationship)
-    return {**result, "created": True, "completion_offer": completion_offer}
+    return {
+        **result,
+        "created": created,
+        "completion_offer": completion_offer,
+        "evidence_status": status,
+        "counted": counted,
+        "count_reason": count_reason,
+        "pay_actions": summaries,
+    }
 
 
 @router.get("/documents/{document_id}")

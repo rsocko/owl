@@ -73,8 +73,11 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
     setError('');
     setNotice('');
     try {
-      if (editing) await namingRules.update(editing, draft);
-      else await namingRules.create(draft);
+      const input = draft.mode !== 'manual' && !draft.correspondent_id && !draft.document_type_id && !draft.match_tag_id
+        ? { ...draft, convention: { ...draft.convention, queue_enabled: draft.convention.queue_enabled ?? false } }
+        : draft;
+      if (editing) await namingRules.update(editing, input);
+      else await namingRules.create(input);
       setDraft(null);
       setEditing(null);
       await load();
@@ -100,7 +103,7 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
 
   return (
     <Card title="Document naming rules">
-      <p className="text-muted">Match by correspondent, document type, and/or tag, or create a manual-only pattern. Series conventions take precedence; ambiguous matches require review. Rules never change existing titles automatically.</p>
+      <p className="text-muted">Series conventions take precedence, then correspondent and type together, correspondent, type, tag, and the global fallback. Tag conditions break ties; unrelated tag matches require review. Rules never change existing titles automatically.</p>
       {error && <p role="alert">{error} <Button size="sm" onClick={() => void load()}>Reload</Button></p>}
       {notice && <p role="status">{notice}</p>}
       {rules === null && !error && <p>Loading naming rules...</p>}
@@ -110,7 +113,7 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
             {rules.map(rule => <li key={rule.id}>
               <strong>{rule.name}</strong>{' '}
               <span className="text-muted">
-                ({rule.mode === 'manual' ? 'Manual only' : <>
+                ({rule.mode === 'manual' ? 'Manual only' : !rule.correspondent_id && !rule.document_type_id && !rule.match_tag_id ? 'Everything else' : <>
                   {metadata.correspondents.find(item => item.id === rule.correspondent_id)?.name ?? (rule.correspondent_id ? `Correspondent ${rule.correspondent_id}` : 'Any correspondent')}
                   {' / '}{metadata.document_types.find(item => item.id === rule.document_type_id)?.name ?? (rule.document_type_id ? `Type ${rule.document_type_id}` : 'Any type')}
                   {rule.match_tag_id ? <>{` / ${rule.match_tag_mode === 'descendant' ? 'Under ' : 'Tag '}`}<TagPill tag={rule.match_tag_id} catalog={metadata.tags} /></> : null}
@@ -148,10 +151,11 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
             value={draft.match_tag_id ? String(draft.match_tag_id) : ''}
             onChange={value => setDraft({ ...draft, match_tag_id: value ? Number(value) : null })} /></div>
           {draft.match_tag_id && <div className="field"><label htmlFor="naming-rule-tag-mode">Tag matching</label><select id="naming-rule-tag-mode" value={draft.match_tag_mode ?? 'exact'} onChange={event => setDraft({ ...draft, match_tag_mode: event.target.value === 'descendant' ? 'descendant' : 'exact' })}><option value="exact">Exact tag</option><option value="descendant">Any tag under this parent</option></select></div>}
-          <p className="text-muted">Choose at least one condition. All chosen conditions must match. Tag conditions select documents; tag placeholders supply title text.</p>
+          <p className="text-muted">All chosen conditions must match. With no conditions, this is the global fallback for everything else; only one is allowed. Tag conditions select documents; tag placeholders supply title text.</p>
           </>}
           {draft.mode === 'manual' && <p className="text-muted">Choose documents at review time. Applying this pattern is a one-time change, not a persistent assignment.</p>}
-          {draft.mode !== 'manual' && <label><input type="checkbox" checked={draft.convention.queue_enabled ?? true} onChange={event => updateConvention({ queue_enabled: event.target.checked })} /> Show title findings in Needs Review</label>}
+          {draft.mode !== 'manual' && <label><input type="checkbox" checked={draft.convention.queue_enabled ?? Boolean(draft.correspondent_id || draft.document_type_id || draft.match_tag_id)} onChange={event => updateConvention({ queue_enabled: event.target.checked })} /> Show title findings in Needs Review</label>}
+          {draft.mode !== 'manual' && !draft.correspondent_id && !draft.document_type_id && !draft.match_tag_id && <p className="text-muted">Everything else: used only when no more-specific rule matches. Needs Review checks are off by default because they scan the whole archive.</p>}
           <div className="field"><NamingPatternEditor id="naming-rule-template" label="Title pattern" tags={metadata.tags} value={{
             template: draft.convention.template, tag_bindings: draft.convention.tag_bindings, custom_field_bindings: draft.convention.custom_field_bindings ?? [],
           }} onChange={next => updateConvention({
@@ -160,7 +164,7 @@ export default function NamingRulesSettings({ reviewRuleId }: { reviewRuleId?: s
           })} /></div>
           <div className="field"><label htmlFor="naming-rule-example">Example title</label><input id="naming-rule-example" required value={draft.convention.example} onChange={event => updateConvention({ example: event.target.value })} /></div>
           <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-            <Button type="submit" disabled={busy || Boolean(inspectNamingPattern({ template: draft.convention.template, tag_bindings: draft.convention.tag_bindings, custom_field_bindings: draft.convention.custom_field_bindings ?? [] }, false).error) || (draft.mode !== 'manual' && !draft.correspondent_id && !draft.document_type_id && !draft.match_tag_id)}>Save rule</Button>
+            <Button type="submit" disabled={busy || Boolean(inspectNamingPattern({ template: draft.convention.template, tag_bindings: draft.convention.tag_bindings, custom_field_bindings: draft.convention.custom_field_bindings ?? [] }, false).error)}>Save rule</Button>
             <Button onClick={() => { setDraft(null); setEditing(null); setError(''); }} disabled={busy}>Cancel</Button>
           </div>
         </form>}

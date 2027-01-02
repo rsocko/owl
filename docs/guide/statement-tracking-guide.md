@@ -416,7 +416,10 @@ Unpaid bills from the Action Queue appear in **To do**, on the series and above
 the matching month. **Mark paid** completes the action (with **Undo**) and only
 then stamps the document **Paid**. **Link to a bill** attaches a receipt as
 evidence; it does not mark anything paid. A matching amount is shown only as a
-hint. When a statement is expected and the series records how you get it, a
+hint. If another receipt or transaction is already counted, first check whether
+it describes the same payment. In **Loose documents**, confirm a separate
+payment only when the receipts really represent different payments. When a
+statement is expected and the series records how you get it, a
 prompt such as **Ready to download** shows the saved instructions. OWL does not
 download statements for you.
 
@@ -507,8 +510,11 @@ can be selected or joined as described above.
 For documents that are not in a series, use **Settings → Documents &
 automation → Document naming rules** to create a rule for a correspondent, a
 Paperless document type, tag, or a combination. All specified conditions must
-match; a tag condition can require an exact tag or any descendant under a
-selected parent (not the parent itself). Available fields are `{document_date}`,
+match. With no conditions, a rule is the global fallback for **Everything else**;
+only one fallback is allowed per Paperless deployment. Its Needs Review checks
+default to off because they scan the whole archive. A tag condition can require
+an exact tag or any descendant under a selected parent (not the parent itself).
+Available fields are `{document_date}`,
 `{correspondent}`, `{document_type}`, and named tag and custom field placeholders. In Inbox,
 OWL checks the current metadata draft and offers a complete, unambiguous
 suggestion. Choosing it changes the draft only; save or file to write it.
@@ -523,7 +529,12 @@ be reopened. Apply or discard page edits before moving to another page.
 
 A confirmed series convention takes precedence; Inbox links to series title
 review instead of applying a broader suggestion. Otherwise a more-specific
-matching rule wins; overlapping rules without a clear winner require review.
+matching rule wins in this order: correspondent and document type together,
+correspondent, document type, tag only, then the global fallback.
+Within each level, a tag condition beats no tag condition, a deeper tag beats
+its ancestor, and an exact tag beats a descendant condition for the same parent.
+Unrelated tag conditions at the same level require review. Missing evidence on
+the winning rule does not cause a fallback to a broader rule.
 If a required value is missing or ambiguous, OWL asks for review instead of
 guessing. A manual-only pattern has no matching conditions and is excluded from
 Inbox suggestions. Choose **Choose documents**, select one or more documents,

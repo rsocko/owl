@@ -397,6 +397,9 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
 
         projection_task = asyncio.create_task(series_tag_projection.projection_worker(app))
         imports_task = asyncio.create_task(imports.sync_worker(app))
+        from doc_intelligence_hub.api.automatic_payment_work import payment_work_worker
+
+        payment_task = asyncio.create_task(payment_work_worker(app))
         try:
             yield
         finally:
@@ -408,6 +411,9 @@ def create_app(settings: HubSettings | None = None) -> FastAPI:
             imports_task.cancel()
             with suppress(asyncio.CancelledError):
                 await imports_task
+            payment_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await payment_task
             scheduler.shutdown()
             from doc_intelligence_hub.core.paperless.client import close_shared_paperless_clients
 

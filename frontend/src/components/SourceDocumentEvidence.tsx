@@ -7,6 +7,7 @@ import { useCurrencySettings } from './CurrencySettings';
 import { useDocumentRangeSelection } from '../hooks/useDocumentRangeSelection';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentPreviewPane from './document-workspace/DocumentPreviewPane';
+import QuickTriageDialog from './document-workspace/QuickTriageDialog';
 import './source-document-evidence.css';
 import { TagList } from './tags/TagPill';
 
@@ -128,12 +129,15 @@ function SourceDocumentSideBySide({
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
+  const [quickOpen, setQuickOpen] = useState(false);
+  const quickOpenRef = useRef(quickOpen);
   onCloseRef.current = onClose;
+  quickOpenRef.current = quickOpen;
   useEffect(() => {
     const trigger = window.document.activeElement;
     closeRef.current?.focus();
     const keydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onCloseRef.current();
+      if (event.key === 'Escape' && !quickOpenRef.current) onCloseRef.current();
     };
     window.addEventListener('keydown', keydown);
     return () => {
@@ -153,12 +157,14 @@ function SourceDocumentSideBySide({
         <button type="button" disabled={index <= 0} onClick={() => onChange(documents[index - 1])}><ChevronLeft /> Previous</button>
         <span>{index + 1} of {documents.length}</span>
         <button type="button" disabled={index < 0 || index >= documents.length - 1} onClick={() => onChange(documents[index + 1])}>Next <ChevronRight /></button>
+        <button type="button" onClick={() => setQuickOpen(true)}>Quick triage</button>
         <button type="button" onClick={onPopup}>Open centered preview</button>
         <a href={preview} target="_blank" rel="noreferrer"><ExternalLink /> New tab</a>
       </nav>
       <div className="source-document-preview">
         <DocumentPreviewPane key={document.id} title={document.title} previewUrl={preview} />
       </div>
+      {quickOpen ? <QuickTriageDialog documentId={document.id} onClose={() => setQuickOpen(false)} /> : null}
     </aside>
   );
 }

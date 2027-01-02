@@ -10,6 +10,76 @@ from doc_intelligence_hub.modules.action_queue.analyzer import (
 )
 
 
+@pytest.mark.asyncio
+async def test_multi_loan_extraction_uses_item_evidence_and_due_not_paid_dates():
+    content = (
+        "Loan TEST-A payment due USD 120 on 2026-12-10.\n"
+        "Loan TEST-B payment due USD 180 on 2026-12-20.\nTotal due USD 300."
+    )
+    items = [
+        {
+            "action_type": "PAY",
+            "title": "Pay installment",
+            "item_type": "loan",
+            "item_identifier": identifier,
+            "amount": amount,
+            "currency": "USD",
+            "due_date": due,
+            "paid_date": None,
+            "item_evidence": {
+                "item_identifier": line,
+                "amount": line,
+                "due_date": line,
+            },
+        }
+        for identifier, amount, due, line in (
+            ("TEST-A", 120, "2026-12-10", content.splitlines()[0]),
+            ("TEST-B", 180, "2026-12-20", content.splitlines()[1]),
+        )
+    ]
+    with patch(
+        "doc_intelligence_hub.modules.action_queue.analyzer.chat_json",
+        new_callable=AsyncMock,
+        return_value={"actions": items, "document_assessment": {}},
+    ) as chat:
+        result = await OllamaAnalyzer().analyze_document({"id": 42, "content": content})
+    assert len(result["actions"]) == 2
+    assert [a["amount"] for a in result["actions"]] == [120, 180]
+    assert all(a["paid_date"] is None and not a["item_review_reasons"] for a in result["actions"])
+    assert "Do not create an additional action for the statement total" in chat.call_args.args[0]
+
+
+def test_multi_payment_missing_or_duplicate_identifiers_requires_review():
+    analyzer = OllamaAnalyzer()
+    result = analyzer._validate_response(
+        {
+            "actions": [
+                {"action_type": "PAY", "title": "First", "amount": 120},
+                {"action_type": "PAY", "title": "Second", "amount": 180},
+            ],
+            "document_assessment": {},
+        }
+    )
+    assert all(a["item_type"] and a["item_review_reasons"] for a in result["actions"])
+    items = [
+        {
+            "action_type": "PAY",
+            "title": title,
+            "amount": 120,
+            "currency": "USD",
+            "item_type": "loan",
+            "item_identifier": identifier,
+            "due_date": "2026-12-10",
+        }
+        for title, identifier in (("First", "TEST-A"), ("Second", "test a"))
+    ]
+    result = analyzer._validate_response({"actions": items, "document_assessment": {}})
+    assert all(
+        "Duplicate or ambiguous item identifier" in a["item_review_reasons"]
+        for a in result["actions"]
+    )
+
+
 class TestPromptBuildingWithIntegerTags:
     """Regression tests for the TypeError when Paperless returns integer tag IDs."""
 

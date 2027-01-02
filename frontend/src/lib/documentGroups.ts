@@ -7,6 +7,7 @@ export interface DocumentGroup {
   tag_available: boolean;
   status: 'open' | 'closed';
   revision: number;
+  updated_at?: string;
   local_count?: number;
   total_count?: number;
   preview_document_id?: number | null;

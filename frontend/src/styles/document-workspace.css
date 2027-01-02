@@ -1395,6 +1395,19 @@
 .payment-receipt-thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .payment-receipt p { margin: .25rem 0; color: var(--text-muted); }
 .payment-receipt-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.payment-candidate-results > ol.document-payment-cards > li {
+  display: flex;
+  margin-top: .4rem;
+  padding: .65rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+.document-payment-amount { font-size: 14px; font-variant-numeric: tabular-nums; }
+.document-payment-reasons { margin: .45rem 0; color: var(--text-muted); font-size: 14px; }
+.document-payment-reasons summary { color: var(--accent); cursor: pointer; font-weight: 700; }
+.document-payment-reasons p { margin: .3rem 0; }
+.document-payment-reasons ul { margin: .3rem 0; padding-left: 1.2rem; }
 .payment-related-signals { display: flex; flex-wrap: wrap; gap: .35rem; margin-top: .4rem; }
 .payment-transactions > p { margin: .35rem 0; color: var(--text-muted); font-size: .66rem; }
 .payment-review-disclosure > summary { display: flex; align-items: center; gap: .3rem; padding: .4rem 0; font-size: .68rem; }
