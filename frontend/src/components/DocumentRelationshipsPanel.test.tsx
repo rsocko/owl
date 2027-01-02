@@ -147,7 +147,10 @@ describe('document relationship UX', () => {
   });
   it('searches for and links another payment document', async () => {
     candidates.mockImplementation(async (_id: number, query?: string) => ({
-      candidates: query ? [candidate(303)] : [],
+      candidates: query ? [{
+        ...candidate(303),
+        recommendation: { ...candidate(303).recommendation, confidence: .39, reason_codes: ['payment_date_far_before_invoice'] },
+      }] : [],
       results_truncated: Boolean(query),
     }));
     render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly />);
@@ -156,10 +159,48 @@ describe('document relationship UX', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByRole('heading', { name: /Search results/ })).toBeInTheDocument();
     expect(screen.getByText(/Only the top matches are shown/)).toBeInTheDocument();
+    expect(screen.getByText(/Payment document predates the bill by more than 90 days/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Match confidence 39 percent')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Link receipt' }));
     await waitFor(() => expect(createPaymentEvidence).toHaveBeenCalledWith({
       left_document_id: 101, right_document_id: 303,
     }));
+  });
+
+  it('does not reintroduce a very old check through automatic check-number lookup', async () => {
+    candidates.mockImplementation(async (_id: number, query?: string) => ({
+      candidates: query ? [{
+        ...candidate(303),
+        document: other(303, 'Check - Paid'),
+        recommendation: { ...candidate(303).recommendation, relationship_type: 'supports',
+          reason_codes: ['check_number_match', 'payment_date_far_before_invoice'] },
+      }] : [],
+    }));
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly checkNumbers={['123']} />);
+    await waitFor(() => expect(candidates).toHaveBeenCalledWith(101, '123', {}, expect.anything()));
+    await waitFor(() => expect(screen.queryByText('Checking for related documents…')).not.toBeInTheDocument());
+    expect(screen.queryByText('Check - Paid 303')).not.toBeInTheDocument();
+  });
+
+  it('orders check-number suggestions by their adjusted payment rank', async () => {
+    const oldCheck = {
+      ...candidate(303), document: other(303, 'Check - Paid'), payment_evidence_rank: 40,
+      recommendation: { ...candidate(303).recommendation, relationship_type: 'supports',
+        reason_codes: ['check_number_match', 'payment_date_before_invoice_over_30_days'] },
+    };
+    const nearbyReceipt = {
+      ...candidate(304), payment_evidence_rank: 50,
+      recommendation: { ...candidate(304).recommendation, relationship_type: 'supports',
+        reason_codes: ['possible_payment_receipt'] },
+    };
+    candidates.mockImplementation(async (_id: number, query?: string) => ({
+      candidates: query ? [oldCheck] : [nearbyReceipt],
+    }));
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly checkNumbers={['123']} />);
+    await screen.findByText('Check - Paid 303');
+    const cards = screen.getAllByRole('article');
+    expect(cards[0]).toHaveTextContent('Receipt 304');
+    expect(cards[1]).toHaveTextContent('Check - Paid 303');
   });
 
   it('reviews separately scoped legacy cases for the same receipt', async () => {

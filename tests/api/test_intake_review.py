@@ -788,7 +788,9 @@ def test_relationship_candidates_classify_receipt_as_payment_evidence(client, mo
         {"id": 10, "name": "Invoice Number"},
         {"id": 11, "name": "Amount"},
     ]
-    mock_paperless.get_document.return_value = _document(title="New invoice 4826")
+    mock_paperless.get_document.return_value = _document(
+        title="New invoice 4826", created="2026-02-01"
+    )
     mock_paperless.list_documents.return_value = [
         _document(title="New invoice 4826"),
         _document(
@@ -1638,12 +1640,11 @@ def test_payment_suggestions_rank_evidence_and_keep_older_documents_searchable(
     response = client.get(url, params={"stage": "quick", "purpose": "payment"})
     assert response.status_code == 200
     candidates = response.json()["candidates"]
-    assert [item["document"]["id"] for item in candidates[:3]] == [71, 72, 73]
-    assert {item["document"]["id"] for item in candidates[3:]} == {70, 74, 75, 77}
-    assert "document_before_invoice" in candidates[0]["recommendation"]["reason_codes"]
-    assert "amount_match" in candidates[1]["recommendation"]["reason_codes"]
-    assert "document_date_near_invoice" in candidates[1]["recommendation"]["reason_codes"]
-    assert candidates[0]["payment_evidence_rank"] > candidates[1]["payment_evidence_rank"]
+    assert [item["document"]["id"] for item in candidates[:2]] == [72, 73]
+    assert {item["document"]["id"] for item in candidates[2:]} == {74, 75}
+    assert "amount_match" in candidates[0]["recommendation"]["reason_codes"]
+    assert "document_date_near_invoice" in candidates[0]["recommendation"]["reason_codes"]
+    assert candidates[-1]["recommendation"]["confidence"] <= 0.59
 
     with get_triage_session() as session:
         snapshot = (
@@ -1651,22 +1652,124 @@ def test_payment_suggestions_rank_evidence_and_keep_older_documents_searchable(
             .filter_by(document_id=42, stage="quick")
             .one()
         )
-        assert 70 in {
+        assert 70 not in {
             item["document"]["id"] for item in json.loads(snapshot.response_json)["candidates"]
         }
     related = client.get(url, params={"stage": "quick"}).json()["candidates"]
-    assert {70, 76} <= {item["document"]["id"] for item in related}
+    assert 70 not in {item["document"]["id"] for item in related}
+    assert 76 in {item["document"]["id"] for item in related}
     search = client.get(
         url, params={"search": "true", "q": "Receipt 1234", "purpose": "payment"}
     ).json()
-    assert 70 in {item["document"]["id"] for item in search["candidates"]}
+    old_match = next(item for item in search["candidates"] if item["document"]["id"] == 70)
+    assert old_match["recommendation"]["confidence"] <= 0.39
+    assert "payment_date_far_before_invoice" in old_match["recommendation"]["reason_codes"]
+
+
+@pytest.mark.parametrize(
+    ("receipt_date", "visible", "confidence_cap", "reason"),
+    [
+        ("2026-03-02", True, None, None),
+        ("2026-03-01", True, 0.59, "payment_date_before_invoice_over_30_days"),
+        ("2026-01-01", True, 0.59, "payment_date_before_invoice_over_30_days"),
+        ("2025-12-31", False, 0.39, "payment_date_far_before_invoice"),
+    ],
+)
+@pytest.mark.parametrize("purpose", ["payment", "related", "invoice"])
+def test_payment_document_date_rules_apply_to_suggestions_and_search(
+    client, mock_paperless, receipt_date, visible, confidence_cap, reason, purpose
+):
+    intake_review._taxonomy_cache = None
+    bill = _document(id=42, title="Invoice 4826", created="2026-04-01")
+    receipt = _document(id=70, title="Receipt 4826", created=receipt_date)
+    if purpose == "invoice":
+        bill["id"], receipt["id"] = 70, 42
+        mock_paperless.get_document.return_value = receipt
+        mock_paperless.list_documents.return_value = [bill]
+    else:
+        mock_paperless.get_document.return_value = bill
+        mock_paperless.list_documents.return_value = [receipt]
+
+    url = "/api/intake/documents/42/relationship-candidates"
+    suggested = client.get(url, params={"stage": "quick", "purpose": purpose}).json()["candidates"]
+    assert bool(suggested) is visible
+    searched = client.get(
+        url, params={"search": "true", "q": "4826", "purpose": purpose}
+    ).json()["candidates"]
+    assert len(searched) == 1
+    recommendation = searched[0]["recommendation"]
+    if confidence_cap is not None:
+        assert recommendation["confidence"] <= confidence_cap
+        assert reason in recommendation["reason_codes"]
+    else:
+        assert "payment_date_before_invoice_over_30_days" not in recommendation["reason_codes"]
+        assert "payment_date_far_before_invoice" not in recommendation["reason_codes"]
+
+
+def test_older_payment_document_ranks_below_a_nearby_matching_document(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(
+        title="Invoice 4826", created="2026-04-01"
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Receipt 4826", created="2026-02-01"),
+        _document(id=71, title="Receipt 4826", created="2026-04-02"),
+    ]
+    candidates = client.get(
+        "/api/intake/documents/42/relationship-candidates",
+        params={"stage": "quick", "purpose": "payment"},
+    ).json()["candidates"]
+    assert [item["document"]["id"] for item in candidates] == [71, 70]
+    assert candidates[1]["payment_evidence_rank"] < candidates[0]["payment_evidence_rank"]
+    assert candidates[1]["recommendation"]["confidence"] <= 0.59
+
+
+@pytest.mark.parametrize("type_name", ["Receipt", "Check - Paid"])
+def test_old_payment_documents_for_statements_remain_manually_searchable(
+    client, mock_paperless, type_name
+):
+    intake_review._taxonomy_cache = None
+    mock_paperless.list_document_types.return_value = [
+        {"id": 2, "name": "Statement"},
+        {"id": 3, "name": type_name},
+    ]
+    mock_paperless.get_document.return_value = _document(
+        title="Card statement", document_type=2, created="2026-04-01"
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title=type_name, document_type=3, created="2025-01-01")
+    ]
+    url = "/api/intake/documents/42/relationship-candidates"
+    assert not client.get(
+        url, params={"stage": "quick", "purpose": "payment"}
+    ).json()["candidates"]
+    results = client.get(
+        url, params={"search": "true", "q": type_name, "purpose": "payment"}
+    ).json()["candidates"]
+    assert results[0]["recommendation"]["confidence"] <= 0.39
+    assert "payment_date_far_before_invoice" in results[0]["recommendation"]["reason_codes"]
+
+
+def test_old_receipt_is_flagged_when_searching_from_receipt_to_statement(client, mock_paperless):
+    intake_review._taxonomy_cache = None
+    mock_paperless.get_document.return_value = _document(
+        title="Receipt", created="2025-01-01"
+    )
+    mock_paperless.list_documents.return_value = [
+        _document(id=70, title="Card statement", created="2026-04-01")
+    ]
+    url = "/api/intake/documents/42/relationship-candidates"
+    assert not client.get(url, params={"stage": "quick"}).json()["candidates"]
+    results = client.get(url, params={"search": "true", "q": "statement"}).json()["candidates"]
+    assert results[0]["recommendation"]["confidence"] <= 0.39
+    assert "payment_date_far_before_invoice" in results[0]["recommendation"]["reason_codes"]
 
 
 def test_payment_suggestions_rank_before_result_limit(client, mock_paperless):
     intake_review._taxonomy_cache = None
     mock_paperless.get_document.return_value = _document(title="Invoice", created="2025-12-10")
     mock_paperless.list_documents.return_value = [
-        *[_document(id=100 + n, title="Receipt", created="2024-01-01") for n in range(20)],
+        *[_document(id=100 + n, title="Receipt", created="2025-11-01") for n in range(20)],
         _document(id=200, title="Receipt", created="2025-12-17"),
     ]
     response = client.get(

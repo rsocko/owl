@@ -574,6 +574,7 @@ export default function DocumentRelationshipsPanel({
       if (controller.signal.aborted) return;
       const matches = responses.flatMap((response) => response.candidates)
         .filter((candidate) => candidate.recommendation.reason_codes.includes('check_number_match')
+          && !candidate.recommendation.reason_codes.includes('payment_date_far_before_invoice')
           && candidate.document.document_type_name?.trim().toLowerCase() === 'check - paid');
       setCheckSuggestions([...new Map(matches.map((candidate) => [candidate.document.id, candidate])).values()]);
       if (responses.some((response) => response.scan_truncated || response.results_truncated)) {
@@ -1621,9 +1622,9 @@ export default function DocumentRelationshipsPanel({
     && !linkedReceipts.some((receipt) => receipt.document_id === item.document.id)
     && !automaticReceiptSuggestions.some((receipt) => receipt.document_id === item.document.id))
     .sort((left, right) => (
-      Number(right.recommendation.reason_codes.includes('check_number_match'))
+      (right.payment_evidence_rank ?? 0) - (left.payment_evidence_rank ?? 0)
+      || Number(right.recommendation.reason_codes.includes('check_number_match'))
       - Number(left.recommendation.reason_codes.includes('check_number_match'))
-      || (right.payment_evidence_rank ?? 0) - (left.payment_evidence_rank ?? 0)
       || right.recommendation.confidence - left.recommendation.confidence
     ));
   const receiptStatus: PaymentReceiptSummary['status'] = error || dismissalError || suggestionErrors.length || checkLookupError || autoReceiptError || linked.some((item) => !item.related_document)
