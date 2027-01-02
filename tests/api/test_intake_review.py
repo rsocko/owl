@@ -1693,9 +1693,9 @@ def test_payment_document_date_rules_apply_to_suggestions_and_search(
     url = "/api/intake/documents/42/relationship-candidates"
     suggested = client.get(url, params={"stage": "quick", "purpose": purpose}).json()["candidates"]
     assert bool(suggested) is visible
-    searched = client.get(
-        url, params={"search": "true", "q": "4826", "purpose": purpose}
-    ).json()["candidates"]
+    searched = client.get(url, params={"search": "true", "q": "4826", "purpose": purpose}).json()[
+        "candidates"
+    ]
     assert len(searched) == 1
     recommendation = searched[0]["recommendation"]
     if confidence_cap is not None:
@@ -1708,9 +1708,7 @@ def test_payment_document_date_rules_apply_to_suggestions_and_search(
 
 def test_older_payment_document_ranks_below_a_nearby_matching_document(client, mock_paperless):
     intake_review._taxonomy_cache = None
-    mock_paperless.get_document.return_value = _document(
-        title="Invoice 4826", created="2026-04-01"
-    )
+    mock_paperless.get_document.return_value = _document(title="Invoice 4826", created="2026-04-01")
     mock_paperless.list_documents.return_value = [
         _document(id=70, title="Receipt 4826", created="2026-02-01"),
         _document(id=71, title="Receipt 4826", created="2026-04-02"),
@@ -1740,9 +1738,7 @@ def test_old_payment_documents_for_statements_remain_manually_searchable(
         _document(id=70, title=type_name, document_type=3, created="2025-01-01")
     ]
     url = "/api/intake/documents/42/relationship-candidates"
-    assert not client.get(
-        url, params={"stage": "quick", "purpose": "payment"}
-    ).json()["candidates"]
+    assert not client.get(url, params={"stage": "quick", "purpose": "payment"}).json()["candidates"]
     results = client.get(
         url, params={"search": "true", "q": type_name, "purpose": "payment"}
     ).json()["candidates"]
@@ -1752,9 +1748,7 @@ def test_old_payment_documents_for_statements_remain_manually_searchable(
 
 def test_old_receipt_is_flagged_when_searching_from_receipt_to_statement(client, mock_paperless):
     intake_review._taxonomy_cache = None
-    mock_paperless.get_document.return_value = _document(
-        title="Receipt", created="2025-01-01"
-    )
+    mock_paperless.get_document.return_value = _document(title="Receipt", created="2025-01-01")
     mock_paperless.list_documents.return_value = [
         _document(id=70, title="Card statement", created="2026-04-01")
     ]
