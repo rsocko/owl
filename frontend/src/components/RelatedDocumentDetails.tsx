@@ -65,6 +65,9 @@ export function RelatedDocumentDetails({
       {gap.tone === 'before' ? <strong>Before invoice: </strong> : gap.tone === 'long' ? <strong>Long gap: </strong> : null}
       {gap.label}
     </span> : null}
+    {reasons.includes('payment_date_far_before_invoice') || reasons.includes('payment_date_before_invoice_over_30_days')
+      ? <p className="intake-related-warning">Payment document predates the bill by more than {reasons.includes('payment_date_far_before_invoice') ? '90' : '30'} days. Check the dates and whether this is a prepayment before linking.</p>
+      : null}
   </>;
 }
 

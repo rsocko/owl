@@ -256,7 +256,12 @@ duplicates; series membership is not itself a document link. A document in a ser
 marked as not requiring payment ranks lower as a receipt match, but remains visible.
 Receipt timing uses the document date and, when available, Document Due Date: a
 receipt after the document or near its due date is a helpful signal, not proof.
-Earlier receipts remain eligible and may be purchases or prepayments. A smaller
+Receipts up to 30 days before the bill remain eligible and may be purchases or
+prepayments. Those 31–90 days before it rank lower and have lower displayed
+confidence; those more than 90 days before it are hidden from newly discovered
+automatic suggestions. Missing dates do not cause suppression. Manual search can
+still find older documents and shows the same reduced confidence and date warning.
+Existing links and previously saved automatic associations are preserved. A smaller
 receipt amount may indicate a partial payment or a purchase. When one unambiguous
 PAY obligation has recorded posted payments in a known matching currency, a receipt
 matching the remaining balance gets a separate review hint. Check that the receipt
@@ -815,8 +820,8 @@ search with no current results shows a gray zero count. Transaction
 candidates remain amber even when none meets the automatic match threshold. Badge
 labels distinguish these states and show linked and possible counts separately.
 A receipt suggestion is ranked using available reference, amount, document-date,
-and due-date evidence. Older receipts and prepayments remain eligible, and missing
-dates are not treated as a mismatch.
+and due-date evidence. Older prepayments can be found through manual search, and
+missing dates are not treated as a mismatch.
 Linked and possible documents appear in separate groups, with available invoice numbers,
 amounts, dates, and match reasons for review. Choose **Refresh receipts** to repeat the
 receipt and check-document searches; a suggestion is not proof of payment.

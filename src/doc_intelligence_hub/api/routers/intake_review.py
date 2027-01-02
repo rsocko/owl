@@ -1562,6 +1562,12 @@ def _payment_suggestion_rank(
     days = (receipt_date - invoice_date).days
     if days < 0:
         reasons.append("document_before_invoice")
+    if days < -90:
+        reasons.append("payment_date_far_before_invoice")
+        return rank - 120, False
+    if days < -30:
+        reasons.append("payment_date_before_invoice_over_30_days")
+        rank -= 60
     if 0 <= days <= 30:
         reasons.append("document_date_near_invoice")
         rank += 25
@@ -3454,15 +3460,18 @@ async def get_intake_relationship_candidates(
                 )
             )
             payment_rank = None
-            if payment_candidate:
-                if payment_pair:
-                    invoice_date = current_date if current_role == "invoice" else related_date
-                    receipt_date = current_date if current_role == "receipt" else related_date
+            if payment_candidate or receipt_statement:
+                if current_role == "receipt" and (payment_pair or receipt_statement):
+                    invoice_date, receipt_date = related_date, current_date
                 else:
                     invoice_date, receipt_date = current_date, related_date
                 payment_rank, payment_eligible = _payment_suggestion_rank(
                     recommendation["reason_codes"], invoice_date, receipt_date
                 )
+                if "payment_date_far_before_invoice" in recommendation["reason_codes"]:
+                    recommendation["confidence"] = min(recommendation["confidence"], 0.39)
+                elif "payment_date_before_invoice_over_30_days" in recommendation["reason_codes"]:
+                    recommendation["confidence"] = min(recommendation["confidence"], 0.59)
                 payment_rank += (
                     6 * int("receipt_near_due_date" in recommendation["reason_codes"])
                     + 4 * int("possible_partial_payment" in recommendation["reason_codes"])
@@ -3471,6 +3480,13 @@ async def get_intake_relationship_candidates(
                 )
             else:
                 payment_eligible = False
+            if (
+                (payment_candidate or receipt_statement)
+                and not payment_eligible
+                and not query
+                and not search
+            ):
+                continue
             if payment_eligible and (
                 for_invoice or not payment_pair or candidate_document_role == "receipt"
             ):
@@ -3503,6 +3519,13 @@ async def get_intake_relationship_candidates(
                                 )
                             )
                         )
+                        - 6
+                        * int(
+                            "payment_date_before_invoice_over_30_days"
+                            in recommendation["reason_codes"]
+                        )
+                        - 12
+                        * int("payment_date_far_before_invoice" in recommendation["reason_codes"])
                     ),
                     "related_date_distance": (
                         abs((related_date - current_date).days)
