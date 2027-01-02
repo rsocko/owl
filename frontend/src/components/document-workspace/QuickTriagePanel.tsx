@@ -4,10 +4,10 @@ import {
   PlusCircle, Receipt, RefreshCw, Repeat2, Search, ShieldCheck, Signature,
   Sparkles, Trash2, Wallet, type LucideIcon,
 } from 'lucide-react';
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { endpoints } from '../../lib/api';
 import type { DocumentSeries, SeriesSuggestions } from '../../lib/documentSources';
-import { toggleQuickAnswer, type QuickTriageAnswer } from '../../lib/quickTriage';
+import { toggleQuickAnswer, type QuickTriageAnswer, type QuickTriageReviewSummary } from '../../lib/quickTriage';
 import { SeriesReviewContext, useSeriesReview } from './seriesReview';
 import type useQuickTriage from './useQuickTriage';
 import '../../styles/quick-triage.css';
@@ -173,8 +173,9 @@ function ChoiceGroup({ title, choices, tone, quick, shortcuts = false }: {
   </fieldset>;
 }
 
-function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }: {
+function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated, onReviewSummary }: {
   documentId: number; sourceRevision: string; onChanged: () => void; onRelated: () => void;
+  onReviewSummary: (summary: QuickTriageReviewSummary) => void;
 }) {
   const review = useContext(SeriesReviewContext);
   const [context, setContext] = useState<{ documentId: number; correspondentId: number | null; series: DocumentSeries[] } | null>(null);
@@ -211,6 +212,15 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   const alternativeReview = useSeriesReview(documentId, Boolean(current), sourceRevision, true);
   const activeReview = current ? alternativeReview : review;
   useEffect(() => { setCheckedDecision(null); }, [activeReview?.result]);
+  useEffect(() => {
+    onReviewSummary({
+      linked: current ? 1 : 0,
+      suggested: (checkedDecision ?? activeReview?.result)?.candidates.length ?? 0,
+      state: contextError || activeReview?.status === 'unavailable' ? 'unavailable'
+        : !context || activeReview?.status === 'loading' ? 'loading'
+          : (checkedDecision ?? activeReview?.result)?.limited ? 'limited' : 'ready',
+    });
+  }, [onReviewSummary, current, context, contextError, activeReview?.status, activeReview?.result, checkedDecision]);
   if (!review || !activeReview) return null;
   const seriesResult = checkedDecision ?? activeReview?.result;
   const entries = seriesResult?.candidates || [];
@@ -336,22 +346,26 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   };
   const card = (entry: typeof entries[number]) => {
     const series = context?.series.find((item) => item.id === entry.series_id);
-    return <article className="quick-triage-candidate" key={entry.series_id}>
-      <strong>{series?.name || 'Series'}</strong>
-      <p>{entry.reasons.join(' · ')}</p>
-      {entry.possible_overlap ? <p>Possible overlap with an existing document; review before confirming.</p> : null}
-      <p>Choosing a series may apply its automatic title rule.</p>
-      <div className="quick-triage-row">
+    return <article className="quick-triage-candidate quick-triage-series-card" key={entry.series_id}>
+      <div className="quick-triage-series-heading">
+        <span className="quick-triage-series-icon"><Repeat2 size={20} aria-hidden="true" /></span>
+        <div className="quick-triage-series-copy"><strong>{series?.name || 'Series'}</strong>
+          {series ? <p>{series.schedule?.cadence?.frequency ? `${series.schedule.cadence.frequency} · ` : ''}{series.document_ids.length} {series.document_ids.length === 1 ? 'document' : 'documents'}</p> : null}
+        </div>
+        <div className="quick-triage-row">
         <button type="button" className="btn" disabled={Boolean(busy) || !series || moveUncertain || decisionUncertain}
           onClick={() => { if (series && current) void previewMove(series); else void act(entry.series_id, entry.fingerprint, false); }}>{current ? 'Review switch' : 'Choose series'}</button>
         <button type="button" className="btn ghost" disabled={Boolean(busy) || decisionUncertain}
           aria-label={`Dismiss ${series?.name || 'series suggestion'}`}
           onClick={() => void act(entry.series_id, entry.fingerprint, true)}>Dismiss</button>
+        </div>
       </div>
+      {entry.possible_overlap ? <p>Possible overlap with an existing document; review before confirming.</p> : null}
+      <details><summary>Match details</summary><p>{entry.reasons.join(' · ')}</p></details>
     </article>;
   };
   return <section className="quick-triage-suggestion" aria-label="Series suggestions">
-    <h4>Series match</h4>
+    <h4><Repeat2 size={16} aria-hidden="true" /> Series</h4>
     {contextError ? <p role="alert">Series details unavailable: {contextError} <button type="button" className="btn ghost" onClick={() => setRevision((value) => value + 1)}>Retry</button></p> : null}
     {activeReview.status === 'loading' || (!context && !contextError) ? <p role="status"><RefreshCw className="intake-spin" size={14} /> Checking for series matches…</p> : null}
     {activeReview.status === 'unavailable' ? <p role="alert">Series suggestions unavailable: {activeReview.error} <button type="button" className="btn ghost" onClick={activeReview.refresh}>Retry</button></p> : null}
@@ -370,6 +384,7 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
     {activeReview.status === 'ready' && context?.documentId === documentId && !contextError && !entries.length && !current && !seriesResult?.not_series
       ? <p>No series matches found.</p> : null}
     {seriesResult?.limited ? <p>Results are limited; other matches may exist.</p> : null}
+    {entries.length ? <p>Choosing a series may apply its automatic title rule.</p> : null}
     {entries[0] ? card(entries[0]) : null}
     {entries.length > 1 ? <details><summary>See other matches ({entries.length - 1})</summary>{entries.slice(1).map(card)}</details> : null}
     {!current && context?.documentId === documentId && !contextError && activeReview.status === 'ready' && seriesResult?.decision_fingerprint ? <div className="quick-triage-row">
@@ -393,12 +408,40 @@ function SeriesSuggestions({ documentId, sourceRevision, onChanged, onRelated }:
   </section>;
 }
 
-export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, paymentDocuments, invoiceReview, proposalEvidence }: {
+export type QuickTriageReviewArea = 'payment' | 'payment_documents' | 'invoice' | 'series' | 'related' | 'actions';
+
+export function useQuickTriageReviewSummaries(documentId: number | null) {
+  const activeDocument = useRef(documentId);
+  activeDocument.current = documentId;
+  const [snapshot, setSnapshot] = useState<{ documentId: number | null; values: Partial<Record<QuickTriageReviewArea, QuickTriageReviewSummary>> }>({
+    documentId, values: {},
+  });
+  const updateSummary = useCallback((area: QuickTriageReviewArea, summary: QuickTriageReviewSummary) => {
+    if (activeDocument.current !== documentId) return;
+    setSnapshot((current) => {
+      const previous = current.documentId === documentId ? current.values[area] : undefined;
+      if (previous?.linked === summary.linked && previous.suggested === summary.suggested && previous.state === summary.state) return current;
+      return { documentId, values: { ...(current.documentId === documentId ? current.values : {}), [area]: summary } };
+    });
+  }, [documentId]);
+  return { reviewSummary: snapshot.documentId === documentId ? snapshot.values : {}, updateSummary };
+}
+
+function summaryLabel(summary?: QuickTriageReviewSummary, area?: QuickTriageReviewArea) {
+  if (!summary || summary.state === 'loading' || summary.state === 'checking') return 'Checking…';
+  if (summary.state === 'unchecked') return 'Not checked';
+  if (summary.state === 'unavailable') return 'Unavailable';
+  return [summary.linked ? `${summary.linked} ${area === 'actions' ? 'confirmed' : 'linked'}` : '', `${summary.suggested} suggested`,
+    summary.state === 'limited' ? 'limited' : ''].filter(Boolean).join(' · ');
+}
+
+export default function QuickTriagePanel({ documentId, sourceRevision, quick, onRelated, onSeriesChanged, actionReview, actionReviewDirty, relatedReview, groupReview, groupPending, paymentEvidence, paymentDocuments, invoiceReview, proposalEvidence, reviewSummary }: {
   documentId: number; sourceRevision: string; quick: QuickState;
   onRelated: () => void; onSeriesChanged: () => void;
   actionReview: ReactNode; actionReviewDirty: boolean; relatedReview: ReactNode;
   groupReview: ReactNode; groupPending: boolean;
   paymentEvidence: ReactNode; paymentDocuments?: ReactNode; invoiceReview: ReactNode; proposalEvidence?: ReactNode;
+  reviewSummary?: Partial<Record<QuickTriageReviewArea, QuickTriageReviewSummary>>;
 }) {
   const answers = quick.draft.answers;
   const showSeries = answers.includes('series') || answers.includes('statement');
@@ -410,17 +453,22 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
   const reviewAreas = ['suggestions', 'tax',
     ...(showSeries ? ['series'] : []), ...(showPayment ? ['payment'] : []),
     ...(showActions || actionReviewDirty ? ['actions'] : []), ...(showRelated ? ['related'] : []),
+    ...(showInvoice ? ['invoice'] : []), ...(showPaymentDocuments ? ['payment_documents'] : []),
     ...(answers.includes('group') || groupPending ? ['group'] : []), ...(answers.includes('other') ? ['other'] : [])];
   const panel = useRef<HTMLDivElement>(null);
   const choicesId = useId();
   const [choicesExpanded, setChoicesExpanded] = useState(true);
-  useEffect(() => { setChoicesExpanded(true); }, [documentId]);
+  const [seriesSummary, setSeriesSummary] = useState<QuickTriageReviewSummary>({ linked: 0, suggested: 0, state: 'loading' });
+  useEffect(() => {
+    setChoicesExpanded(true);
+    setSeriesSummary({ linked: 0, suggested: 0, state: 'loading' });
+  }, [documentId]);
   const openReview = (decision: string) => {
     const focusReview = () => {
       const target = panel.current?.querySelector<HTMLElement>(`[data-review-area="${decision}"]`);
       if (!target) return;
       if (target instanceof HTMLDetailsElement) target.open = true;
-      target.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      target.scrollIntoView?.({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
       target.focus({ preventScroll: true });
     };
     if (decision === 'tax' && !choicesExpanded) {
@@ -433,6 +481,14 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
     { choices: money, tone: 'money', title: 'Money' },
     { choices: belongs, tone: 'belongs', title: 'Belongs with' },
     { choices: keep, tone: 'keep', title: 'Keep' },
+  ];
+  const jumps: Array<{ area: QuickTriageReviewArea; label: string; icon: LucideIcon; visible: boolean; summary?: QuickTriageReviewSummary }> = [
+    { area: 'payment', label: 'Transactions', icon: CircleDollarSign, visible: showPayment, summary: reviewSummary?.payment },
+    { area: 'invoice', label: 'Invoice links', icon: Link2, visible: showInvoice, summary: reviewSummary?.invoice },
+    { area: 'payment_documents', label: 'Payment documents', icon: Receipt, visible: showPaymentDocuments && Boolean(paymentDocuments), summary: reviewSummary?.payment_documents },
+    { area: 'series', label: 'Series', icon: Repeat2, visible: showSeries, summary: seriesSummary },
+    { area: 'related', label: 'Related documents', icon: Link2, visible: showRelated, summary: reviewSummary?.related },
+    { area: 'actions', label: 'Actions', icon: ListChecks, visible: showActions || actionReviewDirty, summary: reviewSummary?.actions },
   ];
   return <div className="quick-triage" ref={panel}>
     <div className="quick-triage-heading" data-review-area="suggestions" tabIndex={-1}><div><h3>Quick triage</h3><p>Choose all that apply. Answers do not confirm a match or complete an action.</p>
@@ -475,21 +531,29 @@ export default function QuickTriagePanel({ documentId, sourceRevision, quick, on
     </label> : null}
     {proposalEvidence}
     {(showSeries || showActions || showRelated || showPayment || actionReviewDirty || answers.includes('group') || groupPending) ? <section className="quick-triage-next">
+      <nav className="quick-triage-jumps" aria-label="Jump to review">
+        <h4>Jump to review</h4>
+        <div>{jumps.filter((jump) => jump.visible).map(({ area, label, icon: Icon, summary }) =>
+          <button type="button" key={area} className="quick-triage-jump"
+            data-state={summary?.linked ? 'linked' : summary?.state === 'ready' && !summary.suggested ? 'clear' : 'review'}
+            onClick={() => openReview(area)}>
+            <Icon size={16} aria-hidden="true" /> {label}: {summaryLabel(summary, area)}
+          </button>)}</div>
+      </nav>
       <h3><ListChecks size={16} aria-hidden="true" /> Next steps</h3>
-      {showSeries ? <div data-review-area="series" tabIndex={-1}><SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} /></div> : null}
-      {showInvoice ? invoiceReview : null}
-      {showPaymentDocuments && paymentDocuments ? <section className="quick-triage-suggestion" aria-label="Payment documents">
+      {showPayment ? <section className="quick-triage-suggestion" aria-label="Tyrion transaction evidence" data-review-area="payment" tabIndex={-1}>{paymentEvidence}</section> : null}
+      {showInvoice ? <div data-review-area="invoice" tabIndex={-1}>{invoiceReview}</div> : null}
+      {showPaymentDocuments && paymentDocuments ? <section className="quick-triage-suggestion" aria-label="Payment documents" data-review-area="payment_documents" tabIndex={-1}>
         {actionReviewDirty ? <p>Save or discard action edits before changing payment documents.</p> : null}
         <fieldset className="quick-triage-payment-documents" disabled={actionReviewDirty}>{paymentDocuments}</fieldset>
       </section> : null}
-      {showPayment ? <section className="quick-triage-suggestion" aria-label="Tyrion transaction evidence" data-review-area="payment" tabIndex={-1}>{paymentEvidence}</section> : null}
+      {showSeries ? <div data-review-area="series" tabIndex={-1}><SeriesSuggestions key={documentId} documentId={documentId} sourceRevision={sourceRevision} onChanged={onSeriesChanged} onRelated={onRelated} onReviewSummary={setSeriesSummary} /></div> : null}
+      {showRelated ? <section className="quick-triage-suggestion" data-review-area="related" tabIndex={-1}>
+        <h4><Link2 size={16} aria-hidden="true" /> Related documents</h4>{relatedReview}
+      </section> : null}
       {showActions || actionReviewDirty ? <div className="quick-triage-suggestion"><details data-review-area="actions" tabIndex={-1}>
         <summary>Actions{actionReviewDirty ? ' · unsaved edits' : ''}</summary>
         <p>Review proposed actions and amounts before confirming.</p>{actionReview}
-      </details></div> : null}
-      {showRelated ? <div className="quick-triage-suggestion"><details data-review-area="related" tabIndex={-1}>
-        <summary>Related documents and payments</summary>
-        <p>Review possible links without confirming them automatically.</p>{relatedReview}
       </details></div> : null}
       {answers.includes('group') || groupPending ? <div data-review-area="group" tabIndex={-1}>{groupReview}</div> : null}
     </section> : null}

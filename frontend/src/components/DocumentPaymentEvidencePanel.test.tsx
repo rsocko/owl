@@ -68,7 +68,7 @@ it('shows pending transaction status and keeps match details in a disclosure', a
   expect(await screen.findByText('Possible match')).toBeInTheDocument();
   expect(screen.getByText('Pending transaction')).toBeInTheDocument();
   expect(screen.getByText('Pending transactions are not posted payment.')).toBeInTheDocument();
-  const details = screen.getByText('80% · Why this match?').closest('details');
+  const details = screen.getByTitle('Show match details').closest('details');
   expect(details).not.toHaveAttribute('open');
   expect(screen.getByText('amount match')).toBeInTheDocument();
 });
@@ -82,10 +82,54 @@ it('keeps transaction results visible while search criteria are collapsed in com
   render(<DocumentPaymentEvidencePanel documentId={42} compact />);
   expect(await screen.findByText('Pending transaction')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Confirm evidence' })).toBeVisible();
-  const disclosure = screen.getByText('Search or change transaction criteria').closest('details');
+  const disclosure = screen.getByText('Search details').closest('details');
   expect(disclosure).not.toHaveAttribute('open');
-  fireEvent.click(screen.getByText('Search or change transaction criteria'));
+  fireEvent.click(screen.getByText('Search details'));
   expect(screen.getByRole('button', { name: 'Check again' })).toBeVisible();
+});
+
+it('reports actual document evidence counts and does not mark an incomplete search clean', async () => {
+  const onReviewSummary = vi.fn();
+  mocks.documentPaymentCheck.mockResolvedValue({
+    document_payment_check: {
+      state: 'multiple_matches',
+      revision: 2,
+      candidates: [
+        { id: 'confirmed', payee: 'Saved', amount: 25, currency: 'USD', transaction_date: '2026-10-10', status: 'posted', account_display_name: 'Checking', confidence: 'high', score: 90, match_reasons: [], recorded: true, rejected: false, can_confirm: false, can_reject: true },
+        { id: 'suggested', payee: 'Possible', amount: 25, currency: 'USD', transaction_date: '2026-10-10', status: 'posted', account_display_name: 'Checking', confidence: 'medium', score: 70, match_reasons: [], recorded: false, rejected: false, can_confirm: true, can_reject: true },
+        { id: 'dismissed', payee: 'Dismissed', amount: 25, currency: 'USD', transaction_date: '2026-10-10', status: 'posted', account_display_name: 'Checking', confidence: 'low', score: 50, match_reasons: [], recorded: false, rejected: true, can_confirm: false, can_reject: false },
+      ],
+      confirmed_evidence: [{
+        transaction_ref: 'confirmed',
+        candidate: { payee: 'Saved', amountMinor: 2500, currency: 'USD', transactionDate: '2026-10-10', transactionState: 'posted' },
+      }],
+    },
+  });
+  render(<DocumentPaymentEvidencePanel documentId={42} onReviewSummary={onReviewSummary} />);
+
+  expect(onReviewSummary).toHaveBeenCalledWith({ linked: 0, suggested: 0, state: 'loading' });
+  await waitFor(() => expect(onReviewSummary).toHaveBeenLastCalledWith({
+    linked: 1, suggested: 1, state: 'ready',
+  }));
+});
+
+it('reports a limited source separately from an unchecked search', async () => {
+  const onReviewSummary = vi.fn();
+  mocks.documentPaymentCheck.mockResolvedValue({
+    document_payment_check: {
+      state: 'source_unavailable', revision: 1, search_error_code: 'transaction_search_limit_exceeded',
+      candidates: [{
+        id: 'retained', payee: 'Saved', amount: 25, currency: 'USD', transaction_date: '2026-10-10',
+        status: 'posted', account_display_name: 'Checking', confidence: 'high', score: 90,
+        match_reasons: [], recorded: true, rejected: false, can_confirm: false, can_reject: true,
+      }], confirmed_evidence: [],
+    },
+  });
+  render(<DocumentPaymentEvidencePanel documentId={42} onReviewSummary={onReviewSummary} />);
+
+  await waitFor(() => expect(onReviewSummary).toHaveBeenLastCalledWith({
+    linked: 1, suggested: 0, state: 'limited',
+  }));
 });
 
 it('retains an uncertain review across remounts and retries the identical decision', async () => {

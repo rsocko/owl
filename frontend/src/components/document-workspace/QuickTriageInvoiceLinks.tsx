@@ -3,6 +3,8 @@ import { ApiError, endpoints } from '../../lib/api';
 import { relationshipOperations, trackRelationshipOperation, type RelationshipOperationResponse } from '../../lib/relationshipOperations';
 import DocumentViewerModal from '../DocumentViewerModal';
 import { Button } from '../ui';
+import { Link2, Search, X } from 'lucide-react';
+import type { QuickTriageReviewSummary } from '../../lib/quickTriage';
 
 type Status = 'posted' | 'pending' | 'scheduled';
 type PaymentLink = Awaited<ReturnType<typeof endpoints.relationships.paymentLinks>>['links'][number];
@@ -33,9 +35,10 @@ const countMessage = (result: PaymentResult) => {
   }
 };
 
-function PaymentChoice({ documentId, documentTitle, invoiceId, invoiceTitle, actions, existing, disabled, onSaved }: {
+function PaymentChoice({ documentId, documentTitle, invoiceId, invoiceTitle, actions, existing, disabled, onSaved, onCancel }: {
   documentId: number; documentTitle: string; invoiceId: number; invoiceTitle: string;
   actions: PayAction[]; existing?: PaymentLink; disabled: boolean; onSaved: (result: PaymentResult) => void;
+  onCancel?: () => void;
 }) {
   const [status, setStatus] = useState<Status | ''>('');
   const [actionId, setActionId] = useState('');
@@ -104,13 +107,15 @@ function PaymentChoice({ documentId, documentTitle, invoiceId, invoiceTitle, act
     </label> : null}
     <Button size="sm" variant="primary" disabled={!actualStatus || disabled || blocked || saving}
       onClick={() => void save()}>{existing ? 'Save payment decision' : 'Link invoice'}</Button>
+    {onCancel ? <Button size="sm" disabled={saving || blocked} onClick={onCancel}>Cancel</Button> : null}
     {blocked ? <p role="status">A link save is pending or unconfirmed. Check the document link notification before retrying.</p> : null}
     {error ? <p role="alert">{error}</p> : null}
   </div>;
 }
 
-export default function QuickTriageInvoiceLinks({ documentId, documentTitle, refreshKey }: {
+export default function QuickTriageInvoiceLinks({ documentId, documentTitle, refreshKey, onReviewSummary }: {
   documentId: number; documentTitle: string; refreshKey: string;
+  onReviewSummary?: (summary: QuickTriageReviewSummary) => void;
 }) {
   const [links, setLinks] = useState<PaymentLink[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
@@ -128,9 +133,30 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
   const [revision, setRevision] = useState(0);
   const [preview, setPreview] = useState<{ id: number; title: string } | null>(null);
   const [paymentDocument, setPaymentDocument] = useState<CandidateResponse['current_document']>();
+  const [reviewingId, setReviewingId] = useState<number | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<number[]>([]);
+  const [dismissal, setDismissal] = useState<{ id: number; title: string; state: 'saving' | 'dismissed' | 'restoring' | 'failed'; error?: string } | null>(null);
   const searchController = useRef<AbortController | null>(null);
+  const activeDocument = useRef(documentId);
+  activeDocument.current = documentId;
 
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => {
+    activeDocument.current = documentId;
+    searchController.current?.abort();
+    setReviewingId(null);
+    setLinks([]);
+    setCandidates([]);
+    setPaymentDocument(undefined);
+    setFeedback('');
+    setQuery('');
+    setSearching(false);
+    setSearchError('');
+    setDismissedIds([]);
+    setDismissal(null);
+    setResults(null);
+    return () => { activeDocument.current = -1; searchController.current?.abort(); };
+  }, [documentId]);
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -165,6 +191,34 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
     return () => controller.abort();
   }, [documentId, refreshKey, revision]);
   useEffect(() => () => searchController.current?.abort(), []);
+  const visibleCandidates = (results ?? candidates).filter((candidate) =>
+    !dismissedIds.includes(candidate.document.id)
+    && !links.some((link) => link.invoice_document_id === candidate.document.id));
+  useEffect(() => {
+    onReviewSummary?.({
+      linked: links.filter((link) => !link.needs_review).length,
+      suggested: visibleCandidates.length + links.filter((link) => link.needs_review).length,
+      state: loading || searching ? 'loading' : error || searchError ? 'unavailable' : warning ? 'limited' : 'ready',
+    });
+  }, [onReviewSummary, links, visibleCandidates.length, loading, searching, error, searchError, warning]);
+
+  const dismiss = async (id: number, title: string, restore = false) => {
+    const sourceId = documentId;
+    setDismissal({ id, title, state: restore ? 'restoring' : 'saving' });
+    try {
+      if (restore) await endpoints.intake.restoreRelationship(sourceId, id, 'payment');
+      else await endpoints.intake.dismissRelationship(sourceId, id, 'payment');
+      if (activeDocument.current !== sourceId) return;
+      setDismissedIds((values) => restore ? values.filter((value) => value !== id) : [...new Set([...values, id])]);
+      setDismissal(restore ? null : { id, title, state: 'dismissed' });
+      if (!restore) setReviewingId(null);
+      refresh();
+    } catch (reason) {
+      if (activeDocument.current !== sourceId) return;
+      setDismissal({ id, title, state: 'failed',
+        error: `${reason instanceof Error ? reason.message : 'The invoice suggestion decision could not be saved.'} Retry the same decision.` });
+    }
+  };
 
   const search = async () => {
     if (!query.trim()) return;
@@ -202,30 +256,56 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
           candidate.document.document_date, candidate.document.amount != null
             ? `${candidate.document.amount} ${candidate.document.currency || ''}` : null].filter(Boolean).map((value, index) => <span key={index}>{value}</span>)}
       </div>
-      <details><summary>Review link</summary>
+      <details><summary>Why this document?</summary>
         <p>{candidate.recommendation.reason_codes.map((reason) => reason.replaceAll('_', ' ')).join(' · ') || 'Review this document before linking.'}</p>
         {candidate.pay_actions?.length ? <p>Payment actions: {candidate.pay_actions.map((action, index) =>
           <span key={action.id}>{index ? ' · ' : ''}<a href={`#/actions/${action.id}`}>{action.title}</a>
             {action.amount != null ? ` (${action.amount} ${action.currency || ''})` : ''}</span>)}</p>
           : <p>No payment action identified; the documents can still be linked.</p>}
+      </details>
+      <div className="payment-receipt-actions quick-triage-invoice-actions">
+        {reviewingId !== candidate.document.id ? <Button size="sm" variant="primary"
+          disabled={!available || !linksAvailable || loading || dismissal?.state === 'saving' || dismissal?.state === 'restoring'}
+          onClick={() => setReviewingId(candidate.document.id)}><Link2 size={15} aria-hidden="true" /> Link invoice</Button> : null}
+        <Button size="sm" variant="ghost" disabled={loading || Boolean(dismissal && dismissal.state !== 'dismissed')}
+          onClick={() => void dismiss(candidate.document.id, candidate.document.title)}><X size={15} aria-hidden="true" /> Not a match</Button>
+      </div>
+      {reviewingId === candidate.document.id ? <div role="region" aria-label={`Review invoice link: ${candidate.document.title}`}>
         <PaymentChoice documentId={documentId} documentTitle={documentTitle} invoiceId={candidate.document.id}
           invoiceTitle={candidate.document.title} actions={candidate.pay_actions || []} disabled={!available || !linksAvailable || loading}
-          onSaved={(result) => { setFeedback(countMessage(result)); setResults(null); refresh(); }} />
-      </details>
+          onCancel={() => setReviewingId(null)}
+          onSaved={(result) => {
+            if (activeDocument.current !== documentId) return;
+            setFeedback(countMessage(result)); setReviewingId(null); setResults(null); refresh();
+          }} />
+      </div> : null}
     </div>
   </article>;
 
   return <section className="quick-triage-suggestion quick-triage-evidence-money" aria-label="Link payment to an invoice">
-    <h4>Link payment to an invoice</h4>
-    <p>Pending or scheduled notices are not counted as paid. Linking does not complete a Pay action or change its amount; check for duplicate proof before counting.</p>
+    <div className="quick-triage-section-head"><h4><Link2 size={16} aria-hidden="true" /> Link payment to an invoice</h4></div>
+    <p>Linking does not complete a Pay action or change its amount. Pending or scheduled notices are not counted as paid.</p>
     {paymentDocument ? <p>Payment document: {paymentDocument.amount != null
       ? `${paymentDocument.amount} ${paymentDocument.currency || ''}` : 'amount unavailable'}
-      {paymentDocument.document_date ? ` · ${paymentDocument.document_date}` : ''}. Review payment coverage in Actions.</p> : null}
+      {paymentDocument.document_date ? ` · ${paymentDocument.document_date}` : ''}.</p> : null}
+    <form className="quick-triage-payment-search" onSubmit={(event) => { event.preventDefault(); void search(); }}>
+      <label>Search invoices or documents <input value={query} onChange={(event) => setQuery(event.target.value)}
+        placeholder="Title, document ID, or Paperless URL" /></label>
+      <Button size="sm" type="submit" disabled={searching || !query.trim()}><Search size={15} aria-hidden="true" />{searching ? 'Searching…' : 'Search'}</Button>
+      {results !== null ? <Button size="sm" variant="ghost" disabled={searching} onClick={() => { setResults(null); setSearchError(''); }}>Clear search</Button> : null}
+    </form>
     {loading ? <p role="status">Checking invoices and saved payment links…</p> : null}
     {error ? <div role="alert">{error} <Button size="sm" onClick={refresh}>Retry</Button></div> : null}
     {warning ? <p role="status">{warning}</p> : null}
     {feedback ? <p role="status">{feedback}</p> : null}
-    {links.map((link) => <article className="payment-receipt quick-triage-invoice" key={link.relationship_id}>
+    {searchError ? <p role="alert">{searchError}</p> : null}
+    {dismissal?.state === 'dismissed' ? <p role="status">Dismissed {dismissal.title}. <Button size="sm" variant="ghost"
+      onClick={() => void dismiss(dismissal.id, dismissal.title, true)}>Undo</Button></p> : null}
+    {dismissal?.state === 'saving' || dismissal?.state === 'restoring' ? <p role="status">Saving invoice suggestion decision…</p> : null}
+    {dismissal?.state === 'failed' ? <p role="alert">{dismissal.error} <Button size="sm"
+      onClick={() => void dismiss(dismissal.id, dismissal.title, dismissedIds.includes(dismissal.id))}>Retry decision</Button></p> : null}
+    {links.length ? <h5 className="quick-triage-evidence-group">Linked documents · {links.length}</h5> : null}
+    {links.map((link) => <article className={`payment-receipt quick-triage-invoice${link.needs_review ? '' : ' payment-receipt-linked'}`} key={link.relationship_id}>
       <button type="button" className="payment-receipt-thumb" aria-label={`View Invoice #${link.invoice_document_id}`}
         onClick={() => setPreview({ id: link.invoice_document_id, title: `Invoice #${link.invoice_document_id}` })}>
         <img src={endpoints.documents.thumbnailUrl(link.invoice_document_id)} alt="" loading="lazy" />
@@ -239,20 +319,16 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
       {link.needs_review || link.evidence_status !== 'posted' || !link.counted
         ? <details><summary>Review payment decision</summary><PaymentChoice documentId={documentId} documentTitle={documentTitle} invoiceId={link.invoice_document_id}
           invoiceTitle={`Invoice #${link.invoice_document_id}`} actions={link.pay_actions} existing={link}
-          disabled={loading || !linksAvailable} onSaved={(result) => { setFeedback(countMessage(result)); refresh(); }} /></details> : null}
+          disabled={loading || !linksAvailable} onSaved={(result) => {
+            if (activeDocument.current !== documentId) return;
+            setFeedback(countMessage(result)); refresh();
+          }} /></details> : null}
       </div>
     </article>)}
-    {!loading && !error && !candidates.length ? <p>No invoice suggestions found. Search for the invoice below.</p> : null}
-    {candidates.map((candidate) => card(candidate, actionsAvailable))}
-    <details><summary>Find another invoice</summary><form className="quick-triage-payment-search" onSubmit={(event) => { event.preventDefault(); void search(); }}>
-      <label>Search invoices or documents <input value={query} onChange={(event) => setQuery(event.target.value)}
-        placeholder="Title, document ID, or Paperless URL" /></label>
-      <Button size="sm" type="submit" disabled={searching || !query.trim()}>{searching ? 'Searching…' : 'Search'}</Button>
-    </form>
-    {searchError ? <p role="alert">{searchError}</p> : null}
-    {results && !results.length && !searching ? <p>No documents found. Try another search or document ID.</p> : null}
-    {results?.map((candidate) => card(candidate, searchActionsAvailable))}
-    </details>
+    {!loading && !error && results === null && !visibleCandidates.length ? <p>No invoice suggestions found. Search for the invoice above.</p> : null}
+    {results && !visibleCandidates.length && !searching ? <p>No documents found. Try another search or document ID.</p> : null}
+    {visibleCandidates.length ? <h5 className="quick-triage-evidence-group">{results === null ? 'Possible invoices' : 'Search results'} · {visibleCandidates.length}</h5> : null}
+    {visibleCandidates.map((candidate) => card(candidate, results === null ? actionsAvailable : searchActionsAvailable))}
     {preview ? <DocumentViewerModal documentId={preview.id} title={preview.title} onClose={() => setPreview(null)} /> : null}
   </section>;
 }

@@ -609,6 +609,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
     renderPage('/inbox?document=1&tab=actions');
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Review policy changes' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
     expect(screen.getByLabelText('Details')).toHaveValue(
       'Decide whether the new terms are acceptable.',
@@ -635,6 +636,7 @@ describe('DocumentWorkspace inbox mode', () => {
       }],
     });
     renderPage('/inbox?document=1&tab=actions');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Review policy' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
     fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
     fireEvent.click(screen.getByRole('tab', { name: 'Related' }));
@@ -650,6 +652,7 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     updateActionMock.mockRejectedValueOnce(new Error('Action changed elsewhere'));
     renderPage('/inbox?document=1&tab=actions');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Bill' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Amount' }));
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save action' }));
@@ -671,6 +674,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(saveDocumentMock).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByRole('button', { name: 'File only' })).toBeEnabled());
     fireEvent.click(screen.getByRole('tab', { name: /Actions/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Bill' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Dismiss 80 suggestion for Amount' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Dismiss 80 suggestion for Amount' })).not.toBeInTheDocument());
     expect(updateActionMock).toHaveBeenCalledWith('11', { version: 1, dismiss_suggestion_id: 'amount-80' });
@@ -690,6 +694,7 @@ describe('DocumentWorkspace inbox mode', () => {
         actions: [{ action_id: 12, title: 'Electric bill', state: 'posted_match', needs_review: true }],
       });
       renderPage('/inbox?document=1&tab=actions');
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Review policy' }));
       fireEvent.click(await screen.findByRole('button', { name: 'Edit Details' }));
       fireEvent.change(screen.getByLabelText('Details'), { target: { value: 'Unsaved details' } });
       fireEvent.click(await screen.findByText('1 payment review'));
@@ -837,6 +842,7 @@ describe('DocumentWorkspace inbox mode', () => {
 
     renderPage('/inbox?document=1&tab=actions');
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Pay utility bill' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Type' }));
     fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'REVIEW' } });
     fireEvent.click(screen.getByRole('button', { name: 'Edit Details' }));
@@ -1180,7 +1186,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(notice).toBeEnabled());
     fireEvent.click(notice);
     const card = (await screen.findByText('Water bill')).closest('article')!;
-    fireEvent.click(within(card).getByText('Review link'));
+    fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
     fireEvent.change(within(card).getByLabelText('Payment status for Water bill'), { target: { value: 'pending' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith(expect.objectContaining({

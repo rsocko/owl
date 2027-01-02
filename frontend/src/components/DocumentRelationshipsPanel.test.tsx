@@ -288,7 +288,7 @@ describe('document relationship UX', () => {
     };
     render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} paymentEvidenceOnly
       additionalEvidence={[receipt]} />);
-    await screen.findByText('Review documents (1 linked, 0 suggested)');
+    await screen.findByText('1 linked · 0 suggested');
     expect(await screen.findByText('Amount: $0.00')).toBeInTheDocument();
     expect(screen.queryByText('Amount: $99.00')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Refresh receipts' }));
@@ -338,6 +338,52 @@ describe('document relationship UX', () => {
     expect(within(card).getByLabelText('Match confidence 90 percent')).toHaveTextContent('90%');
     expect(within(card).getByText('Before invoice:')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'About document suggestions' })).toBeInTheDocument();
+  });
+
+  it('reports actual related counts and omits duplicate section headings in compact triage', async () => {
+    linked.mockResolvedValue({ relationships: [relationship(201)] });
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    const onReviewSummary = vi.fn();
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} compact onReviewSummary={onReviewSummary} />);
+
+    await screen.findByRole('button', { name: 'View Receipt 301' });
+    await waitFor(() => expect(onReviewSummary).toHaveBeenLastCalledWith({ linked: 1, suggested: 1, state: 'ready' }));
+    expect(screen.queryByRole('heading', { name: 'Document relationships' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Recurring series' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Linked' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Suggested' })).toBeInTheDocument();
+  });
+
+  it('keeps the full Related headings when compact mode is not requested', () => {
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    expect(screen.getByRole('heading', { name: 'Document relationships' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Recurring series' })).toBeInTheDocument();
+  });
+
+  it('orders linked and suggested documents before recurring series', async () => {
+    linked.mockResolvedValue({ relationships: [relationship(201)] });
+    candidates.mockResolvedValue({ candidates: [candidate(301)] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View Receipt 301' });
+    const linkedHeading = screen.getByRole('heading', { name: 'Linked' });
+    const suggestedHeading = screen.getByRole('heading', { name: 'Suggested' });
+    const seriesHeading = screen.getByRole('heading', { name: 'Recurring series' });
+    expect(linkedHeading.compareDocumentPosition(suggestedHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(suggestedHeading.compareDocumentPosition(seriesHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('puts repeated match explanations behind Match details but retains a currency warning', async () => {
+    candidates.mockResolvedValue({ candidates: [{
+      ...candidate(301),
+      recommendation: { ...candidate(301).recommendation, reason_codes: ['ocr_payment_account_series_match', 'currency_mismatch'] },
+    }] });
+    render(<DocumentRelationshipsPanel document={current} onToast={vi.fn()} />);
+    const card = (await screen.findByRole('button', { name: 'View Receipt 301' })).closest('article')!;
+    expect(within(card).getByText('Currencies differ; matching amounts may not represent the same payment.')).toBeInTheDocument();
+    const summary = within(card).getByText('Match details');
+    expect(within(card).getByText(/receipt mentions an account linked/).closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summary);
+    expect(within(card).getByText(/receipt mentions an account linked/)).toBeInTheDocument();
   });
 
   it('explains a medical suggestion without presenting its score as link confidence', async () => {

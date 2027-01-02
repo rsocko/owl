@@ -1,14 +1,14 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import QuickTriageInvoiceLinks from './QuickTriageInvoiceLinks';
 
-const { candidates, paymentLinks, createPaymentEvidence } = vi.hoisted(() => ({
-  candidates: vi.fn(), paymentLinks: vi.fn(), createPaymentEvidence: vi.fn(),
+const { candidates, paymentLinks, createPaymentEvidence, dismissRelationship, restoreRelationship } = vi.hoisted(() => ({
+  candidates: vi.fn(), paymentLinks: vi.fn(), createPaymentEvidence: vi.fn(), dismissRelationship: vi.fn(), restoreRelationship: vi.fn(),
 }));
 vi.mock('../../lib/api', () => ({
   ApiError: class extends Error { details?: unknown; },
   endpoints: {
-    intake: { relationshipCandidates: candidates },
+    intake: { relationshipCandidates: candidates, dismissRelationship, restoreRelationship },
     relationships: { paymentLinks, createPaymentEvidence },
     documents: { thumbnailUrl: (id: number) => `/thumbnail/${id}` },
   },
@@ -33,15 +33,33 @@ beforeEach(() => {
   candidates.mockReset().mockResolvedValue({ candidates: [candidate] });
   paymentLinks.mockReset().mockResolvedValue({ links: [] });
   createPaymentEvidence.mockReset().mockResolvedValue({ relationship: { id: 'saved' }, projection: { synced: true } });
+  dismissRelationship.mockReset().mockResolvedValue({ dismissed: true });
+  restoreRelationship.mockReset().mockResolvedValue({ dismissed: false });
 });
 
 describe('payment to invoice review', () => {
+  it('does not carry a delayed invoice search into another document', async () => {
+    let finishSearch!: (value: { candidates: typeof candidate[] }) => void;
+    const pendingSearch = new Promise<{ candidates: typeof candidate[] }>((resolve) => { finishSearch = resolve; });
+    candidates.mockResolvedValueOnce({ candidates: [candidate] }).mockReturnValueOnce(pendingSearch)
+      .mockResolvedValueOnce({ candidates: [] });
+    const { rerender } = render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Proof" refreshKey="" />);
+    await screen.findByText('Water bill');
+    fireEvent.change(screen.getByLabelText('Search invoices or documents'), { target: { value: 'Water' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    rerender(<QuickTriageInvoiceLinks documentId={2} documentTitle="Other proof" refreshKey="" />);
+    await screen.findByText(/No invoice suggestions found/);
+    await act(async () => { finishSearch({ candidates: [candidate] }); await pendingSearch; });
+    expect(screen.queryByText('Water bill')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Search invoices or documents')).toHaveValue('');
+  });
+
   it('only links a posted proof when the operator chooses status and the payment action', async () => {
     render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Payment proof" refreshKey="" />);
     const card = (await screen.findByText('Water bill')).closest('article')!;
     expect(within(card).getByText('Possible invoice')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'View Water bill' })).toBeInTheDocument();
-    fireEvent.click(within(card).getByText('Review link'));
+    fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
     expect(createPaymentEvidence).not.toHaveBeenCalled();
     expect(within(card).getByRole('button', { name: 'Link invoice' })).toBeDisabled();
     fireEvent.change(within(card).getByLabelText('Payment status for Water bill'), { target: { value: 'posted' } });
@@ -58,11 +76,10 @@ describe('payment to invoice review', () => {
     candidates.mockResolvedValueOnce({ candidates: [] }).mockResolvedValueOnce({ candidates: [candidate] });
     render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Payment notice" refreshKey="" />);
     expect(await screen.findByText(/No invoice suggestions found/)).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Find another invoice'));
     fireEvent.change(screen.getByLabelText('Search invoices or documents'), { target: { value: 'Water' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const card = (await screen.findByText('Water bill')).closest('article')!;
-    fireEvent.click(within(card).getByText('Review link'));
+    fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
     fireEvent.change(within(card).getByLabelText('Payment status for Water bill'), { target: { value: 'scheduled' } });
     expect(within(card).queryByLabelText('Payment action for Water bill')).not.toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
@@ -78,8 +95,7 @@ describe('payment to invoice review', () => {
     render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Proof" refreshKey="" />);
     expect(await screen.findByText(/Payment actions could not be checked/)).toBeInTheDocument();
     const card = screen.getByText('Water bill').closest('article')!;
-    fireEvent.click(within(card).getByText('Review link'));
-    expect(within(card).getByLabelText('Payment status for Water bill')).toBeDisabled();
+    expect(within(card).getByRole('button', { name: 'Link invoice' })).toBeDisabled();
     expect(createPaymentEvidence).not.toHaveBeenCalled();
   });
 
@@ -88,7 +104,7 @@ describe('payment to invoice review', () => {
       .mockResolvedValueOnce({ relationship: { id: 'saved' }, counted: true });
     render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Proof" refreshKey="" />);
     const card = (await screen.findByText('Water bill')).closest('article')!;
-    fireEvent.click(within(card).getByText('Review link'));
+    fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
     fireEvent.change(within(card).getByLabelText('Payment status for Water bill'), { target: { value: 'posted' } });
     fireEvent.change(within(card).getByLabelText('Payment action for Water bill'), { target: { value: '11' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
@@ -125,5 +141,41 @@ describe('payment to invoice review', () => {
     expect(await screen.findByText(/Invoice suggestions unavailable: Search unavailable/)).toBeInTheDocument();
     expect(screen.getByText('Invoice #8')).toBeInTheDocument();
     expect(screen.getByText(/Recorded as evidence for a payment action/)).toBeInTheDocument();
+  });
+
+  it('keeps search and the invoice decision visible without opening disclosures', async () => {
+    render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Proof" refreshKey="" />);
+    const card = (await screen.findByText('Water bill')).closest('article')!;
+    const search = screen.getByLabelText('Search invoices or documents');
+    expect(search).toBeVisible();
+    expect(search.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(card).getByRole('button', { name: 'Link invoice' })).toBeVisible();
+    expect(within(card).getByRole('button', { name: 'Not a match' })).toBeVisible();
+    expect(createPaymentEvidence).not.toHaveBeenCalled();
+  });
+
+  it('dismisses only the payment suggestion and restores it with Undo', async () => {
+    render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Proof" refreshKey="" />);
+    await screen.findByText('Water bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Not a match' }));
+    expect(await screen.findByText('Dismissed Water bill.')).toBeInTheDocument();
+    expect(dismissRelationship).toHaveBeenCalledWith(1, 8, 'payment');
+    expect(screen.queryByText('Water bill')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Water bill')).toBeInTheDocument();
+    expect(restoreRelationship).toHaveBeenCalledWith(1, 8, 'payment');
+    expect(createPaymentEvidence).not.toHaveBeenCalled();
+  });
+
+  it('retains the invoice after a failed dismissal and retries the same decision', async () => {
+    dismissRelationship.mockRejectedValueOnce(new Error('Connection lost'));
+    render(<QuickTriageInvoiceLinks documentId={1} documentTitle="Proof" refreshKey="" />);
+    await screen.findByText('Water bill');
+    fireEvent.click(screen.getByRole('button', { name: 'Not a match' }));
+    expect(await screen.findByText(/Connection lost.*Retry the same decision/)).toBeInTheDocument();
+    expect(screen.getByText('Water bill')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry decision' }));
+    expect(await screen.findByText('Dismissed Water bill.')).toBeInTheDocument();
+    expect(dismissRelationship).toHaveBeenCalledTimes(2);
   });
 });

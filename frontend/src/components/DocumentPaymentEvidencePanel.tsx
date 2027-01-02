@@ -1,8 +1,8 @@
-import { Check, RefreshCw, X } from 'lucide-react';
+import { Check, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { useAutoAnimate } from '@formkit/auto-animate/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
-import { formatTransactionDate } from '../lib/dateTime';
+import type { QuickTriageReviewSummary } from '../lib/quickTriage';
 import { Button } from './ui';
 import { notifyPaymentReviewChanged } from './document-workspace/paymentReview';
 import PaymentTransactionDate from './PaymentTransactionDate';
@@ -30,6 +30,7 @@ interface DocumentPaymentCandidate {
 interface DocumentPaymentCheck {
   state: string;
   revision: number;
+  search_error_code?: string | null;
   criteria?: {
     payee?: string | null;
     amount_minor?: number | null;
@@ -135,16 +136,20 @@ export default function DocumentPaymentEvidencePanel({
   documentId,
   seed,
   compact = false,
+  onReviewSummary,
 }: {
   documentId: number;
   seed?: Partial<LookupCriteria>;
   compact?: boolean;
+  onReviewSummary?: (summary: QuickTriageReviewSummary) => void;
 }) {
   const [paymentCheck, setPaymentCheck] = useState<DocumentPaymentCheck | null>(null);
   const [criteria, setCriteria] = useState<LookupCriteria>(() => initialCriteria(seed));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const onReviewSummaryRef = useRef(onReviewSummary);
+  onReviewSummaryRef.current = onReviewSummary;
   const [transactionListRef] = useAutoAnimate<HTMLOListElement>({ duration: 180, easing: 'ease-out' });
   const storageKey = `owl:document-payment-review:${documentId}`;
   const undoStorageKey = `owl:document-payment-batch-undo:${documentId}`;
@@ -166,6 +171,27 @@ export default function DocumentPaymentEvidencePanel({
     const rank = (candidate: DocumentPaymentCandidate) => candidate.recorded ? 0 : candidate.rejected ? 2 : 1;
     return rank(a) - rank(b) || (priority ? Number(priority(b)) - Number(priority(a)) : 0);
   });
+  const reviewSummary = useMemo<QuickTriageReviewSummary>(() => {
+    const linked = new Set([
+      ...(paymentCheck?.confirmed_evidence ?? []).map((item) => item.transaction_ref),
+      ...candidates.filter((candidate) => candidate.recorded).map((candidate) => candidate.id),
+    ]).size;
+    const suggested = candidates.filter((candidate) => !candidate.recorded && !candidate.rejected).length;
+    const searchLimited = /(?:limit|broad|trunc)/i.test(paymentCheck?.search_error_code || '')
+      || /(?:incomplete|truncated|limit)/i.test(paymentCheck?.notice || '');
+    let state: QuickTriageReviewSummary['state'];
+    if (loading) state = 'loading';
+    else if (busy || paymentCheck?.state === 'checking') state = 'checking';
+    else if (paymentCheck?.state === 'unchecked' || !paymentCheck && !error) state = 'unchecked';
+    else if (searchLimited) state = 'limited';
+    else if (error || paymentCheck?.state === 'source_unavailable') state = 'unavailable';
+    else state = 'ready';
+    return { linked, suggested, state };
+  }, [busy, error, loading, paymentCheck]);
+
+  useEffect(() => {
+    onReviewSummaryRef.current?.(reviewSummary);
+  }, [reviewSummary]);
 
   useEffect(() => {
     setPendingReview(readPendingReview(storageKey));
@@ -345,22 +371,28 @@ export default function DocumentPaymentEvidencePanel({
         <label>Due date<input type="date" value={criteria.dueDate} onChange={(event) => change('dueDate', event.target.value)} /></label>
         <label>Reference<input value={criteria.reference} onChange={(event) => change('reference', event.target.value)} maxLength={160} /></label>
       </div>
-      <div className="payment-check-controls">
-        <Button size="sm" disabled={loading || busy || Boolean(pendingReview) || paymentCheck?.state === 'checking'} onClick={() => void runCheck()}>
-          <RefreshCw size={15} className={busy || paymentCheck?.state === 'checking' ? 'spin' : ''} />
-          {busy || paymentCheck?.state === 'checking' ? 'Checking…' : paymentCheck?.state === 'unchecked' ? 'Check transactions' : 'Check again'}
-        </Button>
-        {paymentCheck?.checked_at ? <small>Last checked {new Date(paymentCheck.checked_at).toLocaleString()}</small> : null}
-      </div>
   </>;
 
   return (
-    <section className="payment-check-card payment-evidence" aria-label="Document payment evidence" tabIndex={-1}>
+    <section className={`payment-check-card payment-evidence${compact ? ' payment-evidence-compact' : ''}`} aria-label="Document payment evidence" tabIndex={-1}>
       <div className="payment-evidence-heading">
         <h3>Payment evidence for this document</h3>
+        <div className="payment-check-controls">
+          {compact ? (
+            <details className="payment-find-more">
+              <summary>Search details</summary>
+              {searchCriteria}
+            </details>
+          ) : null}
+          <Button size="sm" disabled={loading || busy || Boolean(pendingReview) || paymentCheck?.state === 'checking'} onClick={() => void runCheck()}>
+            <RefreshCw size={15} className={busy || paymentCheck?.state === 'checking' ? 'spin' : ''} />
+            {busy || paymentCheck?.state === 'checking' ? 'Checking…' : paymentCheck?.state === 'unchecked' ? 'Check transactions' : 'Check again'}
+          </Button>
+          {paymentCheck?.checked_at ? <small>Last checked {new Date(paymentCheck.checked_at).toLocaleString()}</small> : null}
+        </div>
       </div>
       <p>Search transaction records without creating a PAY action or obligation. Confirming a result records an evidence link only; it never marks an action done.</p>
-      {compact ? <details><summary>Search or change transaction criteria</summary>{searchCriteria}</details> : searchCriteria}
+      {!compact ? searchCriteria : null}
       {loading ? <p role="status">Loading payment status…</p> : null}
       {!loading && paymentCheck?.state === 'unchecked' ? <p role="status">Transactions have not been checked.</p> : null}
       {paymentCheck?.state === 'checking' ? <p role="status">Still searching transaction records…</p> : null}
@@ -389,30 +421,32 @@ export default function DocumentPaymentEvidencePanel({
           <ol className="document-payment-cards" ref={transactionListRef}>
             {displayCandidates.map((candidate) => (
               <li key={candidate.id}>
-                <div className="payment-receipt-content">
-                  <div className="payment-receipt-heading">
-                    <strong className="document-payment-amount">{amountLabel(candidate.amount, candidate.currency)} · {formatTransactionDate(candidate.transaction_date)}</strong>
+                <div className="payment-receipt-content payment-transaction-row">
+                  <div className="payment-transaction-payee">
+                    <strong>{candidate.payee}</strong>
                     <span className={`payment-receipt-status${candidate.recorded ? ' linked' : ''}`}>
                       {candidate.recorded ? <Check size={14} aria-hidden="true" /> : null}
                       {candidate.recorded ? 'Confirmed evidence' : candidate.rejected ? 'Dismissed' : 'Possible match'}
                     </span>
                   </div>
-                  <div className="payment-receipt-meta">
-                    <span>{candidate.payee}</span>
-                    {candidate.account_display_name ? <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span> : null}
-                    {candidate.category_name ? <span>{candidate.category_name}</span> : null}
+                  <strong className="document-payment-amount">{amountLabel(candidate.amount, candidate.currency)}</strong>
+                  <div className="payment-transaction-secondary payment-transaction-date">
+                    <span><PaymentTransactionDate value={candidate.transaction_date} dueDate={paymentCheck.criteria?.due_date} documentDate={paymentCheck.criteria?.bill_date} /></span>
                     <span>{candidate.status === 'pending' ? 'Pending transaction' : 'Posted transaction'}</span>
                   </div>
-                  {candidate.status === 'pending' ? <p>Pending transactions are not posted payment.</p> : null}
-                  {candidate.score != null ? <details className={`document-payment-reasons related-confidence ${candidate.score >= 80 ? 'high' : candidate.score >= 60 ? 'medium' : 'low'}`}>
-                    <summary>{candidate.score.toFixed(0)}% · Why this match?</summary>
-                    {candidate.match_reasons.length ? <ul>{candidate.match_reasons.map((reason) => <li key={reason}>{reason.replaceAll('_', ' ')}</li>)}</ul> : null}
-                    <p><PaymentTransactionDate value={candidate.transaction_date} dueDate={paymentCheck.criteria?.due_date} documentDate={paymentCheck.criteria?.bill_date} /></p>
-                  </details> : null}
-                  <div className="payment-receipt-actions">
-                    {candidate.can_confirm ? <Button size="sm" variant="primary" aria-label="Confirm evidence" title="Confirm evidence" disabled={busy || Boolean(pendingReview) || paymentCheck.state === 'checking'} onClick={() => void reviewCandidate(candidate, 'confirm')}><Check size={16} />{!compact ? ' Confirm evidence' : null}</Button> : null}
-                    {candidate.can_reject ? <Button size="sm" aria-label={candidate.recorded ? 'Remove confirmed evidence' : 'Not a match'} title={candidate.recorded ? 'Remove confirmed evidence' : 'Not a match'} disabled={busy || Boolean(pendingReview) || ['checking', 'source_unavailable'].includes(paymentCheck.state)} onClick={() => void (candidate.recorded ? reviewCandidate(candidate, 'reject') : reviewBatch('reject_all', [candidate.id]))}><X size={16} />{!compact ? (candidate.recorded ? ' Remove evidence' : ' Not a match') : null}</Button> : null}
+                  <div className="payment-transaction-secondary payment-transaction-account">
+                    {candidate.account_display_name ? <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span> : null}
+                    {candidate.category_name ? <span>{candidate.category_name}</span> : null}
                   </div>
+                  <div className="payment-transaction-controls">
+                    {candidate.score != null ? <details className={`document-payment-reasons related-confidence ${candidate.score >= 80 ? 'high' : candidate.score >= 60 ? 'medium' : 'low'}`}>
+                      <summary title="Show match details" aria-label={`Match details, ${candidate.score.toFixed(0)} percent score`}>{candidate.score.toFixed(0)}% <ChevronDown size={11} aria-hidden="true" /></summary>
+                      <div>{candidate.match_reasons.length ? <ul>{candidate.match_reasons.map((reason) => <li key={reason}>{reason.replaceAll('_', ' ')}</li>)}</ul> : 'No match signals recorded.'}</div>
+                    </details> : null}
+                    {candidate.can_confirm ? <Button size="sm" variant="primary" aria-label="Confirm evidence" title="Confirm evidence" disabled={busy || Boolean(pendingReview) || paymentCheck.state === 'checking'} onClick={() => void reviewCandidate(candidate, 'confirm')}><Check size={16} /></Button> : null}
+                    {candidate.can_reject ? <Button size="sm" aria-label={candidate.recorded ? 'Remove confirmed evidence' : 'Not a match'} title={candidate.recorded ? 'Remove confirmed evidence' : 'Not a match'} disabled={busy || Boolean(pendingReview) || ['checking', 'source_unavailable'].includes(paymentCheck.state)} onClick={() => void (candidate.recorded ? reviewCandidate(candidate, 'reject') : reviewBatch('reject_all', [candidate.id]))}><X size={16} /></Button> : null}
+                  </div>
+                  {candidate.status === 'pending' ? <p className="payment-candidate-warning">Pending transactions are not posted payment.</p> : null}
                 </div>
               </li>
             ))}

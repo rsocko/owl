@@ -20,12 +20,11 @@ import { Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState
 import Select from 'react-select';
 import { endpoints } from '../lib/api';
 import type { DocumentSeries } from '../lib/documentSources';
+import type { QuickTriageReviewSummary } from '../lib/quickTriage';
 import { medicalMatchFactors, type MedicalMatchBreakdown } from '../lib/medicalMatch';
 import { relationshipOperations, trackRelationshipOperation, type RelationshipOperationResponse } from '../lib/relationshipOperations';
 import { DocumentTypeBadge, RelatedDocumentDetails, RelationshipConfidence, RelationshipSwatch, SuggestionHelp } from './RelatedDocumentDetails';
 import { documentAmount, documentDay, relationshipTone } from '../lib/relatedDocuments';
-import { formatDocumentCurrency } from '../lib/currency';
-import { useCurrencySettings } from './CurrencySettings';
 import CurrentDocumentAmount from './CurrentDocumentAmount';
 import DocumentViewerModal from './DocumentViewerModal';
 import DocumentRelatedTab, { type RelatedDocument as LinkedEvidence } from './document-workspace/tabs/DocumentRelatedTab';
@@ -195,21 +194,6 @@ function reasonLabel(reason: string): string {
   return reason.replaceAll('_', ' ');
 }
 
-function ReceiptMetadata({ document }: { document: Pick<RelatedDocument, 'invoice_number' | 'amount' | 'currency' | 'document_date' | 'created'> }) {
-  const date = document.document_date || document.created;
-  const { defaultCurrency } = useCurrencySettings();
-  const amount = formatDocumentCurrency(document.amount, document.currency, defaultCurrency);
-  if ((document.invoice_number == null || document.invoice_number === '')
-    && amount === null && !date) return null;
-  return (
-    <div className="payment-receipt-meta">
-      {document.invoice_number != null && document.invoice_number !== '' ? <span>Invoice: {document.invoice_number}</span> : null}
-      {amount !== null ? <span>Amount: {amount}</span> : null}
-      {date ? <span>Date: {formatDate(date)}</span> : null}
-    </div>
-  );
-}
-
 function compareRelated(left: RelationshipCandidate, right: RelationshipCandidate): number {
   return (right.related_evidence_rank ?? 0) - (left.related_evidence_rank ?? 0)
     || right.recommendation.confidence - left.recommendation.confidence
@@ -238,10 +222,12 @@ export default function DocumentRelationshipsPanel({
   onChanged,
   additionalEvidence = EMPTY_LINKED_EVIDENCE,
   paymentEvidenceOnly = false,
+  compact = false,
   allowAutomaticReceiptLinking = true,
   paymentActionId,
   checkNumbers = [],
   onPaymentEvidenceSummary,
+  onReviewSummary,
 }: {
   document: CurrentDocument;
   onToast: (message: string, tone?: 'success' | 'error') => void;
@@ -249,10 +235,12 @@ export default function DocumentRelationshipsPanel({
   onChanged?: () => Promise<void>;
   additionalEvidence?: LinkedEvidence[];
   paymentEvidenceOnly?: boolean;
+  compact?: boolean;
   allowAutomaticReceiptLinking?: boolean;
   paymentActionId?: number;
   checkNumbers?: string[];
   onPaymentEvidenceSummary?: (summary: PaymentReceiptSummary) => void;
+  onReviewSummary?: (summary: QuickTriageReviewSummary) => void;
 }) {
   const sharedSeriesReview = useContext(SeriesReviewContext);
   const localSeriesReview = useSeriesReview(document.id, !paymentEvidenceOnly && !sharedSeriesReview);
@@ -1221,6 +1209,18 @@ export default function DocumentRelationshipsPanel({
     const uncertain = operations.some((item) => item.state === 'unknown'
       && [item.documentId, item.otherId].includes(document.id)
       && [item.documentId, item.otherId].includes(cardDocument.id));
+    const matchDetails = [
+      candidate?.recommendation.reason_codes.includes('series_payment_not_applicable')
+        ? 'The related series is marked as not requiring payment, so this match ranks lower.' : null,
+      candidate?.recommendation.reason_codes.includes('ocr_payment_account_series_match')
+        ? 'The receipt mentions an account linked to this document’s series. Review the match.' : null,
+      candidate?.recommendation.reason_codes.includes('receipt_near_due_date')
+        ? 'Receipt date is near the document’s due date.' : null,
+      candidate?.recommendation.reason_codes.includes('receipt_after_document_date')
+        ? 'Receipt date follows the document date.' : null,
+      candidate?.recommendation.reason_codes.includes('receipt_before_document_date')
+        ? 'Receipt predates the document; it may still be related.' : null,
+    ].filter((detail): detail is string => Boolean(detail));
     return (
       <article className={`intake-related-candidate${duplicate ? ' is-duplicate' : ''}`} key={cardDocument.id}>
         <button
@@ -1233,12 +1233,11 @@ export default function DocumentRelationshipsPanel({
           <span><Eye size={14} /> View</span>
         </button>
         <div className="intake-related-copy">
-          <div className={`intake-related-title-row${duplicate ? ' intake-related-duplicate-title' : ''}`}>
-            <strong>{cardDocument.title}</strong>
-            {candidate && !candidate.medical_match ? <RelationshipConfidence confidence={candidate.recommendation.confidence} reasons={candidate.recommendation.reason_codes} /> : null}
-          </div>
-          <div className="related-document-badges">
-            <DocumentTypeBadge document={cardDocument} />
+          <div className="intake-related-title-row">
+            <div className="intake-related-title-copy">
+              <strong>{cardDocument.title}</strong>
+              <DocumentTypeBadge document={cardDocument} />
+            </div>
             {candidate?.medical_match ? <span className="related-relationship-badge">{
               candidate.recommendation.reason_codes.includes('possible_eob') ? 'Possible EOB' : 'Possible medical bill'
             }</span> : null}
@@ -1246,35 +1245,76 @@ export default function DocumentRelationshipsPanel({
               ? <span className="related-relationship-badge tone-payment">Suggested payment evidence</span>
               : null}
             {duplicate ? <span className="related-relationship-badge tone-duplicate">Possible duplicate</span> : null}
+            <div className="intake-related-header-controls">
+              {candidate && !candidate.medical_match ? <RelationshipConfidence confidence={candidate.recommendation.confidence} reasons={candidate.recommendation.reason_codes} /> : null}
+              {duplicate ? <Button size="sm" onClick={() => setComparisonDocument({ id: cardDocument.id })}>Compare</Button> : null}
+              {suggested ? (
+                <Button size="sm" variant="ghost" aria-label={`Not related: ${cardDocument.title}`} disabled={Boolean(busyKey)} onClick={() => void changeDismissal(cardDocument.id)}>
+                  Not related
+                </Button>
+              ) : null}
+              <div className="related-relationship-split">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  aria-label={selectedType === 'series_membership' ? (alreadyInSeries ? 'Already in series' : 'Add to series') : 'Add link'}
+                  aria-description={selectedType ? `${RELATIONSHIP_OPTIONS.find((option) => option.value === selectedType)?.label} for ${cardDocument.title}` : 'Choose a relationship first'}
+                  disabled={Boolean(busyKey) || uncertain || !selectedType || (selectedType === 'series_membership' && (!selectedSeries || alreadyInSeries))}
+                  onClick={() => {
+                    if (duplicate && selectedType === 'possible_duplicate') void linkDuplicate(cardDocument.id);
+                    else if (candidate) void addRelationship(candidate);
+                  }}
+                >
+                  <Link2 size={14} aria-hidden="true" />
+                  {busyKey === `add-${cardDocument.id}` || busyKey === `duplicate-${cardDocument.id}` || busyKey === `series-${cardDocument.id}`
+                    ? 'Linking…'
+                    : selectedType === 'series_membership' ? (alreadyInSeries ? 'Member' : 'Series')
+                      : selectedType === 'payment_evidence' ? 'Payment'
+                        : selectedType === 'possible_duplicate' ? 'Duplicate'
+                          : selectedType === 'related' ? 'Related' : 'Choose'}
+                </Button>
+                <Popover.Root>
+                  <Popover.Trigger asChild>
+                    <Button size="sm" variant="primary" aria-label={`Relationship type for ${cardDocument.title}`}
+                      title="Choose relationship type" disabled={Boolean(busyKey) || uncertain}><ChevronDown size={14} aria-hidden="true" /></Button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content className="related-type-menu" sideOffset={4} align="end" collisionPadding={12}
+                      aria-label={`Relationship type for ${cardDocument.title}`}>
+                      <div role="group" aria-label={`Choose relationship for ${cardDocument.title}`}>
+                        {RELATIONSHIP_OPTIONS.filter((option) => candidate || option.value === 'possible_duplicate').map((option) =>
+                          <Popover.Close asChild key={option.value}>
+                            <button type="button" aria-pressed={selectedType === option.value}
+                              onClick={() => setTypes((current) => ({ ...current, [cardDocument.id]: option.value }))}>
+                              <RelationshipSwatch value={option.value} label={option.label} />
+                            </button>
+                          </Popover.Close>)}
+                      </div>
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
+              </div>
+            </div>
           </div>
           <RelatedDocumentDetails document={cardDocument} current={matchingDocument || document} reasons={candidate?.recommendation.reason_codes} />
           {candidate?.recommendation.reason_codes.includes('possible_receipt_statement')
-            ? <p className="intake-related-search-hint">Receipt and statement: possible relationship; review before linking.</p>
-            : null}
-          {candidate?.recommendation.reason_codes.includes('series_payment_not_applicable')
-            ? <p className="intake-related-search-hint">The related series is marked as not requiring payment, so this match ranks lower.</p>
-            : null}
-          {candidate?.recommendation.reason_codes.includes('ocr_payment_account_series_match')
-            ? <p className="intake-related-search-hint">The receipt mentions an account linked to this document’s series. Review the match.</p>
+            ? <p className="intake-related-warning">Receipt and statement: possible relationship; review before linking.</p>
             : null}
           {candidate?.recommendation.reason_codes.includes('currency_mismatch')
-            ? <p className="intake-related-search-hint">Currencies differ; matching amounts may not represent the same payment.</p>
+            ? <p className="intake-related-warning">Currencies differ; matching amounts may not represent the same payment.</p>
             : null}
-          {candidate?.recommendation.reason_codes.includes('receipt_near_due_date')
-            ? <p className="intake-related-search-hint">Receipt date is near the document’s due date.</p>
-            : candidate?.recommendation.reason_codes.includes('receipt_after_document_date')
-              ? <p className="intake-related-search-hint">Receipt date follows the document date.</p>
-              : candidate?.recommendation.reason_codes.includes('receipt_before_document_date')
-                ? <p className="intake-related-search-hint">Receipt predates the document; it may still be related.</p>
-                : null}
           {candidate?.recommendation.reason_codes.includes('matches_recorded_payment_remainder')
-            ? <p className="intake-related-search-hint">The amount matches the balance after recorded payments. Check that this is a separate payment.</p>
+            ? <p className="intake-related-warning">The amount matches the balance after recorded payments. Check that this is a separate payment.</p>
             : candidate?.recommendation.reason_codes.includes('possible_partial_payment') && !candidate.partial_payment_partner_ids?.length
-              ? <p className="intake-related-search-hint">The smaller amount could be a partial payment or a purchase; review the documents.</p>
+              ? <p className="intake-related-warning">The smaller amount could be a partial payment or a purchase; review the documents.</p>
               : null}
           {candidate?.partial_payment_partner_ids?.length
-            ? <p className="intake-related-search-hint">This amount and one of {candidate.partial_payment_partner_ids.map((id) => `#${id}`).join(', ')} add up to the balance. Check they are distinct payments, not purchases or duplicates.</p>
+            ? <p className="intake-related-warning">This amount and one of {candidate.partial_payment_partner_ids.map((id) => `#${id}`).join(', ')} add up to the balance. Check they are distinct payments, not purchases or duplicates.</p>
             : null}
+          {matchDetails.length ? <details className="intake-related-match-details">
+            <summary>Match details</summary>
+            {matchDetails.map((detail) => <p key={detail}>{detail}</p>)}
+          </details> : null}
           {candidate?.medical_match ? <details className="related-confidence">
             <summary>Medical match score {Math.round(candidate.medical_match.score)}% · review required</summary>
             <p>EOB: {candidate.medical_match.eob?.provider_name || 'Provider unavailable'} · Service {medicalServiceDate(candidate.medical_match.eob)}</p>
@@ -1296,53 +1336,6 @@ export default function DocumentRelationshipsPanel({
             </div>
           ) : null}
           <div className="intake-related-candidate-actions">
-            {duplicate ? <Button size="sm" onClick={() => setComparisonDocument({ id: cardDocument.id })}>Compare documents</Button> : null}
-            {suggested ? (
-              <Button size="sm" variant="ghost" aria-label={`Not related: ${cardDocument.title}`} disabled={Boolean(busyKey)} onClick={() => void changeDismissal(cardDocument.id)}>
-                Not related
-              </Button>
-            ) : null}
-            <div className="related-relationship-split">
-              <Button
-                size="sm"
-                variant="primary"
-                aria-label={selectedType === 'series_membership' ? (alreadyInSeries ? 'Already in series' : 'Add to series') : 'Add link'}
-                aria-description={selectedType ? `${RELATIONSHIP_OPTIONS.find((option) => option.value === selectedType)?.label} for ${cardDocument.title}` : 'Choose a relationship first'}
-                disabled={Boolean(busyKey) || uncertain || !selectedType || (selectedType === 'series_membership' && (!selectedSeries || alreadyInSeries))}
-                onClick={() => {
-                  if (duplicate && selectedType === 'possible_duplicate') void linkDuplicate(cardDocument.id);
-                  else if (candidate) void addRelationship(candidate);
-                }}
-              >
-                <Link2 size={14} aria-hidden="true" />
-                {busyKey === `add-${cardDocument.id}` || busyKey === `duplicate-${cardDocument.id}` || busyKey === `series-${cardDocument.id}`
-                  ? 'Linking…'
-                  : selectedType === 'series_membership' ? (alreadyInSeries ? 'Member' : 'Series')
-                    : selectedType === 'payment_evidence' ? 'Payment'
-                      : selectedType === 'possible_duplicate' ? 'Duplicate'
-                        : selectedType === 'related' ? 'Related' : 'Choose'}
-              </Button>
-              <Popover.Root>
-                <Popover.Trigger asChild>
-                  <Button size="sm" variant="primary" aria-label={`Relationship type for ${cardDocument.title}`}
-                    title="Choose relationship type" disabled={Boolean(busyKey) || uncertain}><ChevronDown size={14} aria-hidden="true" /></Button>
-                </Popover.Trigger>
-                <Popover.Portal>
-                  <Popover.Content className="related-type-menu" sideOffset={4} align="end" collisionPadding={12}
-                    aria-label={`Relationship type for ${cardDocument.title}`}>
-                    <div role="group" aria-label={`Choose relationship for ${cardDocument.title}`}>
-                      {RELATIONSHIP_OPTIONS.filter((option) => candidate || option.value === 'possible_duplicate').map((option) =>
-                        <Popover.Close asChild key={option.value}>
-                          <button type="button" aria-pressed={selectedType === option.value}
-                            onClick={() => setTypes((current) => ({ ...current, [cardDocument.id]: option.value }))}>
-                            <RelationshipSwatch value={option.value} label={option.label} />
-                          </button>
-                        </Popover.Close>)}
-                    </div>
-                  </Popover.Content>
-                </Popover.Portal>
-              </Popover.Root>
-            </div>
             {selectedType === 'series_membership' ? (
               <select
                 aria-label={`Recurring series for ${cardDocument.title}`}
@@ -1459,10 +1452,14 @@ export default function DocumentRelationshipsPanel({
         <span><Eye size={14} /> View</span>
       </button>
       <div>
-        <div className="related-document-badges"><DocumentTypeBadge document={other} />
-          <span className={`related-relationship-badge tone-${tone}`}>{automaticPaymentSuggestion ? 'Automatic suggestion · review required' : kind}</span>
+        <div className="intake-related-linked-heading">
+          <div className="intake-related-title-copy"><strong>{other.title}</strong><DocumentTypeBadge document={other} /></div>
+          <div className="intake-related-header-controls">
+            <span className={`related-relationship-badge tone-${tone}`}>{automaticPaymentSuggestion ? 'Automatic suggestion · review required' : kind}</span>
+            {!automaticPaymentSuggestion ? <Button size="sm" variant="ghost" aria-label={`Remove relationship to ${other.title}`} disabled={Boolean(busyKey)}
+              onClick={() => void removeRelationship(relationship)}><Trash2 size={14} /> Remove</Button> : null}
+          </div>
         </div>
-        <strong>{other.title}</strong>
         <RelatedDocumentDetails document={other} current={matchingDocument || document} />
         {automaticPaymentSuggestion ? <p role="status">This existing automatic link remains in OWL until reviewed; it is not user-confirmed payment evidence.</p> : null}
         {relationship.paperless_projection_enabled && !relationship.paperless_synced ? <div className="related-sync-status">
@@ -1487,8 +1484,7 @@ export default function DocumentRelationshipsPanel({
             onClick={() => void confirmPaymentRelationship(relationship)}><CheckCircle2 size={14} /> Confirm payment link</Button>
           <Button size="sm" variant="ghost" disabled={Boolean(busyKey)}
             onClick={() => void changeDismissal(other.id, false, 'payment')}>Not payment evidence</Button>
-        </div> : <Button size="sm" variant="ghost" aria-label={`Remove relationship to ${other.title}`} disabled={Boolean(busyKey)}
-          onClick={() => void removeRelationship(relationship)}><Trash2 size={14} /> Remove</Button>}
+        </div> : null}
       </div>
     </article>;
   };
@@ -1637,6 +1633,15 @@ export default function DocumentRelationshipsPanel({
       : suggestionsLimited || checkResultsLimited ? 'limited' : 'ready';
   const linkedCount = linked.length + linkedReceipts.length;
   const possibleCount = possible.length + automaticPaymentSuggestions.length + automaticReceiptSuggestions.length;
+  const reviewSummaryState: QuickTriageReviewSummary['state'] = loading || dismissed === null
+    ? 'loading'
+    : error || dismissalError || suggestionErrors.length > 0 || duplicateError || duplicateCache?.last_check_failed
+      ? 'unavailable'
+      : checking > 0 || checkingDuplicates
+        ? 'checking'
+        : suggestionsLimited || checkResultsLimited || duplicateCache?.limited
+          ? 'limited'
+          : checkStopped ? 'unchecked' : 'ready';
   const dismissiblePaymentIds = [...new Set([
     ...possible.map((candidate) => candidate.document.id),
     ...automaticPaymentSuggestions.map((relationship) => relationship.source_document_id === document.id
@@ -1685,6 +1690,14 @@ export default function DocumentRelationshipsPanel({
     if (paymentEvidenceOnly) onPaymentEvidenceSummary?.({ documentId: document.id, linked: linkedCount, possible: possibleCount, status: receiptStatus, inboxDocuments });
   }, [document.id, linkedCount, possibleCount, receiptStatus, inboxDocuments, paymentEvidenceOnly, onPaymentEvidenceSummary]);
 
+  useEffect(() => {
+    if (!paymentEvidenceOnly) onReviewSummary?.({
+      linked: relationships.length + otherEvidence.length,
+      suggested: filteredSuggestions.length,
+      state: reviewSummaryState,
+    });
+  }, [filteredSuggestions.length, onReviewSummary, otherEvidence.length, paymentEvidenceOnly, relationships.length, reviewSummaryState]);
+
   if (paymentEvidenceOnly) {
     return (
       <div className="payment-receipts">
@@ -1696,11 +1709,12 @@ export default function DocumentRelationshipsPanel({
             <RefreshCw size={14} aria-hidden="true" /> Refresh receipts
           </Button>
         </div>
-        <h3>Payment documents</h3>
-        <p>Review documents ({linkedCount} linked, {possibleCount} suggested)</p>
-        <Button size="sm" aria-label={addOpen ? 'Close payment document search' : 'Find more payment documents'} onClick={() => setAddOpen((open) => !open)}>
-          <Search size={15} /> {addOpen ? 'Close search' : 'Find more'}
-        </Button>
+        <div className="payment-documents-heading">
+          <div><h3>Payment documents</h3><span>{linkedCount} linked · {possibleCount} suggested</span></div>
+          <Button size="sm" aria-label={addOpen ? 'Close payment document search' : 'Find more payment documents'} onClick={() => setAddOpen((open) => !open)}>
+            <Search size={15} /> {addOpen ? 'Close search' : 'Find more'}
+          </Button>
+        </div>
         {addOpen ? <form className="quick-triage-payment-search" onSubmit={(event) => {
           event.preventDefault();
           void runSearch();
@@ -1736,15 +1750,15 @@ export default function DocumentRelationshipsPanel({
           ) : null}
           {autoProjectionError ? <p role="alert">{autoProjectionError}</p> : null}
           {suggestionsLimited ? <p>Suggestions are limited. Use Find more to search.</p> : null}
-          {linkedCount > 0 ? <h4 className="payment-receipt-group-heading">Linked documents <span>{linkedCount}</span></h4> : null}
+          <h4 className="payment-receipt-group-heading">Linked documents <span>{linkedCount}</span></h4>
           {linked.map((item) => item.related_document ? (
             <article className="payment-receipt payment-receipt-linked" key={item.id}>
               <button type="button" className="payment-receipt-thumb" onClick={() => setPreview(item.related_document!)} aria-label={`View ${item.related_document.title}`}>
                 <img src={item.related_document.thumbnail_url} alt="" loading="lazy" />
                 <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
-              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{item.related_document.title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
-                <ReceiptMetadata document={item.related_document} />
+              <div className="payment-receipt-content"><div className="payment-receipt-heading"><div className="intake-related-title-copy"><strong>{item.related_document.title}</strong><DocumentTypeBadge document={item.related_document} /></div><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
+              <RelatedDocumentDetails document={item.related_document} current={matchingDocument || document} reasons={item.reason_codes} />
                 {paymentAssignments?.links.filter((link) => link.payment_document_id === item.related_document?.id
                   && link.invoice_document_id === document.id).map((link) => (
                     <div key={link.relationship_id}>
@@ -1794,7 +1808,7 @@ export default function DocumentRelationshipsPanel({
                   <img src={item.thumbnail_url || endpoints.documents.thumbnailUrl(item.document_id)} alt="" loading="lazy" />
                   <span className="related-thumbnail-label"><Eye size={14} /> View</span>
                 </button>
-                <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{title}</strong><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
+                <div className="payment-receipt-content"><div className="payment-receipt-heading"><div className="intake-related-title-copy"><strong>{title}</strong><DocumentTypeBadge document={{ title, document_type_name: '' }} /></div><span className="payment-receipt-status linked"><CheckCircle2 size={13} aria-hidden="true" /> Linked</span></div>
                   {item.action_title ? <p>Payment: {item.action_title}</p> : null}
                   <div className="payment-receipt-meta"><CurrentDocumentAmount documentId={item.document_id} refreshKey={`${refreshKey}:${receiptRefresh}`} /></div>
                   {inboxDocuments.some((document) => document.id === item.document_id) ? <div className="payment-related-signals"><span className="payment-evidence-badge review">In Inbox · review metadata</span></div> : null}
@@ -1802,7 +1816,7 @@ export default function DocumentRelationshipsPanel({
               </article>
             );
           })}
-          {possibleCount > 0 ? <h4 className="payment-receipt-group-heading">Suggestions <span>{possibleCount}</span></h4> : null}
+          <h4 className="payment-receipt-group-heading">Suggestions <span>{possibleCount}</span></h4>
           {automaticPaymentSuggestions.map((item) => linkedCard(item))}
           {automaticReceiptSuggestions.map((item) => {
             const title = item.title || `Document #${item.document_id}`;
@@ -1824,10 +1838,10 @@ export default function DocumentRelationshipsPanel({
                 </button>
                 <div className="payment-receipt-content">
                   <div className="payment-receipt-heading">
-                    <strong>{title}</strong>
+                    <div className="intake-related-title-copy"><strong>{title}</strong><DocumentTypeBadge document={related} /></div>
                     <span className="payment-receipt-status">Automatic suggestion · review required</span>
                   </div>
-                  <ReceiptMetadata document={{ ...related, amount: null }} />
+                  <RelatedDocumentDetails document={{ ...related, amount: null }} current={matchingDocument || document} />
                   <div className="payment-receipt-meta"><CurrentDocumentAmount documentId={item.document_id} refreshKey={`${refreshKey}:${receiptRefresh}`} /></div>
                   <p>This existing receipt association is preserved but is not confirmed payment evidence.</p>
                   {item.action_title ? <p>Payment: {item.action_title}</p> : null}
@@ -1861,9 +1875,15 @@ export default function DocumentRelationshipsPanel({
                 <img src={candidate.document.thumbnail_url} alt="" loading="lazy" />
                 <span className="related-thumbnail-label"><Eye size={14} /> View</span>
               </button>
-              <div className="payment-receipt-content"><div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span></div>
-                <ReceiptMetadata document={candidate.document} />
-                <p>{candidate.recommendation.reason_codes.map(reasonLabel).join(' · ')}</p>
+              <div className="payment-receipt-content"><div className="payment-receipt-heading"><div className="intake-related-title-copy"><strong>{candidate.document.title}</strong><DocumentTypeBadge document={candidate.document} /></div><div className="intake-related-header-controls">
+                <RelationshipConfidence confidence={candidate.recommendation.confidence} reasons={candidate.recommendation.reason_codes} />
+                <span className="payment-receipt-status">{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Possible check' : 'Possible receipt'}</span>
+                <Button size="sm" variant="ghost" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>
+                <Button size="sm" variant="primary" disabled={Boolean(busyKey) || !paymentAssignments} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
+              </div></div>
+                <RelatedDocumentDetails document={candidate.document} current={matchingDocument || document} reasons={candidate.recommendation.reason_codes} />
+                {candidate.recommendation.reason_codes.includes('currency_mismatch') ? <p className="intake-related-warning">Currencies differ; matching amounts may not represent the same payment.</p> : null}
+                {candidate.recommendation.reason_codes.includes('possible_partial_payment') ? <p className="intake-related-warning">This may be a partial payment; confirm it is a distinct payment before linking.</p> : null}
                 {paymentAssignments && paymentAssignments.pay_actions.length > 1 ? <label className="payment-assignment-select">
                   Payment action
                   <select aria-label={`Payment action for ${candidate.document.title}`}
@@ -1882,10 +1902,6 @@ export default function DocumentRelationshipsPanel({
                     onChange={(event) => setDistinctPayments((current) => ({ ...current, [candidate.document.id]: event.target.checked }))} />
                   I checked that this is a separate payment, not another document for the same payment.
                 </label> : null}
-                <div className="payment-receipt-actions">
-                  <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void changeDismissal(candidate.document.id, false, 'payment')}>Not payment evidence</Button>
-                  <Button size="sm" variant="primary" disabled={Boolean(busyKey) || !paymentAssignments} onClick={() => void addRelationship(candidate)}>{candidate.recommendation.reason_codes.includes('possible_paid_check') || candidate.recommendation.reason_codes.includes('check_number_match') ? 'Link check' : 'Link receipt'}</Button>
-                </div>
               </div>
             </article>
             </Fragment>
@@ -1914,7 +1930,7 @@ export default function DocumentRelationshipsPanel({
   }
 
   return (
-    <div className="intake-relationships-panel">
+    <div className={`intake-relationships-panel${compact ? ' is-compact' : ''}`}>
       {titleReviewSeries?.documentId === document.id ? (
         <div className="intake-series-note">
           <p role="status">{titleReviewSeries.message}{' '}
@@ -1926,15 +1942,13 @@ export default function DocumentRelationshipsPanel({
             documentId={document.id} seriesId={titleReviewSeries.id} refreshKey={titleSuggestionRefresh} /> : null}
         </div>
       ) : null}
-      <div className="intake-relationships-heading">
-        <div>
-          <h3>Document relationships</h3>
-        </div>
+      {!compact ? <div className="intake-relationships-heading">
+        <div><h3>Document relationships</h3></div>
         <Button size="sm" onClick={() => setAddOpen((open) => !open)}>
           {addOpen ? <X size={15} /> : <Plus size={15} />}
           {addOpen ? 'Close search' : 'Find related'}
         </Button>
-      </div>
+      </div> : null}
 
       {completionOffer ? (
         <section className="intake-payment-completion-offer" aria-live="polite">
@@ -2041,133 +2055,6 @@ export default function DocumentRelationshipsPanel({
         </section>
       ) : null}
 
-      <section className="intake-relationship-section">
-        <div className="intake-relationship-section-title">
-          <Repeat2 size={17} />
-          <div><h4>Recurring series</h4></div>
-        </div>
-        {seriesLoading ? <p className="intake-series-note" role="status">Checking series…</p> : seriesError ? (
-          <ErrorState message={`Series unavailable: ${seriesError}`} onRetry={() => setSeriesReload((value) => value + 1)} />
-        ) : !seriesContext?.correspondent_id ? (
-          <p className="intake-series-note">Set a correspondent in Paperless to find a series.</p>
-        ) : (
-          <>
-            {displayedSeries ? (
-              <>
-                {currentSeries ? <div className="intake-series-summary">
-                  <span>In series: <a href={`#/coverage/series/${encodeURIComponent(currentSeries.id)}`}>{currentSeries.name}</a> · {currentSeries.document_ids.length} documents</span>
-                </div> : null}
-                {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
-                  documentDate={document.document_date || document.created} seriesId={currentSeries.id}
-                  initialPeriodId={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.id : undefined}
-                  initialPeriodKey={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.key : undefined}
-                  onConfirmed={() => { setPeriodRetry(null); setTitleSuggestionRefresh((value) => value + 1); }}
-                  priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
-                  dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
-                  dateSuggestionCadence={currentSeries.schedule?.cadence}
-                  annualStartMonth={currentSeries.schedule?.cadence?.annual_period_timing === 'start' ? currentSeries.schedule.cadence.anchor?.month : undefined}
-                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
-                {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
-                  <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
-                ) : recentSeriesDocuments.some((item) => item.id !== document.id) ? (
-                  <div className="intake-series-recent" aria-label="Recent series documents">
-                    <span>Recent documents (not coverage)</span>
-                    <ol className="intake-series-timeline">
-                      {recentSeriesDocuments.filter((item) => item.id !== document.id).slice(0, 3).map((item) => (
-                        <li key={item.id}>
-                          <button
-                            type="button"
-                            aria-label={`View ${item.title}, ${formatDate(item.created)}`}
-                            title={item.title}
-                            onClick={() => setPreview({ ...item, thumbnail_url: '', preview_url: '' })}
-                          >
-                            {item.created ? formatDate(item.created) : `Undated #${item.id}`}
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
-                  </div>
-                ) : <p className="intake-series-note">No other recent documents available.</p>}
-                {currentSeries && comparisonSeriesDocument ? <Button size="sm"
-                  onClick={() => setComparisonDocument({ id: comparisonSeriesDocument.id })}>Compare documents</Button> : null}
-              </>
-            ) : null}
-            {!currentSeries && seriesReview.status === 'loading' ? <p className="intake-series-note" role="status">Checking series suggestions…</p> : null}
-            {!currentSeries && seriesReview.status === 'unavailable' ? <ErrorState message={`Series suggestions unavailable: ${seriesReview.error}`} onRetry={seriesReview.refresh} /> : null}
-            {!currentSeries && seriesReview.result?.limited ? <p className="intake-series-note" role="status">The check was limited; other matches may exist.</p> : null}
-            {!currentSeries && seriesReview.status === 'ready' && !seriesReview.result?.candidates.length && !seriesReview.result?.limited
-              ? <p className="intake-series-note">No series suggestion identified for this document.</p> : null}
-            {!currentSeries ? seriesReview.result?.candidates.map((candidate) => {
-              const series = seriesContext.series.find((item) => item.id === candidate.series_id);
-              if (!series) return null;
-              return <div className="intake-series-suggestion" key={series.id}>
-                <p><strong>Possible series:</strong> <a href={`#/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</a></p>
-                <p>{candidate.reasons.join(' · ')} · Compared with {candidate.evidence_document.title}. Review before confirming.</p>
-                {candidate.possible_overlap ? <p>These documents have the same invoice number and may be duplicates.</p> : null}
-                <div className="intake-related-candidate-actions">
-                  <Button size="sm" aria-label={`Confirm membership in ${series.name}`} disabled={Boolean(busyKey)} onClick={() => void addToSeries(series.id, [document.id], document.id, candidate.fingerprint)}>
-                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership only'}
-                  </Button>
-                  <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void dismissSeriesSuggestion(series.id, candidate.fingerprint)}>Dismiss suggestion</Button>
-                  <Button size="sm" onClick={() => setComparisonDocument({ id: candidate.evidence_document.id })}>Compare documents</Button>
-                  {candidate.possible_overlap ? <Button size="sm" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>Check possible duplicates</Button> : null}
-                </div>
-                <details>
-                  <summary>Choose a period with membership</summary>
-                  <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
-                    documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
-                    membershipBusy={Boolean(busyKey)}
-                    priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
-                    dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
-                    dateSuggestionCadence={series.schedule?.cadence}
-                    annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
-                    onConfirmMembership={() => endpoints.documentSources.confirmSeriesSuggestion(document.id, series.id, candidate.fingerprint)}
-                    onMembershipBusy={(busy) => {
-                      if (mounted.current && currentDocumentId.current === document.id) setBusyKey(busy ? `series-${document.id}` : '');
-                    }}
-                    onMembershipFinished={(updated, period, failure) => {
-                      if (!mounted.current || currentDocumentId.current !== document.id) return;
-                      setSeriesContext((current) => current && ({
-                        ...current, series: current.series.map((item) => item.id === updated.id ? updated : item),
-                      }));
-                      setRecentSeriesReload((value) => value + 1);
-                      seriesReview.refresh();
-                      setTitleReviewSeries({
-                        documentId: document.id, id: updated.id, name: updated.name,
-                        message: updated.title_addition?.message ?? 'Titles were not changed.',
-                        hasConvention: Boolean(updated.schedule?.status === 'confirmed' && updated.schedule.expectation_mode !== 'not_expected' && updated.schedule.title_convention),
-                      });
-                      setPeriodRetry(failure ? { documentId: document.id, seriesId: updated.id, ...period } : null);
-                      onToast(failure ? `Membership saved, but the period confirmation could not be verified. Review the current period before retrying. ${failure}` : `Added to ${updated.name} and confirmed period ${period.key}.`, failure ? 'error' : 'success');
-                    }}
-                    onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
-                </details>
-              </div>;
-            }) : null}
-            <details className="intake-series-manage">
-              <summary>{currentSeries ? 'Manage series' : 'Choose another series'}</summary>
-              {!currentSeries && seriesContext.series.some((series) => !series.document_ids.includes(document.id)) ? (
-                <div className="intake-related-candidate-actions">
-                  <select
-                    aria-label="Recurring series for current document"
-                    value={seriesSelection[document.id] || ''}
-                    onChange={(event) => setSeriesSelection((current) => ({ ...current, [document.id]: event.target.value }))}
-                  >
-                    <option value="">Choose a series</option>
-                    {seriesContext.series.filter((series) => !series.document_ids.includes(document.id)).map((series) => (
-                      <option value={series.id} key={series.id}>{series.name}</option>
-                    ))}
-                  </select>
-                  <Button size="sm" disabled={Boolean(busyKey) || !seriesSelection[document.id]} onClick={() => void addToSeries(seriesSelection[document.id], [document.id], document.id)}>
-                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership'}
-                  </Button>
-                </div>
-              ) : null}
-              <a href={currentSeries ? `#/coverage/series/${encodeURIComponent(currentSeries.id)}` : `#/correspondents-home/${seriesContext.correspondent_id}`}>Open {currentSeries ? 'series details' : 'correspondent workspace'}</a>
-            </details>
-          </>
-        )}
-      </section>
       {comparisonDocument !== null ? <DocumentComparisonDialog documentId={document.id} otherId={comparisonDocument.id}
         otherPeriod={comparisonDocument.period} onClose={() => setComparisonDocument(null)}
         onLinkChanged={async () => { await load(); onChanged?.(); }}
@@ -2293,6 +2180,134 @@ export default function DocumentRelationshipsPanel({
             </div>
           ) : null}
       </section>
+
+      {!compact ? <section className="intake-relationship-section">
+        <div className="intake-relationship-section-title">
+          <Repeat2 size={17} />
+          <div><h4>Recurring series</h4></div>
+        </div>
+        {seriesLoading ? <p className="intake-series-note" role="status">Checking series…</p> : seriesError ? (
+          <ErrorState message={`Series unavailable: ${seriesError}`} onRetry={() => setSeriesReload((value) => value + 1)} />
+        ) : !seriesContext?.correspondent_id ? (
+          <p className="intake-series-note">Set a correspondent in Paperless to find a series.</p>
+        ) : (
+          <>
+            {displayedSeries ? (
+              <>
+                {currentSeries ? <div className="intake-series-summary">
+                  <span>In series: <a href={`#/coverage/series/${encodeURIComponent(currentSeries.id)}`}>{currentSeries.name}</a> · {currentSeries.document_ids.length} documents</span>
+                </div> : null}
+                {currentSeries ? <SeriesPeriodReview key={`${currentSeries.id}-${document.id}`} documentId={document.id}
+                  documentDate={document.document_date || document.created} seriesId={currentSeries.id}
+                  initialPeriodId={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.id : undefined}
+                  initialPeriodKey={periodRetry?.documentId === document.id && periodRetry.seriesId === currentSeries.id ? periodRetry.key : undefined}
+                  onConfirmed={() => { setPeriodRetry(null); setTitleSuggestionRefresh((value) => value + 1); }}
+                  priorMonthOnFirst={currentSeries.kind === 'statement' && currentSeries.schedule?.cadence?.frequency === 'monthly'}
+                  dateSuggestionFrequency={currentSeries.schedule_review_required ? null : anchoredSuggestionFrequency(currentSeries.schedule)}
+                  dateSuggestionCadence={currentSeries.schedule?.cadence}
+                  annualStartMonth={currentSeries.schedule?.cadence?.annual_period_timing === 'start' ? currentSeries.schedule.cadence.anchor?.month : undefined}
+                  onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} /> : null}
+                {recentSeriesLoading ? <p className="intake-series-note" role="status">Loading recent series documents…</p> : recentSeriesError ? (
+                  <p className="intake-series-note" role="alert">Recent series documents unavailable: {recentSeriesError} <button type="button" className="intake-series-link" onClick={() => setRecentSeriesReload((value) => value + 1)}>Retry</button></p>
+                ) : recentSeriesDocuments.some((item) => item.id !== document.id) ? (
+                  <div className="intake-series-recent" aria-label="Recent series documents">
+                    <span>Recent documents (not coverage)</span>
+                    <ol className="intake-series-timeline">
+                      {recentSeriesDocuments.filter((item) => item.id !== document.id).slice(0, 3).map((item) => (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            aria-label={`View ${item.title}, ${formatDate(item.created)}`}
+                            title={item.title}
+                            onClick={() => setPreview({ ...item, thumbnail_url: '', preview_url: '' })}
+                          >
+                            {item.created ? formatDate(item.created) : `Undated #${item.id}`}
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                ) : <p className="intake-series-note">No other recent documents available.</p>}
+                {currentSeries && comparisonSeriesDocument ? <Button size="sm"
+                  onClick={() => setComparisonDocument({ id: comparisonSeriesDocument.id })}>Compare documents</Button> : null}
+              </>
+            ) : null}
+            {!currentSeries && seriesReview.status === 'loading' ? <p className="intake-series-note" role="status">Checking series suggestions…</p> : null}
+            {!currentSeries && seriesReview.status === 'unavailable' ? <ErrorState message={`Series suggestions unavailable: ${seriesReview.error}`} onRetry={seriesReview.refresh} /> : null}
+            {!currentSeries && seriesReview.result?.limited ? <p className="intake-series-note" role="status">The check was limited; other matches may exist.</p> : null}
+            {!currentSeries && seriesReview.status === 'ready' && !seriesReview.result?.candidates.length && !seriesReview.result?.limited
+              ? <p className="intake-series-note">No series suggestion identified for this document.</p> : null}
+            {!currentSeries ? seriesReview.result?.candidates.map((candidate) => {
+              const series = seriesContext.series.find((item) => item.id === candidate.series_id);
+              if (!series) return null;
+              return <div className="intake-series-suggestion" key={series.id}>
+                <p><strong>Possible series:</strong> <a href={`#/coverage/series/${encodeURIComponent(series.id)}`}>{series.name}</a></p>
+                <p>{candidate.reasons.join(' · ')} · Compared with {candidate.evidence_document.title}. Review before confirming.</p>
+                {candidate.possible_overlap ? <p>These documents have the same invoice number and may be duplicates.</p> : null}
+                <div className="intake-related-candidate-actions">
+                  <Button size="sm" aria-label={`Confirm membership in ${series.name}`} disabled={Boolean(busyKey)} onClick={() => void addToSeries(series.id, [document.id], document.id, candidate.fingerprint)}>
+                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership only'}
+                  </Button>
+                  <Button size="sm" disabled={Boolean(busyKey)} onClick={() => void dismissSeriesSuggestion(series.id, candidate.fingerprint)}>Dismiss suggestion</Button>
+                  <Button size="sm" onClick={() => setComparisonDocument({ id: candidate.evidence_document.id })}>Compare documents</Button>
+                  {candidate.possible_overlap ? <Button size="sm" disabled={checkingDuplicates} onClick={() => void checkDuplicates()}>Check possible duplicates</Button> : null}
+                </div>
+                <details>
+                  <summary>Choose a period with membership</summary>
+                  <SeriesPeriodReview key={`${series.id}-${document.id}`} documentId={document.id}
+                    documentDate={document.document_date || document.created} seriesId={series.id} isMember={false}
+                    membershipBusy={Boolean(busyKey)}
+                    priorMonthOnFirst={series.kind === 'statement' && series.schedule?.cadence?.frequency === 'monthly'}
+                    dateSuggestionFrequency={series.schedule_review_required ? null : anchoredSuggestionFrequency(series.schedule)}
+                    dateSuggestionCadence={series.schedule?.cadence}
+                    annualStartMonth={series.schedule?.cadence?.annual_period_timing === 'start' ? series.schedule.cadence.anchor?.month : undefined}
+                    onConfirmMembership={() => endpoints.documentSources.confirmSeriesSuggestion(document.id, series.id, candidate.fingerprint)}
+                    onMembershipBusy={(busy) => {
+                      if (mounted.current && currentDocumentId.current === document.id) setBusyKey(busy ? `series-${document.id}` : '');
+                    }}
+                    onMembershipFinished={(updated, period, failure) => {
+                      if (!mounted.current || currentDocumentId.current !== document.id) return;
+                      setSeriesContext((current) => current && ({
+                        ...current, series: current.series.map((item) => item.id === updated.id ? updated : item),
+                      }));
+                      setRecentSeriesReload((value) => value + 1);
+                      seriesReview.refresh();
+                      setTitleReviewSeries({
+                        documentId: document.id, id: updated.id, name: updated.name,
+                        message: updated.title_addition?.message ?? 'Titles were not changed.',
+                        hasConvention: Boolean(updated.schedule?.status === 'confirmed' && updated.schedule.expectation_mode !== 'not_expected' && updated.schedule.title_convention),
+                      });
+                      setPeriodRetry(failure ? { documentId: document.id, seriesId: updated.id, ...period } : null);
+                      onToast(failure ? `Membership saved, but the period confirmation could not be verified. Review the current period before retrying. ${failure}` : `Added to ${updated.name} and confirmed period ${period.key}.`, failure ? 'error' : 'success');
+                    }}
+                    onCheckDuplicates={() => void checkDuplicates()} onCompare={(id, period) => setComparisonDocument({ id, period })} />
+                </details>
+              </div>;
+            }) : null}
+            <details className="intake-series-manage">
+              <summary>{currentSeries ? 'Manage series' : 'Choose another series'}</summary>
+              {!currentSeries && seriesContext.series.some((series) => !series.document_ids.includes(document.id)) ? (
+                <div className="intake-related-candidate-actions">
+                  <select
+                    aria-label="Recurring series for current document"
+                    value={seriesSelection[document.id] || ''}
+                    onChange={(event) => setSeriesSelection((current) => ({ ...current, [document.id]: event.target.value }))}
+                  >
+                    <option value="">Choose a series</option>
+                    {seriesContext.series.filter((series) => !series.document_ids.includes(document.id)).map((series) => (
+                      <option value={series.id} key={series.id}>{series.name}</option>
+                    ))}
+                  </select>
+                  <Button size="sm" disabled={Boolean(busyKey) || !seriesSelection[document.id]} onClick={() => void addToSeries(seriesSelection[document.id], [document.id], document.id)}>
+                    {busyKey === `series-${document.id}` ? 'Confirming…' : 'Confirm membership'}
+                  </Button>
+                </div>
+              ) : null}
+              <a href={currentSeries ? `#/coverage/series/${encodeURIComponent(currentSeries.id)}` : `#/correspondents-home/${seriesContext.correspondent_id}`}>Open {currentSeries ? 'series details' : 'correspondent workspace'}</a>
+            </details>
+          </>
+        )}
+      </section> : null}
 
       {preview ? (
         <DocumentViewerModal

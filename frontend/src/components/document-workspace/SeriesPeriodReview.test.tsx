@@ -1,6 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render as renderBase, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import SeriesPeriodReview from './SeriesPeriodReview';
+
+function render(ui: Parameters<typeof renderBase>[0]) {
+  const result = renderBase(ui);
+  fireEvent.click(screen.getByText(/^Review periods/));
+  return result;
+}
 
 const { periods, confirm, recognition, core, save, assignments, dismiss } = vi.hoisted(() => ({ periods: vi.fn(), confirm: vi.fn(), recognition: vi.fn(), core: vi.fn(), save: vi.fn(), assignments: vi.fn(), dismiss: vi.fn() }));
 vi.mock('../../lib/api', () => ({ endpoints: { documentSources: { seriesAssignments: assignments, dismissPeriodSuggestion: dismiss }, coverage: { seriesPeriods: periods, confirmPeriod: confirm, recognitionWithDocumentDate: recognition }, intake: { documentCore: core, saveDocument: save }, statements: { documentThumb: (id: string) => `/thumb/${id}` } } }));
@@ -189,7 +195,7 @@ it('allows a later invoice to be added to an earlier quarterly period as primary
   }]);
   render(<SeriesPeriodReview documentId={1} documentDate="2026-02-28" seriesId="s1"
     initialPeriodId="quarter" initialPeriodKey="2026-Q1" onCompare={() => {}} />);
-  expect(await screen.findByText(/Outside expected window/)).toBeInTheDocument();
+  expect(await screen.findByText('Outside expected window', { selector: '.period-window strong' })).toBeInTheDocument();
   fireEvent.click(await screen.findByLabelText('Make this document primary'));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm period match' }));
   await waitFor(() => expect(confirm).toHaveBeenCalledWith('quarter', 1, 1, 7, [7], expect.any(Object), expect.any(Object)));
@@ -765,4 +771,15 @@ it('shows three nearby periods with the selected period in view', async () => {
   expect(screen.getByRole('radio', { name: /2026-03/ })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Later periods' }));
   expect(screen.getByRole('radio', { name: /2026-05/ })).toBeChecked();
+});
+
+it('keeps period review collapsed until requested while leaving a clear disclosure control', async () => {
+  periods.mockResolvedValue([{ id: 'nov', period_key: '2026-11', series_name: 'Monthly bill',
+    due_end: '2026-11-30', state: 'missing', fulfilled_document_id: null, period_document_ids: [] }]);
+  renderBase(<SeriesPeriodReview documentId={1} documentDate="2026-11-27" seriesId="s1"
+    onCheckDuplicates={() => {}} onCompare={() => {}} />);
+  const disclosure = await screen.findByText(/Review periods · November 2026/);
+  expect(disclosure.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(disclosure);
+  expect(await screen.findByRole('radio', { name: /2026-11.*missing/i })).toBeInTheDocument();
 });

@@ -13,6 +13,12 @@ export interface QuickTriage {
   revision: number;
 }
 
+export interface QuickTriageReviewSummary {
+  linked: number;
+  suggested: number;
+  state: 'loading' | 'checking' | 'ready' | 'unchecked' | 'unavailable' | 'limited';
+}
+
 export const actionAnswers: QuickTriageAnswer[] = [
   'pay', 'respond', 'sign', 'schedule', 'renew_cancel', 'review', 'nothing',
 ];

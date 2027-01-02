@@ -465,6 +465,15 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
   };
 
   const showActions = Boolean(periods?.length && ((selected && currentReviews) || (isMember && suggestedPeriod)));
+  const periodReviewSummary = [
+    comparedPeriod ? periodName(comparedPeriod.period_key) : 'Choose a period',
+    comparedPeriod && !comparison ? 'Expected window unavailable'
+      : comparison?.state === 'far' ? 'Far outside expected window'
+        : comparison?.state === 'outside' ? 'Outside expected window' : null,
+    selected && otherDocuments.length > 0 && primaryId === null ? 'Choose primary document' : null,
+    currentReviews && reviewIds.some((id) => currentReviews[id].conflicts.length > 0 && !overrides[id])
+      ? 'Schedule conflicts need review' : null,
+  ].filter(Boolean).join(' · ');
 
   return <div className="intake-series-period">
     {isMember ? <details className="period-source">
@@ -487,13 +496,20 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         </span>
       </div>
     </details> : <p>{onConfirmMembership ? 'Optionally choose a period to confirm with membership.' : 'Confirm series membership before assigning a coverage period.'}</p>}
-    {error && !showActions ? <p role="alert">{error}</p> : null}
+    {error ? <p role="alert">{error}</p> : null}
     {dismissalError ? <p role="alert">Could not load period assignments and suggestion decisions: {dismissalError} <Button size="sm" onClick={() => setDismissalRevision((value) => value + 1)}>Retry</Button></p> : null}
     {message ? <p role="status">{message}</p> : null}
     {initialPeriodId && periods && !selected && !periods.some((period) => period.id === initialPeriodId)
       ? <p role="alert">The requested period is not available for this active schedule. Refresh or review the series settings.</p> : null}
     {!date ? <p>No valid document date is available; showing periods near today without a date-based suggestion.</p> : null}
     {periods?.length === 0 ? <p>No monitored periods are available in this date range.</p> : null}
+    {selected && reviewLoading ? <p role="status">Loading period evidence…</p> : null}
+    {selected && reviewError ? <p role="alert">Could not load period evidence: {reviewError} <Button size="sm" onClick={() => {
+      attemptedRecovery.current = false;
+      setReviewRevision((value) => value + 1);
+    }}>Retry evidence</Button></p> : null}
+    <details className="intake-series-period-review">
+      <summary>{`Review periods · ${periodReviewSummary}`}</summary>
     {periods?.length ? <>
       {isMember || onConfirmMembership ? <p className="period-next-step" aria-live="polite"><strong>Next:</strong>{' '}
         {!selected ? 'Choose a period below.'
@@ -576,11 +592,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         {onCheckDuplicates ? <Button size="sm" onClick={onCheckDuplicates}>Check possible duplicates</Button> : null}
       </fieldset> : null}
       {Object.keys(coreErrors).length ? <p role="alert">Some document details could not be loaded. <Button size="sm" onClick={() => setCoreRevision((value) => value + 1)}>Retry document details</Button></p> : null}
-      {selected && reviewLoading ? <p role="status">Loading period evidence…</p> : null}
-      {selected && reviewError ? <p role="alert">Could not load period evidence: {reviewError} <Button size="sm" onClick={() => {
-        attemptedRecovery.current = false;
-        setReviewRevision((value) => value + 1);
-      }}>Retry evidence</Button></p> : null}
       {selected && currentReviews ? <section className="period-review-evidence" aria-label="Review period evidence">
         {reviewIds.map((id) => {
           const item = currentReviews[id];
@@ -625,7 +636,6 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
           </div>;
         })}
       </section> : null}
-      {error && showActions ? <p role="alert">{error}</p> : null}
       {moving && selected ? <label className="intake-primary-choice">
         <input type="checkbox" checked={moveAcknowledged} onChange={(event) => setMoveAcknowledged(event.target.checked)} />
         Move this document from {assignedKey} to {selected.period_key}.{assignedIsPrimary
@@ -641,6 +651,7 @@ export default function SeriesPeriodReview({ documentId, documentDate, sourceDoc
         </Button> : null}
       </div> : null}
     </> : null}
+    </details>
     <Button size="sm" disabled={loading || saving || metadataBusy} onClick={() => {
       attemptedRecovery.current = false;
       recoveredSelection.current = null;
