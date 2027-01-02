@@ -1786,8 +1786,13 @@ class DocumentPaymentReconciliationService:
                     snapshots.append({"ref": ref, "created": True, "revision": 1})
                 else:
                     snapshots.append(
-                        {"ref": ref, "created": False, "state": link.state,
-                         "candidate": link.candidate, "revision": link.revision + 1}
+                        {
+                            "ref": ref,
+                            "created": False,
+                            "state": link.state,
+                            "candidate": link.candidate,
+                            "revision": link.revision + 1,
+                        }
                     )
                     link.state = "rejected"
                     link.candidate = candidate
@@ -1795,7 +1800,11 @@ class DocumentPaymentReconciliationService:
         else:
             rejection = (
                 self.db.query(DocumentPaymentEvidenceEvent)
-                .filter_by(document_id=document_id, idempotency_key=request.rejection_key, action="reject_all")
+                .filter_by(
+                    document_id=document_id,
+                    idempotency_key=request.rejection_key,
+                    action="reject_all",
+                )
                 .first()
             )
             if not rejection:
@@ -1810,7 +1819,9 @@ class DocumentPaymentReconciliationService:
                 .all()
             )
             changed_refs = {
-                event.transaction_ref for event in later_events if event.action in {"confirm", "reject"}
+                event.transaction_ref
+                for event in later_events
+                if event.action in {"confirm", "reject"}
             }
             changed_refs.update(
                 item["ref"]

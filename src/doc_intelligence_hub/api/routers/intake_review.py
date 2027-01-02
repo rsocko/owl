@@ -2522,7 +2522,8 @@ async def restore_relationship_suggestion(
             delete(ScopedRelationshipDismissal).where(
                 ScopedRelationshipDismissal.document_low_id == low,
                 ScopedRelationshipDismissal.document_high_id == high,
-                ScopedRelationshipDismissal.scope == ("payment" if scope == "payment" else "related"),
+                ScopedRelationshipDismissal.scope
+                == ("payment" if scope == "payment" else "related"),
             )
         )
         session.commit()
@@ -3765,9 +3766,7 @@ async def mobile_triage_queue() -> dict[str, Any]:
         }
         dismissed.update(
             (row.document_low_id, row.document_high_id)
-            for row in session.query(ScopedRelationshipDismissal)
-            .filter_by(scope="related")
-            .all()
+            for row in session.query(ScopedRelationshipDismissal).filter_by(scope="related").all()
         )
         failed_prefetch = (
             session.query(RelationshipPrefetchState)
@@ -4547,7 +4546,9 @@ async def save_intake_document(
                     )
 
         if body.disposition == "confirm_and_file" and action_db is not None:
-            review_item_ids = [action.review_item_id for action in actions_to_confirm if action.review_item_id]
+            review_item_ids = [
+                action.review_item_id for action in actions_to_confirm if action.review_item_id
+            ]
             try:
                 for action in actions_to_confirm:
                     if action.origin == "analysis_proposal":

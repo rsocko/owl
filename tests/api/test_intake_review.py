@@ -900,15 +900,21 @@ def test_mobile_triage_reads_cached_suggestions_without_discovery_or_linking(
         assert db.query(DocumentRelationship).count() == 0
 
     batches = "/api/intake/documents/42/relationship-dismissal-batches"
-    assert client.post(
-        batches,
-        json={"operation_id": "mobile-payment-123", "scope": "payment", "document_ids": [77]},
-    ).status_code == 200
+    assert (
+        client.post(
+            batches,
+            json={"operation_id": "mobile-payment-123", "scope": "payment", "document_ids": [77]},
+        ).status_code
+        == 200
+    )
     assert client.get("/api/intake/mobile-triage").json()["related"]
-    assert client.post(
-        batches,
-        json={"operation_id": "mobile-related-123", "scope": "related", "document_ids": [77]},
-    ).status_code == 200
+    assert (
+        client.post(
+            batches,
+            json={"operation_id": "mobile-related-123", "scope": "related", "document_ids": [77]},
+        ).status_code
+        == 200
+    )
     assert client.get("/api/intake/mobile-triage").json()["related"] == []
     assert client.delete(f"{batches}/mobile-related-123").status_code == 200
     assert client.get("/api/intake/mobile-triage").json()["related"]
@@ -1238,10 +1244,15 @@ def test_scoped_bulk_dismissal_is_atomic_idempotent_and_undo_preserves_later_dec
     response = client.post(f"{base}/relationship-dismissal-batches", json=body)
     assert response.status_code == 200
     assert response.json()["added_ids"] == [78]
-    assert client.post(f"{base}/relationship-dismissal-batches", json=body).json() == response.json()
-    assert client.post(
-        f"{base}/relationship-dismissal-batches", json={**body, "document_ids": [78]}
-    ).status_code == 409
+    assert (
+        client.post(f"{base}/relationship-dismissal-batches", json=body).json() == response.json()
+    )
+    assert (
+        client.post(
+            f"{base}/relationship-dismissal-batches", json={**body, "document_ids": [78]}
+        ).status_code
+        == 409
+    )
     state = client.get(f"{base}/relationship-dismissals").json()
     assert state["document_ids"] == [77]
     assert state["related_only_document_ids"] == [78]
@@ -1269,7 +1280,9 @@ def test_payment_bulk_dismissal_does_not_hide_related_and_undo_preserves_existin
     state = client.get(f"{base}/relationship-dismissals").json()
     assert state["document_ids"] == state["related_only_document_ids"] == []
     assert state["payment_document_ids"] == [77, 78]
-    assert client.delete(f"{base}/relationship-dismissal-batches/bulk-payment-123").status_code == 200
+    assert (
+        client.delete(f"{base}/relationship-dismissal-batches/bulk-payment-123").status_code == 200
+    )
     assert client.get(f"{base}/relationship-dismissals").json()["payment_document_ids"] == [77]
 
 
@@ -3423,7 +3436,9 @@ def test_confirm_and_file_checks_action_revision_before_paperless_write(client, 
     mock_paperless.update_document.assert_not_awaited()
 
 
-def test_confirm_and_file_accepts_proposal_without_completing_it(client, mock_paperless, monkeypatch):
+def test_confirm_and_file_accepts_proposal_without_completing_it(
+    client, mock_paperless, monkeypatch
+):
     from doc_intelligence_hub.modules.action_queue.database import Action, get_session
 
     mock_paperless.get_document.return_value = _document()

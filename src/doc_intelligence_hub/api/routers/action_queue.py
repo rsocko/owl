@@ -1737,7 +1737,9 @@ async def update_action(
                 },
             )
         if body.confirm_action and body.version is None:
-            raise HTTPException(status_code=422, detail="A version is required to confirm an action.")
+            raise HTTPException(
+                status_code=422, detail="A version is required to confirm an action."
+            )
         claimed_version = None
         if body.version is not None:
             claimed = db.execute(
@@ -1749,7 +1751,10 @@ async def update_action(
             if not claimed:
                 raise HTTPException(
                     status_code=409,
-                    detail={"error": "version_conflict", "message": "Action was modified by another request"},
+                    detail={
+                        "error": "version_conflict",
+                        "message": "Action was modified by another request",
+                    },
                 )
             claimed_version = body.version + 1
             db.refresh(action)
@@ -1893,7 +1898,10 @@ async def update_action(
 
         if body.confirm_action:
             if not action_has_critical_details(action):
-                raise HTTPException(status_code=422, detail="Action requires a title and, for payments, an amount before confirmation.")
+                raise HTTPException(
+                    status_code=422,
+                    detail="Action requires a title and, for payments, an amount before confirmation.",
+                )
             if action.origin == "analysis_proposal":
                 action.origin = "inferred"
             action.action_confirmed = True
@@ -2029,7 +2037,9 @@ async def update_action(
                     details={},
                 )
             )
-        if body.confirm_action or supplied_fields.intersection({"action_type", "amount", "currency", "item_identifier"}):
+        if body.confirm_action or supplied_fields.intersection(
+            {"action_type", "amount", "currency", "item_identifier"}
+        ):
             refresh_payment_obligation(db, action)
         if status_changed or "action_type" in supplied_fields:
             sync_obligation_status(db, action)
@@ -2044,9 +2054,10 @@ async def update_action(
                     include_action_amount=(action.action_type or "").upper() != "PAY",
                 )
             except Exception as exc:
+                logger.exception("Failed to project metadata during action confirmation")
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Paperless metadata update failed; action confirmation was not saved: {exc}",
+                    detail="Paperless metadata update failed; action confirmation was not saved.",
                 ) from exc
         db.commit()
         confirmation_warning = None
@@ -2055,9 +2066,14 @@ async def update_action(
 
             try:
                 if not resolve_queue_item(review_item_id, "confirm"):
-                    confirmation_warning = "Action was confirmed, but its review item could not be found."
-            except Exception as exc:
-                confirmation_warning = f"Action was confirmed, but its review item could not be resolved: {exc}"
+                    confirmation_warning = (
+                        "Action was confirmed, but its review item could not be found."
+                    )
+            except Exception:
+                logger.exception("Failed to resolve review item after action confirmation")
+                confirmation_warning = (
+                    "Action was confirmed, but its review item could not be resolved."
+                )
         if routed_to_review:
             try:
                 await project_action_metadata(action, action_status=None)

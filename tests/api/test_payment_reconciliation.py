@@ -2306,18 +2306,25 @@ def test_document_only_transaction_check_and_confirmation(client, monkeypatch) -
     assert summary.json()["document"] == {"state": "posted_match", "needs_review": True}
     batch_url = "/api/payment-reconciliation/v2/documents/8779/review-batch"
     batch = {
-        "action": "reject_all", "transaction_refs": ["transaction-document-only"],
-        "revision": projection["revision"], "idempotency_key": "document-batch-8779-v1",
+        "action": "reject_all",
+        "transaction_refs": ["transaction-document-only"],
+        "revision": projection["revision"],
+        "idempotency_key": "document-batch-8779-v1",
     }
     dismissed = client.post(batch_url, json=batch)
     assert dismissed.status_code == 200
     assert dismissed.json()["document_payment_check"]["candidates"][0]["rejected"]
     assert client.post(batch_url, json=batch).json()["idempotent"]
-    restored = client.post(batch_url, json={
-        "action": "undo_reject", "transaction_refs": [],
-        "revision": dismissed.json()["document_payment_check"]["revision"],
-        "idempotency_key": "document-undo-8779-v1", "rejection_key": batch["idempotency_key"],
-    })
+    restored = client.post(
+        batch_url,
+        json={
+            "action": "undo_reject",
+            "transaction_refs": [],
+            "revision": dismissed.json()["document_payment_check"]["revision"],
+            "idempotency_key": "document-undo-8779-v1",
+            "rejection_key": batch["idempotency_key"],
+        },
+    )
     assert restored.status_code == 200
     assert not restored.json()["document_payment_check"]["candidates"][0]["rejected"]
     confirmed = client.post(

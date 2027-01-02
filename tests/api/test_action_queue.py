@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+import pytest
+
 
 class TestTodoDocuments:
     def test_lists_tagged_documents_without_creating_actions(self, client, mock_paperless):
@@ -996,9 +998,12 @@ class TestUpdateAction:
         db.commit()
         action_id = action.id
         db.close()
-        assert client.patch(
-            f"/api/queue/actions/{action_id}", json={"confirm_action": True}
-        ).status_code == 422
+        assert (
+            client.patch(
+                f"/api/queue/actions/{action_id}", json={"confirm_action": True}
+            ).status_code
+            == 422
+        )
         response = client.patch(
             f"/api/queue/actions/{action_id}",
             json={"version": 1, "confirm_action": True, "title": "Changed"},
@@ -1033,8 +1038,14 @@ class TestUpdateAction:
         action_id = action.id
         db.close()
         with (
-            patch("doc_intelligence_hub.api.routers.action_queue.project_action_metadata", new_callable=AsyncMock),
-            patch("doc_intelligence_hub.modules.triage.database.resolve_queue_item", return_value=False),
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.project_action_metadata",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "doc_intelligence_hub.modules.triage.database.resolve_queue_item",
+                return_value=False,
+            ),
         ):
             response = client.patch(
                 f"/api/queue/actions/{action_id}",
@@ -1045,6 +1056,58 @@ class TestUpdateAction:
         assert response.json()["status"] == "completed"
         assert "review item could not be found" in response.json()["confirmation_warning"]
         assert client.get(f"/api/queue/actions/{action_id}").json()["status"] == "completed"
+
+    @pytest.mark.parametrize("failure", ["projection", "resolution"])
+    def test_confirm_hides_internal_errors(self, client, failure):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        action = Action(
+            document_id=990,
+            document_title="Bill",
+            action_type="TASK",
+            title="Suggested task",
+            status="pending",
+            origin="analysis_proposal",
+            action_confirmed=False,
+            action_ready=False,
+            review_state="needs_review",
+            review_item_id="review-990",
+            version=1,
+        )
+        db.add(action)
+        db.commit()
+        action_id = action.id
+        db.close()
+        secret = "internal traceback detail"
+        with (
+            patch("doc_intelligence_hub.api.routers.action_queue.logger.exception") as log_error,
+            patch(
+                "doc_intelligence_hub.api.routers.action_queue.project_action_metadata",
+                new_callable=AsyncMock,
+                side_effect=RuntimeError(secret) if failure == "projection" else None,
+            ),
+            patch(
+                "doc_intelligence_hub.modules.triage.database.resolve_queue_item",
+                side_effect=RuntimeError(secret) if failure == "resolution" else None,
+            ),
+        ):
+            response = client.patch(
+                f"/api/queue/actions/{action_id}",
+                json={"version": 1, "confirm_action": True, "title": "Confirmed task"},
+            )
+        assert secret not in response.text
+        if failure == "projection":
+            assert response.status_code == 502, response.text
+            assert "confirmation was not saved" in response.text
+            assert client.get(f"/api/queue/actions/{action_id}").json()["action_confirmed"] is False
+        else:
+            assert response.status_code == 200, response.text
+            assert "review item could not be resolved" in response.json()["confirmation_warning"]
+            assert response.json()["action_confirmed"] is True
+        log_error.assert_called_once()
 
     def test_complete_action(self, client, seed_actions):
         actions = client.get("/api/queue/actions?status=pending").json()

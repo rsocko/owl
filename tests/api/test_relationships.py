@@ -241,14 +241,28 @@ def test_auto_links_user_related_receipt_once_without_completing_action(
         assert client.post("/api/relationships/payment-evidence", json=body).json()["skipped"]
         assert client.delete(dismissal).status_code == 200
         batches = "/api/intake/documents/10/relationship-dismissal-batches"
-        assert client.post(
-            batches,
-            json={"operation_id": "related-batch-123", "scope": "related", "document_ids": [20]},
-        ).status_code == 200
-        assert client.post(
-            batches,
-            json={"operation_id": "payment-batch-123", "scope": "payment", "document_ids": [20]},
-        ).status_code == 200
+        assert (
+            client.post(
+                batches,
+                json={
+                    "operation_id": "related-batch-123",
+                    "scope": "related",
+                    "document_ids": [20],
+                },
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                batches,
+                json={
+                    "operation_id": "payment-batch-123",
+                    "scope": "payment",
+                    "document_ids": [20],
+                },
+            ).status_code
+            == 200
+        )
         assert client.post("/api/relationships/payment-evidence", json=body).json()["skipped"]
         assert client.delete(f"{batches}/payment-batch-123").status_code == 200
         response = client.post("/api/relationships/payment-evidence", json=body)
@@ -1476,8 +1490,12 @@ def test_payment_actions_are_available_before_a_document_is_linked(client):
                     action_confirmed=False,
                     human_reviewed=True,
                 ),
-                _pay_action(title="Unconfirmed inferred", origin="inferred", action_confirmed=False),
-                _pay_action(title="Confirmed proposal", origin="analysis_proposal", action_confirmed=True),
+                _pay_action(
+                    title="Unconfirmed inferred", origin="inferred", action_confirmed=False
+                ),
+                _pay_action(
+                    title="Confirmed proposal", origin="analysis_proposal", action_confirmed=True
+                ),
             ]
         )
         db.commit()
@@ -1485,7 +1503,8 @@ def test_payment_actions_are_available_before_a_document_is_linked(client):
     assert result.status_code == 200
     assert result.json()["links"] == []
     assert {action["title"] for action in result.json()["pay_actions"]} == {
-        "Eligible payment", "Confirmed proposal"
+        "Eligible payment",
+        "Confirmed proposal",
     }
 
 

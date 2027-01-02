@@ -40,10 +40,7 @@ STALE_AFTER = timedelta(minutes=15)
 def held_payment(action: Action) -> bool:
     return (
         (action.action_type or "").upper() == "PAY"
-        and (
-            not action.action_ready
-            or not action.is_confirmed
-        )
+        and (not action.action_ready or not action.is_confirmed)
         and action.status in {"pending", "acknowledged", "snoozed"}
         and action.superseded_by_action_id is None
     )
