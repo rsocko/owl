@@ -26,6 +26,7 @@ from doc_intelligence_hub.modules.action_queue.database import (
 )
 from doc_intelligence_hub.modules.action_queue.obligations import sync_obligation_status
 from doc_intelligence_hub.modules.action_queue.payment_reconciliation import (
+    DocumentPaymentBatchDecisionRequest,
     DocumentPaymentCheckRequest,
     DocumentPaymentDecisionRequest,
     DocumentPaymentReconciliationService,
@@ -2902,6 +2903,40 @@ def test_document_only_payment_search_and_confirmation_needs_no_action_or_obliga
     assert event.actor == "owl"
 
 
+def test_document_confirmed_evidence_can_be_removed_after_a_later_search_omits_it(db) -> None:
+    service = DocumentPaymentReconciliationService(db)
+    check, _, _ = service.start_check(
+        8782,
+        DocumentPaymentCheckRequest(
+            revision=1, idempotency_key="document-check-8782", payee="City Utilities",
+            amount_minor=10_000, currency="USD", bill_date=date(2026, 10, 10),
+        ),
+    )
+    projection = service.finish_check(8782, check.run_id, _matched_response_with_alternatives(check.run_id, 8782))
+    ref = projection["candidates"][0]["id"]
+    reviewed = service.decide(
+        8782,
+        DocumentPaymentDecisionRequest(
+            revision=projection["revision"], idempotency_key="confirm-8782",
+            action="confirm", transaction_ref=ref,
+        ),
+        actor="owl",
+    )
+    saved_check = db.get(DocumentPaymentCheck, 8782)
+    saved_check.response_payload = {**saved_check.response_payload, "candidates": []}
+    db.commit()
+    result = service.decide(
+        8782,
+        DocumentPaymentDecisionRequest(
+            revision=reviewed["revision"], idempotency_key="remove-8782",
+            action="reject", transaction_ref=ref,
+        ),
+        actor="owl",
+    )
+    assert result["confirmed_evidence"] == []
+    assert db.query(DocumentPaymentEvidenceLink).filter_by(document_id=8782, transaction_ref=ref).one().state == "rejected"
+
+
 def test_document_payment_check_requires_an_anchor_date() -> None:
     with pytest.raises(ValidationError, match="bill_date or due_date is required"):
         DocumentPaymentCheckRequest(
@@ -2910,6 +2945,82 @@ def test_document_payment_check_requires_an_anchor_date() -> None:
             payee="City Utilities",
             amount_minor=10_000,
         )
+
+
+def test_document_payment_bulk_rejection_undo_preserves_later_decisions(db) -> None:
+    service = DocumentPaymentReconciliationService(db)
+    check, _, _ = service.start_check(
+        8780,
+        DocumentPaymentCheckRequest(
+            revision=1,
+            idempotency_key="document-check-8780-v1",
+            payee="City Utilities",
+            amount_minor=10_000,
+            bill_date=date(2026, 10, 10),
+        ),
+    )
+    initial = service.finish_check(8780, check.run_id, _matched_response_with_alternatives(check.run_id, 8780))
+    refs = [candidate["id"] for candidate in initial["candidates"]]
+    request = DocumentPaymentBatchDecisionRequest(
+        revision=initial["revision"], idempotency_key="batch-dismiss-8780",
+        action="reject_all", transaction_refs=refs,
+    )
+    rejected = service.decide_batch(8780, request, actor="owl")
+    assert all(candidate["rejected"] for candidate in rejected["candidates"])
+    assert service.decide_batch(8780, request, actor="owl")["idempotent"]
+    reviewed = service.decide(
+        8780,
+        DocumentPaymentDecisionRequest(
+            revision=rejected["revision"], idempotency_key="later-confirm-8780",
+            action="confirm", transaction_ref=refs[0],
+        ),
+        actor="owl",
+    )
+    restored = service.decide_batch(
+        8780,
+        DocumentPaymentBatchDecisionRequest(
+            revision=reviewed["revision"], idempotency_key="batch-undo-8780",
+            action="undo_reject", rejection_key=request.idempotency_key,
+        ),
+        actor="owl",
+    )
+    assert restored["candidates"][0]["recorded"]
+    assert not restored["candidates"][1]["rejected"]
+    assert db.query(Action).count() == 0
+
+
+def test_document_payment_bulk_cannot_dismiss_confirmed_candidate(db) -> None:
+    service = DocumentPaymentReconciliationService(db)
+    check, _, _ = service.start_check(
+        8781,
+        DocumentPaymentCheckRequest(
+            revision=1, idempotency_key="document-check-8781-v1",
+            payee="City Utilities", amount_minor=10_000, bill_date=date(2026, 10, 10),
+        ),
+    )
+    initial = service.finish_check(8781, check.run_id, _matched_response_with_alternatives(check.run_id, 8781))
+    refs = [candidate["id"] for candidate in initial["candidates"]]
+    reviewed = service.decide(
+        8781,
+        DocumentPaymentDecisionRequest(
+            revision=initial["revision"], idempotency_key="confirm-first-8781",
+            action="confirm", transaction_ref=refs[0],
+        ),
+        actor="owl",
+    )
+    with pytest.raises(ValueError, match="not_reviewable"):
+        service.decide_batch(
+            8781,
+            DocumentPaymentBatchDecisionRequest(
+                revision=reviewed["revision"], idempotency_key="invalid-batch-8781",
+                action="reject_all", transaction_refs=refs,
+            ),
+            actor="owl",
+        )
+    projection = service.projection(8781)
+    assert projection["revision"] == reviewed["revision"]
+    assert projection["candidates"][0]["recorded"]
+    assert not projection["candidates"][1]["rejected"]
 
 
 def test_automatic_transaction_evidence_stays_proposed_until_review(db) -> None:

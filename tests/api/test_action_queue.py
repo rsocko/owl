@@ -932,6 +932,120 @@ class TestListActions:
 class TestUpdateAction:
     """Tests for PATCH /api/queue/actions/{id}."""
 
+    def test_confirm_saves_edits_without_completing_and_rejects_stale_version(self, client):
+        from unittest.mock import patch
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        action = Action(
+            document_id=987,
+            document_title="Bill",
+            action_type="PAY",
+            title="Suggested payment",
+            amount=40,
+            status="pending",
+            origin="analysis_proposal",
+            action_confirmed=False,
+            action_ready=False,
+            review_state="needs_review",
+            version=1,
+        )
+        db.add(action)
+        db.commit()
+        action_id = action.id
+        db.close()
+        with patch(
+            "doc_intelligence_hub.api.arrival_payment_evidence.prepare_review_payment_checks",
+            return_value=[],
+        ):
+            response = client.patch(
+                f"/api/queue/actions/{action_id}",
+                json={"version": 1, "confirm_action": True, "title": "Pay bill"},
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["action_confirmed"] is True
+        assert response.json()["title"] == "Pay bill"
+        assert response.json()["status"] == "pending"
+        assert response.json()["action_ready"] is True
+        assert response.json()["version"] == 2
+        stale = client.patch(
+            f"/api/queue/actions/{action_id}",
+            json={"version": 1, "confirm_action": True, "status": "completed"},
+        )
+        assert stale.status_code == 409
+        assert client.get(f"/api/queue/actions/{action_id}").json()["status"] == "pending"
+
+    def test_confirm_requires_version_and_critical_payment_details(self, client):
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        action = Action(
+            document_id=988,
+            document_title="Bill",
+            action_type="PAY",
+            title="Suggested payment",
+            status="pending",
+            origin="analysis_proposal",
+            action_confirmed=False,
+            action_ready=False,
+            review_state="needs_review",
+            version=1,
+        )
+        db.add(action)
+        db.commit()
+        action_id = action.id
+        db.close()
+        assert client.patch(
+            f"/api/queue/actions/{action_id}", json={"confirm_action": True}
+        ).status_code == 422
+        response = client.patch(
+            f"/api/queue/actions/{action_id}",
+            json={"version": 1, "confirm_action": True, "title": "Changed"},
+        )
+        assert response.status_code == 422
+        current = client.get(f"/api/queue/actions/{action_id}").json()
+        assert current["title"] == "Suggested payment"
+        assert current["version"] == 1
+        assert current["action_confirmed"] is False
+
+    def test_confirm_and_complete_reports_review_resolution_failure(self, client):
+        from unittest.mock import AsyncMock, patch
+
+        from doc_intelligence_hub.modules.action_queue.database import Action, get_session
+
+        db = get_session()
+        action = Action(
+            document_id=989,
+            document_title="Bill",
+            action_type="TASK",
+            title="Suggested task",
+            status="pending",
+            origin="analysis_proposal",
+            action_confirmed=False,
+            action_ready=False,
+            review_state="needs_review",
+            review_item_id="review-989",
+            version=1,
+        )
+        db.add(action)
+        db.commit()
+        action_id = action.id
+        db.close()
+        with (
+            patch("doc_intelligence_hub.api.routers.action_queue.project_action_metadata", new_callable=AsyncMock),
+            patch("doc_intelligence_hub.modules.triage.database.resolve_queue_item", return_value=False),
+        ):
+            response = client.patch(
+                f"/api/queue/actions/{action_id}",
+                json={"version": 1, "confirm_action": True, "status": "completed"},
+            )
+        assert response.status_code == 200, response.text
+        assert response.json()["action_confirmed"] is True
+        assert response.json()["status"] == "completed"
+        assert "review item could not be found" in response.json()["confirmation_warning"]
+        assert client.get(f"/api/queue/actions/{action_id}").json()["status"] == "completed"
+
     def test_complete_action(self, client, seed_actions):
         actions = client.get("/api/queue/actions?status=pending").json()
         action_id = next(

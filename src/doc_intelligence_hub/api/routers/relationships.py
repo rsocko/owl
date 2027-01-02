@@ -34,6 +34,7 @@ from doc_intelligence_hub.modules.action_queue.relationship_graph import (
 )
 from doc_intelligence_hub.modules.triage.database import (
     DismissedPaymentEvidenceSuggestion,
+    ScopedRelationshipDismissal,
 )
 from doc_intelligence_hub.modules.triage.database import (
     get_session as get_triage_session,
@@ -158,7 +159,9 @@ async def get_payment_links(document_id: int) -> dict[str, Any]:
     init_action_queue_db()
     db = get_action_queue_session()
     try:
-        actions = pay_actions_by_document(db, {item["target_document_id"] for item, _ in rows})
+        actions = pay_actions_by_document(
+            db, {document_id, *(item["target_document_id"] for item, _ in rows)}
+        )
         links = []
         for item, status in rows:
             payment_id = item["source_document_id"]
@@ -182,7 +185,12 @@ async def get_payment_links(document_id: int) -> dict[str, Any]:
             )
     finally:
         db.close()
-    return {"document_id": document_id, "links": links, "count": len(links)}
+    return {
+        "document_id": document_id,
+        "links": links,
+        "count": len(links),
+        "pay_actions": [pay_action_summary(a) for a in actions.get(document_id, [])],
+    }
 
 
 @router.get("/graph")
@@ -424,7 +432,9 @@ async def create_payment_evidence_relationship(
             )
         low, high = sorted(pair)
         with get_triage_session() as triage:
-            if triage.get(DismissedPaymentEvidenceSuggestion, (low, high)):
+            if triage.get(DismissedPaymentEvidenceSuggestion, (low, high)) or triage.get(
+                ScopedRelationshipDismissal, (low, high, "payment")
+            ):
                 return skipped(current_status)
         if detect_evidence_status(right.get("title"), right.get("content")) != "posted":
             return skipped(current_status)

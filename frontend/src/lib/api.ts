@@ -704,6 +704,16 @@ export const endpoints = {
         idempotency_key: string;
       },
     ) => api.post(`/api/payment-reconciliation/v2/documents/${documentId}/review`, body),
+    reviewDocumentPaymentBatch: (
+      documentId: number,
+      body: {
+        action: 'reject_all' | 'undo_reject';
+        revision: number;
+        idempotency_key: string;
+        transaction_refs: string[];
+        rejection_key?: string;
+      },
+    ) => api.post(`/api/payment-reconciliation/v2/documents/${documentId}/review-batch`, body),
     reviewLegacyReceipt: (
       actionId: number,
       documentId: number,
@@ -828,8 +838,19 @@ export const endpoints = {
       }>(`/api/intake/documents/${id}/relationship-search-options`, signal),
     dismissRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
       api.put(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
-    restoreRelationship: (id: string | number, otherId: number, scope: 'related' | 'payment' = 'related') =>
+    restoreRelationship: (id: string | number, otherId: number, scope: 'related' | 'related_only' | 'payment' = 'related') =>
       api.delete(`/api/intake/documents/${id}/relationship-dismissals/${otherId}?scope=${scope}`),
+    dismissRelationshipBatch: (id: string | number, body: {
+      operation_id: string; scope: 'related' | 'payment'; document_ids: number[];
+    }) => api.post<{
+      operation_id: string; document_id: number; scope: 'related' | 'payment'; added_ids: number[]; undone: boolean;
+    }>(`/api/intake/documents/${id}/relationship-dismissal-batches`, body),
+    relationshipDismissalBatch: (id: string | number, operationId: string) => api.get<{
+      operation_id: string; document_id: number; scope: 'related' | 'payment'; added_ids: number[]; undone: boolean;
+    }>(`/api/intake/documents/${id}/relationship-dismissal-batches/${encodeURIComponent(operationId)}`),
+    undoRelationshipDismissalBatch: (id: string | number, operationId: string) => api.delete<{
+      operation_id: string; document_id: number; scope: 'related' | 'payment'; added_ids: number[]; undone: boolean;
+    }>(`/api/intake/documents/${id}/relationship-dismissal-batches/${encodeURIComponent(operationId)}`),
     relationshipCandidates: (id: string | number, query?: string, filters?: {
       correspondent?: string;
       documentType?: string;
@@ -1074,6 +1095,7 @@ export const endpoints = {
       api.get<{
         document_id: number;
         count: number;
+        pay_actions: Array<{ id: number; title: string; status: string; amount: number | null; currency: string | null; due_date: string | null }>;
         links: Array<{
           relationship_id: string; payment_document_id: number; invoice_document_id: number;
           evidence_status: 'posted' | 'pending' | 'scheduled'; needs_review: boolean;

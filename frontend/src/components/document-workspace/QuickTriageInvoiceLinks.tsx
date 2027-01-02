@@ -189,26 +189,35 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
       if (!controller.signal.aborted) setSearching(false);
     }
   };
-  const card = (candidate: Candidate, available: boolean) => <article className="quick-triage-candidate" key={candidate.document.id}>
-    <div><strong>{candidate.document.title}</strong> · #{candidate.document.id}</div>
-    <p>{[candidate.document.document_type_name, candidate.document.correspondent_name,
-      candidate.document.document_date, candidate.document.amount != null
-        ? `${candidate.document.amount} ${candidate.document.currency || ''}` : null].filter(Boolean).join(' · ')}</p>
-    <p>{candidate.recommendation.reason_codes.map((reason) => reason.replaceAll('_', ' ')).join(' · ') || 'Review this document before linking.'}</p>
-    {candidate.pay_actions?.length ? <p>Payment actions: {candidate.pay_actions.map((action, index) =>
-      <span key={action.id}>{index ? ' · ' : ''}<a href={`#/actions/${action.id}`}>{action.title}</a>
-        {action.amount != null ? ` (${action.amount} ${action.currency || ''})` : ''}</span>)}</p>
-      : <p>No payment action identified; the documents can still be linked.</p>}
-    <Button size="sm" onClick={() => setPreview(candidate.document)}>View document</Button>
-    <PaymentChoice documentId={documentId} documentTitle={documentTitle} invoiceId={candidate.document.id}
-      invoiceTitle={candidate.document.title} actions={candidate.pay_actions || []} disabled={!available || !linksAvailable || loading}
-      onSaved={(result) => { setFeedback(countMessage(result)); setResults(null); refresh(); }} />
+  const card = (candidate: Candidate, available: boolean) => <article className="payment-receipt quick-triage-invoice" key={candidate.document.id}>
+    <button type="button" className="payment-receipt-thumb" aria-label={`View ${candidate.document.title}`}
+      onClick={() => setPreview(candidate.document)}>
+      <img src={endpoints.documents.thumbnailUrl(candidate.document.id)} alt="" loading="lazy" />
+    </button>
+    <div className="payment-receipt-content">
+      <div className="payment-receipt-heading"><strong>{candidate.document.title}</strong><span className="payment-receipt-status">Possible invoice</span></div>
+      <div className="payment-receipt-meta">
+        <span>#{candidate.document.id}</span>
+        {[candidate.document.document_type_name, candidate.document.correspondent_name,
+          candidate.document.document_date, candidate.document.amount != null
+            ? `${candidate.document.amount} ${candidate.document.currency || ''}` : null].filter(Boolean).map((value, index) => <span key={index}>{value}</span>)}
+      </div>
+      <details><summary>Review link</summary>
+        <p>{candidate.recommendation.reason_codes.map((reason) => reason.replaceAll('_', ' ')).join(' · ') || 'Review this document before linking.'}</p>
+        {candidate.pay_actions?.length ? <p>Payment actions: {candidate.pay_actions.map((action, index) =>
+          <span key={action.id}>{index ? ' · ' : ''}<a href={`#/actions/${action.id}`}>{action.title}</a>
+            {action.amount != null ? ` (${action.amount} ${action.currency || ''})` : ''}</span>)}</p>
+          : <p>No payment action identified; the documents can still be linked.</p>}
+        <PaymentChoice documentId={documentId} documentTitle={documentTitle} invoiceId={candidate.document.id}
+          invoiceTitle={candidate.document.title} actions={candidate.pay_actions || []} disabled={!available || !linksAvailable || loading}
+          onSaved={(result) => { setFeedback(countMessage(result)); setResults(null); refresh(); }} />
+      </details>
+    </div>
   </article>;
 
-  return <section className="quick-triage-suggestion" aria-label="Link payment to an invoice">
+  return <section className="quick-triage-suggestion quick-triage-evidence-money" aria-label="Link payment to an invoice">
     <h4>Link payment to an invoice</h4>
-    <p>Review each match. Pending or scheduled notices are not counted as paid. Linking does not complete a Pay action or change its amount.</p>
-    <p>Multiple documents can describe the same payment. Check for duplicates before counting another proof.</p>
+    <p>Pending or scheduled notices are not counted as paid. Linking does not complete a Pay action or change its amount; check for duplicate proof before counting.</p>
     {paymentDocument ? <p>Payment document: {paymentDocument.amount != null
       ? `${paymentDocument.amount} ${paymentDocument.currency || ''}` : 'amount unavailable'}
       {paymentDocument.document_date ? ` · ${paymentDocument.document_date}` : ''}. Review payment coverage in Actions.</p> : null}
@@ -216,21 +225,26 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
     {error ? <div role="alert">{error} <Button size="sm" onClick={refresh}>Retry</Button></div> : null}
     {warning ? <p role="status">{warning}</p> : null}
     {feedback ? <p role="status">{feedback}</p> : null}
-    {links.map((link) => <article className="quick-triage-candidate" key={link.relationship_id}>
-      <strong>Invoice #{link.invoice_document_id}</strong>
+    {links.map((link) => <article className="payment-receipt quick-triage-invoice" key={link.relationship_id}>
+      <button type="button" className="payment-receipt-thumb" aria-label={`View Invoice #${link.invoice_document_id}`}
+        onClick={() => setPreview({ id: link.invoice_document_id, title: `Invoice #${link.invoice_document_id}` })}>
+        <img src={endpoints.documents.thumbnailUrl(link.invoice_document_id)} alt="" loading="lazy" />
+      </button>
+      <div className="payment-receipt-content">
+      <div className="payment-receipt-heading"><strong>Invoice #{link.invoice_document_id}</strong><span className="payment-receipt-status">{link.needs_review ? 'Review required' : 'Linked'}</span></div>
       <p>{link.needs_review ? 'Automatic suggestion · review required' : `Linked · ${link.evidence_status}`}
         {' · '}{link.counted ? 'Recorded as evidence for a payment action' : 'Not counted toward a payment action'}</p>
       {link.pay_actions.length ? <p>Review payment evidence: {link.pay_actions.map((action, index) =>
         <span key={action.id}>{index ? ' · ' : ''}<a href={`#/actions/${action.id}`}>{action.title}</a></span>)}</p> : null}
-      <Button size="sm" onClick={() => setPreview({ id: link.invoice_document_id, title: `Invoice #${link.invoice_document_id}` })}>View invoice</Button>
       {link.needs_review || link.evidence_status !== 'posted' || !link.counted
-        ? <PaymentChoice documentId={documentId} documentTitle={documentTitle} invoiceId={link.invoice_document_id}
+        ? <details><summary>Review payment decision</summary><PaymentChoice documentId={documentId} documentTitle={documentTitle} invoiceId={link.invoice_document_id}
           invoiceTitle={`Invoice #${link.invoice_document_id}`} actions={link.pay_actions} existing={link}
-          disabled={loading || !linksAvailable} onSaved={(result) => { setFeedback(countMessage(result)); refresh(); }} /> : null}
+          disabled={loading || !linksAvailable} onSaved={(result) => { setFeedback(countMessage(result)); refresh(); }} /></details> : null}
+      </div>
     </article>)}
     {!loading && !error && !candidates.length ? <p>No invoice suggestions found. Search for the invoice below.</p> : null}
     {candidates.map((candidate) => card(candidate, actionsAvailable))}
-    <form className="quick-triage-payment-search" onSubmit={(event) => { event.preventDefault(); void search(); }}>
+    <details><summary>Find another invoice</summary><form className="quick-triage-payment-search" onSubmit={(event) => { event.preventDefault(); void search(); }}>
       <label>Search invoices or documents <input value={query} onChange={(event) => setQuery(event.target.value)}
         placeholder="Title, document ID, or Paperless URL" /></label>
       <Button size="sm" type="submit" disabled={searching || !query.trim()}>{searching ? 'Searching…' : 'Search'}</Button>
@@ -238,6 +252,7 @@ export default function QuickTriageInvoiceLinks({ documentId, documentTitle, ref
     {searchError ? <p role="alert">{searchError}</p> : null}
     {results && !results.length && !searching ? <p>No documents found. Try another search or document ID.</p> : null}
     {results?.map((candidate) => card(candidate, searchActionsAvailable))}
+    </details>
     {preview ? <DocumentViewerModal documentId={preview.id} title={preview.title} onClose={() => setPreview(null)} /> : null}
   </section>;
 }

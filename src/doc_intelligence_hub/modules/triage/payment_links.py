@@ -110,7 +110,7 @@ def pay_actions_by_document(db: Session, document_ids: set[int]) -> dict[int, li
         func.upper(Action.action_type) == "PAY",
         Action.status.notin_(("source_deleted", "dismissed", "not_an_action")),
         Action.action_ready.is_(True),
-        Action.origin != "analysis_proposal",
+        Action.is_confirmed,
         Action.superseded_by_action_id.is_(None),
     )
     grouped: dict[int, list[Action]] = {}

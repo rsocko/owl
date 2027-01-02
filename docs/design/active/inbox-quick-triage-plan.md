@@ -213,7 +213,7 @@ wording.
 
 The Actions section in the [evidence review mockup](../../mockups/evidence-review/index.html)
 is the agreed design direction, not a claim that the prototype is implemented.
-This approval does not extend to other evidence flows.
+The other evidence flows described below are also approved as design direction.
 
 - Keep each action's selection, status, edit control, and outcome split button
   together on its row. Edit expands that row as an accordion; it does not place
@@ -263,7 +263,7 @@ states are illustrative and do not change document data.
 Dismiss all transaction or document suggestions immediately, with Undo rather
 than a confirmation dialog; confirmed matches and linked documents remain.
 For related-document suggestions, retain document-type and relationship
-filters and sorting. The mockup explores applying bulk dismissal only to
+filters and sorting. Bulk dismissal applies only to
 visible suggestions, with correspondent/date options and Undo; this must not
 dismiss the separate payment-evidence suggestions.
 Today document relationships are largely document-level, and a link with
@@ -277,12 +277,12 @@ without H/M/L labels, consistently with transaction suggestions.
 The series mockup uses the series icon and compact match indicators. Current
 series suggestions return reasons and an evidence document, not a numeric
 confidence, so no percentage is shown. For related documents, the labeled
-split-button is exploratory: it exposes the proposed relationship before
+split-button exposes the proposed relationship before
 linking and lets the operator choose another type.
 The mockup keeps linked documents visible above suggestions, with existing
 automatic links marked separately as needing review rather than confirmed
 payment evidence. Suggestion filters and bulk dismissal do not affect linked
-items. It also explores brief repositioning motion for related documents,
+items. Use brief repositioning motion for related documents,
 payment documents, and transactions, disabled when reduced motion is requested.
 Linked documents and suggestions have separate filter-and-sort pickers, opened
 from icons beside their counts without shifting the lists.
@@ -307,9 +307,10 @@ The current implementation also offers optional combined membership-and-period
 confirmation; whether and how to expose that shortcut in the compact flow
 remains a follow-up decision tracked in #945.
 
-The Details indicator still needs defined key-field and suggestion criteria and
-an explicit unavailable or stale state; an unchecked or failed review must not
-look like a clean result. Do not duplicate metadata editing in Quick Triage.
+The Inbox Details indicator uses correspondent and document date as key fields,
+counts unapplied, undismissed suggestions, and identifies stale or unavailable
+checks. An unchecked or failed review must not look like a clean result. Do not
+duplicate metadata editing in Quick Triage.
 
 ### Tyrion transaction evidence
 
@@ -327,8 +328,7 @@ scheduled refresh covers only existing Pay actions.
 
 The transaction flow in the [evidence review mockup](../../mockups/evidence-review/index.html)
 is the agreed design direction, not a claim that the prototype's interactions
-are implemented. Transaction approval does not extend to the other evidence
-flows in the mockup.
+are implemented.
 
 - Show suggested transactions together, with aligned payee, amount, date,
   account, score, and icon-only reject/confirm controls. Do not separate

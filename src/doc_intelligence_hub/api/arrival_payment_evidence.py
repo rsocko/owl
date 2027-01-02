@@ -60,13 +60,11 @@ def prepare_review_payment_checks(db: Session, actions: list[Action]) -> list[in
     for action in actions:
         if (
             action.action_ready
-            and (action.origin != "analysis_proposal" or action.human_reviewed)
+            and action.is_confirmed
             and (action.action_type or "").upper() == "PAY"
             and action.status in _OPEN_STATUSES
             and action.superseded_by_action_id is None
         ):
-            if action.origin == "analysis_proposal":
-                action.origin = "inferred"
             ensure_obligation(db, action)
             ids.append(action.id)
     from doc_intelligence_hub.api.automatic_payment_work import queue_review_payment_work
@@ -128,7 +126,7 @@ def _unfinished_actions(db: Session, action_ids: set[int]) -> set[int]:
         if action.action_ready
         and (action.action_type or "").upper() == "PAY"
         and action.superseded_by_action_id is None
-        and action.origin != "analysis_proposal"
+        and action.is_confirmed
         and action.status in _OPEN_STATUSES
         and action.obligation_id
         and _criteria(
@@ -150,7 +148,7 @@ def _action_targets(db: Session, action_ids: set[int]) -> list[tuple[int, str]]:
         for action, obligation in service.background_check_candidates(
             now=_utcnow(), limit=1, action_id=action_id
         ):
-            if action.origin == "analysis_proposal":
+            if not action.is_confirmed:
                 continue
             if (
                 not db.query(PaymentCheckRun.id)

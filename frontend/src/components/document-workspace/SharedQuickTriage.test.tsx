@@ -14,8 +14,14 @@ vi.mock('../../lib/api', async (importOriginal) => {
 });
 vi.mock('../DocumentPaymentEvidencePanel', () => ({ default: () => <div>Payment evidence</div> }));
 vi.mock('../DocumentRelationshipsPanel', () => ({
-  default: ({ allowAutomaticReceiptLinking }: { allowAutomaticReceiptLinking?: boolean }) =>
-    <div>Automatic linking: {String(allowAutomaticReceiptLinking)}</div>,
+  default: ({ allowAutomaticReceiptLinking, paymentEvidenceOnly, additionalEvidence }: {
+    allowAutomaticReceiptLinking?: boolean; paymentEvidenceOnly?: boolean;
+    additionalEvidence?: Array<{ document_id: number; action_id: number }>;
+  }) => <div>
+    Automatic linking: {String(allowAutomaticReceiptLinking)}
+    {paymentEvidenceOnly ? additionalEvidence?.map((item) =>
+      <span key={`${item.action_id}-${item.document_id}`}>Payment {item.action_id}: {item.document_id}</span>) : null}
+  </div>,
 }));
 vi.mock('./QuickTriageGroups', () => ({ default: () => <div>Groups</div> }));
 vi.mock('./QuickTriageInvoiceLinks', () => ({ default: () => <div>Invoice review</div> }));
@@ -35,14 +41,16 @@ it.each([['Inbox', [1]], ['filed', []]] as const)(
       taxonomies: { tags: [], correspondents: [], document_types: [], storage_paths: [], custom_fields: [] },
       preview_url: '', write_enabled: true,
     };
-    const actions = [{ id: 1, action_type: 'PAY', origin: 'inferred', status: 'pending', confidence: 90 }] as DocumentAction[];
+    const actions = [{ id: 1, action_type: 'PAY', origin: 'inferred', status: 'pending', confidence: 90,
+      linked_documents: [{ document_id: 23, role: 'receipt' }] }] as DocumentAction[];
     render(<SharedQuickTriage core={core} actions={actions} actionsLoading={false}
       actionReview={<div>Action review</div>} actionReviewDirty={false}
       onRelated={vi.fn()} onChanged={vi.fn()} onDirtyChange={vi.fn()} onToast={vi.fn()} />);
     expect(await screen.findByText(/Suggested from existing actions/)).toBeInTheDocument();
     expect(endpoints.intake.saveQuickTriage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Another document' }));
-    expect(await screen.findByText('Automatic linking: false')).toBeInTheDocument();
+    expect((await screen.findAllByText(/Automatic linking: false/)).length).toBeGreaterThan(0);
+    expect(screen.getByText('Payment 1: 23')).toBeInTheDocument();
     await waitFor(() => expect(endpoints.intake.saveQuickTriage).toHaveBeenCalledTimes(1));
     const payload = vi.mocked(endpoints.intake.saveQuickTriage).mock.calls[0][1];
     expect(payload.answers).toEqual(['related_document']);

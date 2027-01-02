@@ -1,5 +1,6 @@
-import { Check, CircleDollarSign, RefreshCw, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check, RefreshCw, X } from 'lucide-react';
+import { useAutoAnimate } from '@formkit/auto-animate/react';
+import { useEffect, useRef, useState } from 'react';
 import { endpoints } from '../lib/api';
 import { formatTransactionDate } from '../lib/dateTime';
 import { Button } from './ui';
@@ -18,7 +19,7 @@ interface DocumentPaymentCandidate {
   account_last_four?: string | null;
   category_name?: string | null;
   confidence: string;
-  score: number;
+  score: number | null;
   match_reasons: string[];
   recorded: boolean;
   rejected: boolean;
@@ -62,12 +63,22 @@ interface LookupCriteria {
   reference: string;
 }
 
-interface PendingReview {
+interface PendingSingleReview {
   action: 'confirm' | 'reject';
   transaction_ref: string;
   revision: number;
   idempotency_key: string;
 }
+
+interface PendingBatchReview {
+  action: 'reject_all' | 'undo_reject';
+  transaction_refs: string[];
+  rejection_key?: string;
+  revision: number;
+  idempotency_key: string;
+}
+
+type PendingReview = PendingSingleReview | PendingBatchReview;
 
 function readPendingReview(storageKey: string): PendingReview | 'unavailable' | null {
   try {
@@ -75,10 +86,16 @@ function readPendingReview(storageKey: string): PendingReview | 'unavailable' | 
     if (!saved) return null;
     const value: unknown = JSON.parse(saved);
     if (typeof value === 'object' && value !== null
-      && 'action' in value && (value.action === 'confirm' || value.action === 'reject')
-      && 'transaction_ref' in value && typeof value.transaction_ref === 'string'
       && 'revision' in value && typeof value.revision === 'number'
-      && 'idempotency_key' in value && typeof value.idempotency_key === 'string') return value as PendingReview;
+      && 'idempotency_key' in value && typeof value.idempotency_key === 'string'
+      && 'action' in value) {
+      if ((value.action === 'confirm' || value.action === 'reject')
+        && 'transaction_ref' in value && typeof value.transaction_ref === 'string') return value as PendingSingleReview;
+      if ((value.action === 'reject_all' || value.action === 'undo_reject')
+        && 'transaction_refs' in value && Array.isArray(value.transaction_refs)
+        && value.transaction_refs.every((ref: unknown) => typeof ref === 'string')
+        && (value.action !== 'undo_reject' || ('rejection_key' in value && typeof value.rejection_key === 'string'))) return value as PendingBatchReview;
+    }
   } catch {
     return 'unavailable';
   }
@@ -117,22 +134,48 @@ function amountLabel(amount: number, currency: string): string {
 export default function DocumentPaymentEvidencePanel({
   documentId,
   seed,
+  compact = false,
 }: {
   documentId: number;
   seed?: Partial<LookupCriteria>;
+  compact?: boolean;
 }) {
   const [paymentCheck, setPaymentCheck] = useState<DocumentPaymentCheck | null>(null);
   const [criteria, setCriteria] = useState<LookupCriteria>(() => initialCriteria(seed));
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [transactionListRef] = useAutoAnimate<HTMLOListElement>({ duration: 180, easing: 'ease-out' });
   const storageKey = `owl:document-payment-review:${documentId}`;
+  const undoStorageKey = `owl:document-payment-batch-undo:${documentId}`;
   const [pendingReview, setPendingReview] = useState<PendingReview | 'unavailable' | null>(() => readPendingReview(storageKey));
+  const [undoKey, setUndoKey] = useState<string | null>(null);
+  const currentDocumentId = useRef(documentId);
+  currentDocumentId.current = documentId;
   const { priority, priorityError } = useSeriesPaymentPriority(paymentCheck?.candidates.length ? documentId : undefined);
   const candidates = paymentCheck?.candidates ?? [];
-  const displayCandidates = priority
-    ? [...candidates].sort((a, b) => Number(priority(b)) - Number(priority(a)))
-    : candidates;
+  const savedCandidates: DocumentPaymentCandidate[] = (paymentCheck?.confirmed_evidence ?? [])
+    .filter((item) => !candidates.some((candidate) => candidate.id === item.transaction_ref))
+    .map((item) => ({
+      id: item.transaction_ref, payee: item.candidate.payee, amount: item.candidate.amountMinor / 100,
+      currency: item.candidate.currency, transaction_date: item.candidate.transactionDate,
+      status: item.candidate.transactionState, account_display_name: '', confidence: '', score: null,
+      match_reasons: [], recorded: true, rejected: false, can_confirm: false, can_reject: true,
+    }));
+  const displayCandidates = [...candidates, ...savedCandidates].sort((a, b) => {
+    const rank = (candidate: DocumentPaymentCandidate) => candidate.recorded ? 0 : candidate.rejected ? 2 : 1;
+    return rank(a) - rank(b) || (priority ? Number(priority(b)) - Number(priority(a)) : 0);
+  });
+
+  useEffect(() => {
+    setPendingReview(readPendingReview(storageKey));
+    try {
+      setUndoKey(sessionStorage.getItem(undoStorageKey));
+    } catch {
+      setUndoKey(null);
+      setError('Browser storage is unavailable; transaction review cannot be safely recovered.');
+    }
+  }, [storageKey, undoStorageKey]);
 
   const refresh = async () => {
     const response = await endpoints.actionQueue.documentPaymentCheck(documentId) as {
@@ -148,6 +191,7 @@ export default function DocumentPaymentEvidencePanel({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setBusy(false);
     setPaymentCheck(null);
     setError('');
     void endpoints.actionQueue.documentPaymentCheck(documentId)
@@ -224,19 +268,50 @@ export default function DocumentPaymentEvidencePanel({
   };
 
   const submitReview = async (review: PendingReview) => {
+    const sourceId = documentId;
     setBusy(true);
     setError('');
     try {
-      const response = await endpoints.actionQueue.reviewDocumentPayment(documentId, review) as { document_payment_check: DocumentPaymentCheck };
-      setPaymentCheck(response.document_payment_check);
+      const response = await ('transaction_refs' in review
+        ? endpoints.actionQueue.reviewDocumentPaymentBatch(sourceId, review)
+        : endpoints.actionQueue.reviewDocumentPayment(sourceId, review)) as { document_payment_check: DocumentPaymentCheck };
+      if (review.action === 'reject_all') sessionStorage.setItem(undoStorageKey, review.idempotency_key);
+      if (review.action === 'undo_reject') sessionStorage.removeItem(undoStorageKey);
       sessionStorage.removeItem(storageKey);
+      if (currentDocumentId.current !== sourceId) return;
+      setPaymentCheck(response.document_payment_check);
       setPendingReview(null);
+      if (review.action === 'reject_all') setUndoKey(review.idempotency_key);
+      if (review.action === 'undo_reject') setUndoKey(null);
     } catch (reason) {
-      setError(`${reason instanceof Error ? reason.message : 'Could not save the transaction review.'} The result is unconfirmed. Retry the same decision or check it before clearing.`);
+      if (currentDocumentId.current === sourceId) setError(`${reason instanceof Error ? reason.message : 'Could not save the transaction review.'} The result is unconfirmed. Retry the same decision or check it before clearing.`);
     } finally {
-      setBusy(false);
-      notifyPaymentReviewChanged(documentId);
+      if (currentDocumentId.current === sourceId) setBusy(false);
+      notifyPaymentReviewChanged(sourceId);
     }
+  };
+
+  const reviewBatch = async (action: 'reject_all' | 'undo_reject', selectedRefs?: string[]) => {
+    if (!paymentCheck || paymentCheck.state === 'checking' || pendingReview || busy) return;
+    const refs = action === 'reject_all'
+      ? candidates.filter((candidate) => candidate.can_reject && !candidate.recorded && !candidate.rejected
+        && (!selectedRefs || selectedRefs.includes(candidate.id))).map((candidate) => candidate.id)
+      : [];
+    if ((action === 'reject_all' && !refs.length) || (action === 'undo_reject' && !undoKey)) return;
+    let review: PendingBatchReview;
+    try {
+      review = {
+        action, transaction_refs: refs, revision: paymentCheck.revision,
+        idempotency_key: `owl-document-payment-batch:${crypto.randomUUID()}`,
+        ...(action === 'undo_reject' && undoKey ? { rejection_key: undoKey } : {}),
+      };
+      sessionStorage.setItem(storageKey, JSON.stringify(review));
+    } catch {
+      setError('Cannot safely track this review in browser storage. Nothing was submitted.');
+      return;
+    }
+    setPendingReview(review);
+    await submitReview(review);
   };
 
   const reviewCandidate = async (candidate: DocumentPaymentCandidate, action: 'confirm' | 'reject') => {
@@ -261,12 +336,7 @@ export default function DocumentPaymentEvidencePanel({
     setCriteria((current) => ({ ...current, [key]: value }));
   };
 
-  return (
-    <section className="payment-check-card payment-evidence" aria-label="Document payment evidence" tabIndex={-1}>
-      <div className="payment-evidence-heading">
-        <h3>Payment evidence for this document</h3>
-      </div>
-      <p>Search transaction records without creating a PAY action or obligation. Confirming a result records an evidence link only; it never marks an action done.</p>
+  const searchCriteria = <>
       <div className="payment-document-criteria">
         <label>Payee<input value={criteria.payee} onChange={(event) => change('payee', event.target.value)} maxLength={120} /></label>
         <label>Transaction amount<input type="number" min="0.01" step="0.01" value={criteria.amount} onChange={(event) => change('amount', event.target.value)} /></label>
@@ -282,6 +352,15 @@ export default function DocumentPaymentEvidencePanel({
         </Button>
         {paymentCheck?.checked_at ? <small>Last checked {new Date(paymentCheck.checked_at).toLocaleString()}</small> : null}
       </div>
+  </>;
+
+  return (
+    <section className="payment-check-card payment-evidence" aria-label="Document payment evidence" tabIndex={-1}>
+      <div className="payment-evidence-heading">
+        <h3>Payment evidence for this document</h3>
+      </div>
+      <p>Search transaction records without creating a PAY action or obligation. Confirming a result records an evidence link only; it never marks an action done.</p>
+      {compact ? <details><summary>Search or change transaction criteria</summary>{searchCriteria}</details> : searchCriteria}
       {loading ? <p role="status">Loading payment status…</p> : null}
       {!loading && paymentCheck?.state === 'unchecked' ? <p role="status">Transactions have not been checked.</p> : null}
       {paymentCheck?.state === 'checking' ? <p role="status">Still searching transaction records…</p> : null}
@@ -296,37 +375,43 @@ export default function DocumentPaymentEvidencePanel({
         }}>Clear after checking</Button>
       </div> : null}
       {paymentCheck?.state === 'source_unavailable' ? <p role="status">The transaction source is unavailable. Retry the check when it is available.</p> : null}
-      {paymentCheck?.candidates.length ? (
+      {undoKey ? <Button size="sm" disabled={busy || Boolean(pendingReview) || !paymentCheck || paymentCheck.state === 'checking'}
+        onClick={() => void reviewBatch('undo_reject')}>Undo dismissal</Button> : null}
+      {paymentCheck && displayCandidates.length ? (
         <section className="payment-candidate-results" aria-label="Document payment candidates">
           <strong>{paymentCheck.state === 'multiple_matches' ? 'Candidates requiring review' : 'Transaction candidates'}</strong>
+          <div className="payment-receipt-actions">
+            {candidates.some((candidate) => candidate.can_reject && !candidate.recorded && !candidate.rejected) ? <Button size="sm"
+              disabled={busy || Boolean(pendingReview) || paymentCheck.state === 'checking'} onClick={() => void reviewBatch('reject_all')}>Dismiss all suggestions</Button> : null}
+          </div>
           {priorityError ? <p role="status">Series payment settings are unavailable; transactions retain Tyrion&apos;s order.</p> : null}
           {priority && displayCandidates.some(priority) ? <p>Paid From account details are shown first as a hint, not proof of account identity. Tyrion&apos;s scores and suggestions are unchanged.</p> : null}
-          <ol className="document-payment-cards">
+          <ol className="document-payment-cards" ref={transactionListRef}>
             {displayCandidates.map((candidate) => (
               <li key={candidate.id}>
                 <div className="payment-receipt-content">
                   <div className="payment-receipt-heading">
                     <strong className="document-payment-amount">{amountLabel(candidate.amount, candidate.currency)} · {formatTransactionDate(candidate.transaction_date)}</strong>
                     <span className={`payment-receipt-status${candidate.recorded ? ' linked' : ''}`}>
+                      {candidate.recorded ? <Check size={14} aria-hidden="true" /> : null}
                       {candidate.recorded ? 'Confirmed evidence' : candidate.rejected ? 'Dismissed' : 'Possible match'}
                     </span>
                   </div>
                   <div className="payment-receipt-meta">
                     <span>{candidate.payee}</span>
-                    <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span>
+                    {candidate.account_display_name ? <span>{candidate.account_display_name}{candidate.account_last_four ? ` · •••• ${candidate.account_last_four}` : ''}</span> : null}
                     {candidate.category_name ? <span>{candidate.category_name}</span> : null}
                     <span>{candidate.status === 'pending' ? 'Pending transaction' : 'Posted transaction'}</span>
                   </div>
                   {candidate.status === 'pending' ? <p>Pending transactions are not posted payment.</p> : null}
-                  <details className="document-payment-reasons">
-                    <summary>Why this match?</summary>
-                    <p>{candidate.confidence} · {candidate.score.toFixed(0)}% match score</p>
+                  {candidate.score != null ? <details className={`document-payment-reasons related-confidence ${candidate.score >= 80 ? 'high' : candidate.score >= 60 ? 'medium' : 'low'}`}>
+                    <summary>{candidate.score.toFixed(0)}% · Why this match?</summary>
                     {candidate.match_reasons.length ? <ul>{candidate.match_reasons.map((reason) => <li key={reason}>{reason.replaceAll('_', ' ')}</li>)}</ul> : null}
                     <p><PaymentTransactionDate value={candidate.transaction_date} dueDate={paymentCheck.criteria?.due_date} documentDate={paymentCheck.criteria?.bill_date} /></p>
-                  </details>
+                  </details> : null}
                   <div className="payment-receipt-actions">
-                    {candidate.can_confirm ? <Button size="sm" variant="primary" disabled={busy || Boolean(pendingReview) || paymentCheck.state === 'checking'} onClick={() => void reviewCandidate(candidate, 'confirm')}><Check size={16} /> Confirm evidence</Button> : null}
-                    {candidate.can_reject ? <Button size="sm" aria-label="Not a match" disabled={busy || Boolean(pendingReview) || paymentCheck.state === 'checking'} onClick={() => void reviewCandidate(candidate, 'reject')}><X size={16} /> Not a match</Button> : null}
+                    {candidate.can_confirm ? <Button size="sm" variant="primary" aria-label="Confirm evidence" title="Confirm evidence" disabled={busy || Boolean(pendingReview) || paymentCheck.state === 'checking'} onClick={() => void reviewCandidate(candidate, 'confirm')}><Check size={16} />{!compact ? ' Confirm evidence' : null}</Button> : null}
+                    {candidate.can_reject ? <Button size="sm" aria-label={candidate.recorded ? 'Remove confirmed evidence' : 'Not a match'} title={candidate.recorded ? 'Remove confirmed evidence' : 'Not a match'} disabled={busy || Boolean(pendingReview) || ['checking', 'source_unavailable'].includes(paymentCheck.state)} onClick={() => void (candidate.recorded ? reviewCandidate(candidate, 'reject') : reviewBatch('reject_all', [candidate.id]))}><X size={16} />{!compact ? (candidate.recorded ? ' Remove evidence' : ' Not a match') : null}</Button> : null}
                   </div>
                 </div>
               </li>
@@ -335,20 +420,6 @@ export default function DocumentPaymentEvidencePanel({
         </section>
       ) : paymentCheck?.state === 'no_match' ? <p>No transactions met the match threshold.</p> : null}
       {paymentCheck?.notice ? <p role="note">{paymentCheck.notice}</p> : null}
-      {paymentCheck?.confirmed_evidence.some((item) => !candidates.some((candidate) => candidate.id === item.transaction_ref && candidate.recorded)) ? (
-        <section className="payment-linked-evidence" aria-label="Confirmed document payment evidence">
-          <strong>Confirmed evidence links</strong>
-          <ul>
-            {paymentCheck.confirmed_evidence.filter((item) => !candidates.some((candidate) => candidate.id === item.transaction_ref && candidate.recorded)).map((item) => (
-              <li key={item.transaction_ref}>
-                <CircleDollarSign size={15} aria-hidden="true" />
-                {item.candidate.payee} · {amountLabel(item.candidate.amountMinor / 100, item.candidate.currency)}
-                {' · '}{formatTransactionDate(item.candidate.transactionDate)} · {item.candidate.transactionState}
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
     </section>
   );
 }

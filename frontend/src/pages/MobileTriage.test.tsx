@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   restore: vi.fn(),
   link: vi.fn(),
   paymentLink: vi.fn(),
+  paymentLinks: vi.fn(),
   update: vi.fn(),
   payment: vi.fn(),
   check: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('../lib/api', () => ({
   endpoints: {
     intake: { mobileTriage: mocks.queue, documents: mocks.inbox, dismissRelationship: mocks.dismiss, restoreRelationship: mocks.restore },
     triage: { queue: mocks.reviewQueue, stats: mocks.reviewStats },
-    relationships: { create: mocks.link, createPaymentEvidence: mocks.paymentLink },
+    relationships: { create: mocks.link, createPaymentEvidence: mocks.paymentLink, paymentLinks: mocks.paymentLinks },
     documentSources: {
       seriesContext: mocks.seriesContext,
       addSeriesMembers: mocks.addSeriesMembers,
@@ -83,6 +84,7 @@ describe('mobile triage', () => {
     mocks.queue.mockResolvedValue({ related: [], payments: [], actions: [], prefetch_failures: 0 });
     mocks.inbox.mockResolvedValue({ documents: [], next_cursor: null, total: 1 });
     mocks.link.mockResolvedValue({ projection: { synced: true } });
+    mocks.paymentLinks.mockResolvedValue({ links: [], pay_actions: [] });
     mocks.dismiss.mockResolvedValue({});
     mocks.restore.mockResolvedValue({});
     mocks.payment.mockResolvedValue({ payment_check: { state: 'posted_match', revision: 'r1', candidates: [] } });
@@ -214,6 +216,7 @@ describe('mobile triage', () => {
     mocks.queue.mockResolvedValue({ related: [], payments: [action], actions: [action], prefetch_failures: 0 });
     render(<MemoryRouter><MobileTriage /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: /Payment review/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Pay bill' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Title' }));
     fireEvent.change(screen.getByDisplayValue('Pay bill'), { target: { value: 'Corrected bill' } });
     expect(screen.getByRole('button', { name: 'Skip for now' })).toBeDisabled();

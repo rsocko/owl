@@ -30,7 +30,7 @@ import QuickTriageInvoiceLinks from '../QuickTriageInvoiceLinks';
 import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../../lib/quickTriage';
 import {
   applyMetadataSuggestion, errorMessage, formatConflictValue, formatDate, initialMetadata, omitConflictField,
-  namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
+  isUnappliedSuggestion, namingCustomFields, optionName, sourceConflictDetails, sparseMetadataPatch, trackSuggestionSelection,
   type ConflictChoice, type Disposition, type IntakeCore, type IntakeSavePayload, type MetadataDraft,
   type PendingWriteConflict, type Suggestion, type TaxonomyKind, type TaxonomyValue,
 } from '../documentDetailsModel';
@@ -294,6 +294,11 @@ export default function InboxWorkflow() {
   const [suggestionsAvailable, setSuggestionsAvailable] = useState(false);
   const [suggestionsStale, setSuggestionsStale] = useState(false);
   const [actions, setActions] = useState<IntakeAction[]>([]);
+  const paymentActionEvidence = useMemo(() => actions
+    .filter((action) => action.action_type?.toUpperCase() === 'PAY')
+    .flatMap((action) => (action.linked_documents ?? []).map((item) => ({
+      ...item, action_id: action.id, action_title: action.title,
+    }))), [actions]);
   const [selectedActionId, setSelectedActionId] = useState<number | null>(null);
   const [paymentFocus, setPaymentFocus] = useState<{ actionId: number | null; revision: number } | null>(null);
   const [actionEditorDirty, setActionPanelDirty] = useState(false);
@@ -1097,6 +1102,29 @@ export default function InboxWorkflow() {
       }) as IntakeAction;
       setActions((current) => current.map((item) => item.id === updated.id ? updated : item));
       showToast('Action saved.');
+      return updated;
+    } catch (error) {
+      showToast(errorMessage(error), 'error');
+      throw error;
+    } finally {
+      setBusyKey('');
+    }
+  };
+
+  const confirmAction = async (action: DocumentAction, draft: DocumentActionDraft, markDone: boolean) => {
+    if (typeof action.version !== 'number') throw new Error('Action version is unavailable. Reload before confirming.');
+    setBusyKey(`action-${action.id}`);
+    try {
+      const updated = await endpoints.actionQueue.updateAction(String(action.id), {
+        version: action.version,
+        ...documentActionMutation(draft, action),
+        confirm_action: true,
+        ...(markDone ? { status: 'completed' } : {}),
+      }) as IntakeAction;
+      setActions((current) => current.map((item) => item.id === updated.id ? updated : item));
+      showToast(updated.confirmation_warning || (markDone ? 'Action confirmed and marked done.' : 'Action confirmed.'),
+        updated.confirmation_warning ? 'error' : undefined);
+      return updated;
     } catch (error) {
       showToast(errorMessage(error), 'error');
       throw error;
@@ -1292,6 +1320,22 @@ export default function InboxWorkflow() {
         : 'no evaluated source'
     }`
     : '';
+  const detailsReady = Boolean(core && metadata && core.document.id === selectedId && !loadingCore && !coreError);
+  const missingDetails = detailsReady && metadata
+    ? [!metadata.correspondent ? 'correspondent' : '', !metadata.created ? 'document date' : ''].filter(Boolean)
+    : [];
+  const unappliedSuggestions = detailsReady && core && metadata
+    ? suggestions.filter((item) => isUnappliedSuggestion(item, core, metadata, dismissedSuggestions)).length
+    : 0;
+  const suggestionsStatus = loadingSuggestions || checkingMl ? 'suggestions checking'
+    : suggestionError || !suggestionsAvailable ? 'suggestions unavailable'
+      : suggestionsStale ? 'suggestions may be stale' : '';
+  const detailsStatus = [
+    ...(coreError ? ['metadata unavailable'] : !detailsReady ? ['metadata loading'] : []),
+    ...(missingDetails.length ? [`missing ${missingDetails.join(' and ')}`] : []),
+    ...(unappliedSuggestions ? [`${unappliedSuggestions} metadata ${unappliedSuggestions === 1 ? 'suggestion' : 'suggestions'}`] : []),
+    ...(suggestionsStatus ? [suggestionsStatus] : []),
+  ].join(', ');
 
   return (
     <DocumentWorkspaceFrame
@@ -1489,7 +1533,15 @@ export default function InboxWorkflow() {
               )}
               tabs={[
                 { key: 'quick', label: 'Quick triage' },
-                { key: 'metadata', label: 'Details' },
+                {
+                  key: 'metadata',
+                  label: <>Details
+                    {missingDetails.length ? <span className="document-workspace-tab-count is-missing" title={`Missing ${missingDetails.join(' and ')}`} aria-hidden="true">!</span> : null}
+                    {unappliedSuggestions ? <span className="document-workspace-tab-count is-open" title={`${unappliedSuggestions} metadata suggestions`} aria-hidden="true">{unappliedSuggestions}</span> : null}
+                    {!missingDetails.length && !unappliedSuggestions && (coreError || suggestionsStatus) ? <span className="document-workspace-tab-count" title={detailsStatus} aria-hidden="true">?</span> : null}
+                  </>,
+                  ariaLabel: detailsStatus ? `Details, ${detailsStatus}` : undefined,
+                },
                 { key: 'actions', label: 'Actions' },
                 { key: 'related', label: 'Related' },
                 { key: 'notes', label: 'Notes' },
@@ -1507,7 +1559,23 @@ export default function InboxWorkflow() {
                       onSeriesChanged={() => setRelationshipRefreshKey((value) => value + 1)}
                       actionReviewDirty={actionEditorDirty}
                       groupPending={groupPending}
-                      paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} />}
+                      paymentEvidence={<DocumentPaymentEvidencePanel key={selectedId} documentId={selectedId} compact />}
+                      paymentDocuments={<DocumentRelationshipsPanel
+                        key={`payment-documents-${selectedId}`}
+                        document={{
+                          id: selectedId, title,
+                          created: metadata?.created || core?.document.created,
+                          document_type_name: core && metadata
+                            ? optionName(core.taxonomies.document_types, metadata.document_type)
+                            : selectedQueueItem?.document_type_name,
+                        }}
+                        paymentEvidenceOnly
+                        additionalEvidence={paymentActionEvidence}
+                        allowAutomaticReceiptLinking={false}
+                        refreshKey={relationshipRefreshKey}
+                        onToast={showToast}
+                        onChanged={reloadCurrentDocument}
+                      />}
                       proposalEvidence={<ProposalPaymentEvidence key={selectedId} documentId={selectedId} actions={actions} />}
                       invoiceReview={<QuickTriageInvoiceLinks key={selectedId} documentId={selectedId} documentTitle={title}
                         refreshKey={`${core?.document.modified ?? ''}:${relationshipRefreshKey}`} />}
@@ -1518,6 +1586,7 @@ export default function InboxWorkflow() {
                       />}
                       actionReview={<DocumentActionsTab
                         documentId={selectedId}
+                        inlineActionEditor
                         actions={actions}
                         selectedActionId={selectedActionId}
                         onSelectAction={(id) => { setPaymentFocus(null); setSelectedActionId(id); }}
@@ -1531,6 +1600,7 @@ export default function InboxWorkflow() {
                         onRefresh={reloadCurrentDocument}
                         onActionUpdate={actionUpdated}
                         onSave={updateAction}
+                        onConfirm={confirmAction}
                         onCreate={addAction}
                         onStatus={updateActionStatus}
                       />}

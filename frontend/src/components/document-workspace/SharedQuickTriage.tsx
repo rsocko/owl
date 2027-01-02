@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import DocumentPaymentEvidencePanel from '../DocumentPaymentEvidencePanel';
 import DocumentRelationshipsPanel from '../DocumentRelationshipsPanel';
 import { quickMoneyAnswers, suggestedAnswersFromActions, toggleQuickAnswer } from '../../lib/quickTriage';
@@ -26,6 +26,11 @@ export default function SharedQuickTriage({ core, actions, actionsLoading, actio
   const [groupPending, setGroupPending] = useState(false);
   const [revision, setRevision] = useState(0);
   const documentId = core.document.id;
+  const paymentActionEvidence = useMemo(() => actions
+    .filter((action) => action.action_type?.toUpperCase() === 'PAY')
+    .flatMap((action) => (action.linked_documents ?? []).map((item) => ({
+      ...item, action_id: action.id, action_title: action.title ?? undefined,
+    }))), [actions]);
   const quick = useQuickTriage(documentId,
     core.analysis.status === 'fresh' && !actionsLoading ? suggestedAnswersFromActions(actions) : []);
   useEffect(() => {
@@ -53,7 +58,11 @@ export default function SharedQuickTriage({ core, actions, actionsLoading, actio
     onSeriesChanged={() => { setRevision((value) => value + 1); onChanged(); }}
     actionReview={actionReview} actionReviewDirty={actionReviewDirty}
     groupPending={groupPending}
-    paymentEvidence={<DocumentPaymentEvidencePanel key={documentId} documentId={documentId} />}
+    paymentEvidence={<DocumentPaymentEvidencePanel key={documentId} documentId={documentId} compact />}
+    paymentDocuments={<DocumentRelationshipsPanel key={`payment-${documentId}`}
+      document={{ id: documentId, title: core.document.title, created: core.document.created }}
+      paymentEvidenceOnly additionalEvidence={paymentActionEvidence} allowAutomaticReceiptLinking={false}
+      onToast={onToast} refreshKey={revision} onChanged={async () => onChanged()} />}
     proposalEvidence={<ProposalPaymentEvidence key={documentId} documentId={documentId} actions={actions} />}
     invoiceReview={<QuickTriageInvoiceLinks key={documentId} documentId={documentId}
       documentTitle={core.document.title} refreshKey={`${core.document.modified}:${revision}`} />}

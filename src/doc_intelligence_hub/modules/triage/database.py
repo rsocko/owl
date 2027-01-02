@@ -150,6 +150,32 @@ class DismissedPaymentEvidenceSuggestion(Base):
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
 
 
+class ScopedRelationshipDismissal(Base):
+    """A suggestion hidden in one review context by a bulk decision."""
+
+    __tablename__ = "scoped_relationship_dismissals"
+
+    document_low_id = Column(Integer, primary_key=True)
+    document_high_id = Column(Integer, primary_key=True)
+    scope = Column(String, primary_key=True)
+    batch_id = Column(String, nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+
+
+class RelationshipDismissalBatch(Base):
+    """Durable identity and outcome for an atomic, undoable dismissal."""
+
+    __tablename__ = "relationship_dismissal_batches"
+
+    id = Column(String, primary_key=True)
+    document_id = Column(Integer, nullable=False)
+    scope = Column(String, nullable=False)
+    requested_json = Column(Text, nullable=False)
+    added_json = Column(Text, nullable=False)
+    undone = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(UTC))
+
+
 class RelationshipSuggestionSnapshot(Base):
     """Last successful, non-mutating discovery for a document and discovery stage."""
 

@@ -1592,6 +1592,7 @@ class Pipeline:
                     force_new=True,
                 )
                 candidate.origin = "analysis_proposal"
+                candidate.action_confirmed = False
                 route_action_to_review(
                     db,
                     candidate,

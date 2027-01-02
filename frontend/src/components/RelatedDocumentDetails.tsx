@@ -73,7 +73,7 @@ export function RelationshipConfidence({ confidence, reasons }: { confidence: nu
   const level = score >= 0.8 ? 'high' : score >= 0.6 ? 'medium' : 'low';
   return <details className={`related-confidence ${level}`}>
     <summary aria-label={`Match confidence ${Math.round(score * 100)} percent`}>
-      {level === 'high' ? 'H' : level === 'medium' ? 'M' : 'L'} · {Math.round(score * 100)}%
+      {Math.round(score * 100)}%
     </summary>
     <div>{reasons.length ? reasons.map((reason) => <span key={reason}>{reason.replaceAll('_', ' ')}</span>) : <span>No matching evidence supplied.</span>}</div>
   </details>;

@@ -19,6 +19,7 @@ from sqlalchemy import (
     event,
     text,
 )
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import settings
@@ -123,6 +124,7 @@ class Action(Base):
     action_ready = Column(Boolean, nullable=False, default=True, index=True)
     review_state = Column(String, nullable=False, default="ready", index=True)
     review_item_id = Column(String, nullable=True, index=True)
+    action_confirmed = Column(Boolean, nullable=True)
     human_reviewed = Column(Boolean, nullable=False, default=False, index=True)
     human_corrected_fields = Column(JSON, nullable=False, default=list)
     field_suggestions = Column(JSON, nullable=False, default=list)
@@ -139,6 +141,18 @@ class Action(Base):
     completed_at = Column(DateTime, nullable=True)
     acknowledged_at = Column(DateTime, nullable=True)
     snoozed_until = Column(DateTime, nullable=True)  # When snooze expires; null = not snoozed
+
+    @hybrid_property
+    def is_confirmed(self) -> bool:
+        if self.action_confirmed is not None:
+            return bool(self.action_confirmed)
+        return self.origin != "analysis_proposal"
+
+    @is_confirmed.expression
+    def is_confirmed(cls):
+        return (cls.action_confirmed.is_(True)) | (
+            cls.action_confirmed.is_(None) & (cls.origin != "analysis_proposal")
+        )
 
 
 class PaymentTagEvidence(Base):
@@ -914,6 +928,7 @@ def _migrate_missing_columns(engine):
             ("action_ready", "BOOLEAN DEFAULT 1 NOT NULL"),
             ("review_state", "TEXT DEFAULT 'ready' NOT NULL"),
             ("review_item_id", "TEXT"),
+            ("action_confirmed", "BOOLEAN"),
             ("human_reviewed", "BOOLEAN DEFAULT 0 NOT NULL"),
             ("human_corrected_fields", "TEXT DEFAULT '[]' NOT NULL"),
             ("field_suggestions", "TEXT DEFAULT '[]' NOT NULL"),

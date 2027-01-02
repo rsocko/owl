@@ -42,7 +42,7 @@ def held_payment(action: Action) -> bool:
         (action.action_type or "").upper() == "PAY"
         and (
             not action.action_ready
-            or (action.origin == "analysis_proposal" and not action.human_reviewed)
+            or not action.is_confirmed
         )
         and action.status in {"pending", "acknowledged", "snoozed"}
         and action.superseded_by_action_id is None

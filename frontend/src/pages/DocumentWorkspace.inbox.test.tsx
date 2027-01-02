@@ -178,6 +178,7 @@ vi.mock('../lib/api', async (importOriginal) => ({
     documents: {
       metadata: (id: number) => Promise.resolve({ paperless_url: `https://paperless.test/documents/${id}/details` }),
       previewUrl: (id: number) => `/api/statements/documents/${id}/preview`,
+      thumbnailUrl: (id: number) => `/api/statements/documents/${id}/thumb`,
       downloadUrl: (id: number) => `/api/documents/${id}/download`,
       monarchDelivery: {
         status: vi.fn().mockResolvedValue(null),
@@ -248,7 +249,7 @@ describe('DocumentWorkspace inbox mode', () => {
     triageResolveMock.mockResolvedValue({});
     paymentReviewSummaryMock.mockResolvedValue({ document: { state: 'unchecked', needs_review: false }, actions: [] });
     paymentCheckMock.mockResolvedValue({ payment_check: { state: 'unchecked', candidates: [], revision: 'v1' } });
-    paymentLinksMock.mockResolvedValue({ document_id: 1, count: 0, links: [] });
+    paymentLinksMock.mockResolvedValue({ document_id: 1, count: 0, links: [], pay_actions: [] });
     window.sessionStorage.clear();
     const storage = new Map<string, string>();
     Object.defineProperty(window, 'localStorage', {
@@ -356,6 +357,37 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(await screen.findByText('What I need to do')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /file/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Defer & next/ })).not.toBeInTheDocument();
+  });
+
+  it('marks missing key metadata and unapplied suggestions on Details', async () => {
+    documentCoreMock.mockImplementation((id: number) => {
+      const result = core(id);
+      return Promise.resolve({ ...result, document: { ...result.document, created: null, correspondent: null } });
+    });
+    documentSuggestionsMock.mockResolvedValue({
+      suggestions: [
+        { field: 'document_type', source: 'paperless_ml', id: 1, name: 'Bill' },
+        { field: 'correspondent', source: 'paperless_ml', id: 2, name: 'New company' },
+        { field: 'title', source: 'paperless_ml', name: 'Dismissed title' },
+      ],
+      dismissed_suggestions: [JSON.stringify(['title', 'Dismissed title'])],
+      suggestion_sources: { paperless_ml: { available: true, stale: false } },
+      cached: true, has_snapshot: true, stale: true,
+    });
+
+    renderPage();
+    const tab = await screen.findByRole('tab', {
+      name: 'Details, missing correspondent and document date, 1 metadata suggestion, suggestions may be stale',
+    });
+    expect(tab.querySelector('.is-missing')).toHaveTextContent('!');
+    expect(tab.querySelector('.is-open')).toHaveTextContent('1');
+  });
+
+  it('does not imply suggestion status is clean when suggestions are unavailable', async () => {
+    documentSuggestionsMock.mockRejectedValue(new Error('offline'));
+    renderPage();
+    const tab = await screen.findByRole('tab', { name: 'Details, suggestions unavailable' });
+    expect(tab).toHaveTextContent('?');
   });
 
   it('stages an explicitly chosen naming suggestion and saves it through Inbox', async () => {
@@ -912,11 +944,9 @@ describe('DocumentWorkspace inbox mode', () => {
     expect(await screen.findByText('September utility statement')).toBeInTheDocument();
     expect(screen.getAllByText('Suggested')).toHaveLength(1);
 
-    const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('details')!;
-    fireEvent.click(within(suggested).getByRole('heading', { name: 'Suggested' }));
-    expect(suggested).not.toHaveAttribute('open');
-    expect(within(suggested).getByText('1', { selector: '.related-count' })).toBeInTheDocument();
-    fireEvent.click(within(suggested).getByRole('heading', { name: 'Suggested' }));
+    const suggested = screen.getByRole('heading', { name: 'Suggested' }).closest('section')!;
+    expect(within(suggested).getByText('1 of 1', { selector: '.related-count' })).toBeInTheDocument();
+    expect(within(suggested).getByRole('button', { name: 'Filter and sort suggestions' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'View September utility statement' }));
     expect(await screen.findByTitle('September utility statement')).toHaveAttribute(
@@ -1150,6 +1180,7 @@ describe('DocumentWorkspace inbox mode', () => {
     await waitFor(() => expect(notice).toBeEnabled());
     fireEvent.click(notice);
     const card = (await screen.findByText('Water bill')).closest('article')!;
+    fireEvent.click(within(card).getByText('Review link'));
     fireEvent.change(within(card).getByLabelText('Payment status for Water bill'), { target: { value: 'pending' } });
     fireEvent.click(within(card).getByRole('button', { name: 'Link invoice' }));
     await waitFor(() => expect(createPaymentEvidenceMock).toHaveBeenCalledWith(expect.objectContaining({
@@ -1687,8 +1718,8 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     renderPage('/inbox?document=1&tab=related');
     const type = await screen.findByLabelText('Relationship type for Unassigned statement');
-    fireEvent.keyDown(type, { key: 'ArrowDown', code: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: 'Add to recurring series' }));
+    fireEvent.click(type);
+    fireEvent.click(screen.getByRole('button', { name: 'Add to recurring series' }));
     fireEvent.change(screen.getByLabelText('Recurring series for Unassigned statement'), { target: { value: 'series-1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add to series' }));
     await waitFor(() => expect(addSeriesMembersMock).toHaveBeenCalledWith('series-1', [1, 7]));
@@ -1708,8 +1739,8 @@ describe('DocumentWorkspace inbox mode', () => {
     });
     createRelationshipMock.mockResolvedValue({ created: true });
     renderPage('/inbox?document=1&tab=related');
-    fireEvent.keyDown(await screen.findByLabelText('Relationship type for Correspondence'), { key: 'ArrowDown', code: 'ArrowDown' });
-    fireEvent.click(screen.getByRole('option', { name: 'Related document' }));
+    fireEvent.click(await screen.findByLabelText('Relationship type for Correspondence'));
+    fireEvent.click(screen.getByRole('button', { name: 'Related document' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
     await waitFor(() => expect(createRelationshipMock).toHaveBeenCalledWith(
       expect.objectContaining({ source_document_id: 1, target_document_id: 7, relationship_type: 'related' }),
@@ -1938,11 +1969,10 @@ describe('DocumentWorkspace inbox mode', () => {
     fireEvent.change(screen.getByLabelText('Search Paperless documents'), { target: { value: 'Invoice copy' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     const search = screen.getByRole('region', { name: 'Add a related document' });
-    expect(await within(search).findByLabelText('Relationship type for Invoice copy')).toHaveValue('');
+    expect(await within(search).findByRole('button', { name: 'Add link' })).toBeDisabled();
     fireEvent.click(await screen.findByText('Choose another series'));
     await screen.findByRole('link', { name: 'Open correspondent workspace' });
     expect(screen.queryByText(/Possible series:/)).not.toBeInTheDocument();
-    expect(within(search).getByLabelText('Relationship type for Invoice copy')).toHaveValue('');
     expect(within(search).getByRole('button', { name: 'Add link' })).toBeDisabled();
   });
 

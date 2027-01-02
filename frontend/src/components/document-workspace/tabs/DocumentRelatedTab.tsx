@@ -7,6 +7,8 @@ import CurrentDocumentAmount from '../../CurrentDocumentAmount';
 
 export interface RelatedDocument {
   document_id: number;
+  action_id?: number;
+  action_title?: string;
   role?: string | null;
   title?: string | null;
   correspondent?: string | null;
