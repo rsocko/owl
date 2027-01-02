@@ -19,8 +19,7 @@ OWL will:
 3. use human-readable canonical Paperless field names without a `di_` prefix;
 4. read canonical and legacy names, but write only canonical names;
 5. preserve confidently classified archive identifiers exactly in Paperless and
-   show them exactly in purpose-built OWL review workflows inside the same
-   deployment trust boundary;
+   retain necessary identifiers in OWL for matching and review;
 6. retain match confidence and triage analytics in OWL while projecting durable, user-facing metadata to Paperless only when it improves the archive; and
 7. migrate metadata through reviewable queues and reversible, type-safe operations.
 
@@ -48,9 +47,9 @@ merge, duplicate, and matching operations.
 - Establish one typed source of truth for Paperless metadata.
 - Replace implementation-oriented `di_*` names with user-facing canonical names.
 - Preserve access to metadata produced by OWL `0.2.0`.
-- Prevent exact account identifiers and unnecessary medical identity data from
-  spreading beyond the OWL/Paperless deployment trust boundary through logs,
-  analytics, external integrations, or general-purpose aggregate UI.
+- Prevent unnecessary disclosure of exact account identifiers and medical
+  identity data through logs, analytics, external integrations, or
+  general-purpose aggregate UI.
 - Separate durable archive metadata from OWL's operational and analytical state.
 - Make metadata cleanup observable, reviewable, idempotent, and reversible.
 
@@ -217,11 +216,15 @@ document text, values, or exact protected identifiers.
 
 ### Paperless Value
 
-Paperless is the document archive and the trust boundary for document-derived
-metadata. A user who can read `Account Identifier` must already be authorized to
-read the source document. Within that boundary, preserving an exact, clearly
-labeled provider account, member, or policy identifier improves filtering and
-avoids collisions caused by suffix-only values.
+Paperless is the document archive; Paperless and OWL are the primary storage
+boundary for document-derived metadata. OWL may retain exact identifiers and
+necessary evidence for matching, corrections, and review. Both systems'
+storage and backups must be protected as sensitive data. Configured AI
+providers and Tyrion may receive data as described below. A user who can read
+`Account Identifier` must already be authorized to read the source document.
+Preserving an exact, clearly labeled provider account, member, or policy
+identifier improves filtering and avoids collisions caused by suffix-only
+values.
 
 Bank-account and payment-card identifiers follow the same archive rule as other
 confidently classified document identifiers. If the value is already present in
@@ -232,11 +235,11 @@ account fallbacks.
 
 The registry assigns each identifier class a storage policy:
 
-| Identifier class | Paperless value | Outside Paperless |
+| Identifier class | Paperless value | OWL and external projections |
 |---|---|---|
-| Provider or service account | Exact when confidently labeled | Exact in named OWL review; excluded from external projections |
-| Member or policy identifier | Exact when confidently labeled | Exact in named OWL review; excluded from external projections |
-| Bank account or payment card | Exact when confidently labeled | Exact in named OWL review; excluded from external projections |
+| Provider or service account | Exact when confidently labeled | Retain in OWL when necessary; apply the processing and disclosure rules below |
+| Member or policy identifier | Exact when confidently labeled | Retain in OWL when necessary; apply the processing and disclosure rules below |
+| Bank account or payment card | Exact when confidently labeled | Retain in OWL when necessary; apply the processing and disclosure rules below |
 | Claim or invoice | Dedicated canonical field | Governed by that field's policy |
 | Ambiguous generic sequence | Do not write | Do not expose |
 
@@ -248,8 +251,8 @@ The extraction pipeline should:
 2. identify the label and identifier class rather than relying on digit shape;
 3. reject ambiguous generic digit sequences;
 4. apply the registry's Paperless storage policy in memory;
-5. record extraction method, class, and confidence in OWL-local state without
-   retaining the exact candidate; and
+5. record extraction method, class, confidence, and any candidate needed for
+   matching or review in OWL-local state; and
 6. write the policy-approved value directly to Paperless after confidence checks.
 
 Low-confidence, conflicting, or multiple plausible account identifiers enter
@@ -257,16 +260,25 @@ the metadata-quality queue instead of being written automatically.
 
 ### Privacy and API Boundaries
 
-- Exact identifiers and surrounding OCR text must not enter OWL persistence,
-  application logs, telemetry, analytics events, queue titles, URLs, browser
-  storage, Mission Control, Tyrion, GitHub, or other external projections.
+- OWL may persist exact identifiers and document evidence when needed for its
+  workflows. Limit retained data and access to what those workflows need.
+- A user-configured local or trusted external AI provider may receive sensitive
+  document content for processing. Provider configuration should warn that
+  document data may be sent to the selected provider; repeated warnings across
+  unrelated workflows are not required.
+- The configured Tyrion integration may receive the payment details necessary
+  for matching. Other external projections, including Mission Control and
+  GitHub, must not receive exact identifiers or sensitive document content.
+- Operational job records and status, queue titles, URLs, and browser storage
+  must not contain exact identifiers or surrounding OCR text. Logs and
+  telemetry must not contain them, even when stored locally.
 - General API responses never expose the canonical Paperless
   `Account Identifier` value. Named OWL account-review responses may expose the
   exact Paperless value for display and correction within the deployment trust
   boundary.
 - A narrowly scoped correction endpoint may accept an exact archive identifier
-  for immediate write-through to Paperless. It must not echo the value or place
-  request bodies in logs, audit records, retries, or durable OWL state.
+  for correction and write-through to Paperless. It must not echo the value or
+  place request bodies in logs, audit records, or retry payloads.
 - General-purpose summaries omit Patient Name and Account Identifier by
   default. Callers opt into those fields through a named medical or account
   review context, never an arbitrary boolean.
@@ -423,9 +435,9 @@ metadata before completion.
 - Native Paperless Document Type remains the sole authoritative taxonomy.
 - Legacy aliases and deterministic conflict behavior are explicit.
 - No initial migration step deletes or renames a deployed field in place.
-- Exact account identifiers are retained only in Paperless and may be read
-  transiently by named OWL review workflows; external projections remain
-  display-safe.
+- Exact account identifiers and necessary evidence may be retained within
+  Paperless and OWL; configured AI and Tyrion processing follow the scoped
+  disclosure rules above, and other external projections remain display-safe.
 - OWL-local and Paperless-projected EOB data are clearly separated.
 - Every title- or ID-only document surface has an adoption disposition.
 - Migration and merge operations are dry-runnable, auditable, idempotent, and
