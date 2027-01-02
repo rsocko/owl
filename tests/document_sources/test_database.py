@@ -38,15 +38,18 @@ from doc_intelligence_hub.modules.statements.correspondent_models import (
 DEPLOYMENT_ID = "paperless:test"
 
 
-def test_naming_rule_migration_preserves_existing_rules_and_exceptions(tmp_path):
+@pytest.mark.parametrize(
+    "scope_check", ["", ", CHECK (correspondent_id IS NOT NULL OR document_type_id IS NOT NULL)"]
+)
+def test_naming_rule_migration_preserves_existing_rules_and_exceptions(tmp_path, scope_check):
     path = tmp_path / "sources.db"
     with sqlite3.connect(path) as conn:
-        conn.executescript("""
+        conn.executescript(f"""
             CREATE TABLE document_title_rules (
                 id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
                 correspondent_id INTEGER, document_type_id INTEGER, convention_json TEXT NOT NULL,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                CHECK (correspondent_id IS NOT NULL OR document_type_id IS NOT NULL)
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                {scope_check}
             );
             CREATE UNIQUE INDEX idx_document_title_rules_scope
                 ON document_title_rules(deployment_id, COALESCE(correspondent_id, 0), COALESCE(document_type_id, 0));
@@ -55,7 +58,7 @@ def test_naming_rule_migration_preserves_existing_rules_and_exceptions(tmp_path)
                 document_id INTEGER NOT NULL, preview_id TEXT NOT NULL,
                 PRIMARY KEY (deployment_id, rule_id, document_id)
             );
-            INSERT INTO document_title_rules VALUES ('r', 'paperless:test', 'Old', 42, NULL, '{}', 'now', 'now');
+            INSERT INTO document_title_rules VALUES ('r', 'paperless:test', 'Old', 42, NULL, '{{}}', 'now', 'now');
             INSERT INTO document_title_rule_exceptions VALUES ('paperless:test', 'r', 101, 'evidence');
         """)
     database = SourceDatabase(path, DEPLOYMENT_ID)
@@ -69,6 +72,75 @@ def test_naming_rule_migration_preserves_existing_rules_and_exceptions(tmp_path)
     )
     assert not conn.execute("PRAGMA foreign_key_check").fetchall()
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    database.close()
+
+
+def test_global_naming_migration_preserves_tag_rules_manual_patterns_and_exceptions(tmp_path):
+    path = tmp_path / "sources.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE document_title_rules (
+                id TEXT PRIMARY KEY, deployment_id TEXT NOT NULL, name TEXT NOT NULL,
+                correspondent_id INTEGER, document_type_id INTEGER,
+                mode TEXT NOT NULL DEFAULT 'matching', match_tag_id INTEGER,
+                match_tag_mode TEXT NOT NULL DEFAULT 'exact',
+                convention_json TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                CHECK (mode = 'manual' OR correspondent_id IS NOT NULL
+                       OR document_type_id IS NOT NULL OR match_tag_id IS NOT NULL)
+            );
+            CREATE TABLE document_title_rule_exceptions (
+                deployment_id TEXT NOT NULL, rule_id TEXT NOT NULL REFERENCES document_title_rules(id) ON DELETE CASCADE,
+                document_id INTEGER NOT NULL, preview_id TEXT NOT NULL, rule_updated_at TEXT,
+                PRIMARY KEY (deployment_id, rule_id, document_id)
+            );
+            INSERT INTO document_title_rules VALUES
+                ('tag', 'paperless:test', 'Tag', NULL, 3, 'matching', 5, 'descendant', '{}', 'created', 'updated'),
+                ('manual', 'paperless:test', 'Manual', NULL, NULL, 'manual', NULL, 'exact', '{}', 'created', 'updated');
+            INSERT INTO document_title_rule_exceptions VALUES ('paperless:test', 'tag', 101, 'evidence', 'updated');
+        """)
+    database = SourceDatabase(path, DEPLOYMENT_ID)
+    conn = database.connect()
+    assert tuple(
+        conn.execute("SELECT * FROM document_title_rules WHERE id = 'tag'").fetchone()
+    ) == (
+        "tag",
+        DEPLOYMENT_ID,
+        "Tag",
+        None,
+        3,
+        "matching",
+        5,
+        "descendant",
+        "{}",
+        "created",
+        "updated",
+    )
+    assert (
+        conn.execute("SELECT mode FROM document_title_rules WHERE id = 'manual'").fetchone()[0]
+        == "manual"
+    )
+    assert tuple(conn.execute("SELECT * FROM document_title_rule_exceptions").fetchone()) == (
+        DEPLOYMENT_ID,
+        "tag",
+        101,
+        "evidence",
+        "updated",
+    )
+    with conn:
+        conn.execute("""INSERT INTO document_title_rules
+            (id, deployment_id, name, convention_json, created_at, updated_at)
+            VALUES ('global', 'paperless:test', 'Everything else', '{}', 'now', 'now')""")
+    with pytest.raises(sqlite3.IntegrityError), conn:
+        conn.execute("""INSERT INTO document_title_rules
+            (id, deployment_id, name, convention_json, created_at, updated_at)
+            VALUES ('duplicate', 'paperless:test', 'Duplicate', '{}', 'now', 'now')""")
+    assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    database.close()
+    database = SourceDatabase(path, DEPLOYMENT_ID)
+    assert (
+        database.connect().execute("SELECT COUNT(*) FROM document_title_rules").fetchone()[0] == 3
+    )
     database.close()
 
 

@@ -86,6 +86,7 @@ it('tracks an asynchronous task and only reports membership when it succeeds', a
   renderGroups(onAdded);
   fireEvent.click(await screen.findByRole('button', { name: 'Add' }));
   expect(await screen.findByText(/Adding to Renovation in Paperless/)).toBeInTheDocument();
+  await waitFor(() => expect(mocks.bulkEditTask).toHaveBeenCalledWith('task-8'));
   expect(onAdded).not.toHaveBeenCalled();
   resolve({ status: 'success' });
   await waitFor(() => expect(onAdded).toHaveBeenCalledWith(42, 8, 'Renovation'));
