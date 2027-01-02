@@ -950,6 +950,7 @@ class TestListActions:
             "status",
             "recommended_cta",
             "action_ready",
+            "action_confirmed",
             "review_state",
             "needs_review_url",
             "action_url",
@@ -992,6 +993,7 @@ class TestListActions:
             "payment_tag",
         }
         assert set(action.keys()) == expected_fields
+        assert action["action_confirmed"] is True
         assert action["action_url"] == "#/actions/1"
 
     def test_get_action_by_durable_identity_includes_canonical_url(self, seeded_client):
